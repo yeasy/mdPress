@@ -156,17 +156,6 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-edit .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
                         background: color-mix(in srgb, var(--color-accent, Highlight) 29%, transparent);
                     }
-                    .mdpress-inline-edit .md-strong { font-weight: bolder; }
-                    .mdpress-inline-edit .md-emphasis { font-style: italic; }
-                    .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
-                    .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); text-decoration: underline; }
-                    .mdpress-inline-edit .md-code { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
-                    .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 42%, transparent); text-decoration: none; }
-                    .mdpress-inline-edit .md-code-line {
-                        font-family: ui-monospace, monospace;
-                        font-size: .89em;
-                        background: color-mix(in srgb, currentColor 6%, transparent);
-                    }
                     .mdpress-inline-edit .md-block-mermaid { padding-block: .5rem; text-align: center; }
                     .mdpress-inline-edit .md-block-mermaid > svg { display: inline-block; max-width: 100%; height: auto; }
                     .mdpress-inline-edit .md-block-mermaid > pre { display: inline-block; text-align: left; }
@@ -391,8 +380,6 @@ enum ReaderInlineEditBridge {
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
                 wrapper.dataset.savedText = block.textContent;
-                const code = block.querySelector("code");
-                if (code) wrapper.style.setProperty("--mdpress-code-font", getComputedStyle(code).fontFamily);
                 const tools = document.createElement("div");
                 tools.className = "mdpress-inline-panel mdpress-inline-controls";
                 tools.id = "mdpress-inline-controls";
@@ -419,10 +406,12 @@ enum ReaderInlineEditBridge {
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
                         ? nodeStart + offset : Math.min(offset, value.length);
                 // A passage saved a moment ago still shows its editor, whose
-                // own images are not part of the text.
+                // own images are not part of the text. The editor draws the
+                // formulas within a line itself.
                 const pictured = Array.from(block.querySelectorAll("img, svg, math")).some(picture =>
-                    !picture.closest(".mdpress-inline-edit"));
+                    !picture.closest(".mdpress-inline-edit") && (!picture.closest(".katex") || picture.closest(".katex-display")));
                 const prose = !!span || block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !pictured;
+                const code = !span && !diagram && !block.matches("table") && !!block.querySelector("pre > code");
                 const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
                     && !wrapper.contains(focus) && !tools.contains(focus);
                 const keyDown = event => {
@@ -449,9 +438,10 @@ enum ReaderInlineEditBridge {
                     event.stopPropagation();
                     return true;
                 };
-                const live = (prose || diagram) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
-                    caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
-                    pageLines: span || diagram ? null : layout?.lines, pageBreaks: layout?.breaks,
+                const live = (prose || diagram || code) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
+                    caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && !code && block.matches("p, span, li"),
+                    page: span ? null : window.__mdpressReadPage?.(block, value, wrapper),
+                    pageLines: span || diagram || code ? null : layout?.lines, pageBreaks: layout?.breaks,
                     paragraphBreaks: block.matches("p") && !block.closest("li, blockquote"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });

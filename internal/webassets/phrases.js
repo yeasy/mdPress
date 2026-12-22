@@ -363,7 +363,9 @@
           var after = line.point.after;
           // Told here, as a style sheet cannot see the text between two marks.
           if (line.point.mark && line.point.mark.matches('.phrase-gap')) end.className += ' phrase-line-gap';
-          (line.point.mark || (after.offset ? after.node.splitText(after.offset) : after.node)).before(end);
+          // Chrome trims a bracket that starts a line only with nothing before it.
+          if (line.point.mark && line.point.mark.localName === 'wbr') line.point.mark.after(end);
+          else (line.point.mark || (after.offset ? after.node.splitText(after.offset) : after.node)).before(end);
         }
         line.end = end;
         layout.ends.push(end);

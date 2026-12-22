@@ -1607,30 +1607,6 @@
     document.body.append(s.form);
   }
 
-  // The box a code block is read in, for its source to open in.
-  function frameCode(host, s) {
-    const pre = !s.span && s.block.querySelector('pre');
-    if (!pre || s.block.querySelector('table, ' + diagramSelector)) return;
-    const style = getComputedStyle(pre);
-    const unfold = s.block.querySelector('.mdpress-unfold');
-    host.classList.add('mdpress-inline-code');
-    host.style.setProperty('--code-head', style.paddingTop);
-    host.style.setProperty('--code-foot', style.paddingBottom);
-    host.style.setProperty('--code-above', style.marginTop);
-    // The button that folds long code goes while the source is open.
-    host.style.setProperty('--code-below', unfold
-      ? unfold.getBoundingClientRect().bottom - pre.getBoundingClientRect().bottom + parseFloat(getComputedStyle(unfold).marginBottom) + 'px'
-      : style.marginBottom);
-  }
-
-  function markFences(host, text) {
-    const lines = text.split('\n');
-    const open = /^[ \t]*(`{3,}|~{3,})/.exec(lines[0])?.[1];
-    const last = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(lines.at(-1))?.[1];
-    host.classList.toggle('mdpress-fence-open', !!open);
-    host.classList.toggle('mdpress-fence-closed', !!open && lines.length > 1 && !!last && last[0] === open[0] && last.length >= open.length);
-  }
-
   async function mountPassage(s, hit, edge) {
     let typedToOpen = false;
     try {
@@ -1659,10 +1635,7 @@
       typedToOpen = !draft && select?.replacement !== undefined;
       const host = s.host = element('span', 'mdpress-inline-edit');
       const pageLines = mdpress.phraseLines(s.block);
-      const code = s.block.querySelector('pre code, code');
-      if (code) host.style.setProperty('--mdpress-code-font', getComputedStyle(code).fontFamily);
-      frameCode(host, s);
-      markFences(host, value);
+      const shown = s.span ? null : window.__mdpressReadPage(s.block, value, host);
       // Shorter for a moment, a page read to its end would scroll back.
       article.style.minHeight = `${article.getBoundingClientRect().height}px`;
       if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
@@ -1685,13 +1658,12 @@
       s.startTop = host.getBoundingClientRect().top;
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
-        pageLines: s.span ? null : pageLines,
+        page: shown, pageLines: s.span ? null : pageLines,
         hit, select: draft && s.span ? null : select, label:passageLabel,
         compactSoftBreaks:s.block.matches('p, span') || !!s.span,
         paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
           if (!s.passage) return;
-          markFences(host, s.passage.value());
           clearTimeout(s.timer);
           s.timer = setTimeout(() => remember(s), 300);
           autosavePassage(s);

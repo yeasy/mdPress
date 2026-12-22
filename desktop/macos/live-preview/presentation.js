@@ -1,7 +1,8 @@
-import { EditorSelection, Facet, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
+import { Annotation, EditorSelection, Facet, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
+import { FenceLabel, fenceLanguage, noteDefinition, pageColors, pageShows, shownIn } from "./page.js";
 
 export const interaction = StateEffect.define();
 export const interactionState = StateField.define({
@@ -15,6 +16,16 @@ export const interactionState = StateField.define({
 });
 
 const passage = Facet.define({ combine: values => values[0] ?? false });
+
+// Whether the caret of a passage is where a click put it, the click that opened
+// the passage included. That one is not a pointer event to CodeMirror, which
+// then would not hand its caret to Safari.
+export const openedByClick = Annotation.define();
+const clicked = StateField.define({
+  create: () => false,
+  update: (value, transaction) => !transaction.docChanged &&
+    (transaction.selection ? transaction.isUserEvent("select.pointer") || !!transaction.annotation(openedByClick) : value),
+});
 
 // In the reading page a soft Markdown break is prose whitespace. Keep existing
 // breaks compact and leave new breaks visible as the author types.
@@ -110,27 +121,11 @@ const pageWords = StateField.define({
 // up where the page shows something else than the source says. It also finds the
 // characters the page sets off from a Latin word or number beside them: the
 // browser's own gaps (text-autospace) are not quite where the page has them.
-const tokenOnPage = /(`+)(?!`)[\s\S]*?[^`]\1(?!`)|!\[[^\]\n]*\]\([^()\n]*\)|\$\$[^$]+\$\$|\$[^$\n]+\$/y;
 const gapOnPage = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
 function pageLineEnds(markdown, lines) {
   if (!lines?.parts || lines.parts.length !== markdown.split("\n").length) return null;
-  // The page draws the marker of an item, and does not show where a link goes.
-  const marker = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]*)*/.exec(markdown)[0].length;
-  const source = markdown.replace(/(!?\[[^\]\n]*\])(\([^()\n]*\))/g, (whole, text, target) => text[0] === "!" ? whole : text + "\0".repeat(target.length));
-  const shown = new Map();
-  let at = marker, last = marker;
-  for (let i = 0; i < lines.text.length; i++) {
-    const character = lines.text[i];
-    if (/\s/.test(character)) continue;
-    const atom = character === "\uFFFC";
-    for (;; at++) {
-      tokenOnPage.lastIndex = at;
-      if (atom ? tokenOnPage.test(source) : source[at] === character) break;
-      if (at >= source.length || !/[\s\0*_~[\]\\]/.test(source[at])) return null;
-    }
-    shown.set(i, { from: at, after: last });
-    last = at = atom ? tokenOnPage.lastIndex : at + 1;
-  }
+  const { places: shown, whole, source } = shownIn(markdown, lines.text);
+  if (!whole) return null;
   const ends = [];
   let row = 0;
   for (const part of lines.parts) {
@@ -207,6 +202,7 @@ const inlineStyles = {
   Strikethrough: "md-strikethrough",
   InlineCode: "md-code",
 };
+const textTags = new Set("abbr b cite del em i ins kbd mark q s samp small strong sub sup u var".split(" "));
 // Inline code is a code element, so that it looks as the page's own does.
 const inlineTag = name => name === "InlineCode" ? "code" : "span";
 
@@ -315,6 +311,13 @@ class InlineWidget extends WidgetType {
     return this.kind === other.kind && this.text === other.text && this.fallback === other.fallback;
   }
   toDOM(view) {
+    if (this.kind === "task") {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.disabled = true;
+      box.checked = !!this.text;
+      return box;
+    }
     const element = document.createElement("span");
     element.className = "md-" + this.kind;
     if (this.kind === "math" || this.kind === "display-math") {
@@ -580,6 +583,12 @@ function mermaidCode(doc, node) {
   return node.getChildren("CodeText").map(child => source(doc, child)).join("\n").trim();
 }
 
+// The page's own label, until the language changes.
+function fenceLabel(doc, node, shows) {
+  const language = fenceLanguage(doc.lineAt(node.from).text);
+  return language === shows.language ? shows.label : language;
+}
+
 function codeWidget(doc, node) {
   const text = source(doc, node);
   const label = node.getChild("CodeInfo");
@@ -701,11 +710,14 @@ function presentation(state, patch) {
   const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
   // On the page, a mark that opens pushes the text aside. There it opens only
   // once the caret is beside the mark itself, not anywhere in the words.
-  const besideMark = node => atMark(node.from, node.to) && (!inPassage ||
+  // Nor for a click on the first or last of the words, which would move them.
+  const besideMark = node => atMark(node.from, node.to) && (!inPassage || !state.field(clicked, false) &&
     state.selection.ranges.some(range => range.from <= node.firstChild?.to || range.to >= node.lastChild?.from));
   // Links keep their long targets folded while the caret only follows them.
   const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
   const softBreaks = state.field(originalBreaks, false) ?? [];
+  const shows = state.field(pageShows, false);
+  const drawn = (from, to) => shows?.drawn.find(piece => piece.from === from && piece.to === to);
   const decorations = [];
   const hide = (from, to) => {
     if (to > from) decorations.push(Decoration.replace({}).range(from, to));
@@ -751,6 +763,20 @@ function presentation(state, patch) {
           inline(position, position + 1, new InlineWidget("soft-break", " "));
         }
       }
+      if (shows?.code && (name === "FencedCode" || name === "CodeBlock")) {
+        // The page's own code block, box and all: a fence shows only while the
+        // caret is on it, and otherwise the language it names.
+        for (let at = from; at <= to; at = doc.lineAt(at).to + 1) {
+          decorations.push(Decoration.line({ class: "md-code-line" }).range(doc.lineAt(at).from));
+        }
+        if (name === "CodeBlock") return false;
+        const [opening, closing] = node.getChildren("CodeMark").map(fence => doc.lineAt(fence.from));
+        const onLine = line => lines.length > 0 && state.selection.ranges.some(({ anchor, head }) =>
+          [anchor, head].some(at => at >= line.from && at <= line.to));
+        if (opening && !onLine(opening)) inline(opening.from, opening.to, new FenceLabel(shows.labelled || !shows.label ? fenceLabel(doc, node, shows) : ""));
+        if (closing && closing.from !== opening.from && !onLine(closing)) hide(closing.from, closing.to);
+        return false;
+      }
       if (name === "FencedCode" || name === "CodeBlock") {
         const diagram = name === "FencedCode" ? mermaidCode(doc, node) : null;
         const endsLine = doc.lineAt(to).to === to;
@@ -781,7 +807,9 @@ function presentation(state, patch) {
           if (active) return false;
           block(from, to, new BlockWidget("formula", source(doc, node), { formula }, ""));
         } else if (!atMark(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
-          inline(from, to, new InlineWidget("math", formula, source(doc, node)));
+          inline(from, to, drawn(from, to)?.widget ?? new InlineWidget("math", formula, source(doc, node)));
+        } else if (inPassage) {
+          mark(from, to, "md-open");
         }
         return false;
       }
@@ -794,7 +822,7 @@ function presentation(state, patch) {
         const closing = marks.length > 1 ? marks.at(-1).from : line.to;
         const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
         const opening = /^[ \t]*#+[ \t]*/.exec(line.text)?.[0].length;
-        if (isActive(from, to) && (!inPassage || !opening || atMark(line.from, line.from + opening))) {
+        if (isActive(from, to) && (!inPassage || !opening || atMark(line.from, line.from + opening - 1))) {
           // Open syntax reads as a quiet aside to the heading it marks.
           for (const header of marks) mark(header.from, header.to, "md-syntax");
           if (identifier) mark(closing - identifier[0].length, closing, "md-syntax");
@@ -825,6 +853,22 @@ function presentation(state, patch) {
         return;
       }
 
+      if (name === "HTMLTag" && shows) {
+        // A tag such as <kbd> shows as what it makes of its text.
+        const tag = /^<([a-z]+)>$/i.exec(source(doc, node))?.[1].toLowerCase();
+        if (!tag || !textTags.has(tag) || !shows.tags.has(tag)) return;
+        let close = node.nextSibling;
+        while (close && close.name !== "HTMLTag") close = close.nextSibling;
+        if (!close || source(doc, close).toLowerCase() !== `</${tag}>` || drawn(from, close.to)) return;
+        mark(to, close.from, "md-tag", undefined, tag);
+        const show = !state.field(clicked, false) && (atMark(from, to) || atMark(close.from, close.to)) ? (from, to) => mark(from, to, "md-syntax") : hide;
+        show(from, to);
+        show(close.from, close.to);
+        return;
+      }
+
+      if (name === "LinkReference" && shows && from === 0 && noteDefinition.test(doc.line(1).text)) return false;
+
       if (name === "LinkReference") {
         decorations.push(Decoration.line({ class: "md-reference-line" }).range(doc.lineAt(from).from));
         return false;
@@ -842,7 +886,7 @@ function presentation(state, patch) {
         if (name === "URL" && ["Link", "Autolink", "Image", "LinkReference"].includes(node.parent?.name)) return;
         const link = linkParts(doc, node, references);
         if (link && link.from < link.to) {
-          mark(link.from, link.to, "md-link", { "data-link-target": link.target });
+          mark(link.from, link.to, "md-link", { "data-link-target": link.target }, inPassage ? "a" : undefined);
           if (!atCaret(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
@@ -863,7 +907,13 @@ function presentation(state, patch) {
             // The page draws the marker of the item the passage opened on.
             // Items added below it have only the editor to draw theirs.
             const space = /^[ \t]*/.exec(doc.sliceString(to, doc.lineAt(to).to))[0];
-            if (name === "ListMark" && listPassage && doc.lineAt(from).from > 0) {
+            // A nested item starts at its own marker, not at its indentation.
+            const start = doc.lineAt(from).from;
+            if (name === "TaskMarker") {
+              inline(from, to, new InlineWidget("task", /x/i.test(source(doc, node)) ? "x" : ""));
+            } else if (name === "ListMark" && listPassage && start === 0 && !doc.sliceString(0, from).trim()) {
+              hide(0, to + space.length);
+            } else if (name === "ListMark" && listPassage && doc.lineAt(from).from > 0) {
               const raw = source(doc, node);
               inline(from, to + space.length, new InlineWidget("marker", /^[-+*]$/.test(raw) ? "\u2022" : raw));
             } else {
@@ -880,6 +930,23 @@ function presentation(state, patch) {
       }
     },
   });
+  if (shows) {
+    for (const { from, to, className, title, target } of shows.links) {
+      mark(from, to, "md-link " + className, { ...(title && { title }), "data-link-target": target }, "a");
+    }
+    for (const { from, to, widget } of shows.drawn) {
+      if (syntaxTree(state).resolveInner(from, 1).name === "MarkdownMath") continue;
+      if (atMark(from, to)) mark(from, to, "md-syntax");
+      else inline(from, to, widget);
+    }
+    const definition = shows.back && noteDefinition.exec(doc.line(1).text)?.[0].length;
+    if (definition) {
+      if (lines.length && state.selection.ranges.some(range => range.from < definition)) mark(0, definition, "md-syntax");
+      else hide(0, definition);
+    }
+    if (shows.number) decorations.push(Decoration.widget({ widget: shows.number, side: -1 }).range(0));
+    if (shows.back) decorations.push(Decoration.widget({ widget: shows.back, side: 1 }).range(doc.length));
+  }
   if (!patch) return Decoration.set(decorations, true);
   return patch.decorations.update({
     filterFrom: patch.from, filterTo: patch.to, filter: () => false,
@@ -956,7 +1023,7 @@ const pageLines = StateField.define({
     // Open syntax takes room the page's lines do not have.
     let open = false;
     state.field(liveDecorations).between(0, state.doc.length, (_from, _to, { spec }) => {
-      if (spec.class !== "md-syntax") return;
+      if (spec.class !== "md-syntax" && spec.class !== "md-open") return;
       open = true;
       return false;
     });
@@ -965,7 +1032,7 @@ const pageLines = StateField.define({
     for (const { from, to, short, last } of lines.ends) {
       const widget = new LineEndWidget(short, last);
       decorations.push(from < to ? Decoration.replace({ widget }).range(from, to)
-        : Decoration.widget({ widget, side: last ? 1 : -1 }).range(from));
+        : Decoration.widget({ widget, side: last ? 2 : -1 }).range(from));
     }
     for (let line = 1; line <= state.doc.lines; line++) decorations.push(Decoration.line({ class: "md-page-line" }).range(state.doc.line(line).from));
     return Decoration.set(decorations, true);
@@ -1008,7 +1075,8 @@ const passageMarkers = EditorView.baseTheme({
   },
 });
 
-export const passagePresentation = (compactSoftBreaks, lines, breaks) =>
-  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, lines, breaks)),
+// page has what the page shows beside the Markdown, from readPage.
+export const passagePresentation = (compactSoftBreaks, lines, breaks, page) =>
+  [pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
     Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

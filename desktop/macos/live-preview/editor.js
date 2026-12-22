@@ -6,7 +6,9 @@ import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQu
 import { Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
-import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, passagePresentation } from "./presentation.js";
+import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
+import { markFences, readPage } from "./page.js";
+import passageStyle from "./passage.css";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
@@ -951,8 +953,15 @@ const listKeys = [
   { key: "Backspace", run: deleteMarkupBackward },
 ];
 
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
   const inList = listItemSource.test(markdownSource);
+  if (!document.getElementById("mdpress-passage-style")) {
+    const style = document.createElement("style");
+    style.id = "mdpress-passage-style";
+    style.textContent = passageStyle;
+    document.head.append(style);
+  }
+  markFences(parent, markdownSource);
   const editable = new Compartment();
   let openingHit;
   const view = new EditorView({
@@ -963,7 +972,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
         compositionHistory,
         markdown({ extensions: markdownExtensions, addKeymap: false }),
-        passagePresentation(compactSoftBreaks, pageLines, pageBreaks),
+        passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
@@ -1002,6 +1011,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         EditorView.updateListener.of(update => {
           if (update.docChanged) {
             openingHit = null;
+            markFences(parent, update.state.doc.toString());
             onChange();
           }
         }),
@@ -1029,7 +1039,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
           { from: range.anchor, to: range.head, insert: select.replacement, caret: range.anchor + select.replacement.length };
         view.dispatch({ changes, selection: { anchor: caret }, effects, userEvent: "input.type" });
       } else {
-        view.dispatch({ selection: select ? range : { anchor: hit.after ? range.head : range.anchor }, effects });
+        view.dispatch({ selection: select ? range : { anchor: hit.after ? range.head : range.anchor }, effects,
+          annotations: select ? [] : openedByClick.of(true) });
       }
     } else view.dispatch({ effects });
   }
@@ -1088,6 +1099,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   };
 }
 
+window.__mdpressReadPage = readPage;
 window.__mdpressCreatePassageEditor = createPassageEditor;
 window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
   beginImageInsertion, finishImageInsertion, captureViewport, restoreViewport };

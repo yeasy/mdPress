@@ -10,10 +10,14 @@ All notable changes to this project will be documented in this file. The format 
 
 - A site's script is about half the size, so the first page of a book has less to load. It is minified, and **Ask this book** arrives when a reader first opens it. Published books no longer carry the cloud connection settings, which only work in a local preview.
 - Clicking a paragraph, list item, heading or caption in the Mac app's reader opens it for editing without moving its text. The editor has the page's own line breaks, spacing and code font, as the browser editor does.
+- Text opened for editing, in the browser editor (`mdpress serve --edit`) and in a book in the Mac app, keeps the look of the page. Links to figures, tables and glossary terms, footnote numbers, formulas, keys such as `<kbd>`, checkboxes and heading numbers no longer turn into plain Markdown while you edit the words beside them.
+- A code block keeps its highlighting and its language label while you edit it, and its fences stay hidden. Move the caret above the first line to change the language. In the Mac app, code opens in the page's own box, and the text below it no longer moves.
+- Clicking the first or last letter of a bold word no longer shows its `**` marks. They show when you move the caret beside them with the arrow keys.
 - In the browser editor (`mdpress serve --edit`), a click on a figure or table reference such as “Table 2-3”, or on a glossary term, now edits the words instead of following the link. Command-click, or Ctrl-click on Windows and Linux, follows the link. Published sites are unchanged.
 
 ### Fixed
 
+- In Chrome, a line of Chinese text that starts with an opening bracket is no longer indented by half a character.
 - In a Chinese paragraph, a Latin word at the start of a line keeps its gap from the Chinese character after it.
 - Clicking a justified Chinese paragraph in the browser editor (`mdpress serve --edit`) no longer shifts its characters by a few pixels, most visibly in Safari.
 

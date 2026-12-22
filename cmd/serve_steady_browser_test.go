@@ -349,20 +349,35 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		"- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
 		"## 先修主干再向后移植",
 		"![图](p.png)\n\n*图 2-5 同一处入账缺陷*",
+		// What the page adds to the Markdown: links to figures and terms, the
+		// numbers of notes, and what tags, formulas and task marks draw.
+		"必须移植的缺陷不能自行放弃，应交由对应的批准人决定，见图 2-5，再按灰度发布的办法逐步扩大范围，发现问题就立即停下来。[^1]",
+		"按 <kbd>Ctrl</kbd> 与 <kbd>C</kbd> 停止运行，此时质量与能量满足 $E = mc^2$，这个公式与文字混排，前后的文字也应当留在原位不动。",
+		"- [x] 已经完成的任务，见图 2-5",
+		"```go\npackage main\n\nfunc main() {\n\tprintln(\"hello\", 42)\n}\n```",
 	}
-	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Join(passages, "\n\n")+"\n\n结尾。\n")
+	writeTestFile(t, filepath.Join(root, "GLOSSARY.md"), "# 术语表\n\n## 灰度发布\n\n先让一小部分用户使用新版本。\n")
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Join(passages, "\n\n")+"\n\n结尾。\n\n[^1]: 脚注里的文字，见图 2-5。\n")
+	passages = append(passages, "[^1]")
 	url := startBrowserPreview(t, root, true)
 	const setup = `(() => {
-		window.blocks = [...document.querySelectorAll('#main-content :is(p, li, h2)')].filter(el => !el.querySelector('img, p') && el.textContent !== '结尾。');
+		window.blocks = [...document.querySelectorAll('#main-content :is(p, li, h2, div[data-mdpress-inline])')].filter(el => !el.querySelector('img, p') && el.textContent !== '结尾。');
+		// How a letter is drawn: its color and font, and the line under a link.
+		window.look = el => {
+			const {color, fontFamily, fontWeight, fontStyle} = getComputedStyle(el), link = el.closest('a');
+			const line = link ? getComputedStyle(link) : {};
+			return [color, fontFamily, fontWeight, fontStyle, line.textDecoration, line.textUnderlineOffset, line.borderBottom].join('; ');
+		};
 		window.places = el => {
 			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
 			while (walker.nextNode()) {
 				const node = walker.currentNode;
-				if (node.parentElement.closest('.header-anchor, button, [aria-hidden]')) continue;
+				if (node.parentElement.closest('.header-anchor, button, [aria-hidden], .md-block-label')) continue;
+				const drawn = look(node.parentElement);
 				for (let i = 0; i < node.length; i++) {
 					range.setStart(node, i); range.setEnd(node, i + 1);
 					const box = range.getBoundingClientRect();
-					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top]);
+					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top, drawn]);
 				}
 			}
 			return out;
@@ -372,6 +387,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 			if (text(now) !== text(before)) return 'shows ' + text(now);
 			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
 			if (at >= 0) return text(now.slice(at, at + 8)) + ' by ' + (now[at][1] - before[at][1]).toFixed(1) + ', ' + (now[at][2] - before[at][2]).toFixed(1);
+			const other = now.findIndex((place, i) => place[3] !== before[i][3]);
+			if (other >= 0) return text(now.slice(other, other + 8)) + ' as ' + now[other][3] + ', not ' + before[other][3];
 			return Math.abs(document.querySelector('#main-content').getBoundingClientRect().height - height) > 1.5 ? 'the page below' : '';
 		};
 		return blocks.length;

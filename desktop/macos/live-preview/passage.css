@@ -1,0 +1,45 @@
+/* A passage opened in a book's page, in the browser and in the Mac app. It looks
+   as the page does: links and tags are the page's own elements. */
+.mdpress-inline-edit .md-strong { font-weight: bolder; }
+.mdpress-inline-edit .md-emphasis { font-style: italic; }
+.mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
+.mdpress-inline-edit .md-code { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
+.mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 58%, transparent); text-decoration: none; }
+/* A code block keeps its box, with its lines where they were. The fences take
+   the room the box already has above and below the code, which page.js
+   measures, so the text after the block does not move either. */
+.mdpress-inline-edit:is(.mdpress-inline-code, .mdpress-fence-open) { margin: var(--code-above, 1.1rem) 0 var(--code-below, 1.1rem); }
+:is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
+  box-sizing: border-box; border: 1px solid #e6e9ef; border-radius: 10px; overflow: hidden;
+  background: #f6f8fa; color: #24292e;
+}
+html[data-theme="dark"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
+  background: #262637; color: #cdd6f4; border-color: #363849;
+}
+:is(.mdpress-inline-code, .mdpress-fence-open) .cm-content:not(:has(> .md-block:first-child)) {
+  box-sizing: border-box; padding: var(--code-head, 16px) 20px var(--code-foot, 16px);
+  font-family: var(--mdpress-code-font, ui-monospace, monospace); font-size: .88em; line-height: 1.6; tab-size: 8 !important;
+}
+.mdpress-fence-open .cm-content:has(> .md-code-line:first-child) { padding-top: max(0px, var(--code-head, 36px) - 1lh); }
+.mdpress-fence-open .md-code-line:first-child { line-height: min(1lh, var(--code-head, 36px)); }
+.mdpress-fence-closed .cm-content:has(> .md-code-line:last-child) { padding-bottom: max(0px, var(--code-foot, 16px) - 1lh); }
+.mdpress-fence-closed .md-code-line:last-child { line-height: min(1lh, var(--code-foot, 16px)); }
+/* The editor's own empty images would make a hidden fence taller, and without
+   them it would have no height. */
+.mdpress-inline-code .cm-widgetBuffer { position: absolute; }
+.mdpress-inline-code .md-code-line { min-height: 1lh; }
+/* Highlighted words keep their colors; the box around them has its own. */
+.mdpress-inline-edit.mdpress-inline-code.chroma.chroma { background: none; color: inherit; }
+/* Long lines run on and scroll, as they do when read. */
+.mdpress-inline-code .cm-scroller { overflow: auto; }
+.mdpress-inline-code .cm-content { flex: 1 0 auto; min-width: 100%; white-space: pre; word-break: normal; overflow-wrap: normal; }
+/* Left or saved, code, tables and diagrams look as the rebuilt page will show them. */
+.mdpress-inline-edit .md-block-code { position: relative; }
+.mdpress-inline-edit .md-block-code > pre { margin: 0; padding-top: var(--code-head, 16px); }
+.mdpress-inline-edit .md-block-code > pre > span { display: block; min-height: 1lh; }
+.mdpress-inline-edit :is(.md-block-code, .md-code-line) > .md-block-label {
+  font-family: var(--mdpress-text-font, inherit);
+  position: absolute; top: 9px; left: 19px; pointer-events: none;
+  font-size: .68rem; line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #5f5f5f;
+}
+html[data-theme="dark"] .mdpress-inline-edit :is(.md-block-code, .md-code-line) > .md-block-label { color: #9399b2; }

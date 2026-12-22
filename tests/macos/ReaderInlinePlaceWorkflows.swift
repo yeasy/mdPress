@@ -16,6 +16,12 @@ struct ReaderInlinePlaceWorkflows {
         "Plain English prose keeps its lines as well, with `inline code`, **bold words** and a [link](https://example.com/address) that the page shows without its address, over two lines or more.",
         "## 先修主干再向后移植",
         "![图](p.png)\n\n*图 2-5 同一处入账缺陷*",
+        // What the page adds to the Markdown: links to figures and terms, and
+        // what notes, tags, formulas and fences draw.
+        "必须移植的缺陷不能自行放弃，应交由对应的批准人决定，见图 2-5，再按灰度发布的办法逐步扩大范围，发现问题就立即停下来。[^1]",
+        "按 <kbd>Ctrl</kbd> 与 <kbd>C</kbd> 停止运行，此时质量与能量满足 $E = mc^2$，这个公式与文字混排，前后的文字也应当留在原位不动。",
+        "- [x] 已经完成的任务，见图 2-5",
+        "```go\npackage main\n\nfunc main() {\n\tprintln(\"hello\", 42)\n}\n```",
     ]
 
     @MainActor
@@ -44,8 +50,10 @@ struct ReaderInlinePlaceWorkflows {
         let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 3,
                                        hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         try picture.representation(using: .png, properties: [:])!.write(to: book.appendingPathComponent("p.png"))
-        try "# 手册\n\n\(passages.joined(separator: "\n\n"))\n\n结尾。\n"
+        try "# 手册\n\n\(passages.joined(separator: "\n\n"))\n\n结尾。\n\n[^1]: 脚注。\n"
             .write(to: book.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try "# 术语表\n\n## 灰度发布\n\n先让一小部分用户使用新版本。\n"
+            .write(to: book.appendingPathComponent("GLOSSARY.md"), atomically: true, encoding: .utf8)
 
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
         let site = try await engine.makePreview(book: book)
@@ -88,22 +96,29 @@ struct ReaderInlinePlaceWorkflows {
 
         let count = try await javascript(view, #"""
             window.blocks = [...document.querySelectorAll("#main-content [data-mdpress-inline]")]
-                .filter(el => el.matches("p, li, span, h2") && !el.querySelector("img, [data-mdpress-inline]") && el.textContent !== "结尾。");
+                .filter(el => el.matches("p, li, span, h2, div") && !el.closest(".footnotes") && !el.querySelector("img, [data-mdpress-inline]") && el.textContent !== "结尾。");
             // The words of a block, and where its runs of text start and end.
             // Safari rounds the box of a character inside a run.
+            // How a run is drawn: its color and font, and the line under a link.
+            const look = el => {
+                const { color, fontFamily, fontWeight, fontStyle } = getComputedStyle(el), link = el.closest("a");
+                const line = link ? getComputedStyle(link) : {};
+                return [color, fontFamily, fontWeight, fontStyle, line.textDecoration, line.textUnderlineOffset, line.borderBottom].join("; ");
+            };
             window.places = block => {
                 const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), range = document.createRange();
                 const edges = new Map();
                 let text = "";
                 while (walker.nextNode()) {
                     const node = walker.currentNode;
-                    if (node.parentElement.closest(".header-anchor, button, [aria-hidden]")) continue;
+                    if (node.parentElement.closest(".header-anchor, button, [aria-hidden], .md-block-label")) continue;
+                    const drawn = look(node.parentElement);
                     range.selectNodeContents(node);
                     const boxes = [...range.getClientRects()].filter(box => box.width);
                     if (!boxes.length) continue;
-                    if (/^\S/.test(node.data)) edges.set(text.length + " start", [boxes[0].left, boxes[0].top]);
+                    if (/^\S/.test(node.data)) edges.set(text.length + " start", [boxes[0].left, boxes[0].top, drawn]);
                     text += node.data.replace(/\s/g, "");
-                    if (/\S$/.test(node.data)) edges.set(text.length + " end", [boxes.at(-1).right, boxes.at(-1).top]);
+                    if (/\S$/.test(node.data)) edges.set(text.length + " end", [boxes.at(-1).right, boxes.at(-1).top, drawn]);
                 }
                 return { text, edges };
             };
@@ -112,10 +127,11 @@ struct ReaderInlinePlaceWorkflows {
                 if (now.text !== before.text) return "shows " + now.text;
                 let compared = 0;
                 const moves = [];
-                for (const [at, [x, y]] of now.edges) {
+                for (const [at, [x, y, drawn]] of now.edges) {
                     const old = before.edges.get(at);
                     if (!old) continue;
                     compared++;
+                    if (drawn !== old[2]) moves.push(`${now.text.substr(Math.max(0, parseInt(at) - 3), 6)} as ${drawn}, not ${old[2]}`);
                     if (Math.abs(x - old[0]) > .5 || Math.abs(y - old[1]) > 1) {
                         moves.push(`${now.text.substr(Math.max(0, parseInt(at) - 3), 6)} by ${(x - old[0]).toFixed(1)}, ${(y - old[1]).toFixed(1)}`);
                     }
@@ -141,7 +157,9 @@ struct ReaderInlinePlaceWorkflows {
                 const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), characters = [];
                 while (walker.nextNode()) {
                     if (walker.currentNode.parentElement.closest(".header-anchor, button, [aria-hidden]")) continue;
-                    for (let i = 0; i < walker.currentNode.length; i++) characters.push([walker.currentNode, i]);
+                    for (let i = 0; i < walker.currentNode.length; i++) {
+                        if (walker.currentNode.data[i].trim()) characters.push([walker.currentNode, i]);
+                    }
                 }
                 const [node, offset] = characters[Math.min(7, characters.length - 3)];
                 const range = document.createRange();
