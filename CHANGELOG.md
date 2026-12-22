@@ -6,16 +6,20 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.33.0] - 2026-12-22
+
 ### Changed
 
+- Turning to another chapter in the Mac app replaces only the text instead of loading a new page, and the chapters before and after are read ahead. Long chapters appear in a third to a half of the time.
+- After a save, the Mac app makes only the changed page again and takes the others from the preview before, which cuts the rebuild of a long book by 60 to 75 percent. A changed title, contents or setting still rebuilds every page.
+- After a save, the page you are reading in the Mac app stays: only the paragraphs that changed are replaced, so diagrams and pictures no longer load again and nothing fades. The page still opens anew when the book's styles or an existing picture changed.
+- Building the site of a long book again takes half the time or less: chapters are finished side by side, and Git is asked for the version and the author once instead of twice.
+- Long Chinese chapters appear sooner when you turn to them, on the site too: the lines below the first screens are set right after the page is shown.
 - On the site, headings from level four down are the size of the text and stand out by weight, with more space above than below. Headings of level three and four have the color of the text instead of a lighter gray, and levels five and six are no longer smaller than the text.
 - The **On this page** list starts at its left edge with the highest heading of the page, so sections are no longer indented under nothing. Click **On this page** to go back to the start of the page.
 - Opening a passage in the browser editor (`mdpress serve --edit`) leaves its text in place. The editor has the page's own line breaks, code boxes and caption styles, and marks such as `**`, `##` and backticks stay folded until the caret is beside them.
-- Turning to another chapter in the Mac app replaces only the text instead of loading a new page, and the chapters before and after are read ahead. Long chapters appear in a third to a half of the time.
-- After a save, the Mac app makes only the changed page again and takes the others from the preview before, which cuts the rebuild of a long book by 60 to 75 percent. A changed title, contents or setting still rebuilds every page.
-- Building a site takes about half the time for long books: chapters are finished side by side, and Git is asked for the version and the author once instead of twice.
-- After a save, the page you are reading in the Mac app stays: only the paragraphs that changed are replaced, so diagrams and pictures no longer load again and nothing fades. The page still opens anew when the book's styles or an existing picture changed.
-- Long Chinese chapters appear sooner when you turn to them, on the site too: the lines below the first screens are set right after the page is shown.
 
 ### Added
 
@@ -27,6 +31,13 @@ All notable changes to this project will be documented in this file. The format 
 - A Chinese paragraph exactly as wide as the column no longer puts its last word on a second line.
 - Opening a passage near the end of a short page in the browser editor no longer scrolls the page.
 - On the site, clicking **My notes**, **Ask this book** or the reading assistant settings again closes the panel it opened. The button also stays highlighted while its panel is open.
+
+### Security
+
+- `mdpress import` copies images for a local HTML page only from the page's folder and its subfolders. It skips hidden paths and symbolic links.
+- `mdpress serve` and the PDF export open files so that a symbolic link swapped in at the last moment cannot lead outside the book. They no longer wait on special files such as named pipes.
+- The cookie of a shared book is marked `Secure`, except on a private network over HTTP, where it now ends with the browser session.
+- The GitHub user in a book's details is read only from real `github.com` links, not from other addresses that contain that name.
 
 ---
 
@@ -2268,7 +2279,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/yeasy/mdpress/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/yeasy/mdpress/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/yeasy/mdpress/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/yeasy/mdpress/compare/v0.29.0...v0.30.0
