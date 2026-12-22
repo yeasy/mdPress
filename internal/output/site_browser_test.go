@@ -1277,6 +1277,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	    return 'the hidden web sidebar should neither handle Escape nor move focus';
 	  }
 	  if (details.hidden) return 'the native window should still offer a page outline at compact widths';
+	  if (!details.querySelector('summary').textContent.trim()) return 'the closed page outline should have a name';
 	  details.open = true;
 	  details.querySelector('a').click();
 	  return !details.open && location.hash === '#section' ? '' : 'the native window page outline should jump to the heading';

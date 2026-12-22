@@ -687,7 +687,7 @@
     desktopOutlineDisclosure = document.createElement('details');
     desktopOutlineDisclosure.className = 'reader-page-outline';
     var outlineLabel = document.createElement('summary');
-    outlineLabel.textContent = pageToc.getAttribute('aria-label');
+    outlineLabel.textContent = pageTocNav.getAttribute('aria-label');
     desktopOutlineDisclosure.appendChild(outlineLabel);
     mainBody.prepend(desktopOutlineDisclosure);
     desktopOutlineRail.addEventListener('change', placeDesktopPageOutline);
