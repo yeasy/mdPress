@@ -21,6 +21,23 @@
 /* No last line of a single short word. */
 :is(.content, .chapter-content) :is(p, li, dd, figcaption) { text-wrap: pretty; }
 
+/* Lines of Chinese are of one width, the rest spread between the characters.
+   phrases.js chooses the lines that need the least of it: a .phrase-line ends
+   each one, its padding keeping a line from being spread too far, and
+   .phrase-fill takes up what the last line leaves. */
+:is(p, li, dd).phrase-wrapped { text-align: justify; }
+:where(.phrase-wrapped) > :where(blockquote, div, dl, ol, p, pre, table, ul) { text-align: start; text-align-last: auto; }
+@media screen {
+  .phrase-set.phrase-set.phrase-set { text-align-last: justify; text-wrap: wrap; }
+  /* Not in the inline blocks it holds, such as a formula. */
+  .phrase-set > * { text-align-last: auto; }
+  .phrase-measure { white-space: nowrap !important; text-align: start !important; }
+  .phrase-measure wbr { display: none; }
+  .phrase-line::after { content: "\A"; white-space: pre; }
+  .phrase-line + .phrase-gap { margin-inline-start: 0; }
+}
+@media print { .phrase-line, .phrase-fill { padding: 0 !important; } }
+
 /* Korean separates its words with spaces. */
 html:lang(ko) :is(.content, .chapter-content) { word-break: keep-all; }
 /* Japanese body text breaks between characters by convention; headings read

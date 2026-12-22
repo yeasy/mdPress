@@ -376,7 +376,9 @@ html[data-theme="dark"] .content h1[id] a.header-anchor,
 html[data-theme="dark"] .content h2[id] a.header-anchor,
 html[data-theme="dark"] .content h3[id] a.header-anchor,
 html[data-theme="dark"] .content h4[id] a.header-anchor { color: #89b4fa; }
-.content p { margin: .85em 0; text-align: left; }
+.content p { margin: .85em 0; }
+/* Leaves Chinese prose to be justified (reading.css). */
+:where(.content p) { text-align: left; }
 .content img { max-width: 100%; height: auto; border-radius: 4px; vertical-align: middle; }
 .content p:has(> img), .content p:has(> a > img) { text-align: center; }
 /* Only style a following paragraph as a caption when the image stands alone

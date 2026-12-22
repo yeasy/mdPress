@@ -950,7 +950,7 @@
     transformCallouts();
     styleExpandableSections();
     wrapTables();
-    document.querySelectorAll('.chapter-content').forEach(mdpress.wrapPhrases);
+    mdpress.wrapPhrases(document.getElementById('main-content'));
     initLightbox();
     onScroll(); // Initialize progress bar and TOC highlight
   }

@@ -31,28 +31,63 @@ const originalBreaks = StateField.define({
   },
 });
 
-// The page ends Chinese lines between words (mdpress.phraseBreaks). A passage
-// opened on it keeps the words it had whole, so its lines stay where they
-// were read. A word that is edited goes back to the usual breaks; the rest
-// are not measured again, which would move the line under the caret.
+// The page ends Chinese lines between words (mdpress.phraseBreaks), at places
+// chosen for the paragraph as a whole (mdpress.phraseLines). A passage opened
+// on it keeps those lines: words stay whole, and what did not fit at the end of
+// a line holds together, so that it does not fit here either. Text that is
+// edited goes back to the usual breaks; the rest is not measured again, which
+// would move the line under the caret.
 // A closing quote ends a word even before 的, as it can end a line on the page.
 const wordOnPage = /[“‘（《「『【]*[\p{Script=Han}\p{Nd}]+[，。、；：！？…”’）》」』】]*/gu;
 const wholeWord = Decoration.mark({ class: "md-word" });
-const pageWords = StateField.define({
-  create(state) {
-    const text = state.doc.toString();
-    const breaks = window.mdpress?.phraseBreaks?.(text) ?? [];
-    if (!breaks.length) return Decoration.none;
-    const words = [];
-    let from = 0;
-    for (const to of breaks.concat(text.length)) {
-      for (const word of text.slice(from, to).matchAll(wordOnPage)) {
-        if (word[0].length > 1 && /\p{Script=Han}/u.test(word[0])) words.push(wholeWord.range(from + word.index, from + word.index + word[0].length));
-      }
-      from = to;
+const lineStart = Decoration.mark({ class: "md-word", inclusive: false });
+
+// lineStartsIn finds the starts of the page's lines in the Markdown. Both have
+// the same Chinese characters in the same order, or this gives up; what lies
+// between two of them is looked up by its text.
+function lineStartsIn(markdown, lines) {
+  // The page does not show where a link goes.
+  const source = markdown.replace(/\]\([^()\n]*\)/g, target => "]" + " ".repeat(target.length - 1));
+  const han = /\p{Script=Han}/gu;
+  const shown = Array.from(lines.text.matchAll(han), match => match.index);
+  const written = Array.from(source.matchAll(han), match => match.index);
+  if (shown.length !== written.length || shown.some((at, i) => lines.text[at] !== source[written[i]])) return [];
+  const place = offset => {
+    const next = shown.findIndex(at => at >= offset);
+    if (shown[next] === offset) return written[next];
+    const before = (next < 0 ? shown.length : next) - 1;
+    const from = before < 0 ? 0 : written[before] + 1;
+    const to = next < 0 ? source.length : written[next];
+    const between = source.slice(from, to);
+    const lead = lines.text.slice(offset, next < 0 ? undefined : shown[next]).split(/[\s\uFFFC\u2060]/)[0];
+    const found = lead ? between.lastIndexOf(lead) : between.search(/[`$!]/);
+    return found < 0 ? to : from + found;
+  };
+  return lines.starts.map(({ from, to }) => {
+    const start = place(from);
+    return [start, start + source.slice(start, place(to)).trimEnd().length];
+  }).filter(([from, to]) => to - from > 1);
+}
+
+function wordsOf(state, lines) {
+  const text = state.doc.toString();
+  const breaks = window.mdpress?.phraseBreaks?.(text) ?? [];
+  if (!breaks.length) return Decoration.none;
+  const starts = lines ? lineStartsIn(text, lines) : [];
+  const ends = [...new Set(breaks.concat(starts.map(([from]) => from), text.length))].sort((a, b) => a - b);
+  const words = starts.map(([from, to]) => lineStart.range(from, to));
+  let from = 0;
+  for (const to of ends) {
+    for (const word of text.slice(from, to).matchAll(wordOnPage)) {
+      if (word[0].length > 1 && /\p{Script=Han}/u.test(word[0])) words.push(wholeWord.range(from + word.index, from + word.index + word[0].length));
     }
-    return Decoration.set(words);
-  },
+    from = to;
+  }
+  return Decoration.set(words, true);
+}
+
+const pageWords = StateField.define({
+  create: state => wordsOf(state, null),
   update(words, transaction) {
     if (!transaction.docChanged) return words;
     const kept = transaction.state.field(interactionState).composing ? words
@@ -820,5 +855,5 @@ const passageMarkers = EditorView.baseTheme({
   },
 });
 
-export const passagePresentation = compactSoftBreaks =>
-  [livePresentation, passage.of(true), pageWords, passageMarkers, compactSoftBreaks ? originalBreaks : []];
+export const passagePresentation = (compactSoftBreaks, pageLines) =>
+  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, pageLines)), passageMarkers, compactSoftBreaks ? originalBreaks : []];

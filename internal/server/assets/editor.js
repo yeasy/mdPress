@@ -1575,6 +1575,7 @@
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
       const host = s.host = element('span', 'mdpress-inline-edit');
+      const pageLines = mdpress.phraseLines(s.block);
       const code = s.block.querySelector('pre code, code');
       if (code) host.style.setProperty('--mdpress-code-font', getComputedStyle(code).fontFamily);
       frameCode(host, s);
@@ -1599,6 +1600,7 @@
       s.startTop = host.getBoundingClientRect().top;
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
+        pageLines: s.span ? null : pageLines,
         hit, select: draft && s.span ? null : select, label:passageLabel,
         compactSoftBreaks:s.block.matches('p, span') || !!s.span,
         paragraphBreaks:proseParagraph(s.block) || !!s.span,

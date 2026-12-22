@@ -254,7 +254,8 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+
 		"分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升**查询性能**，但是会增加写入开销和存储空间。使用Docker启动后的3个服务会自动注册到集群，第3章介绍了容器的概念。\n\n"+
-		"- 读多写少的业务场景下，合理使用缓存能够把数据库的访问压力降低一个数量级，但也会带来数据不一致的风险。\n\n结尾。\n")
+		"- 读多写少的业务场景下，合理使用缓存能够把数据库的访问压力降低一个数量级，但也会带来数据不一致的风险。\n\n"+
+		"> 请参考[官方安装文档](https://example.com/安装)了解更多细节，运行`kubectl`命令之后，mdPress Desktop 会显示“容器编排”的状态，并把 GitHub Actions 的运行结果同步到本地。\n\n结尾。\n")
 	url := startBrowserPreview(t, root, true)
 	const lines = `(selector => {
 		const walker = document.createTreeWalker(document.querySelector(selector), NodeFilter.SHOW_TEXT);
@@ -264,7 +265,7 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 			for (let i = 0; i < walker.currentNode.length; i++) {
 				range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i + 1);
 				const rect = range.getBoundingClientRect();
-				if (!rect.width) continue;
+				if (!rect.width || /\s/.test(walker.currentNode.data[i])) continue;
 				if (bottom !== null && rect.top >= bottom - 2) out += '|';
 				bottom = rect.bottom;
 				out += walker.currentNode.data[i];
@@ -273,17 +274,11 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 		return out;
 	})`
 	for _, width := range []int64{360, 390, 430, 1280} {
-		for _, block := range []string{"#main-content p", "#main-content li"} {
+		for _, block := range []string{"#main-content p", "#main-content li", "#main-content blockquote p"} {
 			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
 					chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`,
-						chromedp.WithPollingTimeout(8*time.Second)),
-					// Chrome evens out the last lines of a paragraph, but not of an editor.
-					chromedp.Evaluate[chromedp.Void](`(() => {
-						const style = document.createElement('style');
-						style.textContent = '#main-content * { text-wrap-style: auto !important; }';
-						document.head.append(style);
-					})()`)); err != nil {
+						chromedp.WithPollingTimeout(8*time.Second))); err != nil {
 					t.Fatal(err)
 				}
 				measure := func() string {

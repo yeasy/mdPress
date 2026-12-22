@@ -1,6 +1,7 @@
 package output
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,7 +101,7 @@ func TestSiteChineseLinesEndBetweenWords(t *testing.T) {
 				text: p.textContent, rendered: p.innerText, copied, found,
 				marks: runs.length, gaps: mixed.querySelectorAll('.phrase-gap').length,
 				highlights: mdpress.runRange(runs[0], 20, 25).toString() === '数据库索引' ? 1 : 0,
-				japanese: !!document.querySelector('#ja wbr'), english: !!document.querySelector('#en wbr'),
+				japanese: !!document.querySelector('#ja wbr'), english: !!document.querySelector('#en wbr, #en[class], #en .phrase-line'),
 				outline: !!document.querySelector('.toc-link .phrase-break'),
 			};
 		})()`, &got),
@@ -185,4 +186,114 @@ func TestSiteChineseSearchAndNotesCrossPhraseBreaks(t *testing.T) {
 	if note.Marks != 1 || note.Text != "数据库索引" || !note.Kept {
 		t.Errorf("a highlight should be one mark with its line breaks: %+v", note)
 	}
+}
+
+// TestSiteChineseLinesShareOneWidth: ending lines between words left them up
+// to a long word short of the edge. They are justified, with breaks chosen for
+// the whole paragraph so that no line is spread far more than the rest.
+func TestSiteChineseLinesShareOneWidth(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	long := `<p id="plain">分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。使用Docker启动后的3个服务会<strong>自动注册</strong>到集群，第3章介绍了“容器”的概念，请运行<code>kubectl apply</code>命令。</p>`
+	const note = `<sup><a href="#fn">12</a></sup>`
+	gen.AddChapter(SiteChapter{Title: "原理", Filename: "guide.html",
+		Content: `<h1>原理</h1>` + long +
+			`<p id="short">一个镜像可以创建多个相互独立的容器。</p>` +
+			`<p id="broken">读多写少的业务场景下，合理使用缓存能够降低数据库压力，也会带来风险。<br>第二行没有写满一行就结束。</p>` +
+			`<p id="noted">任何可能出错的事情最终都会出错` + note + `，因此可靠的软件必须假设网络` + note + `、磁盘以及依赖服务随时可能发生故障。` + note + `</p>`})
+	gen.AddChapter(SiteChapter{Title: "长章", Filename: "long.html", Content: `<h1>长章</h1>` + strings.Repeat(strings.Replace(long, ` id="plain"`, "", 1), 1300)})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	// The lines of a block: how far each ends from the edge, and the widest
+	// space between two of its Chinese characters, both in ems.
+	const measure = `(block => {
+		const size = parseFloat(getComputedStyle(block).fontSize), edge = block.getBoundingClientRect().right;
+		const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), range = document.createRange();
+		const lines = [];
+		let line = null, before = null;
+		while (walker.nextNode()) {
+			for (let i = 0; i < walker.currentNode.length; i++) {
+				range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i + 1);
+				const rect = range.getBoundingClientRect(), han = /\p{Script=Han}/u.test(walker.currentNode.data[i]);
+				if (!rect.width || walker.currentNode.parentElement.closest('sup')) continue;
+				if (!before || rect.top > before.rect.bottom - 2) lines.push(line = { spread: 0 });
+				else if (han && before.han) line.spread = Math.max(line.spread, (rect.left - before.rect.left) / size - 1);
+				line.short = (edge - rect.right) / size;
+				before = { rect, han };
+			}
+		}
+		return lines;
+	})`
+	type line struct{ Spread, Short float64 }
+	check := func(name string, lines []line, ends int) {
+		t.Helper()
+		if len(lines) < 2 {
+			t.Errorf("%s: the block does not wrap: %+v", name, lines)
+		}
+		for i, line := range lines {
+			// Beside Latin, Chrome puts the space of two gaps in one.
+			if last := i == len(lines)-1; last && line.Spread > .05 || line.Spread > .45 {
+				t.Errorf("%s: line %d is spread too far: %+v", name, i, line)
+			} else if i < ends && line.Short > .15 && line.Spread < .2 {
+				t.Errorf("%s: line %d ends short of the edge: %+v", name, i, line)
+			}
+		}
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(420, 900), chromedp.Navigate(srv.URL+"/guide.html"),
+		chromedp.WaitReady(chromedp.CSS("#plain.phrase-set"))); err != nil {
+		t.Fatal(err)
+	}
+	// The same page at other widths: the lines have to be chosen again.
+	for _, width := range []int64{420, 390, 360, 330, 900, 375} {
+		var plain, short, broken, noted []line
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900),
+			chromedp.Evaluate[chromedp.Void](`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise),
+			evalInto(measure+`(document.getElementById('plain'))`, &plain),
+			evalInto(measure+`(document.getElementById('short'))`, &short),
+			evalInto(measure+`(document.getElementById('broken'))`, &broken),
+			evalInto(measure+`(document.getElementById('noted'))`, &noted)); err != nil {
+			t.Fatal(err)
+		}
+		check(fmt.Sprintf("%dpx", width), plain, len(plain)-1)
+		check(fmt.Sprintf("%dpx, with a line break", width), broken, len(broken)-2)
+		check(fmt.Sprintf("%dpx, with notes", width), noted, len(noted)-1)
+		if len(short) != 1 && width > 400 || short[len(short)-1].Spread > .05 {
+			t.Errorf("%dpx: a line of its own is spread: %+v", width, short)
+		}
+	}
+
+	// A book that does not want its text justified gets the browser's lines.
+	var plain struct{ Before, After int }
+	if err := chromedp.Do(ctx, evalInto(`document.querySelectorAll('#plain .phrase-line').length`, &plain.Before),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('plain').style.cssText = 'text-align: start; width: 300px'`),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('#plain.phrase-set')`),
+		evalInto(`document.querySelectorAll('#plain .phrase-line').length`, &plain.After)); err != nil {
+		t.Fatal(err)
+	}
+	if plain.Before == 0 || plain.After != 0 {
+		t.Errorf("lines chosen for justified text stay in text that is not: %+v", plain)
+	}
+
+	// In a very long page the paragraphs wait for the reader.
+	var far struct {
+		Before int
+		Lines  []line
+	}
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/long.html"),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.content p.phrase-set')`),
+		evalInto(`document.querySelectorAll('.content p.phrase-set').length`, &far.Before),
+		chromedp.Evaluate[chromedp.Void](`[...document.querySelectorAll('.content p')].at(-1).scrollIntoView()`),
+		chromedp.Poll[chromedp.Void](`[...document.querySelectorAll('.content p')].at(-1).matches('.phrase-set')`),
+		evalInto(measure+`([...document.querySelectorAll('.content p')].at(-1))`, &far.Lines)); err != nil {
+		t.Fatal(err)
+	}
+	if far.Before > 100 {
+		t.Errorf("%d paragraphs were measured before the reader came to them", far.Before)
+	}
+	check("a long page", far.Lines, len(far.Lines)-1)
 }

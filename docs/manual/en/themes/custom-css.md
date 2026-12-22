@@ -76,19 +76,27 @@ For syntax colors, choose a highlighting style with `style.code_theme` in `book.
 
 ## Adjust Chinese line breaks and line length
 
-Chinese pages end lines between words, and the multi-page site keeps prose to 48 characters a line. To break after any character again, or to allow longer lines on wide screens, add these rules:
+Chinese pages end lines between words and justify paragraphs, and the multi-page site keeps prose to 48 characters a line. Add the rule you need to align text to the left, to break after any character again, or to allow longer lines on wide screens:
 
 ```css
+/* Aligned to the left, with even character spacing */
 #main-content .phrase-wrapped {
+  text-align: start;
+}
+
+/* Aligned to the left, breaking after any character */
+#main-content .phrase-wrapped {
+  text-align: start;
   word-break: normal;
 }
 
+/* Longer lines */
 html:lang(zh) {
   --prose-measure: 60ric;
 }
 ```
 
-The second rule applies to the multi-page site only, and the content column still limits the line.
+The last rule applies to the multi-page site only, and the content column still limits the line.
 
 ## Style the site navigation
 

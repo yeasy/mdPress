@@ -76,19 +76,27 @@ html[data-theme="dark"] {
 
 ## 调整中文换行和行宽
 
-中文网页默认在词与词之间换行，多页网站的正文每行最多 48 个字。要恢复逐字换行，或让宽屏上的行更长，加入以下规则：
+中文网页默认在词与词之间换行，段落两端对齐，多页网站的正文每行最多 48 个字。要改成左对齐、恢复逐字换行，或让宽屏上的行更长，加入对应的规则：
 
 ```css
+/* 左对齐，字间距不变 */
 #main-content .phrase-wrapped {
+  text-align: start;
+}
+
+/* 同时左对齐并逐字换行 */
+#main-content .phrase-wrapped {
+  text-align: start;
   word-break: normal;
 }
 
+/* 加长每行 */
 html:lang(zh) {
   --prose-measure: 60ric;
 }
 ```
 
-第二条规则只对多页网站有效，实际行宽还受正文栏宽度限制。
+最后一条规则只对多页网站有效，实际行宽还受正文栏宽度限制。
 
 ## 调整站点导航
 

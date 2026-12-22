@@ -2,7 +2,7 @@
    character, which leaves words such as 数据 with one half on each line, and
    no browser offers the Chinese counterpart of word-break: auto-phrase. The
    browser's own dictionary (Intl.Segmenter) finds the words here, a <wbr>
-   marks each place a line may end, and .phrase-wrapped (content.css) stops
+   marks each place a line may end, and .phrase-wrapped (reading.css) stops
    breaks anywhere else. The text itself is unchanged: copying, searching and
    textContent see the same characters. Without Intl.Segmenter the page wraps
    as it did. */
@@ -14,18 +14,22 @@
   var blocks = 'p, li, dt, dd, h1, h2, h3, h4, h5, h6, figcaption, summary, span[data-mdpress-inline], .cell-long-run, .toc-link, .nav-title';
   // Text that belongs to another block, or is not running text.
   var inner = 'address, article, aside, blockquote, details, div, dl, dt, dd, figure, figcaption, h1, h2, h3, h4, h5, h6, li, ' +
-    'ol, p, pre, section, summary, table, ul, span[data-mdpress-inline]';
-  var skipped = 'button, script, style, template, sup, .header-anchor, [aria-hidden="true"]:not(svg, img)';
+    'ol, p, pre, section, summary, table, ul, span[data-mdpress-inline], .katex-display';
+  var skipped = 'button, script, style, template, .header-anchor, [aria-hidden="true"]:not(svg, img)';
   // One unit in the line, whatever is inside.
   var atoms = 'code, kbd, samp, img, svg, math, video, audio, input, .katex, .math, .mermaid';
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
-  var atom = '\uFFFC';
+  // A note's number stays with the word before it.
+  var atom = '\uFFFC', lineEnd = '\u2029', note = '\u2060';
 
   var han = /\p{Script=Han}/u;
+  var chinese = /[\p{Script=Han}\u3000-\u303F\uFF00-\uFF65]/u; // With its punctuation.
   var oneHan = /^\p{Script=Han}$/u;
   var opening = /[\p{Ps}\p{Pi}]/u;
   // A line may end after these when Chinese follows.
-  var closing = /[\p{Pe}\p{Pf}，。、；：！？…—,.;:!?%‰]/u;
+  var closing = /[\p{Pe}\p{Pf}，。、；：！？…—,.;:!?%‰\u2060]/u;
+  // Where justification can add space.
+  var stretches = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。、；：！？（）《》「」『』【】]/u;
   var letter = /[\p{L}\p{N}\uFFFC]/u;
   var digit = /\p{Nd}$/u;
   var ordinal = /^第?[零〇一二两三四五六七八九十百千万几半]+$/;
@@ -50,19 +54,57 @@
       (oneHan.test(before) && oneHan.test(next) && !linking.test(before) && !linking.test(next));
   }
 
+  // The dictionary lacks much of the vocabulary of computing. These words,
+  // frequent in technical books, it cuts into single characters.
+  var modern = new RegExp(('上下文 马尔可夫 贝叶斯 比特币 以太坊 稳定币 智能体 大模型 区块链 工作流 提示词 关键词 关键字 代码块 供应商 初始化 归一化 适配器 ' +
+    '宿主机 白名单 黑名单 时间戳 浏览器 客户端 服务端 流水线 ' +
+    '调用 微调 续写 词元 文档 镜像 缓存 构建 优化 权重 字段 写入 读取 模块 站点 评测 给出 回滚 滚动 监控 校验 重试 合规 语义 沙箱 显存 路由 后续 加载 ' +
+    '前缀 后缀 密钥 改动 维度 开源 插件 显式 隐式 对齐 组件 源码 回退 算力 阈值 基线 字节 链路 绑定 内核 前向 哈希 掩码 超时 客服 编程 适配 ' +
+    '运维 绕过 无需 层级 标注 租户 闭环 脱敏 详见 带宽 页面 网关 对账 端口 缩放 耗时 离线 张量 链接 挂载 弃用 轻量 排查 复盘 账号 门控 叠加 ' +
+    '幂等 残差 报错 拉取 联网 占比 切分 重启 音频 视频 范式 偏置 归因 分片 拼接 代币 预览 互联 灰度 进阶 图谱 冗余 私钥 公钥 封装 熔断 去重 ' +
+    '语料 探针 误报 截图 兜底 余额 预留 配额 拓扑 域名 遍历 部署 渲染 迭代 线程 进程 集群').split(' ').join('|'), 'g');
+  // wordsOf returns the words of text and where they start.
+  function wordsOf(text) {
+    var found = [], next = modern.exec(text);
+    for (var part of segmenter.segment(text)) {
+      var from = part.index, to = from + part.segment.length;
+      while (next && from < to) {
+        var start = next.index, end = start + next[0].length;
+        if (start >= to) break;
+        if (start > from) found.push({ index: from, segment: text.slice(from, start) });
+        if (start >= from) found.push({ index: start, segment: next[0] });
+        from = Math.max(from, end);
+        if (end > to) break;
+        next = modern.exec(text);
+      }
+      if (from < to) found.push({ index: from, segment: text.slice(from, to) });
+    }
+    modern.lastIndex = 0;
+    return found;
+  }
+
+  // It also cuts a word in two for the sake of the next one (同|一个). The
+  // characters on both sides make a word of their own then.
+  var pairs = new Map();
+  function isWord(pair) {
+    if (!pairs.has(pair)) pairs.set(pair, Array.from(segmenter.segment(pair)).length === 1);
+    return pairs.get(pair);
+  }
+
   // phraseBreaks returns the offsets in text where a line may end beside
   // Chinese, apart from the spaces, which break by themselves.
   function phraseBreaks(text) {
     var breaks = [];
     var before = '', unit = '';
     if (!segmenter) return breaks;
-    for (var part of segmenter.segment(text)) {
+    for (var part of wordsOf(text)) {
       var next = part.segment;
       var last = Array.from(before.slice(-2)).pop() || '';
       var first = String.fromCodePoint(next.codePointAt(0));
       var joined = false;
-      if (last && (han.test(last) || han.test(first)) && !/\s/.test(last + first)) {
-        if (letter.test(last) && letter.test(first)) joined = leans(before, unit, next);
+      if (last && (chinese.test(last) || chinese.test(first)) && !/\s/.test(last + first)) {
+        if (letter.test(last) && letter.test(first)) joined = leans(before, unit, next) ||
+          (han.test(last) && han.test(first) && (oneHan.test(before) || oneHan.test(next)) && isWord(last + first));
         else joined = opening.test(last) || trailing.test(next) ||
           !(opening.test(first) || (closing.test(last) && letter.test(first)));
         if (!joined) breaks.push(part.index);
@@ -82,10 +124,10 @@
           if (node.data) pieces.push({ node: node, start: text.length });
           text += node.data;
         } else if (node.nodeType !== 1 || node.matches(skipped)) continue;
-        else if (node.localName === 'br' || node.matches(inner)) text += '\n';
-        else if (node.matches(atoms)) {
+        else if (node.localName === 'br' || node.matches(inner)) text += lineEnd;
+        else if (node.matches(atoms) || node.localName === 'sup') {
           pieces.push({ node: node, start: text.length });
-          text += atom;
+          text += node.localName === 'sup' ? note : atom;
         } else walk(node);
       }
     })(block);
@@ -107,7 +149,11 @@
   }
 
   function unwrapBlock(block) {
-    block.classList.remove('phrase-wrapped');
+    if (layouts.delete(block)) {
+      if (resized) resized.unobserve(block);
+      if (approached) approached.unobserve(block);
+    }
+    block.classList.remove('phrase-wrapped', 'phrase-set');
     if (!block.className) block.removeAttribute('class');
     var marks = block.querySelectorAll('.phrase-break');
     if (!marks.length) return;
@@ -138,6 +184,263 @@
     block.classList.add('phrase-wrapped');
   }
 
+  // ---- Choosing the lines of a paragraph ----
+  //
+  // Filled one after the other, some lines end full and others a long word
+  // short, and justifying them spreads their characters unevenly. Lines are
+  // chosen for the paragraph as a whole instead, as TeX does (Knuth and Plass,
+  // "Breaking Paragraphs into Lines"): each way to break it costs the sum of
+  // its lines' demerits, which grow steeply with the space a line has to
+  // spread. An empty .phrase-line ends each line, and the browser justifies
+  // it. The page fills its lines as usual where that cannot work out, and
+  // without scripts, on paper and until the paragraph is measured.
+  var running = ':is(p, li, dd).phrase-wrapped';
+  var layouts = new Map();
+  var resized = window.ResizeObserver && new ResizeObserver(function(entries) {
+    layoutBlocks(entries.map(function(entry) { return entry.target; }));
+  });
+  // Formulas and themes bring fonts of their own, which arrive later.
+  // Safari does not tell when it has read them from the page itself.
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', function() {
+    layouts.forEach(function(layout) { layout.key = null; });
+    layoutBlocks(Array.from(layouts.keys()));
+  });
+  window.addEventListener('load', function() { layoutBlocks(Array.from(layouts.keys())); });
+  // Measuring a whole long book would hold up its first paint: with more
+  // paragraphs than this, each waits until the reader comes near it.
+  var many = 1200;
+  var approached = window.IntersectionObserver && new IntersectionObserver(function(entries) {
+    layoutBlocks(entries.filter(function(entry) { return entry.isIntersecting; }).map(function(entry) {
+      approached.unobserve(entry.target);
+      if (layouts.has(entry.target)) layouts.get(entry.target).waits = false;
+      return entry.target;
+    }));
+  }, { rootMargin: '150% 0px', scrollMargin: '150% 0px' });
+  // Space to spread, in ems per character:
+  var spread = .15;  // TeX's stretch ratio 1;
+  var tight = .12;   // up to here no break of last resort is looked for;
+  var loosest = .28; // a line that needs more
+  var eased = .22;   // gets this much, and ends short of the edge.
+
+  // Where a line may end: at a mark, at a space, or inside a formula or code.
+  function readBreaks(block) {
+    var read = readBlock(block), parts = [], part = null;
+    var pieces = read.pieces, piece = 0;
+    function place(at) {
+      while (piece > 0 && pieces[piece].start > at) piece--;
+      while (piece + 1 < pieces.length && pieces[piece + 1].start <= at) piece++;
+      return { node: pieces[piece].node, offset: at - pieces[piece].start };
+    }
+    for (var i = 0, room = 0; i <= read.text.length; i++) {
+      var character = read.text[i];
+      if (i === read.text.length || character === lineEnd) {
+        if (part) { part.end = place(part.last); part.room = room; parts.push(part); part = null; }
+        continue;
+      }
+      if (/\s/.test(character)) continue;
+      if (!part) {
+        room = 0;
+        part = { first: i, start: place(i), breaks: [] };
+      } else {
+        var spaced = part.last < i - 1, here = place(i);
+        var mark = !here.offset && here.node.previousSibling;
+        if (!(mark && mark.nodeType === 1 && mark.matches('wbr.phrase-break, .phrase-gap:not(:empty)'))) mark = null;
+        if (spaced) room++;
+        if (spaced || mark) part.breaks.push({ at: i, room: room, before: place(part.last), after: here, spaced: spaced, mark: mark });
+      }
+      if (character === atom) insideAtom(place(i).node).forEach(function(pair) {
+        part.breaks.push({ at: i, room: room, before: pair[0], after: pair[1], spaced: true, inside: true, penalty: 150 });
+      });
+      if (stretches.test(character)) room++;
+      part.last = i;
+    }
+    return { text: read.text, parts: parts, place: place };
+  }
+
+  // A formula may break after a relation, and inline code at its spaces.
+  function insideAtom(node) {
+    var pairs = [];
+    if (node.matches('.katex')) {
+      var bases = node.querySelectorAll('.katex-html > :is(.base, .katex-base)');
+      for (var i = 1; i < bases.length; i++) pairs.push([{ node: bases[i - 1] }, { node: bases[i] }]);
+    } else if (node.matches('code, kbd, samp') && node.childNodes.length === 1 && node.firstChild.nodeType === 3) {
+      for (var space of node.textContent.matchAll(/(?<=\S)\s+(?=\S)/g)) {
+        pairs.push([{ node: node.firstChild, offset: space.index - 1 }, { node: node.firstChild, offset: space.index + space[0].length }]);
+      }
+    }
+    return pairs;
+  }
+
+  // Breaks of last resort, as hyphenation is to TeX: between the words of a
+  // unit that phraseBreaks keeps whole, or halfway a word of four characters.
+  function addInnerBreaks(layout) {
+    var penalties = new Map(), before = '';
+    for (var word of wordsOf(layout.text)) {
+      var next = word.segment;
+      if (han.test(before.slice(-1)) && han.test(next[0]) && !trailing.test(next) && !suffix.test(next) &&
+          !leading.test(before) && !ordinal.test(before) && !isWord(before.slice(-1) + next[0])) penalties.set(word.index, 30);
+      if (/^\p{Script=Han}{4}$/u.test(next)) penalties.set(word.index + 2, 60);
+      before = next;
+    }
+    layout.parts.forEach(function(part) {
+      var known = part.breaks, all = [], k = 0;
+      for (var at = part.first + 1; at <= part.last; at++) {
+        var taken = false;
+        while (k < known.length && known[k].at <= at) { taken = taken || known[k].at === at; all.push(known[k++]); }
+        if (taken || !penalties.has(at)) continue;
+        var from = all[all.length - 1] || { at: part.first, room: 0 };
+        var here = layout.place(at), left = boxAt(here).left;
+        all.push({ at: at, room: from.room + at - from.at, before: layout.place(at - 1), after: here, left: left, right: left, penalty: penalties.get(at) });
+      }
+      part.breaks = all.concat(known.slice(k));
+    });
+  }
+
+  var ruler = document.createRange();
+  function boxAt(place) {
+    if (place.node.nodeType !== 3) return place.node.getBoundingClientRect();
+    ruler.setStart(place.node, place.offset);
+    ruler.setEnd(place.node, place.offset + 1);
+    return ruler.getBoundingClientRect();
+  }
+
+  // chooseLines returns the lines of one part with the fewest demerits, or
+  // null where something in it is wider than a line.
+  function chooseLines(part, width, indent, size) {
+    var points = part.breaks, count = points.length;
+    // Point 0 is the start, point k the kth break, and the last one the end.
+    var best = [{ cost: 0, worst: 0 }];
+    for (var to = 1; to <= count + 1; to++) {
+      var point = points[to - 1] || part, ending = to > count;
+      best[to] = null;
+      for (var from = to - 1; from >= 0; from--) {
+        var start = from ? points[from - 1] : part;
+        var rest = width - (from ? 0 : indent) - (point.right - start.left);
+        if (rest < .5) break;
+        if (!best[from]) continue;
+        var room = Math.max(1, point.room - (from ? start.room : 0) - 1);
+        var loose = ending ? 0 : rest / size / room;
+        // A last line of a single short word looks lost.
+        var badness = !ending ? 100 * Math.pow(loose / spread, 3) : from && point.right - start.left < 2.5 * size ? 50 : 0;
+        var cost = best[from].cost + Math.pow(1 + badness + (point.penalty || 0), 2);
+        if (best[to] && best[to].cost <= cost) continue;
+        best[to] = { cost: cost, from: from, point: point, worst: Math.max(loose, best[from].worst), rest: rest,
+          short: ending ? rest - .5 : loose > loosest ? rest - eased * size * room : 0 };
+      }
+    }
+    if (!best[count + 1]) return null;
+    var lines = [];
+    for (var at = count + 1; at; at = best[at].from) lines.unshift(best[at]);
+    return lines;
+  }
+
+  function choose(layout) {
+    var worst = 0;
+    var fits = layout.parts.every(function(part, i) {
+      part.lines = chooseLines(part, layout.width, i ? 0 : layout.indent, layout.size);
+      if (part.lines) worst = Math.max(worst, part.lines[part.lines.length - 1].worst);
+      return part.lines;
+    });
+    return fits ? worst : Infinity;
+  }
+
+  function endLines(layout) {
+    layout.parts.slice().reverse().forEach(function(part) {
+      // From the end, so that the offsets before stay true.
+      part.lines.slice().reverse().forEach(function(line) {
+        var last = line.point === part, end = document.createElement('span');
+        end.className = last ? 'phrase-break phrase-fill' : 'phrase-break phrase-line';
+        if (line.short) end.style.paddingInlineStart = line.short.toFixed(2) + 'px';
+        if (last) {
+          // After the text, inside whatever holds it.
+          if (part.end.node.nodeType !== 3) part.end.node.after(end);
+          else if (part.end.offset + 1 < part.end.node.length) part.end.node.splitText(part.end.offset + 1).before(end);
+          else part.end.node.after(end);
+        } else {
+          var after = line.point.after;
+          (line.point.mark || (after.offset ? after.node.splitText(after.offset) : after.node)).before(end);
+        }
+        layout.ends.push(end);
+      });
+    });
+  }
+
+  function removeEnds(layout) {
+    (layout.ends || []).forEach(function(end) {
+      var before = end.previousSibling, after = end.nextSibling;
+      end.remove();
+      if (before && after && before.nodeType === 3 && after.nodeType === 3) { before.appendData(after.data); after.remove(); }
+    });
+    layout.ends = [];
+    layout.block.classList.remove('phrase-set');
+  }
+
+  // layoutBlocks chooses the lines of the blocks whose width or type changed.
+  function layoutBlocks(blocks) {
+    var changed = [];
+    blocks.forEach(function(block) {
+      var layout = layouts.get(block);
+      if (!layout || layout.waits || !block.isConnected || block.querySelector(editing)) return;
+      var style = getComputedStyle(block);
+      var width = block.getBoundingClientRect().width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce(function(sum, side) {
+        return sum + parseFloat(style[side]);
+      }, 0);
+      var key = [style.textAlign, width.toFixed(2), style.fontSize, style.fontFamily, style.letterSpacing]
+        .concat(Array.from(block.querySelectorAll('img, .katex'), function(held) { return held.getBoundingClientRect().width; })).join();
+      if (!(width > 0) || layout.key === key) return;
+      Object.assign(layout, { block: block, key: key, width: width, size: parseFloat(style.fontSize), indent: parseFloat(style.textIndent) || 0 });
+      changed.push(layout);
+    });
+    changed.forEach(removeEnds);
+    // Centered text, or a book's own choice, keeps the browser's lines.
+    changed = changed.filter(function(layout) { return layout.key.startsWith('justify,'); });
+    changed.forEach(function(layout) {
+      Object.assign(layout, readBreaks(layout.block));
+    });
+    if (!changed.length) return;
+    changed.forEach(function(layout) { layout.block.classList.add('phrase-measure'); });
+    changed.forEach(function(layout) {
+      layout.parts.forEach(function(part) {
+        part.left = boxAt(part.start).left;
+        part.right = boxAt(part.end).right;
+        part.breaks.forEach(function(point) {
+          point.left = boxAt(point.after).left;
+          point.right = point.spaced ? boxAt(point.before).right
+            : point.left - (point.mark.localName === 'span' ? layout.size / 8 : 0);
+        });
+      });
+      layout.worst = choose(layout);
+      if (layout.worst > tight) {
+        addInnerBreaks(layout);
+        layout.worst = choose(layout);
+      }
+    });
+    changed.forEach(function(layout) {
+      layout.block.classList.remove('phrase-measure');
+      if (layout.worst === Infinity || layout.parts.every(function(part) { return part.lines.length < 2; })) return;
+      endLines(layout);
+      layout.block.classList.add('phrase-set');
+    });
+  }
+
+  // phraseLines tells an editor opening on block where its lines start: the
+  // text it shows, and for each line after the first the run of text, from
+  // offset from up to to, that did not fit at the end of the line before.
+  function phraseLines(block) {
+    var layout = layouts.get(block);
+    if (!layout || !block.classList.contains('phrase-set')) return null;
+    var starts = [];
+    layout.parts.forEach(function(part) {
+      part.lines.slice(0, -1).forEach(function(line) {
+        var next = part.breaks.find(function(point) { return point.at > line.point.at && point.right - line.point.left > line.rest; });
+        // Inside a formula or code the editor breaks where it can.
+        if (line.point.inside) return;
+        starts.push({ from: line.point.at, to: next ? next.at : part.last + 1 });
+      });
+    });
+    return { text: layout.text, starts: starts };
+  }
+
   // wrapPhrases prepares the Chinese blocks in root, root itself included.
   // Blocks done before are done again, so it can follow any change.
   function wrapPhrases(root) {
@@ -146,6 +449,14 @@
     if (root.nodeType === 1 && root.matches(blocks)) found.unshift(root);
     if (root.querySelector('.phrase-break')) found.forEach(unwrapBlock);
     found.forEach(wrapBlock);
+    var paragraphs = found.filter(function(block) { return block.matches(running) && !block.closest('table'); });
+    var waits = !!approached && paragraphs.length > many;
+    paragraphs.forEach(function(block) {
+      layouts.set(block, { waits: waits });
+      if (waits) approached.observe(block);
+      if (resized) resized.observe(block);
+    });
+    layoutBlocks(paragraphs);
   }
 
   // unwrapPhrases gives a block its undivided text nodes back.
@@ -161,9 +472,9 @@
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, accept || null);
     var runs = [], run = null;
     while (walker.nextNode()) {
-      var node = walker.currentNode, mark = node.previousSibling;
-      if (run && mark && mark.nodeType === 1 && mark.matches('.phrase-break') &&
-          mark.previousSibling === run.nodes[run.nodes.length - 1].node) {
+      var node = walker.currentNode, before = node.previousSibling;
+      while (before && before.nodeType === 1 && before.matches('.phrase-break')) before = before.previousSibling;
+      if (run && before === run.nodes[run.nodes.length - 1].node) {
         run.nodes.push({ node: node, start: run.text.length });
         run.text += node.data;
       } else runs.push(run = { text: node.data, nodes: [{ node: node, start: 0 }] });
@@ -185,6 +496,7 @@
   mdpress.phraseBreaks = phraseBreaks;
   mdpress.wrapPhrases = wrapPhrases;
   mdpress.unwrapPhrases = unwrapPhrases;
+  mdpress.phraseLines = phraseLines;
   mdpress.textRuns = textRuns;
   mdpress.runRange = runRange;
 })();
