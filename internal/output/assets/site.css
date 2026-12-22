@@ -230,7 +230,9 @@ body.sidebar-resizing .main { transition: none; }
    past about 48 characters the eye loses the start of the next line. */
 html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 48rem; }
 @supports (width: 1ric) {
-  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 48ric; }
+  /* Browsers round the width of each word up to 1/64px, so 48 full characters
+     can be a fraction of a pixel wider than 48ric. */
+  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(48ric + 1px); }
 }
 .content > p, .content > ul, .content > ol, .content > blockquote,
 .content > dl, .content > h1, .content > h2, .content > h3,
