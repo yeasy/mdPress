@@ -72,6 +72,7 @@ make example
 make build      # Build binary to bin/mdpress
 make test       # Run all tests (with race detection)
 make check      # Run fmt + lint + build + fast tests (pre-commit gate)
+make assets     # Minify the web scripts after changing one (needs Node; see scripts/minify-web-assets.mjs)
 make lint       # Static analysis (go vet + golangci-lint)
 make fmt        # Format code (gofmt)
 make coverage   # Generate test coverage report (coverage.html)

@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- A site's script is about half the size, so the first page of a book has less to load. It is minified, and **Ask this book** arrives when a reader first opens it. Published books no longer carry the cloud connection settings, which only work in a local preview.
+
 ---
 
 ## [0.33.0] - 2026-12-22

@@ -202,6 +202,8 @@ func TestSiteReaderToolsToggleTheirPanel(t *testing.T) {
 		notes,
 		expect("from the paragraph's notes", "My notes", true, false),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('reader-settings').click()`),
+		// The assistant's own script arrives first.
+		chromedp.Poll[chromedp.Void](`document.getElementById('reader-settings').getAttribute('aria-expanded') === 'true'`, chromedp.WithPollingTimeout(8*time.Second)),
 		expect("another tool", "Reading assistant settings", false, true),
 		notes,
 		expect("back to the notes", "My notes", true, false),

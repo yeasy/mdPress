@@ -377,6 +377,12 @@ jobs:
             echo "::error::editor.bundle.js or THIRD-PARTY-NOTICES.txt is stale: run 'npm run build' in desktop/macos/live-preview and commit the result."
             exit 1
           fi
+          make -C ../../.. assets
+          if [ -n "$(git -C ../../.. status --porcelain -- internal)" ]; then
+            git -C ../../.. --no-pager diff --stat -- internal
+            echo "::error::The minified scripts are stale: run 'make assets' and commit the result."
+            exit 1
+          fi
 
       - name: Run the Live Preview smoke test
         run: |

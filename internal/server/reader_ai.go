@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,13 @@ import (
 	"github.com/yeasy/mdpress/internal/readerai"
 )
 
+// readerCloudScript adds cloud connections to the question tool of a site.
+//
+//go:embed assets/reader_cloud.js
+var readerCloudScript string
+
 const readerAIPath = "/__mdpress_reader_ai"
+const readerCloudAssets = `<script defer src="` + readerAIPath + `.js"></script>`
 
 type ReaderAI struct {
 	bookDir   string
@@ -131,6 +138,15 @@ func readerAIRequest(r *http.Request) (string, bool) {
 }
 
 func (a *ReaderAI) register(ctx context.Context, mux *http.ServeMux) {
+	mux.Handle("GET "+readerAIPath+".js", securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !editorLocalRequest(r) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = io.WriteString(w, readerCloudScript)
+	})))
 	for _, endpoint := range []string{"status", "login", "activate", "cancel", "disconnect", "key", "models", "ask"} {
 		method := http.MethodPost
 		if endpoint == "status" {

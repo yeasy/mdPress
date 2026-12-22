@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // siteAssetRefPattern finds the shared stylesheet and script a generated page
@@ -16,7 +18,17 @@ var siteAssetRefPattern = regexp.MustCompile(`(?:<link rel="stylesheet" href="|<
 // template plus the stylesheet and the script that now live in assets/ instead
 // of being inlined into every page. Source-level assertions have to search this
 // rather than sitePageTemplate alone.
-var siteSourceBundle = sitePageTemplate + siteStylesheet("") + siteScriptJS
+var siteSourceBundle = sitePageTemplate + siteStylesheet("") + siteScriptSource
+
+// siteScriptSource is the site script before it is minified, for tests that
+// look for code in it.
+var siteScriptSource = func() string {
+	source, err := os.ReadFile("assets/site.js")
+	if err != nil {
+		panic(err)
+	}
+	return string(source)
+}()
 
 // siteCSSSource is the site stylesheet with comments stripped, for tests that
 // parse declarations out of it.
@@ -26,7 +38,8 @@ func siteCSSSource() string {
 
 // readSiteBundle returns a generated page concatenated with the shared
 // stylesheet and script it links to, so a test can assert on markup, CSS and
-// behavior in one string the way it could when all three were inlined.
+// behavior in one string the way it could when all three were inlined. The site
+// script appears as it was written, not minified.
 func readSiteBundle(t *testing.T, dir, name string) string {
 	t.Helper()
 	page := readSiteFile(t, dir, name)
@@ -39,7 +52,7 @@ func readSiteBundle(t *testing.T, dir, name string) string {
 			t.Fatalf("read linked asset %s of %s failed: %v", m[1], name, err)
 		}
 		b.WriteString("\n")
-		b.Write(data)
+		b.WriteString(strings.Replace(string(data), utils.ResolveCDNPlaceholders(siteScriptFile), utils.ResolveCDNPlaceholders(siteScriptSource), 1))
 	}
 	return b.String()
 }
@@ -95,7 +108,7 @@ func TestSidebarStopsRecursingOnCyclicChapters(t *testing.T) {
 }
 
 // TestSiteSearchJSKeepsHelpers is a source change-detector, NOT behavioral
-// coverage. It only asserts that siteScriptJS still contains the query-parsing
+// coverage. It only asserts that site.js still contains the query-parsing
 // and matching helpers by name and wires them into doSearch; it cannot tell
 // whether search actually works. A regression that keeps every substring below
 // but breaks the logic — e.g. gutting the per-character CJK fallback inside
@@ -104,7 +117,7 @@ func TestSidebarStopsRecursingOnCyclicChapters(t *testing.T) {
 // Chrome-driven TestSiteSearchInBrowser. Read a green run here, in a Chrome-less
 // environment, as "the search source was not reverted", never as "search works".
 func TestSiteSearchJSKeepsHelpers(t *testing.T) {
-	js := siteScriptJS
+	js := siteScriptSource
 	if !strings.Contains(js, "function parseSearchTerms(raw)") {
 		t.Error("search should parse the query into terms, keeping quoted runs whole")
 	}
@@ -127,11 +140,11 @@ func TestSiteSearchJSKeepsHelpers(t *testing.T) {
 
 // TestSiteSearchIndexFailureJSKeepsErrorPath is a source change-detector, NOT
 // behavioral coverage. It only asserts that loadIndex's failure-handling
-// substrings are still present in siteScriptJS; it never performs a failed index
+// substrings are still present in site.js; it never performs a failed index
 // load, so it cannot confirm the failure is actually surfaced. The behavior is
 // verified by the Chrome-driven TestSiteSearchOverFileProtocolMissingIndex.
 func TestSiteSearchIndexFailureJSKeepsErrorPath(t *testing.T) {
-	js := siteScriptJS
+	js := siteScriptSource
 	if strings.Contains(js, "searchIndex = [];") {
 		t.Error("a failed index load must not resolve as an empty index")
 	}
@@ -200,7 +213,9 @@ func TestSiteSharedAssetsAreFilesNotInlined(t *testing.T) {
 		case ".css":
 			css = e.Name()
 		case ".js":
-			js = e.Name()
+			if e.Name() != readerAskFile { // Loaded by the script, not the page.
+				js = e.Name()
+			}
 		}
 	}
 	if css == "" || js == "" {
@@ -281,7 +296,7 @@ func TestSiteDarkModeConvention(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"setAttribute('data-theme', 'dark')", "classList.toggle('dark', dark)"} {
-		if !strings.Contains(siteScriptJS, want) {
+		if !strings.Contains(siteScriptSource, want) {
 			t.Errorf("site script should contain %q", want)
 		}
 	}

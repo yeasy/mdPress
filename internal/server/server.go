@@ -674,6 +674,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		scripts := reloadScript
 		if s.ReaderAI != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
 			html = strings.Replace(html, "<html ", "<html data-mdpress-reader-cloud ", 1)
+			scripts += readerCloudAssets
 		}
 		if s.Editor != nil && editorLocalRequest(r) {
 			var chapter bool

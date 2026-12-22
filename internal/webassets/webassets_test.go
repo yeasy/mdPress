@@ -1,6 +1,10 @@
 package webassets
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -38,13 +42,46 @@ func TestDarkSelectorsAreQualified(t *testing.T) {
 // TestCommonJSExports: both web outputs call these through the "mdpress"
 // global; renaming one breaks a script that is only exercised in a browser.
 func TestCommonJSExports(t *testing.T) {
-	js := CommonJS()
+	source, err := os.ReadFile("common.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(source)
 	if !strings.Contains(js, "\nvar mdpress = (function() {") {
 		t.Error(`common.js must define the global "mdpress"`)
 	}
 	for _, name := range []string{"escapeHTML", "escapeRegExp", "highlightText", "copyText", "markAssetFailure"} {
 		if !strings.Contains(js, "function "+name+"(") || !strings.Contains(js, name+": "+name) {
 			t.Errorf("common.js should define and export %s", name)
+		}
+	}
+}
+
+// Books carry the minified scripts, which "make assets" writes from the
+// sources. Each names the digest of the source it was made from.
+func TestMinifiedScriptsMatchTheirSources(t *testing.T) {
+	var files []string
+	for _, dir := range []string{"min", "../output/assets/min"} {
+		found, err := filepath.Glob(filepath.Join(dir, "*.js"))
+		if err != nil || len(found) == 0 {
+			t.Fatalf("no minified scripts in %s: %v", dir, err)
+		}
+		files = append(files, found...)
+	}
+	for _, file := range files {
+		minified, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Base(file)
+		source, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(source)
+		want := fmt.Sprintf("/* %s %x */\n", strings.TrimSuffix(name, ".js"), digest[:8])
+		if !strings.HasPrefix(string(minified), want) {
+			t.Errorf("%s is out of date: run \"make assets\" and commit the result", file)
 		}
 	}
 }

@@ -50,19 +50,19 @@ var siteLayoutOverridesCSS string
 // search, code copy. CDN URLs appear in it as {{MERMAID_CDN_URL}}-style
 // placeholders; see siteScriptJS.
 //
-//go:embed assets/site.js
+//go:embed assets/min/site.js
 var siteScriptFile string
 
-//go:embed assets/reader.js
+//go:embed assets/min/reader.js
 var readerShellJS string
 
-//go:embed assets/reader_notes.js
+//go:embed assets/min/reader_notes.js
 var readerNotesJS string
 
-//go:embed assets/reader_ask.js
+//go:embed assets/min/reader_ask.js
 var readerAskJS string
 
-//go:embed assets/reader_preview.js
+//go:embed assets/min/reader_preview.js
 var readerPreviewJS string
 
 //go:embed assets/reader_links.css
@@ -82,9 +82,24 @@ var (
 // single-file HTML and with its CDN placeholders resolved, written once per
 // build to assets/mdpress-<hash>.js. It carries no per-page state; it reads
 // __mdpressPage, which each page sets inline just before loading it.
+//
+// The scripts are embedded minified: "make assets" writes assets/min from the
+// sources in assets.
 var siteShareScriptJS = webassets.CommonJS() + "\n" + siteScriptFile
 
-var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" + readerShellJS + "\n" + readerNotesJS + "\n" + readerAskJS + "\n" + readerPreviewJS
+var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" +
+	strings.Replace(readerShellJS, "{{READER_ASK_FILE}}", readerAskFile, 1) + "\n" + readerNotesJS + "\n" + readerPreviewJS
+
+// readerAskFile is the question tool, which most readers never open. It is a
+// file of its own in assets/, and reader.js loads it when it is needed.
+var readerAskFile = hashedAssetName("reader-ask-", readerAskJS, ".js")
+
+// hashedAssetName names a file after its contents, so a host can cache it
+// indefinitely and a new build never meets an old copy.
+func hashedAssetName(prefix, body, suffix string) string {
+	sum := sha256.Sum256([]byte(body))
+	return prefix + hex.EncodeToString(sum[:8]) + suffix
+}
 
 // siteStylesheet assembles the single stylesheet every page links to: the
 // styles shared with the other outputs, the site's own, the theme, and the
@@ -127,12 +142,17 @@ func writeSharedSiteAssets(assets *assetExtractor, themeCSS string, readingShare
 		{".js", script, &shared.script},
 	}
 	for _, f := range files {
-		sum := sha256.Sum256([]byte(f.body))
-		name := "mdpress-" + hex.EncodeToString(sum[:8]) + f.suffix
+		name := hashedAssetName("mdpress-", f.body, f.suffix)
 		if err := assets.writeFile(filepath.Join(dir, name), []byte(f.body)); err != nil {
 			return sharedSiteAssets{}, fmt.Errorf("failed to write %s: %w", name, err)
 		}
 		*f.dest = siteAssetDir + "/" + name
+	}
+	// The desktop app has its own reading tools, and a shared copy has none.
+	if !readingShare && !readingPreview {
+		if err := assets.writeFile(filepath.Join(dir, readerAskFile), []byte(readerAskJS)); err != nil {
+			return sharedSiteAssets{}, fmt.Errorf("failed to write %s: %w", readerAskFile, err)
+		}
 	}
 	return shared, nil
 }

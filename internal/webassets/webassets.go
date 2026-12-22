@@ -22,10 +22,13 @@ var tallCSS string
 //go:embed reading.css
 var readingCSS string
 
-//go:embed common.js
+// The scripts are embedded minified; "make assets" writes them from the sources
+// beside min/.
+//
+//go:embed min/common.js
 var commonJS string
 
-//go:embed phrases.js
+//go:embed min/phrases.js
 var phrasesJS string
 
 //go:embed blockpatch.js

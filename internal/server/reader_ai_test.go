@@ -298,6 +298,8 @@ func TestReaderAICloudMarkerOnlyServedToLocalPreview(t *testing.T) {
 	s := NewServer("127.0.0.1", 9001, dir, dir, discardLogger())
 	s.ReaderAI = a
 	handler := s.injectLiveReload(http.FileServer(http.Dir(dir)))
+	mux := http.NewServeMux()
+	a.register(t.Context(), mux)
 	for _, test := range []struct {
 		peer, forwarded string
 		want            bool
@@ -315,6 +317,19 @@ func TestReaderAICloudMarkerOnlyServedToLocalPreview(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if got := strings.Contains(w.Body.String(), "data-mdpress-reader-cloud"); got != test.want {
 			t.Errorf("cloud marker for %s with forwarded host %q: got %v, want %v", test.peer, test.forwarded, got, test.want)
+		}
+		if got := strings.Contains(w.Body.String(), readerCloudAssets); got != test.want {
+			t.Errorf("cloud script for %s with forwarded host %q: got %v, want %v", test.peer, test.forwarded, got, test.want)
+		}
+		r = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:9001"+readerAIPath+".js", nil)
+		r.RemoteAddr = test.peer
+		if test.forwarded != "" {
+			r.Header.Set("X-Forwarded-Host", test.forwarded)
+		}
+		w = httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if got := strings.Contains(w.Body.String(), "mdpressReaderCloud"); got != test.want {
+			t.Errorf("cloud script request from %s with forwarded host %q: got %v, want %v", test.peer, test.forwarded, got, test.want)
 		}
 	}
 	s.ReaderAI = nil

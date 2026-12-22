@@ -143,26 +143,55 @@
     const label = title?.textContent.trim() || meta().readerTitle;
     return {id, label, url:chapterUrl() + (id ? '#' + encodeURIComponent(id) : '')};
   }
+  // The question tool is a file of its own. It loads when a reader first asks
+  // for it, or with the page once a model is enabled for this book.
+  const bookId = JSON.stringify([root, book]);
+  const askKeys = { local: 'mdpress:reader:ollama:' + bookId + ':' + root, cloud: 'mdpress:reader:cloud:book:' + bookId + ':' + root };
+  function askEnabled() {
+    if (window.mdpressAsk) return window.mdpressAsk.enabled();
+    try {
+      return !!(localStorage.getItem(askKeys.local) ||
+        (window.mdpressReaderCloud && JSON.parse(localStorage.getItem(askKeys.cloud))?.model));
+    } catch (_) { return false; }
+  }
+  let askRequest;
+  function loadAsk() {
+    askRequest ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = new URL('assets/{{READER_ASK_FILE}}', root).href;
+      script.onload = resolve;
+      script.onerror = () => { askRequest = null; script.remove(); reject(new Error('Could not load ' + script.src)); };
+      document.head.append(script);
+    });
+    return askRequest;
+  }
+  function withAsk(use) {
+    if (window.mdpressAsk) { use(window.mdpressAsk); return; }
+    loadAsk().then(() => use(window.mdpressAsk), () => window.mdpressReader.notify(
+      t('Could not load the reading assistant. Reload the page and try again.', '无法加载阅读助手，请刷新页面后重试。')));
+  }
+  function loadChosenAsk() { if (askEnabled()) loadAsk().catch(() => {}); }
   window.mdpressReader = {
     root, article, t, openPanel, closePanel, headingSelector, headingFor,
-    bookId: JSON.stringify([root, book]),
+    bookId, askKeys,
     get version() { return meta().readerVersion; },
     get chapterId() { return meta().readerChapter; },
     get chapterTitle() { return meta().readerTitle; },
     get chapterNumber() { return Number(meta().readerNumber); },
     get chapterUrl() { return chapterUrl(); },
-    aiEnabled: () => !!window.mdpressAsk?.enabled(),
-    ask: (quote, el) => window.mdpressAsk?.open(quote,el),
+    aiEnabled: askEnabled,
+    ask: (quote, el) => withAsk(ask => ask.open(quote,el)),
     notify(message) {
       clearTimeout(timer); status.hidden = false; status.textContent = message;
       timer = setTimeout(() => { status.hidden = true; }, 3600);
     }
   };
-  const ask = action('reader-ask','ask',t('Ask this book','问这本书'),toggle('reader-ask',() => window.mdpressAsk.open()));
-  const back = action('reader-return','back',t('Return to answer','返回回答'),() => window.mdpressAsk.returnToAnswer());
+  const ask = action('reader-ask','ask',t('Ask this book','问这本书'),toggle('reader-ask',() => withAsk(tool => tool.open())));
+  const back = action('reader-return','back',t('Return to answer','返回回答'),() => withAsk(tool => tool.returnToAnswer()));
   const notes = action('reader-notes','notes',t('My notes','我的笔记'),toggle('reader-notes',() => window.mdpressNotes.list()));
   notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、旁注和书签');
-  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),toggle('reader-settings',() => window.mdpressAsk.settings()));
+  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),toggle('reader-settings',() => withAsk(tool => tool.settings())));
+  for (const event of ['pointerenter','focus']) settings.addEventListener(event,() => { loadAsk().catch(() => {}); },{once:true});
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
   tools.push(ask,notes,settings);
   syncTools();
@@ -174,7 +203,7 @@
   // Settings wait in the toolbar's "more" menu where the page has one.
   if (!window.__mdpressMoreTools?.(settings)) notes.after(settings);
   function refreshButtons() {
-    ask.hidden = !window.mdpressAsk?.enabled();
+    ask.hidden = !askEnabled();
     back.hidden = !window.mdpressAsk?.canReturn();
     const saved = !!window.mdpressNotes?.isBookmarked();
     let bookmark = article.querySelector('.reader-bookmark');
@@ -191,6 +220,10 @@
   }
   document.addEventListener('reader-page-change',() => { closePanel(false); refreshButtons(); });
   // Both reader modules register their listeners before the initial render.
-  document.addEventListener('DOMContentLoaded', () => queueMicrotask(refreshButtons));
+  document.addEventListener('DOMContentLoaded', () => { queueMicrotask(refreshButtons); loadChosenAsk(); });
+  // Another tab of this book enabled a model.
+  window.addEventListener('storage', event => {
+    if (!window.mdpressAsk && Object.values(askKeys).includes(event.key)) { refreshButtons(); loadChosenAsk(); }
+  });
   for (const event of ['reader-ai-change','reader-answer-change','reader-notes-change']) document.addEventListener(event,refreshButtons);
 })();

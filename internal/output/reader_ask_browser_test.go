@@ -4,8 +4,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -86,18 +89,100 @@ func TestReaderAskLocalConsentAndCitations(t *testing.T) {
 	`)
 }
 
+// Most readers never ask a book anything: the question tool arrives when the
+// reader reaches for it, or with the page once a model is enabled. Published
+// books carry no cloud connections at all.
+func TestSiteLoadsTheQuestionToolWhenNeeded(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := browserTestSite(t)
+	files, err := filepath.Glob(filepath.Join(dir, "assets", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		script, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(script), "OpenRouter") || strings.Contains(string(script), "__mdpress_reader_ai") {
+			t.Errorf("%s carries the preview's cloud connections", filepath.Base(file))
+		}
+	}
+	var asked, missing atomic.Int32
+	host := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/"+readerAskFile {
+			asked.Add(1)
+			if missing.Load() != 0 {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		host.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	openSettings := chromedp.Evaluate[chromedp.Void](`document.getElementById('reader-settings').click()`)
+	title := func(want string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](`!document.getElementById('reader-panel').hidden && document.getElementById('reader-panel-title').textContent === '`+want+`'`,
+			chromedp.WithPollingTimeout(8*time.Second))
+	}
+
+	missing.Store(1)
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1400, 800),
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!document.querySelector('.reader-bookmark')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("opening a page asked for the question tool %d times", n)
+	}
+	if err := chromedp.Do(ctx,
+		openSettings,
+		chromedp.Poll[chromedp.Void](`document.getElementById('reader-status').textContent.includes('Could not load')`, chromedp.WithPollingTimeout(8*time.Second)),
+	); err != nil {
+		t.Fatalf("a missing file was not reported: %v", err)
+	}
+	missing.Store(0)
+	if err := chromedp.Do(ctx,
+		openSettings, title("Reading assistant settings"),
+		openSettings,
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			if (!document.getElementById('reader-panel').hidden) throw Error('a second click left the settings open');
+			if (!document.getElementById('reader-ask').hidden) throw Error('the question button shows without a model');
+			localStorage.setItem('mdpress:reader:ollama:' + mdpressReader.bookId + ':' + mdpressReader.root, 'my-model:1b');
+		})()`),
+		// The button is there with the page, before the tool has arrived.
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		chromedp.Poll[chromedp.Void](`!document.getElementById('reader-ask').hidden && !!window.mdpressAsk?.enabled()`, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Click(chromedp.CSS("#reader-ask")), title("Ask this book"),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReaderAskCloudConsentAndConnections(t *testing.T) {
 	ctx := newBrowser(t)
 	ask, err := os.ReadFile("assets/reader_ask.js")
 	if err != nil {
 		t.Fatal(err)
 	}
+	cloud, err := os.ReadFile("../server/assets/reader_cloud.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixture := strings.Replace(readerAskFixture, "<html>", "<html data-mdpress-reader-cloud>", 1)
-	fixture = strings.Replace(fixture, `<script src="/reader.js">`, `<script>`+readerAskCloudMock+`</script><script src="/reader.js">`, 1)
+	fixture = strings.Replace(fixture, `<script src="/reader.js">`, `<script>`+readerAskCloudMock+`</script><script src="/cloud.js"></script><script src="/reader.js">`, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reader.js" {
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(ask)
+			return
+		}
+		if r.URL.Path == "/cloud.js" {
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write(cloud)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -298,7 +383,7 @@ const readerAskFixture = `<!doctype html><html><body><main><h2 id="delivery">Del
 <aside id="host"></aside><script>
 const host=document.querySelector('aside'), page=location.pathname.includes('two')?'two':'one';
 document.body.dataset.page=page;
-window.mdpressReader={bookId:'book',version:'1',root:location.origin+'/',chapterUrl:location.origin+'/'+page+'.html',
+window.mdpressReader={bookId:'book',version:'1',askKeys:{local:'mdpress:reader:ollama:book:'+location.origin+'/',cloud:'mdpress:reader:cloud:book:book:'+location.origin+'/'},root:location.origin+'/',chapterUrl:location.origin+'/'+page+'.html',
   chapterId:page,chapterTitle:page,chapterNumber:page==='two'?2:1,article:document.querySelector('main'),t:(a,b)=>a,
   openPanel:()=>{document.dispatchEvent(new Event('reader-panel-close'));host.replaceChildren();return host},
   closePanel:()=>{document.dispatchEvent(new Event('reader-panel-close'));host.replaceChildren()},

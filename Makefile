@@ -74,6 +74,13 @@ lint:
 		echo "Tip: install golangci-lint for more complete checks"; \
 	fi
 
+# Minify the scripts that built books carry (needs Node, and "npm ci" once in
+# desktop/macos/live-preview for esbuild).
+.PHONY: assets
+assets:
+	@echo ">>> Minifying the web scripts..."
+	node scripts/minify-web-assets.mjs
+
 # Format code
 .PHONY: fmt
 fmt:
@@ -220,6 +227,7 @@ help:
 	@echo "  make coverage   Generate a test coverage report"
 	@echo "  make lint       Run static checks (vet + golangci-lint)"
 	@echo "  make fmt        Format code"
+	@echo "  make assets     Minify the scripts that built books carry (needs Node)"
 	@echo "  make check      Pre-commit quality gate (tidy + gofmt check + lint + build + test)"
 	@echo "  make bump VERSION=x.y.z  Bump the release version everywhere it is written"
 	@echo "  make hooks      Install pre-commit git hooks"

@@ -72,6 +72,7 @@ make example
 make build      # 编译二进制到 bin/mdpress
 make test       # 运行所有测试（含竞态检测）
 make check      # 格式化 + 静态检查 + 编译 + 快速测试（提交前检查）
+make assets     # 改动网页脚本后重新压缩（需要 Node，见 scripts/minify-web-assets.mjs）
 make lint       # 代码静态检查（go vet + golangci-lint）
 make fmt        # 格式化代码（gofmt）
 make coverage   # 生成测试覆盖率报告（coverage.html）
