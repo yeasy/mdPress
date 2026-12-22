@@ -2123,3 +2123,25 @@ func TestIsIgnoredPath_OutputDirContainsWatchRoot(t *testing.T) {
 		t.Errorf("output swap backup should be ignored")
 	}
 }
+
+func TestPreviewConfinesEveryResponseToOutput(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(outside, []byte("private content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"index.html", "styles.css", "404.html"} {
+		if err := os.Symlink(outside, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	s := NewServer("127.0.0.1", 8080, t.TempDir(), root, slog.Default())
+	handler := s.injectLiveReload(http.FileServer(previewFiles{s}))
+	for _, path := range []string{"/", "/styles.css", "/missing"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		if w.Code < 400 || strings.Contains(w.Body.String(), "private content") {
+			t.Errorf("preview exposed outside content at %s", path)
+		}
+	}
+}

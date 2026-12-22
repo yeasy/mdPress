@@ -485,7 +485,7 @@ func gitRemoteOwner(ctx context.Context, dir string) string {
 		return ""
 	}
 	remote := strings.TrimSpace(string(out))
-	// Match GitHub/GitLab HTTPS or SSH URLs: github.com/owner/repo or git@github.com:owner/repo.
+	// Match the complete remote, not a hostname inside another URL.
 	if matches := githubUserPattern.FindStringSubmatch(remote); len(matches) >= 2 {
 		return matches[1]
 	}
@@ -533,8 +533,8 @@ const (
 var (
 	// versionBoldPattern matches **vX.Y.Z** or **X.Y.Z**.
 	versionBoldPattern = regexp.MustCompile(`\*\*v?([\d]+\.[\d]+(?:\.[\d]+)?)\*\*`)
-	// githubUserPattern extracts username from GitHub URLs.
-	githubUserPattern = regexp.MustCompile(`github\.com/([a-zA-Z0-9_-]+)/`)
+	// Match only the GitHub host at the start of a URL or a bare repository link.
+	githubUserPattern = regexp.MustCompile(`(?i)^(?:(?:https?|ssh|git)://(?:git@)?)?github\.com/([a-z0-9_-]+)/`)
 	// authorPattern matches explicit author lines.
 	authorPattern = regexp.MustCompile(`(?:作者|[Aa]uthor)[：:]\s*(.+)`)
 	// badgeTitlePattern extracts titles from badge URLs (e.g. badge/([^-\]]+?)[-\]]).
@@ -594,8 +594,14 @@ func extractReadmeMetadata(ctx context.Context, path, summaryPath string) Readme
 
 		// Extract GitHub username from repo URLs.
 		if githubUser == "" {
-			if matches := githubUserPattern.FindStringSubmatch(trimmed); len(matches) >= 2 {
-				githubUser = matches[1]
+			// Split Markdown links, autolinks and quoted HTML attributes into URLs.
+			for _, token := range strings.FieldsFunc(trimmed, func(r rune) bool {
+				return unicode.IsSpace(r) || strings.ContainsRune("([<\"'`", r)
+			}) {
+				if matches := githubUserPattern.FindStringSubmatch(token); len(matches) >= 2 {
+					githubUser = matches[1]
+					break
+				}
 			}
 		}
 

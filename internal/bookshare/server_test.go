@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -153,7 +154,7 @@ func TestServeReaderAuthorizationAndConcurrency(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, "Start reading") || strings.Contains(body, "Private book") {
 		t.Fatalf("unauthenticated read returned %d, body %q", status, body)
 	}
-	if got := headers.Get("Set-Cookie"); !strings.Contains(got, "HttpOnly") || !strings.Contains(got, "Path="+url.Path) {
+	if got := headers.Get("Set-Cookie"); !strings.Contains(got, "HttpOnly") || !strings.Contains(got, "Path="+url.Path) || strings.Contains(got, "Expires=") {
 		t.Fatal("reader cookie was not scoped to this sharing instance")
 	}
 	event := nextEvent(t, events, "visitors")
@@ -300,5 +301,23 @@ func TestServeStopsWithBlockedReporter(t *testing.T) {
 	if err == nil {
 		response.Body.Close()
 		t.Fatal("listener survived cancellation")
+	}
+}
+
+func TestGateCookieUsesSecureTransport(t *testing.T) {
+	s := shareHTTP{
+		host: "192.168.1.1", network: netip.MustParsePrefix("192.168.1.0/24"),
+		base: "/s/book/", expiry: time.Now().Add(time.Hour), cookieName: "test",
+		visitors: newVisitors(1), assets: map[string]asset{"index.html": {contentType: htmlType}},
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+s.host+s.base, nil)
+	r.RemoteAddr = "192.168.1.2:1234"
+	r.URL.Host, r.URL.Scheme = "", ""
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	resp := w.Result()
+	defer resp.Body.Close()
+	if cookies := resp.Cookies(); len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("expected a secure HTTPS cookie, status %d", w.Code)
 	}
 }

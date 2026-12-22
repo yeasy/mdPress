@@ -53,6 +53,9 @@ func TestFontServerServesAssetsUnderRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
+		if err := os.Symlink(".hidden.png", filepath.Join(root, "img", "alias.png")); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Symlink(outside, filepath.Join(root, "img", "link.png")); err != nil {
 			t.Fatal(err)
 		}
@@ -76,6 +79,7 @@ func TestFontServerServesAssetsUnderRoot(t *testing.T) {
 		"book.yaml",               // not an asset type
 		"img/.hidden.png",         // dotfile
 		"../outside.png",          // traversal (cleaned to root)
+		"img/alias.png",           // hidden target
 		"img/link.png",            // symlink leaving the root
 		"img/missing.png",         // absent
 		"img",                     // directory

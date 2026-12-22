@@ -39,6 +39,7 @@ type readerAIRecord struct {
 // sign-in is larger than Windows and the macOS security tool accept for one
 // item. Where no keychain answers, the files stay plain owner-only JSON.
 const (
+	maxReaderAIFileSize    = 256 * 1024
 	readerAIKeyringService = "mdpress reader AI"
 	readerAIKeyringUser    = "credential file key"
 )
@@ -130,7 +131,7 @@ func (p *readerAIProfile) load() error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 256*1024 ||
+	if !info.Mode().IsRegular() || info.Size() > maxReaderAIFileSize ||
 		(runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 		return errors.New("invalid reader credential file")
 	}
@@ -190,13 +191,20 @@ func (p *readerAIProfile) save(updated readerAIRecord) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > maxReaderAIFileSize {
+		return errors.New("reader credentials too large")
+	}
 	if aead, err := p.keys.get(); err == nil {
-		box := make([]byte, aead.NonceSize(), aead.NonceSize()+len(data)+aead.Overhead())
+		box := make([]byte, aead.NonceSize())
 		_, _ = rand.Read(box) // Fill the nonce prefix before appending the ciphertext.
 		box = aead.Seal(box, box, data, []byte(filepath.Base(p.path)))
 		if data, err = json.Marshal(readerAISealed{Sealed: base64.StdEncoding.EncodeToString(box)}); err != nil {
 			return err
 		}
+	}
+	// Sealing and base64 encoding can push a valid record past the load limit.
+	if len(data) > maxReaderAIFileSize {
+		return errors.New("reader credentials too large")
 	}
 	if err := utils.WriteFileAtomic(p.path, data, 0o600); err != nil {
 		return err

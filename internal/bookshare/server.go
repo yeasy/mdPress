@@ -243,7 +243,7 @@ func (s *shareHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "Could not open reading share", http.StatusInternalServerError)
 					return
 				}
-				s.setCookie(w, cookie)
+				s.setCookie(w, r, cookie)
 			}
 			writeAsset(w, r, asset{contentType: htmlType, data: s.gate})
 			return
@@ -330,7 +330,7 @@ func (s *shareHTTP) control(w http.ResponseWriter, r *http.Request, action strin
 		http.Error(w, "Could not start reading", http.StatusInternalServerError)
 	default:
 		if cookie != "" {
-			s.setCookie(w, cookie)
+			s.setCookie(w, r, cookie)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -365,14 +365,21 @@ func (s *shareHTTP) signCookie(address netip.Addr, nonce []byte) []byte {
 	return mac.Sum(nil)[:16]
 }
 
-func (s *shareHTTP) setCookie(w http.ResponseWriter, cookie string) {
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: trusted-LAN HTTP uses an HttpOnly cookie scoped to this share.
+func (s *shareHTTP) setCookie(w http.ResponseWriter, r *http.Request, cookie string) {
+	reader := &http.Cookie{ //nolint:gosec // G124: only the trusted-LAN HTTP origin requires a non-Secure session cookie.
 		Name: s.cookieName, Value: cookie, Path: s.base,
 		// A top-level invitation link sent through chat should preserve the
 		// same browser's existing reading place. Every control POST still
 		// requires the exact sharing origin.
-		Expires: s.expiry, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
+		Secure: true, Expires: s.expiry, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	}
+	// Private LAN reading uses HTTP. Keep its address-bound cookie session-only.
+	// Both transports enforce the share's expiry on every request.
+	if r.TLS == nil && s.origin == "http://"+s.host {
+		reader.Secure = false
+		reader.Expires = time.Time{}
+	}
+	http.SetCookie(w, reader)
 }
 
 func setHeaders(w http.ResponseWriter) {

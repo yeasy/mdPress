@@ -580,12 +580,37 @@ func (s *Server) SwapOutput(swap func() error) error {
 	return swap()
 }
 
+const maxHTMLSize = 20 * 1024 * 1024 // 20 MB
+
 type previewFiles struct{ *Server }
 
 func (p previewFiles) Open(name string) (http.File, error) {
 	p.outputMu.RLock()
 	defer p.outputMu.RUnlock()
-	return http.Dir(p.OutputDir).Open(name)
+	// Open under the current output root on every request. A successful
+	// preview swap replaces that directory, so a cached root would go stale.
+	rel := strings.TrimPrefix(name, "/")
+	if rel == "" {
+		rel = "."
+	}
+	local, err := filepath.Localize(rel)
+	if err != nil {
+		return nil, fs.ErrPermission
+	}
+	root, err := os.OpenRoot(p.OutputDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	// Keep directory requests working, but never wait on a named pipe.
+	info, err := root.Stat(local)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return nil, fs.ErrPermission
+	}
+	return root.Open(local)
 }
 
 // injectLiveReload injects live-reload JavaScript into HTML responses.
@@ -612,59 +637,13 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			path += "index.html"
 		}
 
-		filePath := filepath.Join(s.OutputDir, filepath.Clean(path))
-
-		// Protect against path traversal by keeping access within OutputDir.
-		// Use Clean to normalize paths, EvalSymlinks to resolve symlinks, and
-		// case-insensitive comparison to prevent bypasses on case-insensitive
-		// filesystems (e.g., Windows, macOS).
-		absFilePath, err := filepath.Abs(filePath)
-		if err != nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		absOutputDir, err := filepath.Abs(s.OutputDir)
-		if err != nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Resolve symlinks so that a symlink pointing outside OutputDir is caught.
-		// Only resolve the output dir when the file path also resolves, so that
-		// both stay in the same namespace.  When the file does not exist,
-		// EvalSymlinks fails and the output dir may resolve differently (e.g.
-		// /tmp → /private/tmp on macOS), causing a false path-traversal block.
-		s.outputMu.RLock()
-		fileSymlinksResolved := false
-		if resolved, err := filepath.EvalSymlinks(absFilePath); err == nil {
-			absFilePath = resolved
-			fileSymlinksResolved = true
-		}
-		if fileSymlinksResolved {
-			if resolved, err := filepath.EvalSymlinks(absOutputDir); err == nil {
-				absOutputDir = resolved
-			}
-		}
-		// Normalize paths and perform case-insensitive comparison on case-insensitive systems
-		cleanFilePath := filepath.Clean(absFilePath)
-		cleanOutputDir := filepath.Clean(absOutputDir)
-		caseInsensitiveCheck := strings.ToLower(cleanFilePath)
-		caseInsensitiveOutputDir := strings.ToLower(cleanOutputDir)
-
-		isWithinOutputDir := caseInsensitiveCheck == caseInsensitiveOutputDir ||
-			strings.HasPrefix(caseInsensitiveCheck, caseInsensitiveOutputDir+string(filepath.Separator))
-
-		if !isWithinOutputDir {
-			s.outputMu.RUnlock()
-			s.logger.Warn("Blocked path traversal attempt", slog.String("path", r.URL.Path))
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
-
-		// Use os.Open + Fstat + LimitReader to avoid TOCTOU between stat and read.
-		f, openErr := os.Open(absFilePath)
-		s.outputMu.RUnlock()
+		f, openErr := (previewFiles{s}).Open(path)
 		if openErr != nil {
-			if errors.Is(openErr, fs.ErrNotExist) && r.URL.Path != "/" && isPageRequest(r.URL.Path) {
+			if !errors.Is(openErr, fs.ErrNotExist) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			if r.URL.Path != "/" && isPageRequest(r.URL.Path) {
 				s.serveNotFound(w, r, reloadScript)
 				return
 			}
@@ -677,7 +656,6 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		const maxHTMLSize = 20 * 1024 * 1024 // 20 MB
 		if info.Size() > maxHTMLSize {
 			f.Close() //nolint:errcheck
 			s.logger.Warn("HTML file too large for live reload injection", slog.String("path", r.URL.Path), slog.Int64("size", info.Size()))
@@ -742,17 +720,14 @@ func isPageRequest(urlPath string) bool {
 	return !isAsset
 }
 
-// outputPathExists reports whether a request path resolves to an existing file
-// or directory inside the output directory. Cleaning the path with a leading
-// separator keeps "../" from escaping OutputDir.
+// outputPathExists applies the same confinement as the file server.
 func (s *Server) outputPathExists(urlPath string) bool {
-	if s.OutputDir == "" {
+	f, err := (previewFiles{s}).Open(urlPath)
+	if err != nil {
 		return false
 	}
-	s.outputMu.RLock()
-	defer s.outputMu.RUnlock()
-	_, err := os.Stat(filepath.Join(s.OutputDir, filepath.Clean("/"+urlPath)))
-	return err == nil
+	_ = f.Close()
+	return true
 }
 
 // serveNotFound answers with the site's generated 404.html and a real 404
@@ -762,10 +737,13 @@ func (s *Server) outputPathExists(urlPath string) bool {
 // directory has no 404.html (for example a partially built site).
 func (s *Server) serveNotFound(w http.ResponseWriter, r *http.Request, reloadScript string) {
 	s.logger.Debug("Page not found", slog.String("path", r.URL.Path))
-	s.outputMu.RLock()
-	body, err := os.ReadFile(filepath.Join(s.OutputDir, "404.html"))
-	s.outputMu.RUnlock()
-	if err != nil {
+	f, err := (previewFiles{s}).Open("404.html")
+	var body []byte
+	if err == nil {
+		body, err = io.ReadAll(io.LimitReader(f, maxHTMLSize+1))
+		_ = f.Close()
+	}
+	if err != nil || len(body) > maxHTMLSize {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusNotFound)

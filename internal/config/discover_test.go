@@ -1308,3 +1308,14 @@ func TestAutoDiscoverDetectsContentLanguage(t *testing.T) {
 		})
 	}
 }
+
+func TestReadmeGitHubOwnerRequiresExactHost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "README.md")
+	content := "# Book\nhttps://notgithub.com/other/project\nhttps://example.org/github.com/wrong/name\n[Project](https://github.com/right/book)"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ExtractReadmeMetadata(t.Context(), path).Author; got != "right" {
+		t.Errorf("GitHub owner = %q", got)
+	}
+}

@@ -467,7 +467,13 @@ func TestImportTransportOnlyTrustsNamedHosts(t *testing.T) {
 
 func serverURL(r *http.Request) string { return "http://" + r.Host }
 
-func TestDesktopImportLocalImages(t *testing.T) {
+func TestImportConfinesLocalImages(t *testing.T) {
+	t.Run("CLI", func(t *testing.T) { checkImportLocalImages(t, false) })
+	t.Run("desktop", func(t *testing.T) { checkImportLocalImages(t, true) })
+}
+
+func checkImportLocalImages(t *testing.T, desktop bool) {
+	t.Helper()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "pages")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -486,7 +492,7 @@ func TestDesktopImportLocalImages(t *testing.T) {
 	}
 	writeTestFile(t, page, body+"</article>")
 	result, err := runImport(t.Context(), []string{page}, importOptions{
-		output: filepath.Join(parent, "result"), images: true, desktopSafe: true,
+		output: filepath.Join(parent, "result"), images: true, desktopSafe: desktop,
 	})
 	if err != nil {
 		t.Fatal(err)

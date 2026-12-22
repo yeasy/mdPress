@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -49,13 +48,18 @@ func assetHandler(root string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		rel := strings.TrimPrefix(r.URL.Path, AssetURLPrefix)
-		target, ok := resolveAssetPath(absRoot, rel)
+		rel, ok := strings.CutPrefix(r.URL.Path, AssetURLPrefix)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		contentType, ok := servedAssetTypes[strings.ToLower(filepath.Ext(target))]
+		f, info := openAsset(absRoot, rel)
+		if f == nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		contentType, ok := servedAssetTypes[strings.ToLower(filepath.Ext(info.Name()))]
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -65,35 +69,46 @@ func assetHandler(root string) http.Handler {
 		// An SVG opened directly (rather than through <img>) must not run
 		// script on the generator's origin.
 		w.Header().Set("Content-Security-Policy", "script-src 'none'")
-		http.ServeFile(w, r, target)
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	})
 }
 
-// resolveAssetPath maps a URL path below the asset prefix to a regular file
-// inside absRoot, following symlinks only when they stay inside it.
-func resolveAssetPath(absRoot, rel string) (string, bool) {
-	cleaned := path.Clean("/" + rel)
-	if cleaned == "/" {
-		return "", false
+// openAsset checks both the requested and resolved names, then opens the
+// file under the root so replacing a symlink cannot redirect the final read
+// outside the book. The caller serves this handle without reopening a path.
+func openAsset(absRoot, rel string) (*os.File, os.FileInfo) {
+	local, err := filepath.Localize(rel)
+	if err != nil || strings.Contains("/"+rel, "/.") {
+		return nil, nil
 	}
-	for _, segment := range strings.Split(cleaned[1:], "/") {
-		if strings.HasPrefix(segment, ".") {
-			return "", false
-		}
-	}
-	candidate := filepath.Join(absRoot, filepath.FromSlash(cleaned))
-	resolved, err := filepath.EvalSymlinks(candidate)
+	resolved, err := filepath.EvalSymlinks(filepath.Join(absRoot, local))
 	if err != nil {
-		return "", false
+		return nil, nil
 	}
-	if resolved != absRoot && !strings.HasPrefix(resolved, absRoot+string(filepath.Separator)) {
-		return "", false
+	target, err := filepath.Rel(absRoot, resolved)
+	if err != nil || !filepath.IsLocal(target) || strings.Contains("/"+filepath.ToSlash(target), "/.") {
+		return nil, nil
 	}
-	info, err := os.Stat(resolved)
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return nil, nil
+	}
+	defer root.Close()
+	// Reject special files before opening, since opening a FIFO can block.
+	info, err := root.Lstat(target)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return nil, nil
 	}
-	return resolved, true
+	f, err := root.Open(target)
+	if err != nil {
+		return nil, nil
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		_ = f.Close()
+		return nil, nil
+	}
+	return f, opened
 }
 
 // rewriteAssetURLsToFiles points AssetURLPrefix references at the files

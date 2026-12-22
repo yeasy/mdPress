@@ -6,7 +6,6 @@ import (
 	_ "image/jpeg" // Decode only dimensions of local cover art.
 	_ "image/png"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -104,20 +103,16 @@ func coverImageFit(src, alt, root, title, pageSize string) string {
 	if err != nil {
 		return ""
 	}
-	file, ok := resolveAssetPath(abs, rel)
-	if !ok {
+	f, info := openAsset(abs, rel)
+	if f == nil {
 		return ""
 	}
-	switch strings.ToLower(filepath.Ext(file)) {
+	defer f.Close()
+	switch strings.ToLower(filepath.Ext(info.Name())) {
 	case ".jpg", ".jpeg", ".png":
 	default:
 		return ""
 	}
-	f, err := os.Open(file)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
 	size, _, err := image.DecodeConfig(f)
 	if err != nil || size.Width <= 0 || size.Height <= 0 {
 		return ""

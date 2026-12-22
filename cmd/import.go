@@ -122,7 +122,7 @@ func init() {
 	importCmd.Flags().StringVar(&importFlags.title, "title", "", "book title (default for one source: page title, EPUB title, or PDF filename)")
 	importCmd.Flags().StringVar(&importFlags.author, "author", "", "book author (default: the page or EPUB author)")
 	importCmd.Flags().BoolVar(&importFlags.noImages, "no-images", false, "link to images on the web instead of saving them")
-	importCmd.Flags().BoolVar(&importFlags.desktopSafe, "desktop-safe", false, "Restrict desktop HTML images to the selected folder")
+	importCmd.Flags().BoolVar(&importFlags.desktopSafe, "desktop-safe", false, "Skip remote downloads from local HTML")
 	_ = importCmd.Flags().MarkHidden("desktop-safe")
 	importCmd.Flags().BoolVar(&importFlags.json, "json", false, "print the result as JSON")
 }
@@ -830,28 +830,19 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 			return ""
 		}
 		file := pathFromFileURL(target.Path)
-		if a.options.desktopSafe {
-			root := filepath.Dir(page.local)
-			rel, err := filepath.Rel(root, file)
-			if err != nil || target.Host != "" || !filepath.IsLocal(rel) || strings.HasPrefix(rel, ".") ||
-				strings.Contains(filepath.ToSlash(rel), "/.") {
-				a.warn("Skipped an image outside the selected document folder")
-				return ""
-			}
-			return a.add("file:"+file, "", func() ([]byte, string, error) {
-				return desktopImportImage(root, rel)
-			})
+		root := filepath.Dir(page.local)
+		rel, err := filepath.Rel(root, file)
+		if err != nil || target.Host != "" || !filepath.IsLocal(rel) || strings.HasPrefix(rel, ".") ||
+			strings.Contains(filepath.ToSlash(rel), "/.") {
+			a.warn("Skipped an image outside the selected document folder")
+			return ""
 		}
 		return a.add("file:"+file, "", func() ([]byte, string, error) {
-			info, err := os.Stat(file)
-			if err != nil {
-				return nil, "", err
+			data, err := localImportImage(root, rel)
+			if a.options.desktopSafe {
+				return data, http.DetectContentType(data), err
 			}
-			if !info.Mode().IsRegular() || info.Size() > maxImportImage {
-				return nil, "", errors.New("not a regular image file under 20 MB")
-			}
-			data, err := os.ReadFile(file)
-			return data, mime.TypeByExtension(filepath.Ext(file)), err
+			return data, mime.TypeByExtension(filepath.Ext(rel)), err
 		})
 	}
 	return ""
@@ -1170,35 +1161,35 @@ func linkPath(file string) string {
 	return file
 }
 
-// desktopImportImage keeps local HTML from attaching files outside the
+// localImportImage keeps local HTML from attaching files outside the
 // selected document's folder through symlinks, including directory symlinks.
-func desktopImportImage(dir, rel string) ([]byte, string, error) {
+func localImportImage(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer root.Close()
 	parent, err := attachmentDirectory(root, filepath.Dir(rel), false)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer parent.Close()
 	name := filepath.Base(rel)
 	info, err := parent.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImportImage {
-		return nil, "", errors.New("not a regular image file under 20 MB")
+		return nil, errors.New("not a regular image file under 20 MB")
 	}
 	file, err := parent.Open(name)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer file.Close()
 	if opened, err := file.Stat(); err != nil || !os.SameFile(info, opened) {
-		return nil, "", errors.New("image changed during import")
+		return nil, errors.New("image changed during import")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxImportImage+1))
 	if err != nil || len(data) > maxImportImage {
-		return nil, "", errors.New("could not read image under 20 MB")
+		return nil, errors.New("could not read image under 20 MB")
 	}
-	return data, http.DetectContentType(data), nil
+	return data, nil
 }

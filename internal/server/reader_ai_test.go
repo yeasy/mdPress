@@ -571,3 +571,23 @@ func TestReaderAICredentialsFallBackToAPlainFile(t *testing.T) {
 		t.Fatalf("without a keychain the file should hold the credentials: %v", err)
 	}
 }
+
+func TestReaderAIRejectsOversizedCredentialFile(t *testing.T) {
+	withMockKeychain(t)
+	p := mockReaderAI(t, nil).profile(readerAIID)
+	original := readerAIRecord{APIKey: "original"}
+	if err := p.save(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.save(readerAIRecord{APIKey: strings.Repeat("x", 200*1024)}); err == nil {
+		t.Fatal("saved a sealed record too large to reload")
+	}
+	if p.record.APIKey != original.APIKey {
+		t.Fatal("oversized credentials replaced current credentials")
+	}
+	p.loaded = false
+	p.record = readerAIRecord{}
+	if err := p.load(); err != nil || p.record.APIKey != original.APIKey {
+		t.Fatal("oversized credentials replaced saved credentials")
+	}
+}
