@@ -28,6 +28,14 @@ var commonJS string
 //go:embed phrases.js
 var phrasesJS string
 
+//go:embed blockpatch.js
+var blockPatchJS string
+
+// BlockPatchJS returns the script that puts in only the blocks of a rebuilt
+// chapter that changed. Only previews carry it; the reader calls it when it is
+// there.
+func BlockPatchJS() string { return blockPatchJS }
+
 // ContentCSS returns the stylesheet of the components mdPress generates inside
 // chapters — GitHub-style callouts (> [!NOTE] …) and build-time PlantUML
 // diagrams — light and dark.

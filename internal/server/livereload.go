@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"strings"
+
+	"github.com/yeasy/mdpress/internal/webassets"
 )
 
 // liveReloadJS is the browser client: it connects to /__mdpress_ws, reloads
@@ -11,12 +13,6 @@ import (
 //
 //go:embed assets/livereload.js
 var liveReloadJS string
-
-// blockPatchJS puts in only the blocks of a rebuilt chapter that changed. It
-// ships with the preview only; the reader calls it when it is there.
-//
-//go:embed assets/blockpatch.js
-var blockPatchJS string
 
 // liveReloadCSS styles the build error and Dev panel the client draws.
 //
@@ -43,5 +39,5 @@ func (s *Server) liveReloadScript() string {
 		"__MDPRESS_CSS__", scriptJSON(liveReloadCSS),
 		"__MDPRESS_MSG_BUILD_START__", scriptJSON(msgTypeBuildStart),
 	).Replace(liveReloadJS)
-	return "\n<!-- mdpress live reload (WebSocket) -->\n<script>\n" + blockPatchJS + js + "</script>\n"
+	return "\n<!-- mdpress live reload (WebSocket) -->\n<script>\n" + webassets.BlockPatchJS() + js + "</script>\n"
 }

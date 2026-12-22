@@ -32,6 +32,10 @@ struct ReadingPosition: Codable, Equatable, Sendable {
         self.nearby = nearby
     }
 
+    var isChapterStart: Bool {
+        anchor == nil && passage == nil && offset <= 0 && (fraction ?? 0) <= 0 && nearby?.isEmpty != false
+    }
+
     func isSameLocation(as other: Self) -> Bool {
         guard chapter == other.chapter else { return false }
         if let passage, let passageOffset, let otherPassage = other.passage,

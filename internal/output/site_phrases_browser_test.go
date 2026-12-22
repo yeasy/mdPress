@@ -136,6 +136,60 @@ func TestSiteChineseLinesEndBetweenWords(t *testing.T) {
 
 // TestSiteChineseSearchAndNotesCrossPhraseBreaks: a search match and a saved
 // highlight cover several words, each a text node of its own.
+// TestSiteChapterTurnFinishesItsLines: a chapter turned to from the page is
+// shown once its first screens are prepared. The rest must end up exactly as
+// on a page loaded by itself.
+func TestSiteChapterTurnFinishesItsLines(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	for _, name := range []string{"one", "two"} {
+		var body strings.Builder
+		fmt.Fprintf(&body, "<h1>%s</h1>", name)
+		for i := range 120 {
+			fmt.Fprintf(&body, "<p>第%d段：分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。</p>", i)
+		}
+		body.WriteString("<pre><code>a very long line " + strings.Repeat("of code ", 60) + "</code></pre>")
+		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html", Content: body.String()})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	const settled = `document.querySelectorAll('#main-content p.phrase-set').length === 120`
+	const article = `[...document.querySelectorAll('#main-content p, #main-content pre')].map(el => [el.className, el.tabIndex, el.getAttribute('role'), el.innerHTML].join(' ')).join('\n')`
+	var turned, loaded string
+	var sameDocument bool
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1000, 800),
+		chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.Poll[chromedp.Void](settled),
+		chromedp.Evaluate[chromedp.Void](`(() => { window.sameDocument = true; document.querySelector('.page-nav a.next').click(); })()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/two.html' && `+settled),
+		evalInto(`window.sameDocument === true`, &sameDocument),
+		evalInto(article, &turned),
+		chromedp.Navigate(srv.URL+"/two.html"),
+		chromedp.Poll[chromedp.Void](settled),
+		evalInto(article, &loaded),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !sameDocument {
+		t.Error("the chapter was loaded as a new page")
+	}
+	if turned != loaded {
+		a, b := strings.Split(turned, "\n"), strings.Split(loaded, "\n")
+		for i := range min(len(a), len(b)) {
+			if a[i] != b[i] {
+				t.Errorf("block %d of a chapter turned to is %s\nand loaded %s", i, a[i], b[i])
+				break
+			}
+		}
+	}
+}
+
 func TestSiteChineseSearchAndNotesCrossPhraseBreaks(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()

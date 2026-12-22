@@ -1,6 +1,7 @@
-// mdpress preview block patcher, injected only into pages `mdpress serve`
-// returns. The reader (site.js) calls window.__mdpressPatchContent when a
-// rebuilt chapter arrives, so published books never carry this code.
+// mdpress preview block patcher, only in the pages `mdpress serve` returns and
+// in those the Mac app reads. The reader (site.js) calls
+// window.__mdpressPatchContent when a rebuilt chapter arrives, so published
+// books never carry this code.
 //
 // A live reload puts in only the blocks whose markup changed, so the rest of
 // the page, its pictures, diagrams and opened code included, stays as it is
@@ -10,6 +11,7 @@
 (function() {
   'use strict';
   var sourceMarker = 'data-mdpress-inline';
+  var edited = '[data-mdpress-touched], .mdpress-inline-edit, .mdpress-inline-hidden';
 
   function markedIn(node) {
     if (node.nodeType !== 1) return [];
@@ -55,8 +57,7 @@
       return node || null;
     });
     var shown = blocks.map(function(block, i) {
-      if (!block || (block.nodeType === 1 && (block.matches('[data-mdpress-touched], .mdpress-inline-edit') ||
-          block.querySelector('[data-mdpress-touched], .mdpress-inline-edit, .mdpress-title-field') ||
+      if (!block || (block.nodeType === 1 && (block.matches(edited) || block.querySelector(edited + ', .mdpress-title-field') ||
           (media && block.querySelector(media)) || markedIn(block).length !== old[i].marks))) return null;
       return block;
     });

@@ -104,10 +104,14 @@ type sharedSiteAssets struct {
 // output's assets/ directory.  Their names carry a hash of their contents so a
 // host can cache them indefinitely and a reader never gets last build's script
 // against this build's markup — the same trick the image extractor uses.
-func writeSharedSiteAssets(assets *assetExtractor, themeCSS string, readingShare bool) (sharedSiteAssets, error) {
+func writeSharedSiteAssets(assets *assetExtractor, themeCSS string, readingShare, readingPreview bool) (sharedSiteAssets, error) {
 	script := siteScriptJS
 	if readingShare {
 		script = siteShareScriptJS
+	}
+	if readingPreview {
+		// The Mac app shows a rebuilt chapter in the page already open.
+		script = webassets.BlockPatchJS() + script
 	}
 	dir := filepath.Join(assets.outputDir, siteAssetDir)
 	if err := utils.EnsureDir(dir); err != nil {

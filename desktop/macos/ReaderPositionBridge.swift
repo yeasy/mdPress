@@ -611,6 +611,27 @@ enum ReaderPositionBridge {
                 };
                 return saved || hit ? whenSettled(show) : show();
             };
+            // The page can swap its text for another chapter's instead of
+            // loading it. The app says beforehand what a page it loads is told
+            // afterwards, so the new text appears at the reader's place.
+            let turn;
+            let turned;
+            window.__mdpressPrepareTurn = (address, ...start) => { turn = { path: new URL(address).pathname, start }; };
+            window.__mdpressTurned = () => turned;
+            document.addEventListener("reader-page-change", event => {
+                if (turn?.path !== location.pathname) return scheduleReport();
+                const [id, saved, hit, ...settings] = turn.start;
+                turn = undefined;
+                clearTimeout(pendingEdit);
+                clearTimeout(timer);
+                timer = undefined;
+                clearSearch();
+                if (!saved && !hit) scrollTo(0);
+                turned = window.__mdpressStartPosition(id, saved, hit, ...settings);
+                // The page itself goes to a new chapter's start or to a link's
+                // target, unless the reader's place is already shown.
+                if ((saved || hit) && !(turned instanceof Promise)) event.preventDefault();
+            });
             window.__mdpressFollowInlineLink = (id, href) => {
                 if (session === id) followLink(href);
             };
@@ -663,7 +684,6 @@ enum ReaderPositionBridge {
             });
             window.addEventListener("keydown", typeOverSelection, true);
             window.addEventListener("pagehide", report);
-            document.addEventListener("reader-page-change", scheduleReport);
             document.addEventListener("visibilitychange", () => {
                 if (document.visibilityState === "hidden") report();
             });

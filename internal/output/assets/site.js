@@ -161,6 +161,11 @@
     return siteRoot ? name + ':' + siteRoot.pathname : name;
   }
   var managesHistory = !localPreview && !readingPreview && !readingShare;
+  // The Mac app serves a book's pages itself, so they can be fetched, and is
+  // asked before the text is swapped: an edit in the page may have to be saved.
+  var askApp = readingPreview && window.location.protocol === 'mdpress-book:' && !body.hasAttribute('data-reading-file') &&
+    window.webkit?.messageHandlers?.mdpressTurnPage;
+  var swapsPages = managesHistory || !!askApp;
   var scrollStoreKey = siteStorageKey('mdpress-site-scroll');
   var positions = [];
   var visit = history.state?.mdpressVisit;
@@ -216,7 +221,7 @@
   }
 
   // --- Rebuilt pages change block by block ---
-  // The preview server's patcher puts in only the blocks a rebuild changed.
+  // The preview's patcher puts in only the blocks a rebuild changed.
   // It compares blocks as the build wrote them, so the page notes its nodes
   // and the markup they were built from before reader scripts change them.
   var built = { nodes: [], markup: '' };
@@ -227,7 +232,7 @@
   // Keep the server markup before reader controls or heading anchors mutate
   // it. This is also the cached response for Back to the initial page.
   var initialMarkup = mainContent ? mainContent.innerHTML : '';
-  if (!readingPreview && !readingShare && !localPreview && mainContent) {
+  if (swapsPages && mainContent) {
     pageCache.set(pageKey(location), {
       title: document.title, metadata: readMetadata(document), contentHTML: initialMarkup,
       breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
@@ -252,7 +257,7 @@
   makeLinksAbsolute(document.querySelectorAll('.sidebar a[href], .page-breadcrumb a[href]'), window.location.href);
 
   function getInternalPageURL(href) {
-    if (!managesHistory || !href) return null;
+    if (!swapsPages || !href) return null;
     try {
       var url = new URL(href, window.location.href);
       if (!isSitePage(url) || pageKey(url) === pageKey(window.location)) return null;
@@ -910,7 +915,7 @@
 
   function getClientNavigation(anchor) {
     // A disk preview can follow ordinary links, but cannot fetch chapter HTML.
-    if (!managesHistory || !anchor || !anchor.href) return null;
+    if (!swapsPages || !anchor || !anchor.href) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
       if (!isSitePage(url) && (url.origin !== window.location.origin || url.pathname !== window.location.pathname)) return null;
@@ -991,6 +996,8 @@
     if (sidebarNav.querySelector('[data-lazy]')) loadSidebarContents();
   }
 
+  var liveScript = 'script:not([type]), script[type=""], script[type="module"], script[type*="javascript"]';
+
   function parseFetchedPage(html, fallbackURL, rebuilding) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var content = doc.querySelector('.content');
@@ -1003,6 +1010,9 @@
     var file = getFileFromPathname(fallbackURL.pathname);
     var chapter = content.querySelector('[data-reader-chapter]');
     if (file !== 'index.html' && chapter && chapter.dataset.readerChapter !== file) return null;
+    // Markup put into a page does not run its scripts, and the outgoing
+    // chapter's would keep running.
+    if (askApp && (content.querySelector(liveScript) || mainContent.querySelector(liveScript))) return null;
     var breadcrumbNav = doc.querySelector('.page-breadcrumb');
     var breadcrumbHTML = breadcrumbNav ? breadcrumbNav.innerHTML : '';
     return {
@@ -1073,8 +1083,8 @@
       toggleSidebar(false);
     }
 
-    document.dispatchEvent(new Event('reader-page-change'));
-    restoreVisit(targetURL.hash);
+    // The app takes a reader back to a place of its own.
+    if (document.dispatchEvent(new Event('reader-page-change', { cancelable: !!askApp }))) restoreVisit(targetURL.hash);
 
     if (typeof window.__saveRecentPage === 'function') {
       window.__saveRecentPage();
@@ -1084,7 +1094,8 @@
     }
   }
 
-  function replacePageContent(payload, patch) {
+  // fromStart says that the new page is shown from its first line.
+  function replacePageContent(payload, patch, fromStart) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
     if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
@@ -1103,10 +1114,12 @@
       breadcrumbNav.innerHTML = payload.breadcrumbHTML;
     }
     setLanguageTargets(payload.languages);
-    if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
-    if (window.__wrapTables) window.__wrapTables(mainContent);
+    // All of the page is changed before any of it is measured.
+    if (window.__addCopyButtons) window.__addCopyButtons(mainContent, true);
+    if (window.__wrapTables) window.__wrapTables(mainContent, true);
     if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
-    mdpress.wrapPhrases(mainContent);
+    mdpress.wrapPhrases(mainContent, fromStart);
+    if (window.__measureBlocks) window.__measureBlocks(mainContent);
     return held;
   }
 
@@ -1130,7 +1143,13 @@
     return shown;
   }
 
-  function navigateClientSide(target, fromHistory = false) {
+  // Resolves to whether the reader leaves this page, and with 'place' when
+  // the app takes them to a place of its own on the next.
+  function leaveFor(target, askedByApp) {
+    return askApp ? askApp.postMessage({ address: target.href, asked: askedByApp }) : true;
+  }
+
+  function navigateClientSide(target, fromHistory = false, askedByApp = false) {
     if (!mainContent) {
       window.location.href = target.url.toString();
       return Promise.resolve();
@@ -1141,19 +1160,30 @@
     setNavigating(true);
     beginRouteProgress();
 
+    var payload;
     navigation.finished = fetchPagePayload(target.url, navigation.signal)
-      .then(function(payload) {
-        if (navigation.signal.aborted) return;
+      .then(function(page) {
+        payload = page;
+        return !navigation.signal.aborted && leaveFor(target.url, askedByApp);
+      })
+      .then(function(leaves) {
+        if (navigation.signal.aborted) return false;
+        if (!leaves) {
+          // Back has already changed the address of the page that stays.
+          if (fromHistory) history.pushState(null, '', new URL(currentFile, siteRoot));
+          return false;
+        }
         // On popstate the browser already changed location. Never push a
         // duplicate entry or save the outgoing scroll under the incoming URL.
         if (fromHistory) visit = history.state.mdpressVisit;
         else pushVisit(publishedAddress(payload, target.url).href);
         // Resolve relative image and breadcrumb URLs against the new page.
-        replacePageContent(payload);
+        replacePageContent(payload, null, !fromHistory && !target.hash && leaves !== 'place');
         finalizeNavigation(target.url);
+        return true;
       })
       .catch(function(err) {
-        if (navigation.signal.aborted) return;
+        if (navigation.signal.aborted || askedByApp) return false;
         console.warn('[mdpress] Falling back to full navigation', err);
         window.location.href = target.url.toString();
       })
@@ -1340,6 +1370,47 @@
       goToChapterStart();
     }
     return true;
+  }
+
+  if (askApp) {
+    // The app turns to a chapter itself when this answers false.
+    window.__mdpressTurnPage = function(href) {
+      var target = getClientNavigation({href: href});
+      if (!target || target.file === currentFile) return false;
+      return navigateClientSide(target, false, true);
+    };
+    // Its pages are at hand, so the chapters on either side can be ready.
+    var readAhead;
+    var warmNeighbors = function() {
+      clearTimeout(readAhead);
+      readAhead = setTimeout(function() {
+        mainContent.querySelectorAll('.page-nav a').forEach(function(link) { warmPageCache(link.href); });
+      }, 150);
+    };
+    document.addEventListener('reader-page-change', warmNeighbors);
+    document.addEventListener('reader-book-rebuild', warmNeighbors);
+    warmNeighbors();
+    // The app has put a rebuilt book in place of the one being read.
+    window.__mdpressShowRebuilt = async function() {
+      if (pendingNavigation) return false;
+      var address = new URL(window.location.href);
+      var prior = pageCache.get(pageKey(address));
+      pageCache.clear();
+      pageRequests.clear();
+      var payload = await fetchPagePayload(address, undefined, true).catch(function() { return null; });
+      var stays = function() { return !!payload && !pendingNavigation && pageKey(location) === pageKey(address); };
+      if (!stays()) return false;
+      // An edit elsewhere in the book leaves this page as it is.
+      if (!prior || prior.contentHTML !== payload.contentHTML || prior.title !== payload.title ||
+          mainContent.querySelector('.mdpress-inline-edit, .mdpress-inline-hidden')) {
+        if (!await leaveFor(address, true) || !stays()) return false;
+        replacePageContent(payload, { media: '' });
+        finalizeNavigation(address);
+      }
+      pageCache.set(pageKey(address), payload);
+      document.dispatchEvent(new Event('reader-book-rebuild'));
+      return true;
+    };
   }
 
   window.__mdpressNavigate = function(href) {
@@ -2521,7 +2592,7 @@
       return lang === 'text' ? '' : lang;
     }
 
-    function addCopyButtons(root) {
+    function addCopyButtons(root, unmeasured) {
       var pres = (root || document).querySelectorAll('pre');
       for (var i = 0; i < pres.length; i++) {
         var pre = pres[i];
@@ -2542,7 +2613,7 @@
         btn.setAttribute('aria-label', __ui.copy);
         wrapper.appendChild(btn);
       }
-      mdpress.fitTallBlocks(document.querySelector('.content') || document, __ui);
+      if (!unmeasured) mdpress.fitTallBlocks(document.querySelector('.content') || document, __ui);
     }
     document.addEventListener('click', function(e) {
       var btn = e.target.closest('.copy-btn');
@@ -2571,7 +2642,7 @@
     }
     // Wide tables get a horizontal scroll container so a phone-width
     // viewport scrolls them instead of breaking cell text mid-word.
-    function wrapTables(root) {
+    function wrapTables(root, unmeasured) {
       if (!root) return;
       root.querySelectorAll('.content table, table').forEach(function(table) {
         if (!table.closest('.content')) return;
@@ -2582,7 +2653,7 @@
         wrap.appendChild(table);
       });
       markLongRunCells(root);
-      markScrollRegions(root);
+      if (!unmeasured) markScrollRegions(root);
       labelTaskItems(root);
     }
     // A code block or table that scrolls sideways must be reachable from the
@@ -2590,12 +2661,19 @@
     // ones that do overflow become tab stops, and they are checked again
     // whenever their width changes.
     var scrollObserver = window.ResizeObserver ? new ResizeObserver(function(entries) {
-      entries.forEach(function(entry) { markScrollRegion(entry.target); });
+      markRegions(entries.map(function(entry) { return entry.target; }));
     }) : null;
-    function markScrollRegion(el) {
+    function scrollsInside(el) {
       var style = getComputedStyle(el);
-      var scrolls = (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
+      return (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
         (/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1);
+    }
+    // Every region is measured before any is marked, which takes one layout.
+    function markRegions(regions) {
+      var scrolling = regions.map(scrollsInside);
+      regions.forEach(function(el, i) { markScrollRegion(el, scrolling[i]); });
+    }
+    function markScrollRegion(el, scrolls) {
       if (scrolls && !el.hasAttribute('tabindex')) {
         // Regions are told apart by their place on the page ("Table 2").
         var caption = el.querySelector(':scope > table > caption');
@@ -2611,10 +2689,9 @@
       }
     }
     function markScrollRegions(root) {
-      (root || document).querySelectorAll('.content pre, .content .table-scroll').forEach(function(el) {
-        markScrollRegion(el);
-        if (scrollObserver) scrollObserver.observe(el);
-      });
+      var regions = Array.from((root || document).querySelectorAll('.content pre, .content .table-scroll'));
+      markRegions(regions);
+      if (scrollObserver) regions.forEach(function(el) { scrollObserver.observe(el); });
     }
     // A task list's checkbox is named by the words of its item.
     function labelTaskItems(root) {
@@ -2633,6 +2710,10 @@
     mdpress.wrapPhrases(document.querySelector('.content'));
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
+    window.__measureBlocks = function(root) {
+      mdpress.fitTallBlocks(root, __ui);
+      markScrollRegions(root);
+    };
   })();
 
   /* ===== Selection Highlight ===== */

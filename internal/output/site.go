@@ -346,7 +346,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
-	shared, err := writeSharedSiteAssets(assets, g.CSS, g.readingShare)
+	shared, err := writeSharedSiteAssets(assets, g.CSS, g.readingShare, g.ReadingPreview)
 	if err != nil {
 		return err
 	}

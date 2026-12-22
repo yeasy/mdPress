@@ -423,6 +423,8 @@ type wsClient struct {
 - 两者共用 `desktop/macos/live-preview` 中的 CodeMirror 编辑器。修改后需重新生成并提交打包文件，CI 会核对。
 - `desktop/app` 的界面进程在沙箱中运行，只能使用 `preload.cjs` 提供的接口。文件读写和引擎调用都在主进程中，导出时禁用插件和原始 HTML。
 - `desktop/macos` 的 `LocalHistory.swift` 把 Markdown 文件的旧版本存放在 Application Support，每个版本是一份完整文件。`MarkdownDraft.save` 会留存被替换的内容。收到其他应用的改动时，磁盘上已是新内容，因此旧文本取自上一次的内存搜索索引。独立测试不设置 `LocalHistory.shared`，不会写入真实的历史记录。
+- 图书阅读器从 `mdpress-book://` 载入页面（`ReaderPages.swift`），因为 WebKit 不允许从磁盘打开的页面读取其他页面。这样站点脚本就能像已发布的网站一样，只替换正文来翻章。翻章前脚本会先询问应用（`mdpressTurnPage`），由应用结束页内编辑，并交接阅读位置。自带脚本的章节仍作为新页面载入。
+- 保存后，阅读器保留当前页面，由 `window.__mdpressShowRebuilt` 只换入有变化的块。书的样式、图片等文件有变化，或当前章节已不存在时，应用会另开一个阅读器（`ReaderPages.sharesFiles`）。
 - 未保存的文字由 `drafts.cjs` 写入用户数据目录，每个会话一个文件，保存或放弃后删除。恢复时保留原文件的版本标识，外部改动仍会提示冲突。
 
 ## 4. 数据流说明

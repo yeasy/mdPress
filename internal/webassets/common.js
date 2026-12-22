@@ -158,11 +158,12 @@ var mdpress = (function() {
       box.addEventListener('mdpress-reveal', open);
       box.style.setProperty('--mdpress-fold', limit);
       box.appendChild(button);
-      // The fade is measured from the block, which may have a header above it.
-      var head = box.querySelector(':scope > pre, :scope > svg').getBoundingClientRect().top - box.getBoundingClientRect().top;
-      box.style.setProperty('--mdpress-fold-head', Math.max(0, Math.round(head)) + 'px');
-      show(!!opened[key]);
+      folds.push({ box: box, show: function() { show(!!opened[key]); } });
     }
+
+    // Changing one block and measuring the next would lay out the page once
+    // for each, so all are measured together.
+    var folds = [];
 
     root.querySelectorAll('.code-wrapper, .code-block-wrapper').forEach(function(box, index) {
       var pre = box.querySelector('pre');
@@ -170,22 +171,35 @@ var mdpress = (function() {
       if (lines > 60) fold(box, '31rem', ui.showAllLines.replace('%d', lines), 'code ' + index);
     });
 
+    var diagrams = [];
     root.querySelectorAll('.mermaid-diagram, .plantuml-diagram').forEach(function(box, index) {
       var svg = box.querySelector(':scope > svg');
       var width = svg ? parseFloat(svg.getAttribute('width')) : 0;
       var height = svg ? parseFloat(svg.getAttribute('height')) : 0;
       if (!(width > 0 && height > screenful) || !svg.hasAttribute('viewBox')) return;
       svg.style.width = Math.round(width * shrunk(height) / height) + 'px';
-      if (svg.getBoundingClientRect().height > screenful * 1.5) {
-        // Opened on purpose, it is worth its full size.
-        svg.style.width = '';
-        fold(box, screenful + 'px', ui.showWholeDiagram, 'diagram ' + index);
-      }
+      diagrams.push({ box: box, svg: svg, index: index });
+    });
+    diagrams.filter(function(diagram) {
+      return diagram.svg.getBoundingClientRect().height > screenful * 1.5;
+    }).forEach(function(diagram) {
+      // Opened on purpose, it is worth its full size.
+      diagram.svg.style.width = '';
+      fold(diagram.box, screenful + 'px', ui.showWholeDiagram, 'diagram ' + diagram.index);
     });
 
-    root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img').forEach(function(img) {
-      function fit() {
-        var box = img.getBoundingClientRect();
+    // The fade is measured from the block, which may have a header above it.
+    folds.map(function(fold) {
+      return fold.box.querySelector(':scope > pre, :scope > svg').getBoundingClientRect().top - fold.box.getBoundingClientRect().top;
+    }).forEach(function(head, i) {
+      folds[i].box.style.setProperty('--mdpress-fold-head', Math.max(0, Math.round(head)) + 'px');
+      folds[i].show();
+    });
+
+    var pictures = Array.from(root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img'));
+    var boxes = pictures.map(function(img) { return img.getBoundingClientRect(); });
+    pictures.forEach(function(img, i) {
+      function fit(box) {
         if (box.height <= screenful || img.style.width || img.style.height || img.style.maxHeight) return;
         var limit = Math.round(shrunk(box.height));
         img.style.maxHeight = limit + 'px';
@@ -194,10 +208,10 @@ var mdpress = (function() {
       }
       // A picture that states its size has its place, and so its height,
       // before it arrives.
-      fit();
+      fit(boxes[i]);
       if (!img.complete) img.addEventListener('load', function() {
         if (img.style.maxHeight && /px$/.test(img.style.width)) img.style.width = 'auto';
-        else fit();
+        else fit(img.getBoundingClientRect());
       }, { once: true });
     });
   }

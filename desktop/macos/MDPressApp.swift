@@ -386,9 +386,15 @@ private final class Workspace: ObservableObject {
     @Published private(set) var epub: EPUBBook?
     @Published private(set) var standaloneRevision = 0
     @Published private var activeHTMLSource: URL?
+    /// Names the reader. A rebuilt book shown in the reader already open keeps
+    /// its name, so that the reader stays although the preview is another.
+    private(set) var readerName: URL?
+    private var rebuiltInPlace: URL?
     @Published private(set) var preview: URL? {
         didSet {
             guard preview != oldValue else { return }
+            if preview == nil || preview != rebuiltInPlace { readerName = preview }
+            rebuiltInPlace = nil
             // An open panel follows the rebuilt book at once, keeping its list until the new one is ready.
             if showsSectionRelations, let preview {
                 sectionRelations.follow(latestReadingPosition ?? readingPosition, in: preview)
@@ -3170,10 +3176,11 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func refreshInlinePreview() {
+    /// Builds the book again once the changes that belong together are in.
+    func refreshInlinePreview(after pause: Duration = .milliseconds(180)) {
         guard previewNeedsRefresh, canUseReader, !isChangingProjectView, canRefreshSavedPreview,
               inlineEdits?.token == nil, let folder, !folder.isOpeningBook, let preview else { return }
-        prepareProjectBook(folder, refreshing: preview)
+        prepareProjectBook(folder, refreshing: preview, after: pause)
     }
 
     private var canRefreshSavedPreview: Bool {
@@ -3181,7 +3188,7 @@ private final class Workspace: ObservableObject {
         return requestedSourceReload?.source == change.source && requestedSourceReload?.revision == change.revision
     }
 
-    private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil,
+    private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil, after pause: Duration = .zero,
                                     keepingFileOpen: Bool = false) {
         cancelBookPreparation()
         if keepingFileOpen {
@@ -3197,7 +3204,7 @@ private final class Workspace: ObservableObject {
             do {
                 if let stalePreview {
                     // Several files saved together need one build.
-                    if stalePreview != uncheckedPreview { try await Task.sleep(for: .milliseconds(180)) }
+                    if stalePreview != uncheckedPreview { try await Task.sleep(for: pause) }
                     guard inlineEdits?.token == nil, canUseReader, canRefreshSavedPreview else { return }
                 }
                 let revision = previewRevision
@@ -3211,8 +3218,9 @@ private final class Workspace: ObservableObject {
                 var installed = false
                 if stalePreview == nil && !keepingFileOpen { await folder.checkpoint() }
                 let unchecked = uncheckedPreview.flatMap { $0 == stalePreview ? $0 : nil }
-                let (built, isSame) = await Task.detached(priority: .userInitiated) {
-                    (BuiltPreview(rendered), unchecked.map { SavedPreview.isSame($0, rendered) } ?? false)
+                let (built, isSame, sharesFiles) = await Task.detached(priority: .userInitiated) {
+                    (BuiltPreview(rendered), unchecked.map { SavedPreview.isSame($0, rendered) } ?? false,
+                     stalePreview.map { ReaderPages.sharesFiles($0, rendered) } ?? false)
                 }.value
                 let saving = Task.detached(priority: .utility) {
                     SavedPreview.save(rendered, of: root, engine: Workspace.engineURL, language: DesktopExport.readerLanguage,
@@ -3228,6 +3236,22 @@ private final class Workspace: ObservableObject {
                 }
                 var picture: NSImage?
                 if let stalePreview {
+                    if sharesFiles, !Task.isCancelled, self.folder === folder, preview == stalePreview, canUseReader,
+                       canRefreshSavedPreview, inlineEdits?.token == nil, revision == previewRevision,
+                       let position = await readerActions.showRebuilt(rendered) {
+                        // The reader has the new pages now, whatever else was
+                        // asked for in the meantime.
+                        guard self.folder === folder, preview == stalePreview, !showsFileDocument else { return }
+                        let isCurrent = !Task.isCancelled && revision == previewRevision
+                        readingPosition = position
+                        rebuiltInPlace = rendered
+                        installed = install(built, in: folder)
+                        if !isCurrent {
+                            previewNeedsRefresh = true
+                            refreshInlinePreview()
+                        }
+                        return
+                    }
                     async let page = readerActions.pictureOfPage()
                     let position = await readerActions.captureBookmarkPosition()
                     picture = await page
@@ -3336,7 +3360,8 @@ private final class Workspace: ObservableObject {
                                                   requestedSourceReload = externalChanges[source]
                                                   invalidateProjectBook()
                                               },
-                                              didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] file, revision in
+                                              // A click may open the next passage at once.
+                                              didFinish: { [weak self] in self?.refreshInlinePreview(after: .milliseconds(40)) }) { [weak self, weak folder] file, revision in
             guard let self, let folder, self.folder === folder else { return }
             self.invalidateProjectBook()
             if let source = folder.snapshot?.fileURL(for: file) {
@@ -5239,7 +5264,7 @@ private struct WorkspaceView: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                reader.id(preview)
+                reader.id(workspace.readerName ?? preview)
                     .background { ReaderCurtainView(curtain: workspace.readerActions.curtain) }
                     .overlay {
                         ReaderSelectionMenu(
@@ -6491,7 +6516,8 @@ extension Workspace {
         try await wait("the old page") { workspace.preview != nil }
         precondition(workspace.uncheckedPreview == workspace.preview, "The old page comes before the build")
         try await wait("the new page") { await page(workspace).contains("Second paragraph 60") }
-        precondition(settled(workspace) && DesktopExport.previewBuilds == 2)
+        try await wait("the new book to settle") { settled(workspace) }
+        precondition(DesktopExport.previewBuilds == 2)
         precondition(workspace.readingPosition?.chapter == "two.html", "The reader stays in the same chapter")
         let fresh = try await DesktopExport(executable: engineURL).makePreview(book: book)
         precondition(SavedPreview.isSame(fresh, workspace.preview!), "The pages are those of a new build")
@@ -6509,6 +6535,35 @@ extension Workspace {
         try await wait("the check to finish") { settled(workspace) }
         precondition(DesktopExport.previewBuilds == builds + 1 && workspace.preview == shown)
         try await wait("the preview to be saved once more") { isSaved() }
+
+        // Saved while open: the reader stays and shows the new text.
+        let reader = workspace.readerActions.webView, before = workspace.preview!
+        func save(_ word: String) throws {
+            try text(word).write(to: chapter, atomically: true, encoding: .utf8)
+            workspace.sourceDidSave(chapter, revision: ReaderSourceMonitor.Revision.read(at: chapter))
+        }
+        try save("Third")
+        try await wait("the text saved while reading") { await page(workspace).contains("Third paragraph 60") }
+        try await wait("the rebuilt book to settle") { settled(workspace) }
+        precondition(workspace.readerActions.webView === reader && workspace.preview != before, "A save must not start another reader")
+        precondition(!files.fileExists(atPath: before.path), "The pages before the save are deleted")
+        // Two saves in a row end with the later one.
+        try save("Fourth")
+        try await Task.sleep(for: .milliseconds(250))
+        try save("Fifth")
+        try await wait("the later save") { await page(workspace).contains("Fifth paragraph 60") }
+        try await wait("the later book to settle") { settled(workspace) }
+        // A page cannot change its styles on the way.
+        try "style:\n  custom_css: look.css\n".write(to: book.appendingPathComponent("book.yaml"), atomically: true, encoding: .utf8)
+        try "p { letter-spacing: 1px; }".write(to: book.appendingPathComponent("look.css"), atomically: true, encoding: .utf8)
+        try save("Sixth")
+        try await wait("the page in its new style") {
+            guard workspace.readerActions.webView !== reader else { return false }
+            return await page(workspace).contains("Sixth paragraph 60")
+        }
+        try await wait("the restyled book to settle") { settled(workspace) }
+        try files.removeItem(at: book.appendingPathComponent("book.yaml"))
+        try files.removeItem(at: book.appendingPathComponent("look.css"))
         close(workspace)
 
         // A book that no longer builds must not go on showing old pages.

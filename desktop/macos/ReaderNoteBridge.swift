@@ -238,7 +238,9 @@ enum ReaderNoteBridge {
             }, true);
 
             window.__mdpressCaptureNoteTarget = capture;
-            window.__mdpressRenderNotes = render;
+            let shown;
+            window.__mdpressRenderNotes = notes => { shown = notes; render(notes); };
+            document.addEventListener("reader-page-change", () => { if (shown) render(shown); });
             window.__mdpressRevealNote = reveal;
         })()
         """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: ReaderPositionBridge.world)

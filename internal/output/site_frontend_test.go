@@ -246,7 +246,7 @@ func TestSiteSharedAssetNamesTrackContent(t *testing.T) {
 	name := func(t *testing.T, css string) string {
 		t.Helper()
 		dir := t.TempDir()
-		shared, err := writeSharedSiteAssets(newAssetExtractor(dir), css, false)
+		shared, err := writeSharedSiteAssets(newAssetExtractor(dir), css, false, false)
 		if err != nil {
 			t.Fatalf("writeSharedSiteAssets failed: %v", err)
 		}

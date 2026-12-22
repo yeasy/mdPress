@@ -124,6 +124,14 @@ final class ReaderActions: ObservableObject {
         }
     }
 
+    /// Shows a rebuilt book in the reader already open, keeping the reader's
+    /// place. Returns that place, or nil with the old pages still shown when
+    /// the book needs a new reader.
+    func showRebuilt(_ directory: URL) async -> ReadingPosition? {
+        guard let webView, let navigation else { return nil }
+        return await navigation.showRebuilt(directory, in: webView)
+    }
+
     /// Keeps this picture under the next reader until it has drawn its page.
     func holdPage(_ image: NSImage?) {
         if let image { curtain.hold(image) } else { curtain.lift() }
@@ -229,11 +237,16 @@ struct LocalBookReader: NSViewRepresentable {
         ReaderDiagnosticsBridge.messageName, ReaderPositionBridge.messageName, ReaderSelectionBridge.messageName
     ]
 
+    // Asked by the book's own script, which waits for the answer.
+    private static let requestNames = ["mdpressSearchIndex", Navigation.turnRequest]
+
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
-                                                                    name: "mdpressSearchIndex")
+        configuration.setURLSchemeHandler(context.coordinator.pages, forURLScheme: ReaderPages.scheme)
+        for name in Self.requestNames {
+            configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: name)
+        }
         configuration.userContentController.addUserScript(WKUserScript(
             source: "document.documentElement.setAttribute('data-native-sidebar', '')",
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: ReaderPositionBridge.world
@@ -266,12 +279,13 @@ struct LocalBookReader: NSViewRepresentable {
         for name in messageNames {
             controller.removeScriptMessageHandler(forName: name, contentWorld: ReaderPositionBridge.world)
         }
-        controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
+        for name in requestNames { controller.removeScriptMessageHandler(forName: name, contentWorld: .page) }
         coordinator.detach(from: view)
         coordinator.stopRevealing()
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.update(self)
         if view.pageZoom != zoom { view.pageZoom = zoom }
         context.coordinator.updateTypography(typography.value, in: view)
         context.coordinator.updateAppearance(appearance, accent: accent, in: view)
@@ -280,20 +294,26 @@ struct LocalBookReader: NSViewRepresentable {
     }
 
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
-        private let directory: URL
+        static let turnRequest = "mdpressTurnPage"
+        let pages: ReaderPages
+        private var directory: URL { pages.directory }
         private var appearance: ReaderAppearance
         private var accent: ReaderAccent
         private var typography: ReaderTypography?
         private weak var actions: ReaderActions?
-        private let onProjectLink: ((String, String?) -> Void)?
-        private let onEdit: ((ReaderEditTarget) -> Void)?
-        private let inlineEdits: ReaderInlineEditSession?
-        private let chapterForLink: ((String, String) -> String?)?
-        private let openExternalLink: (URL) -> Void
+        private var onProjectLink: ((String, String?) -> Void)?
+        private var onEdit: ((ReaderEditTarget) -> Void)?
+        private var inlineEdits: ReaderInlineEditSession?
+        private var chapterForLink: ((String, String) -> String?)?
+        private var openExternalLink: (URL) -> Void
         private let offersSampleCopy: Bool
-        private let onPositionChange: (ReadingPosition) -> Void
+        private var onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
+        /// The chapter the app asked the page to turn to.
+        private var requestedTurn: RequestedTurn?
+        /// The session of the page about to replace the one on screen.
+        private var nextSession: String?
         private var searchRequest: FolderSearchRequest?
         private var notes: [ReaderNote]?
         private var inlineFallback: ReaderEditTarget?
@@ -311,8 +331,26 @@ struct LocalBookReader: NSViewRepresentable {
             let completion: ((Bool) -> Void)?
         }
 
+        private final class RequestedTurn {
+            let address: URL
+            let position: ReadingPosition?
+            var completion: ((Bool) -> Void)?
+
+            init(address: URL, position: ReadingPosition?, completion: ((Bool) -> Void)?) {
+                self.address = address
+                self.position = position
+                self.completion = completion
+            }
+
+            func finish(_ opened: Bool) {
+                let completion = completion
+                self.completion = nil
+                completion?(opened)
+            }
+        }
+
         init(_ reader: LocalBookReader) {
-            directory = reader.directory.resolvingSymlinksInPath()
+            pages = ReaderPages(reader.directory)
             appearance = reader.appearance
             accent = reader.accent
             actions = reader.actions
@@ -324,6 +362,17 @@ struct LocalBookReader: NSViewRepresentable {
             chapterForLink = reader.chapterForLink
             openExternalLink = reader.openExternalLink
             offersSampleCopy = reader.offersSampleCopy
+            onPositionChange = reader.onPositionChange
+        }
+
+        /// A rebuilt book keeps its reader but comes with a new editing session.
+        func update(_ reader: LocalBookReader) {
+            guard reader.directory.resolvingSymlinksInPath() == directory else { return }
+            onProjectLink = reader.onProjectLink
+            onEdit = reader.onEdit
+            inlineEdits = reader.inlineEdits
+            chapterForLink = reader.chapterForLink
+            openExternalLink = reader.openExternalLink
             onPositionChange = reader.onPositionChange
         }
 
@@ -371,11 +420,14 @@ struct LocalBookReader: NSViewRepresentable {
 
         func openBook(at position: ReadingPosition?, in view: WKWebView) {
             let chapter = position.flatMap(resolveChapter)
-            let navigation = view.loadFileURL(chapter ?? directory.appendingPathComponent("index.html"),
-                                              allowingReadAccessTo: directory)
+            let navigation = load(chapter ?? directory.appendingPathComponent("index.html"), in: view)
             if let position, chapter != nil, let navigation {
                 destination = Destination(navigation: navigation, position: position, completion: nil)
             }
+        }
+
+        private func load(_ page: URL, in view: WKWebView) -> WKNavigation? {
+            pages.address(of: page).flatMap { view.load(URLRequest(url: $0)) }
         }
 
         func navigate(to position: ReadingPosition, in view: WKWebView, completion: @escaping (Bool) -> Void) {
@@ -392,18 +444,112 @@ struct LocalBookReader: NSViewRepresentable {
             }
             cancelDestination()
             if let session = positionSession, !view.isLoading,
-               view.url?.resolvingSymlinksInPath().path == chapter.resolvingSymlinksInPath().path {
+               view.url.flatMap(pages.file(at:)) == chapter.resolvingSymlinksInPath() {
                 view.callAsyncJavaScript(
                     "return window.__mdpressJumpPosition?.(session, saved)",
                     arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(position)],
                     in: nil, in: ReaderPositionBridge.world,
                     completionHandler: { result in completion((try? result.get()) as? Bool == true) }
                 )
-            } else if let navigation = view.loadFileURL(chapter, allowingReadAccessTo: directory) {
+            } else if positionSession != nil, !view.isLoading, let address = pages.address(of: chapter) {
+                let turn = RequestedTurn(address: address, position: position, completion: completion)
+                Task { [weak self, weak view] in
+                    guard let self, let view, requestedTurn === turn,
+                          !(await self.turn(turn, in: view)), requestedTurn === turn else { return }
+                    requestedTurn = nil
+                    open(chapter, at: position, in: view, completion: turn.finish)
+                }
+                requestedTurn = turn
+            } else {
+                open(chapter, at: position, in: view, completion: completion)
+            }
+        }
+
+        private func open(_ chapter: URL, at position: ReadingPosition, in view: WKWebView,
+                          completion: @escaping (Bool) -> Void) {
+            if let navigation = load(chapter, in: view) {
                 destination = Destination(navigation: navigation, position: position, completion: completion)
             } else {
                 completion(false)
             }
+        }
+
+        /// Asks the page to swap its text for another chapter's. Returns false
+        /// when it cannot, so that the chapter has to load as a new document.
+        private func turn(_ turn: RequestedTurn, in view: WKWebView, rebuilt: Bool = false) async -> Bool {
+            let turned = try? await view.callAsyncJavaScript(
+                rebuilt ? "return await window.__mdpressShowRebuilt?.()" : "return await window.__mdpressTurnPage?.(address)",
+                arguments: ["address": turn.address.absoluteString], in: nil, contentWorld: .page)
+            guard turned as? Bool == true else { return false }
+            if requestedTurn === turn { requestedTurn = nil }
+            let shown = try? await view.callAsyncJavaScript("return await window.__mdpressTurned?.()", arguments: [:],
+                                                            in: nil, contentWorld: ReaderPositionBridge.world)
+            turn.finish(shown as? Bool == true)
+            return true
+        }
+
+        /// The page is about to swap its text, on its own account or because
+        /// the app asked. Hands it what a newly loaded page would be told.
+        private func prepareTurn(to address: URL, asked: Bool, in view: WKWebView) async -> Bool {
+            guard actions?.webView === view, pages.file(at: address) != nil, await finishInlineEditing() else { return false }
+            let requested = asked ? requestedTurn : nil
+            if asked {
+                // The app has asked for another chapter since.
+                guard requested?.address == address else { return false }
+            } else {
+                // A reader who chose another chapter meanwhile goes there.
+                cancelRequestedTurn()
+            }
+            let session = UUID().uuidString
+            var arguments = startArguments(session: session, position: requested?.position)
+            arguments["address"] = address.absoluteString
+            guard (try? await view.callAsyncJavaScript(
+                "window.__mdpressPrepareTurn(address, session, saved, hit, clickDelay, inline); return true",
+                arguments: arguments, in: nil, contentWorld: ReaderPositionBridge.world)) as? Bool == true,
+                  actions?.webView === view else { return false }
+            nextSession = session
+            return true
+        }
+
+        func showRebuilt(_ directory: URL, in view: WKWebView) async -> ReadingPosition? {
+            guard actions?.webView === view, positionSession != nil, !view.isLoading, requestedTurn == nil,
+                  inlineEdits?.token == nil, let address = view.url, pages.file(at: address) != nil,
+                  let position = await withCheckedContinuation({ done in
+                      capturePosition(in: view, includePassage: true) { done.resume(returning: $0) }
+                  }), actions?.webView === view, view.url == address, requestedTurn == nil else { return nil }
+            let previous = self.directory
+            pages.replaceDirectory(with: directory)
+            let turn = RequestedTurn(address: address, position: position, completion: nil)
+            requestedTurn = turn
+            if await self.turn(turn, in: view, rebuilt: true) { return position }
+            if requestedTurn === turn { requestedTurn = nil }
+            pages.replaceDirectory(with: previous)
+            return nil
+        }
+
+        /// The first word from a swapped page: it is the one on screen now.
+        private func adoptTurnedPage(_ session: Any?) {
+            guard let nextSession, session as? String == nextSession else { return }
+            positionSession = nextSession
+            self.nextSession = nil
+            actions?.selectionChanged(nil)
+        }
+
+        private func startArguments(session: String, position: ReadingPosition?) -> [String: Any] {
+            let inline: Any
+            if let inlineEdits {
+                var settings = ReaderInlineEditBridge.labels
+                settings["autosave"] = inlineEdits.autosaveEnabled
+                inline = settings
+            } else if offersSampleCopy {
+                inline = ReaderInlineEditBridge.sampleLabels
+            } else {
+                inline = NSNull()
+            }
+            return ["session": session, "saved": ReaderPositionBridge.restorationArguments(position),
+                    "hit": ReaderPositionBridge.searchArguments(searchRequest),
+                    "clickDelay": inlineEdits != nil ? 1 : (onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000),
+                    "inline": inline]
         }
 
         func detach(from view: WKWebView) {
@@ -499,6 +645,7 @@ struct LocalBookReader: NSViewRepresentable {
             // not keep its text hidden for long.
             revealAfter(.seconds(1), webView)
             positionSession = nil
+            nextSession = nil
             if actions?.webView === webView { actions?.selectionChanged(nil) }
         }
 
@@ -510,22 +657,9 @@ struct LocalBookReader: NSViewRepresentable {
             if target != nil { destination = nil }
             let session = UUID().uuidString
             positionSession = session
-            let inline: Any
-            if let inlineEdits {
-                var settings = ReaderInlineEditBridge.labels
-                settings["autosave"] = inlineEdits.autosaveEnabled
-                inline = settings
-            } else if offersSampleCopy {
-                inline = ReaderInlineEditBridge.sampleLabels
-            } else {
-                inline = NSNull()
-            }
             webView.callAsyncJavaScript(
                 "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay, inline)",
-                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
-                            "hit": ReaderPositionBridge.searchArguments(searchRequest),
-                            "clickDelay": inlineEdits != nil ? 1 : (onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000),
-                            "inline": inline],
+                arguments: startArguments(session: session, position: target?.position),
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { [weak self, weak webView] result in
                     target?.completion?((try? result.get()) as? Bool == true)
@@ -556,6 +690,13 @@ struct LocalBookReader: NSViewRepresentable {
             let pending = destination
             destination = nil
             pending?.completion?(false)
+            cancelRequestedTurn()
+        }
+
+        private func cancelRequestedTurn() {
+            let pending = requestedTurn
+            requestedTurn = nil
+            pending?.finish(false)
         }
 
         private func applyAppearance(to view: WKWebView) {
@@ -595,7 +736,7 @@ struct LocalBookReader: NSViewRepresentable {
                    let path = String(components.percentEncodedPath.dropFirst()).removingPercentEncoding {
                     onProjectLink?(path, components.fragment)
                 }
-            } else if contains(target) {
+            } else if pages.file(at: target) != nil {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
@@ -607,9 +748,20 @@ struct LocalBookReader: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping (Any?, String?) -> Void) {
+            if message.name == Self.turnRequest {
+                guard message.frameInfo.isMainFrame, let view = message.webView,
+                      let request = message.body as? [String: Any], let asked = request["asked"] as? Bool,
+                      let address = (request["address"] as? String).flatMap(URL.init(string:)) else { return replyHandler(false, nil) }
+                Task {
+                    let position = asked ? requestedTurn?.position : nil
+                    let agreed = await prepareTurn(to: address, asked: asked, in: view)
+                    replyHandler(agreed && position?.isChapterStart == false ? "place" : agreed, nil)
+                }
+                return
+            }
             let index = directory.appendingPathComponent("search-index.json")
             guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url,
-                  contains(page), contains(index) else {
+                  pages.file(at: page) != nil, contains(index) else {
                 replyHandler(nil, "Search index is available to the current book only")
                 return
             }
@@ -661,13 +813,14 @@ struct LocalBookReader: NSViewRepresentable {
             if link.scheme != nil {
                 href = link.url
             } else {
-                let page = link.path.isEmpty ? view.url : chapterForLink?(link.path, source).flatMap(chapterURL)
+                let page = link.path.isEmpty ? view.url
+                    : chapterForLink?(link.path, source).flatMap(chapterURL).flatMap(pages.address(of:))
                 guard let page, var address = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return }
                 address.percentEncodedQuery = link.percentEncodedQuery
                 address.percentEncodedFragment = link.percentEncodedFragment
                 href = address.url
             }
-            guard let href, contains(href) || ["http", "https", "mailto"].contains(href.scheme ?? "") else { return }
+            guard let href, pages.file(at: href) != nil || ["http", "https", "mailto"].contains(href.scheme ?? "") else { return }
             view.callAsyncJavaScript("window.__mdpressFollowInlineLink?.(session, href)",
                                      arguments: ["session": session, "href": href.absoluteString], in: nil,
                                      in: ReaderPositionBridge.world, completionHandler: nil)
@@ -1001,17 +1154,19 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         private func readingPosition(from value: Any?, in view: WKWebView) -> ReadingPosition? {
+            let data = value as? [String: Any]
+            adoptTurnedPage(data?["session"])
             guard actions?.webView === view, let session = positionSession,
-                  let data = value as? [String: Any], data["session"] as? String == session,
-                  let address = data["url"] as? String, let page = URL(string: address), contains(page),
-                  let current = view.url, page.resolvingSymlinksInPath().path == current.resolvingSymlinksInPath().path,
+                  let data, data["session"] as? String == session,
+                  let address = data["url"] as? String, let page = URL(string: address).flatMap(pages.file(at:)),
+                  let current = view.url, page == pages.file(at: current),
                   let offset = data["offset"] as? Double, offset.isFinite, offset >= 0,
                   let fraction = data["fraction"] as? Double, fraction.isFinite, (0...1).contains(fraction) else {
                 return nil
             }
             let chapter = data["chapter"] as? String ?? ""
             let path = chapterURL(chapter) == nil
-                ? String(page.resolvingSymlinksInPath().path.dropFirst(directory.path.count + 1))
+                ? String(page.path.dropFirst(directory.path.count + 1))
                 : chapter
             guard chapterURL(path) != nil else { return nil }
             let passageOffset = data["passageOffset"] as? Double

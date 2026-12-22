@@ -480,15 +480,57 @@
   }
 
   // wrapPhrases prepares the Chinese blocks in root, root itself included.
-  // Blocks done before are done again, so it can follow any change.
-  function wrapPhrases(root) {
+  // Blocks done before are done again, so it can follow any change. A page
+  // about to be shown fromStart needs only its first screens at once: the rest
+  // follows a few blocks at a time, before the reader can get there.
+  function wrapPhrases(root, fromStart) {
     if (!segmenter || !root) return;
     var found = Array.from(root.querySelectorAll(blocks));
     if (root.nodeType === 1 && root.matches(blocks)) found.unshift(root);
     if (root.querySelector('.phrase-break')) found.forEach(unwrapBlock);
+    if (!fromStart) { wrapBlocks(found); return; }
+    // The page before is gone, with its blocks.
+    layouts.forEach(function(layout, block) {
+      if (block.isConnected) return;
+      layouts.delete(block);
+      if (resized) resized.unobserve(block);
+      if (approached) approached.unobserve(block);
+    });
+    var waits = found.length > many, at = 0, page = ++wrapping, resting = false;
+    // Told by its length, as measuring it would lay out the page once more:
+    // a screen of Chinese text holds fewer characters than it is pixels high.
+    for (var room = window.innerHeight * 1.5; at < found.length && room > 0; at++) room -= found[at].textContent.length + 30;
+    wrapBlocks(found.slice(0, at), waits);
+    // Not before the page is on screen. One that is hidden draws no frames.
+    if (at < found.length) {
+      requestAnimationFrame(function() { setTimeout(rest); });
+      setTimeout(rest, 200);
+    }
+    function rest() {
+      if (page !== wrapping || resting) return;
+      resting = true;
+      (function next() {
+        if (page !== wrapping) return;
+        var from = at, until = performance.now() + 8;
+        for (; at < found.length && performance.now() < until; at++) {
+          // An editor may have come to it first.
+          if (found[at].isConnected && !found[at].classList.contains('phrase-wrapped')) wrapBlock(found[at]);
+        }
+        setLines(found.slice(from, at), waits);
+        if (at < found.length) setTimeout(next);
+      })();
+    }
+  }
+  var wrapping = 0;
+
+  function wrapBlocks(found, waits) {
     found.forEach(wrapBlock);
+    setLines(found, waits);
+  }
+
+  function setLines(found, waits) {
     var paragraphs = found.filter(function(block) { return block.matches(running) && !block.closest('table'); });
-    var waits = !!approached && paragraphs.length > many;
+    waits = !!approached && (waits || paragraphs.length > many);
     paragraphs.forEach(function(block) {
       layouts.set(block, { waits: waits });
       if (waits) approached.observe(block);
