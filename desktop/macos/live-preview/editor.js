@@ -11,6 +11,7 @@ import { markFences, readPage } from "./page.js";
 import passageStyle from "./passage.css";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
+import { doubleClickWord, wordRange } from "./words.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
 
 let editor;
@@ -658,6 +659,7 @@ function open(text, options = {}) {
         drawSelection(),
         EditorView.lineWrapping,
         clickPastLineEnd,
+        doubleClickWord,
         EditorView.contentAttributes.of({
           "aria-label": options.label || "Markdown",
           autocapitalize: "off",
@@ -978,6 +980,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         drawSelection(),
         EditorView.lineWrapping,
         clickPastLineEnd,
+        doubleClickWord,
         EditorView.contentAttributes.of({
           "aria-label": label,
           "aria-keyshortcuts": "Meta+Enter Escape Meta+S",
@@ -1002,9 +1005,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             openingHit = null;
             if (!first || event.detail !== 2 || event.button !== 0 ||
                 event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
-            const word = view.state.wordAt(first.anchor);
-            if (!word || word.to < first.head) return false;
-            view.dispatch({ selection: word, userEvent: "select.pointer" });
+            view.dispatch({ selection: wordRange(view.state, first.anchor), userEvent: "select.pointer" });
             return true;
           },
         }),

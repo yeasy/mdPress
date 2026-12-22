@@ -152,6 +152,7 @@ async function testWebKit() {
     await testPassageClicks(browser);
     await testLinkBoundaryArrows(browser);
     await testLineEndClicks(browser);
+    await testDoubleClicks(browser);
     await testHeadingFolds(browser);
     await testMermaid(browser);
     await testVim(browser);
@@ -754,6 +755,44 @@ async function testLineEndClicks(browser) {
   assert.ok(column > 0 && column < 5, String(column));
   await page.close();
   console.log("WebKit line-end click checks passed.");
+}
+
+// Chinese has no spaces between words. A double click selects the word under
+// the pointer, not everything up to the next punctuation mark. The words here
+// are ones every browser's dictionary agrees on.
+async function testDoubleClicks(browser) {
+  const text = "发布工程师交付的产品是流程与工具，使用Lantern的时候 plain snake_case words。";
+  const page = await startPage(browser, text);
+  const pointOf = word => page.evaluate(word => {
+    const walker = document.createTreeWalker(document.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const index = node.data.indexOf(word);
+      if (index < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width * .7, y: rect.top + rect.height / 2 };
+    }
+    return null;
+  }, word);
+  const selected = () => page.evaluate(() => mdpressEditor.snapshot().selection?.text);
+  for (const word of ["发布", "产品", "流程", "工具", "Lantern", "时候", "plain", "snake_case"]) {
+    const { x, y } = await pointOf(word);
+    await page.mouse.dblclick(x, y);
+    assert.equal(await selected(), word);
+  }
+  // Dragging on from the second press adds whole words, either way.
+  for (const [from, to, want] of [["交付", "产品", "交付的产品"], ["产品", "交付", "交付的产品"]]) {
+    const start = await pointOf(from), end = await pointOf(to);
+    await page.mouse.click(start.x, start.y);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+    await page.mouse.up({ clickCount: 2 });
+    assert.equal(await selected(), want);
+  }
+  await page.close();
+  console.log("WebKit double-click checks passed.");
 }
 
 // With the caret on a heading its marks open dimmed. The chevron beside it

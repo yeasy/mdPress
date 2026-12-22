@@ -209,19 +209,27 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			plain := strings.Replace(link.typed, "X", "", 1)
 			waitForLinkTestSource(t, ctx, strings.Replace(text, plain, link.typed, 1))
 		})
-		t.Run("double click selects a word of a "+link.name, func(t *testing.T) {
-			ctx, address, text := startBuiltLinks(t, true)
-			point := linkTextPoint(t, ctx, link.selector, link.offset)
-			// Hold the source so both clicks land on the page, not in the editor.
-			if err := chromedp.Do(ctx, holdSource("GET"), point.click(1, 0), waitForHeldSource,
-				point.click(2, 0), releaseHeldSource,
-				chromedp.Poll[chromedp.Void](editorFocused+` &&
-					Boolean(document.activeElement.closest('.cm-editor').querySelector('.cm-selectionBackground'))`, chromedp.WithPollingTimeout(5*time.Second)),
-				assertPage(address+"/chapter.html"), browsertest.Keys("图")); err != nil {
-				t.Fatalf("replace the double-clicked word: %v", err)
-			}
-			waitForLinkTestSource(t, ctx, strings.Replace(text, strings.Replace(link.replaced, "图", link.word, 1), link.replaced, 1))
-		})
+		for _, mounted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("double click selects a word of a %s, editor open %t", link.name, mounted), func(t *testing.T) {
+				ctx, address, text := startBuiltLinks(t, true)
+				point := linkTextPoint(t, ctx, link.selector, link.offset)
+				// The second click lands on the page while the source is held,
+				// or else in the editor the first one opened.
+				clicks := []chromedp.Action[chromedp.Void]{holdSource("GET"), point.click(1, 0), waitForHeldSource, point.click(2, 0), releaseHeldSource}
+				if mounted {
+					clicks = []chromedp.Action[chromedp.Void]{point.click(1, 0), readyToEdit("Lantern"), point.click(2, 0)}
+				}
+				if err := chromedp.Do(ctx, clicks...); err != nil {
+					t.Fatalf("double click the link: %v", err)
+				}
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](editorFocused+` &&
+						Boolean(document.activeElement.closest('.cm-editor').querySelector('.cm-selectionBackground'))`, chromedp.WithPollingTimeout(5*time.Second)),
+					assertPage(address+"/chapter.html"), browsertest.Keys("图")); err != nil {
+					t.Fatalf("replace the double-clicked word: %v", err)
+				}
+				waitForLinkTestSource(t, ctx, strings.Replace(text, strings.Replace(link.replaced, "图", link.word, 1), link.replaced, 1))
+			})
+		}
 		t.Run("modified click opens a "+link.name, func(t *testing.T) {
 			ctx, _, _ := startBuiltLinks(t, true)
 			href, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`document.querySelector(%q).href`, link.selector)))

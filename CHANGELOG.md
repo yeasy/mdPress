@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Double-clicking a Chinese word in text you are editing, in the browser editor and in the Mac app, selects that word. It used to select everything up to the nearest punctuation mark. Dragging on from a double click adds whole words.
 - In Chrome, a line of Chinese text that starts with an opening bracket is no longer indented by half a character.
 - In a Chinese paragraph, a Latin word at the start of a line keeps its gap from the Chinese character after it.
 - Clicking a justified Chinese paragraph in the browser editor (`mdpress serve --edit`) no longer shifts its characters by a few pixels, most visibly in Safari.
