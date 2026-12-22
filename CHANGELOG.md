@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- On the site, clicking **My notes**, **Ask this book** or the reading assistant settings again closes the panel it opened. The button also stays highlighted while its panel is open.
+
 ---
 
 ## [0.32.0] - 2026-12-22

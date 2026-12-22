@@ -131,9 +131,9 @@
     el.setAttribute('role', 'status');
     return el;
   }
-  function openPanel(title) {
+  function openPanel(title, tool) {
     cancel();
-    const body = reader().openPanel(title);
+    const body = reader().openPanel(title, tool);
     panel = node('div', '', 'reader-ask');
     body.append(panel);
     return panel;
@@ -230,7 +230,7 @@
   }
 
   function settings() {
-    const view = openPanel(t('Reading assistant settings', '阅读助手设置'));
+    const view = openPanel(t('Reading assistant settings', '阅读助手设置'), 'reader-settings');
     const active = connection();
     const enabled = node('p');
     const turnOff = button(t('Turn off and clear questions', '关闭并清除问答'), 'reader-secondary', () => {
@@ -792,7 +792,7 @@
     s.returning = false;
     save();
     announce('reader-answer-change');
-    const view = openPanel(t('Ask this book', '问这本书'));
+    const view = openPanel(t('Ask this book', '问这本书'), 'reader-ask');
     view.append(node('small', (selected.route === 'ollama' ? t('Local model', '本地模型') : serviceName(selected)) + ' · ' + selected.model));
     if (selected.route !== 'ollama') {
       const name = serviceName(selected);

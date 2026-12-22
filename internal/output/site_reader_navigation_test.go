@@ -2,6 +2,7 @@ package output
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -166,6 +167,47 @@ func TestSiteReaderPanelOwnsShortcuts(t *testing.T) {
 		); err != nil {
 			t.Fatalf("reader shortcuts at width %d: %v", width, err)
 		}
+	}
+}
+
+func TestSiteReaderToolsToggleTheirPanel(t *testing.T) {
+	ctx := newBrowser(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(browserTestSite(t))))
+	defer srv.Close()
+	expect := func(step, title string, notes, settings bool) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+			const panel = document.getElementById('reader-panel');
+			const title = panel.hidden ? '' : document.getElementById('reader-panel-title').textContent;
+			const open = id => document.getElementById(id).getAttribute('aria-expanded');
+			const got = [title, open('reader-notes'), open('reader-settings')].join('|');
+			if (got !== %q) throw Error(%q + got);
+		})()`, fmt.Sprintf("%s|%t|%t", title, notes, settings), step+": "))
+	}
+	notes := chromedp.Click(chromedp.CSS("#reader-notes"))
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1400, 800),
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		expect("before any click", "", false, false),
+		notes,
+		expect("first click", "My notes", true, false),
+		notes,
+		expect("second click", "", false, false),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			if (document.activeElement.id !== 'reader-notes') throw Error('closing moved the focus off the button');
+			window.mdpressNotes.list([]);
+		})()`),
+		// The notes of one paragraph are another view: the button shows them all.
+		expect("notes of a paragraph", "Notes on this paragraph", false, false),
+		notes,
+		expect("from the paragraph's notes", "My notes", true, false),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('reader-settings').click()`),
+		expect("another tool", "Reading assistant settings", false, true),
+		notes,
+		expect("back to the notes", "My notes", true, false),
+		browsertest.Keys(kb.Escape),
+		expect("Escape", "", false, false),
+	); err != nil {
+		t.Fatal(err)
 	}
 }
 

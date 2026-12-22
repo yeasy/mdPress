@@ -336,7 +336,7 @@
     function list(subset) {
       clear();
       const all = !Array.isArray(subset), records = all ? marks() : subset;
-      const panel = reader.openPanel(all ? t('My notes','我的笔记') : t('Notes on this paragraph','本段旁注'));
+      const panel = all ? reader.openPanel(t('My notes','我的笔记'),'reader-notes') : reader.openPanel(t('Notes on this paragraph','本段旁注'));
       if (volatile) panel.append(el('p','reader-note-meta',t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。')));
       if (all && records.length) panel.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
       if (all && items.size) panel.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));

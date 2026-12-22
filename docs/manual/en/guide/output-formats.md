@@ -148,7 +148,7 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 In a reading site, hover over an internal link for about a second to preview the passage and a nearby example. On a touch screen, tap the preview icon beside the link. With a keyboard, Tab to the preview button and press Enter. Click the original link or the title in the preview to jump to the passage. Press Escape to dismiss the preview. Answer citations also offer previews.
 
-Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown.
+Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown. Click **My notes** again to close the panel.
 
 The browser keeps saved notes and bookmarks for this book and version. Export them before clearing site data. You can continue a draft note as you move between chapters in the same tab. Choose **Save note** before reloading or closing the tab.
 

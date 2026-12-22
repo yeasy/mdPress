@@ -73,7 +73,20 @@
   document.querySelector('.main-body').append(panel);
   document.body.append(scrim,status);
   const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('aside.page-toc')].filter(Boolean);
-  let opener, timer;
+  // owner is the toolbar button whose view the panel shows, if any.
+  let opener, owner, timer;
+  const tools = [];
+  function syncTools() {
+    for (const button of tools) button.setAttribute('aria-expanded', String(!panel.hidden && button.id === owner));
+  }
+  // A second click on a tool closes its view and keeps the focus on the tool.
+  function toggle(id, show) {
+    return () => {
+      if (panel.hidden || owner !== id) { show(); return; }
+      opener = document.getElementById(id);
+      closePanel();
+    };
+  }
   function syncModal() {
     const modal = !panel.hidden && narrow.matches;
     scrim.hidden = !modal;
@@ -83,10 +96,12 @@
     document.dispatchEvent(new Event('reader-modal-change'));
   }
   narrow.addEventListener('change',syncModal);
-  function openPanel(label) {
+  function openPanel(label, tool) {
     if (panel.hidden) opener = document.activeElement;
     else document.dispatchEvent(new Event('reader-panel-close'));
     panel.hidden = false;
+    owner = tool;
+    syncTools();
     title.textContent = label;
     body.replaceChildren();
     panel.scrollTop = body.scrollTop = 0;
@@ -97,6 +112,7 @@
   function closePanel(restore = true) {
     if (panel.hidden) return;
     panel.hidden = true;
+    syncTools();
     syncModal();
     document.dispatchEvent(new Event('reader-panel-close'));
     if (restore) {
@@ -142,12 +158,14 @@
       timer = setTimeout(() => { status.hidden = true; }, 3600);
     }
   };
-  const ask = action('reader-ask','ask',t('Ask this book','问这本书'),() => window.mdpressAsk.open());
+  const ask = action('reader-ask','ask',t('Ask this book','问这本书'),toggle('reader-ask',() => window.mdpressAsk.open()));
   const back = action('reader-return','back',t('Return to answer','返回回答'),() => window.mdpressAsk.returnToAnswer());
-  const notes = action('reader-notes','notes',t('My notes','我的笔记'),() => window.mdpressNotes.list());
+  const notes = action('reader-notes','notes',t('My notes','我的笔记'),toggle('reader-notes',() => window.mdpressNotes.list()));
   notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、旁注和书签');
-  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),() => window.mdpressAsk.settings());
+  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),toggle('reader-settings',() => window.mdpressAsk.settings()));
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
+  tools.push(ask,notes,settings);
+  syncTools();
   ask.hidden = back.hidden = true;
   // Reader tools follow search; the author's preview tools and the "more" menu come after them.
   const header = document.querySelector('.header-right');
