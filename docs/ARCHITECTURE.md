@@ -446,6 +446,7 @@ building or search.
 
 - They share the CodeMirror editor in `desktop/macos/live-preview`. After changing it, rebuild and commit the bundle; CI compares the two.
 - The renderer of `desktop/app` is sandboxed and limited to the API in `preload.cjs`. The main process owns file access and engine calls, and exports run without plugins or raw HTML.
+- In `desktop/macos`, `LocalHistory.swift` keeps earlier versions of Markdown files in Application Support, one complete file per version. `MarkdownDraft.save` keeps what it replaces. For changes by other apps, the text comes from the previous in-memory search index, since the file on disk is already new. Standalone tests leave `LocalHistory.shared` unset, so they never write to the real history.
 - `drafts.cjs` keeps unsaved text in the user data folder, one file per session, and removes it after a save or discard. A restored draft keeps the version of its original file, so an outside edit still reports a conflict.
 
 ## 4. Data Flow

@@ -108,6 +108,11 @@ final class ReaderInlineEditSession {
     var token: String? { active?.request.token }
     var activeSource: String? { active?.request.source }
     var hasPending: Bool { active?.draft.isDirty == true }
+    /// The whole file with the passage as edited, and where it is saved.
+    var pendingDraft: (text: String, file: URL)? {
+        guard let active, active.draft.isDirty else { return nil }
+        return (active.draft.text, root.appendingPathComponent(active.request.source))
+    }
 
     func setAutosave(_ value: Bool) { autosaveEnabled = value }
 
@@ -212,7 +217,10 @@ final class ReaderInlineEditSession {
     func close(keepingDraft: Bool, reloading: Bool = false) throws {
         guard let edit = active else { return }
         if keepingDraft { try protectDraft() }
-        else { try recovery.remove(edit.request.source) }
+        else {
+            if let draft = pendingDraft { LocalHistory.shared?.keepIfPossible(draft.text, of: draft.file, origin: .discarded) }
+            try recovery.remove(edit.request.source)
+        }
         active = nil
         clearDiskConflict()
         if reloading { didRequestReload(edit.request.source) }

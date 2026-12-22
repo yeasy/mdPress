@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- **File → Version History…** in the Mac app brings back earlier versions of a Markdown file. Versions are kept before another app (such as a coding agent) changes any Markdown file in the open folder, before edits in mdPress, and when a draft is discarded or overwrites a file. Compare a version with the current text and restore it; the text it replaces is kept too. Versions stay on this Mac, outside your folders, for 30 days and up to 200 MB. Turn this off in **Settings → General**.
+
 ### Changed
 
 - Chinese text on the site, in single-file HTML and in mdPress Desktop ends its lines between words instead of splitting them (数/据), and keeps 第3章, 3个 and 数据的 together. Copying, searching, highlights and notes see the same text as before. Opening a paragraph to edit it keeps its line breaks.
@@ -16,6 +20,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Searching a folder in the Mac app finds the new text of files that another app changed while they were not open.
 - Headings that wrap are balanced in Safari and in the Mac app, which ignored it because of the link mark beside them.
 
 ---

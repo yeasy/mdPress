@@ -446,6 +446,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsBookAssistant = false
     @Published private(set) var showsSectionRelations = false
     @Published var linkSuggestions: LinkSuggestionSet?
+    @Published var versionHistory: VersionHistoryView.Request?
     @Published var bookCheck: BookCheckSet?
     @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
@@ -602,6 +603,11 @@ private final class Workspace: ObservableObject {
         canChooseBook && (readerActions.inlineEditStatus.hasPending ||
             (folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true))
     }
+    var canShowVersionHistory: Bool {
+        guard canSwitchProjectViews, LocalHistory.shared != nil, folder?.isComposingMarkdown != true,
+              let source = currentPage?.source else { return false }
+        return folder?.snapshot?.item(at: source)?.kind == .markdown
+    }
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var canSetUpPages: Bool { canCheckPublication && canExport && !isUsingSample && folder?.isComposingMarkdown != true }
@@ -740,6 +746,25 @@ private final class Workspace: ObservableObject {
         guard let folder else { return }
         if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
         else { folder.liveActions.requestSave() }
+    }
+
+    /// Lists the earlier versions of the Markdown file on screen.
+    func showVersionHistory() {
+        guard canShowVersionHistory, let folder, let file = currentPage?.source else { return }
+        Task { [weak self] in
+            // A passage being edited in the book is saved or kept as a draft first.
+            guard let self, await readerActions.finishInlineEditing(), await folder.synchronizeActiveEditor(),
+                  self.folder === folder, currentPage?.source == file, let text = folder.currentText(of: file) else { return }
+            versionHistory = .init(file: file, url: folder.root.appendingPathComponent(file), current: text)
+        }
+    }
+
+    func restoreVersion(_ text: String, of file: String) async -> Bool {
+        guard let folder, await folder.restoreVersion(text, of: file) else { return false }
+        if self.folder === folder, !showsFileDocument { refreshInlinePreview() }
+        showBookmarkFeedback(words("Version restored. The text it replaced is in Version History.",
+                                   "已恢复。被替换的内容也留在历史版本中。"))
+        return true
     }
 
     func attach(to window: NSWindow) { self.window = window }
@@ -3394,8 +3419,9 @@ private final class Workspace: ObservableObject {
         knowledgeBase.applyChanges(change)
         var paths = change.paths
         if let watchedSource, let file = folder.snapshot?.relativePath(of: watchedSource) { paths.remove(file) }
-        guard change.structural || !paths.isEmpty else { return }
         if change.structural { folder.rescan() }
+        else if !change.paths.isEmpty { folder.refreshIndex() }
+        guard change.structural || !paths.isEmpty else { return }
         let affectsBook = change.structural || paths.contains { ProjectTreeMonitor.isWatched($0, isDirectory: false) }
         if affectsBook {
             invalidateProjectBook()
@@ -3934,6 +3960,10 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleOpenDocuments(_:reply:)),
                                                       forEventClass: AEEventClass(kCoreEventClass),
                                                       andEventID: AEEventID(kAEOpenDocuments))
+        let history = LocalHistory(directory: LocalHistory.standardDirectory)
+        history.onFailure = { AppLog.error(.app, "A version could not be kept: \(($0 as NSError).domain) \(($0 as NSError).code)") }
+        history.prune()
+        LocalHistory.shared = history
         ReaderFileDrop.setTargeted = { [weak self] window, targeted in
             self?.scenes.values.first(where: { $0.window === window })?.workspace?.fileDrop.isTargeted = targeted
         }
@@ -4380,6 +4410,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canFindInMarkdown: Bool
     let canSaveCurrentMarkdown: Bool
     let canSaveAllMarkdown: Bool
+    let canShowVersionHistory: Bool
     let canFindInPDF: Bool
     let showsReaderNotes: Bool
     let showsBookAssistant: Bool
@@ -4586,6 +4617,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             hasMarkdownEditor: workspace.markdownActions != nil, canFindInMarkdown: workspace.canFindInMarkdown,
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
+            canShowVersionHistory: workspace.canShowVersionHistory,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             showsBookAssistant: workspace.showsBookAssistant,
             showsSectionRelations: workspace.showsSectionRelations,
@@ -4762,6 +4794,13 @@ private struct WorkspaceView: View {
         .sheet(item: $workspace.bookCheck) { found in
             BookCheckReview(report: found.report, chosen: found.chosen, fix: workspace.fixBook, openTerm: workspace.openGlossaryTerm) {
                 workspace.bookCheck = nil
+            }
+        }
+        .sheet(item: $workspace.versionHistory) { request in
+            if let history = LocalHistory.shared {
+                VersionHistoryView(request: request, history: history,
+                                   restore: { await workspace.restoreVersion($0, of: request.file) },
+                                   close: { workspace.versionHistory = nil })
             }
         }
         .sheet(item: $workspace.linkSuggestions) { found in
@@ -5877,6 +5916,8 @@ private struct ReaderCommands: Commands {
             Button(words("Save All Chapters", "保存全部章节"), action: workspace.saveAllMarkdown)
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(menuState?.canSaveAllMarkdown != true)
+            Button(words("Version History…", "历史版本…"), action: workspace.showVersionHistory)
+                .disabled(menuState?.canShowVersionHistory != true)
         }
 
         CommandGroup(after: .importExport) {

@@ -89,7 +89,9 @@ struct MarkdownDraft: Codable, Sendable {
                 guard FileManager.default.isWritableFile(atPath: destination.path) else {
                     throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: destination])
                 }
+                LocalHistory.shared?.willSave(url, replacing: previous)
                 try next.write(to: destination, options: .atomic)
+                LocalHistory.shared?.didSave(url, contents: next)
                 return try Self.verifiedSavedRevision(at: destination, matching: next)
             }
         }

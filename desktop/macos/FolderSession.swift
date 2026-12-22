@@ -113,6 +113,7 @@ final class FolderSession: ObservableObject {
     private var isScanning = false
     private var rescanRequested = false
     private var indexTask: Task<Void, Never>?
+    private var versionComparison: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
     private var fileEngine: DesktopExport?
     private var headingTask: Task<Void, Never>?
@@ -195,7 +196,27 @@ final class FolderSession: ObservableObject {
             let result = await withTaskCancellationHandler { await builder.result } onCancel: { builder.cancel() }
             guard let self, !Task.isCancelled else { return }
             isIndexing = false
-            if case .success(let index) = result { self.index = index }
+            if case .success(let index) = result {
+                keepReplacedVersions(from: self.index, to: index)
+                self.index = index
+            }
+        }
+    }
+
+    /// Another app can change any file here, open or not. The last index still
+    /// has the text it replaced.
+    private func keepReplacedVersions(from old: FolderProjectIndex?, to new: FolderProjectIndex) {
+        guard let history = LocalHistory.shared else { return }
+        guard let old else {
+            history.projectOpened(root)
+            return
+        }
+        let root = root
+        let comparison = versionComparison
+        versionComparison = Task.detached(priority: .utility) {
+            await comparison?.value
+            let (changed, created) = old.markdownChanges(to: new)
+            history.projectChanged(changed, created: created, in: root)
         }
     }
 
@@ -478,6 +499,7 @@ final class FolderSession: ObservableObject {
         guard !isComposingMarkdown else { return false }
         stopAutosaveTimer()
         pendingAutosaveFile = nil
+        if let reviewed, !keepBeforeLosing(reviewed.savedVersion, of: file, origin: .overwritten) { return false }
         do {
             try saveDraft(&draft, at: file, replacing: reviewed)
             markdownDraft = draft
@@ -690,6 +712,11 @@ final class FolderSession: ObservableObject {
             }
             return
         }
+        // The index holds only smaller files, so the open one is kept from here too.
+        if case .external = change, let shown = (markdownDraft ?? renderedSource)?.savedVersion {
+            LocalHistory.shared?.projectChanged([.init(path: file, before: shown, after: disk?.savedVersion)],
+                                                created: [:], in: root)
+        }
         // Without unsaved changes there is nothing to lose, so the newer file
         // simply replaces what is shown, wherever it was written. Only a draft
         // that differs from the new file asks which version to keep.
@@ -743,6 +770,58 @@ final class FolderSession: ObservableObject {
         openFile(moved, rendered: markdownDirectory != nil)
     }
 
+    /// Keeps text that is about to be thrown away. If that fails, the writer
+    /// decides whether to go on without it.
+    private func keepBeforeLosing(_ text: String, of file: String, origin: LocalHistory.Origin) -> Bool {
+        LocalHistory.keepBeforeLosing(text, of: root.appendingPathComponent(file), origin: origin)
+    }
+
+    /// The text of a Markdown file as mdPress shows it, unsaved changes included.
+    func currentText(of file: String) -> String? {
+        if selected?.id == file, let draft = markdownDraft { return draft.text }
+        return (parkedDrafts[file]?.draft ?? recovery.loadOwn(file) ?? readSource(file))?.text
+    }
+
+    /// Puts an earlier version back into the file. What it replaces, saved or
+    /// not, is kept first, so restoring can be taken back the same way.
+    func restoreVersion(_ text: String, of file: String) async -> Bool {
+        guard let url = snapshot?.fileURL(for: file) else { return false }
+        let isOpen = selected?.id == file
+        if isOpen {
+            guard await synchronizeActiveEditor(), selected?.id == file, !openingFile else { return false }
+            stopAutosaveTimer()
+            pendingAutosaveFile = nil
+        }
+        do {
+            var contents = try MarkdownDraft(contentsOf: url)
+            let draft = isOpen ? markdownDraft : parkedDrafts[file]?.draft ?? recovery.loadOwn(file)
+            if let draft, draft.isDirty, !draft.matchesDisk(contents),
+               !keepBeforeLosing(draft.text, of: file, origin: .discarded) { return false }
+            guard keepBeforeLosing(contents.text, of: file, origin: .restored) else { return false }
+            contents.text = text
+            let revision = try contents.save(to: url)
+            let restored = try MarkdownDraft(contentsOf: url)
+            parkedDrafts[file] = parkedDrafts[file].map { ChapterDraft(draft: nil, source: $0.source) }
+            pendingRecovery[file] = nil
+            pausedAutosaveFiles.remove(file)
+            // The file is restored by now; a draft that can't be removed is tried again later.
+            do { try recovery.remove(file) }
+            catch { pendingRecovery[file] = restored }
+            if isOpen, markdownDraft != nil {
+                // The draft was kept above; the reload only shows the new text.
+                markdownDraft = restored
+                _ = reloadFromDisk(restored, file: file, discardDraft: true)
+            } else if isOpen, let selected {
+                openFile(selected, rendered: true)
+            }
+            if let snapshot { buildIndex(for: snapshot) }
+            onMarkdownSaved?(url, revision)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func readSource(_ file: String) -> MarkdownDraft? {
         guard let url = snapshot?.fileURL(for: file) else { return nil }
         return try? MarkdownDraft(contentsOf: url)
@@ -750,6 +829,8 @@ final class FolderSession: ObservableObject {
 
     private func reloadFromDisk(_ disk: MarkdownDraft, file: String, discardDraft: Bool) -> Bool {
         if discardDraft {
+            if let draft = markdownDraft, draft.isDirty, !draft.matchesDisk(disk),
+               !keepBeforeLosing(draft.text, of: file, origin: .discarded) { return false }
             do {
                 try recovery.remove(file)
             } catch {
@@ -924,13 +1005,17 @@ final class FolderSession: ObservableObject {
         let alert = NSAlert()
         let name = chapter.name
         alert.messageText = words("Save changes to “\(name)”?", "保存对“\(name)”的修改？")
-        alert.informativeText = words("Your edits will be lost if you discard them.", "如果放弃，尚未保存的修改将丢失。")
+        alert.informativeText = LocalHistory.shared != nil && LocalHistory.isEnabled
+            ? words("Edits you discard stay in the file’s version history for 30 days.", "放弃的修改会在此文件的历史版本中保留 30 天。")
+            : words("Your edits will be lost if you discard them.", "如果放弃，尚未保存的修改将丢失。")
         alert.addButton(withTitle: words("Save", "保存"))
         alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: words("Discard Changes", "放弃修改")).hasDestructiveAction = true
         switch alert.runModal() {
         case .alertFirstButtonReturn: return saveChapter(chapter, active: active)
         case .alertThirdButtonReturn:
+            let draft = active ? markdownDraft : parkedDrafts[chapter.id]?.draft ?? recovery.loadOwn(chapter.id)
+            if let draft, !keepBeforeLosing(draft.text, of: chapter.id, origin: .discarded) { return false }
             do {
                 try recovery.remove(chapter.id)
                 pendingRecovery[chapter.id] = nil

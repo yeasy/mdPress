@@ -173,6 +173,7 @@ struct AuthorWorkflows {
         try await verifyMarkdownAutosave(in: root, executable: executable)
         try await verifyTypingPublishesDirtyChangesOnly(in: root, executable: executable)
         try await verifySameSourceChanges(in: root, executable: executable)
+        try await verifyVersionHistory(in: root, executable: executable)
         try await verifyInlineRecoveryHandoff(in: root, executable: executable)
     }
 
@@ -589,6 +590,87 @@ struct AuthorWorkflows {
             precondition(clock.now < deadline, "A chapter draft was not ready")
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// Versions are kept for files changed by other apps, open or not, and for
+    /// what a conflict or a restore throws away.
+    @MainActor
+    private static func verifyVersionHistory(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Version history")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let open = project.appendingPathComponent("open.md"), closed = project.appendingPathComponent("closed.md")
+        func write(_ text: String, to file: URL) throws { try text.write(to: file, atomically: true, encoding: .utf8) }
+        try write("Open", to: open)
+        try write("Closed", to: closed)
+        let history = LocalHistory(directory: root.appendingPathComponent("Kept versions"), isEnabled: { true })
+        LocalHistory.shared = history
+        defer { LocalHistory.shared = nil }
+        let session = FolderSession(root: project, state: nil, executable: executable,
+                                    recoveryStorage: root.appendingPathComponent("Version recovery"), autosaveEnabled: false) { _ in }
+        defer { session.close() }
+        func texts(_ file: URL) -> [String] { history.versions(of: file).map { history.text(of: $0)! } }
+        func waitFor(_ file: URL, _ expected: [String]) async throws {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while texts(file) != expected {
+                precondition(ContinuousClock.now < deadline, "\(file.lastPathComponent) kept \(texts(file)), not \(expected)")
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        while session.index == nil { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(session.openFile(session.snapshot!.item(at: "open.md")!, sourceMode: true))
+        try await waitForDraft(session, "Open")
+
+        // Another app rewrites the open file and one that was never opened.
+        try write("Open, by an agent", to: open)
+        try write("Closed, by an agent", to: closed)
+        session.fileDidChangeExternally(open)
+        try await waitForDraft(session, "Open, by an agent")
+        try await waitFor(open, ["Open"])
+        try await waitFor(closed, ["Closed"])
+
+        // A conflict: keeping the draft keeps the version it replaces.
+        session.updateMarkdown("My draft")
+        try write("Theirs", to: open)
+        session.fileDidChangeExternally(open)
+        while !session.hasDiskConflict { try await Task.sleep(for: .milliseconds(10)) }
+        session.keepDraftOverDisk()
+        while session.hasDiskConflict { try await Task.sleep(for: .milliseconds(10)) }
+        let kept = try String(contentsOf: open, encoding: .utf8)
+        precondition(kept == "My draft" && texts(open).first == "Theirs")
+
+        // The other way round: using the version on disk keeps the draft.
+        session.updateMarkdown("My second draft")
+        try write("Theirs again", to: open)
+        session.fileDidChangeExternally(open)
+        while !session.hasDiskConflict { try await Task.sleep(for: .milliseconds(10)) }
+        session.useDiskVersion()
+        try await waitForDraft(session, "Theirs again")
+        precondition(texts(open).first == "My second draft" && history.versions(of: open)[0].origin == .discarded)
+
+        // Restoring replaces the file and keeps both what it held and the draft.
+        session.updateMarkdown("Third draft")
+        let restored = await session.restoreVersion("Open", of: "open.md")
+        let disk = try String(contentsOf: open, encoding: .utf8)
+        precondition(restored && disk == "Open" && session.markdownDraft?.text == "Open" && !session.hasActiveChanges)
+        precondition(Array(texts(open).prefix(2)) == ["Theirs again", "Third draft"])
+        let restoredClosed = await session.restoreVersion("Closed", of: "closed.md")
+        precondition(restoredClosed && texts(closed).first == "Closed, by an agent")
+        let missing = await session.restoreVersion("Text", of: "missing.md")
+        precondition(!missing)
+
+        let before = (1...40).map { "line \($0)" }
+        var after = before
+        after[19] = "changed"
+        let rows = VersionDiff.rows(from: before.joined(separator: "\r\n"), to: after.joined(separator: "\n"))!
+        precondition(rows.map(\.kind) == [.same, .same, .same, .removed, .added, .same, .same, .same])
+        precondition(rows[3].text == "line 20" && rows[4].text == "changed")
+        after[0] = "first"
+        after.append("last")
+        let spread = VersionDiff.rows(from: before.joined(separator: "\n"), to: after.joined(separator: "\n"))!
+        precondition(spread.filter { $0.kind == .gap }.count == 2 && spread.last?.text == "last")
+        precondition(VersionDiff.rows(from: "same", to: "same") == [])
+        precondition(VersionDiff.rows(from: (0...3000).map(String.init).joined(separator: "\n"), to: "") == nil)
     }
 
     private static func verifyQuickOpen(in root: URL) throws {

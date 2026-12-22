@@ -42,7 +42,21 @@ In an editable book, click a link in the text to edit its Markdown in place. Hol
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
 
-If another app changes the file you're viewing, mdPress offers to reload it. Choose **View Changes** or **Compare Versions** to review changes to a text file. If your Markdown tab has an unsaved draft, automatic saving pauses. Reloading discards that tab's draft. Overwriting replaces the saved file with the draft and asks again if the file changed after you reviewed it. You can also save the draft as a new file.
+If another app changes the file you're viewing and you have no unsaved changes, mdPress shows the new text. If your Markdown tab has an unsaved draft, automatic saving pauses and you choose which version to keep. **Compare Versions…** shows both first. You can also save the draft as a new file.
+
+### Go back to an earlier version
+
+Choose **File → Version History…** to see earlier versions of the Markdown file on screen. Each one shows what has changed since. **Restore This Version** puts it back into the file, and the text it replaces is kept too, so you can undo a restore the same way.
+
+mdPress keeps a version when:
+
+- another app, such as a coding agent, changes a Markdown file in the open folder, even one you haven't opened;
+- you edit a file in mdPress. While you go on typing, it keeps one version about every 10 minutes;
+- you discard a draft, overwrite a file with your draft, or restore a version.
+
+Versions stay on this Mac, outside your folders, for 30 days and up to 200 MB in total, oldest removed first. To turn this off or delete them all, open **Settings → General → Version History**.
+
+Version history is a safety net, not a backup. It misses changes made while the folder isn't open in mdPress, and several quick changes by another app can end up as one version. In files over 1 MB, or in folders with more than 48 MB of text, only files you have open are sure to be covered.
 
 ## Export a copy
 

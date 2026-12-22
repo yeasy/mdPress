@@ -190,15 +190,18 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
           "$RUNNER_TEMP/reader-source-monitor"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/LocalHistoryTests.swift" -o "$RUNNER_TEMP/local-history"
+          "$RUNNER_TEMP/local-history"
 
       - name: Verify outside changes to a book's folder
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor,ProjectTreeMonitor}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor,ProjectTreeMonitor}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ProjectTreeMonitorTests.swift" -o "$RUNNER_TEMP/project-tree-monitor"
           "$RUNNER_TEMP/project-tree-monitor"
 
@@ -231,7 +234,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor,ReaderPageStats}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor,ReaderPageStats}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderPageStatsTests.swift" -o "$RUNNER_TEMP/reader-page-stats"
           "$RUNNER_TEMP/reader-page-stats"
 
@@ -303,7 +306,7 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/StandaloneReaderWorkflows.swift" -o "$RUNNER_TEMP/standalone-reader-workflows"
           "$RUNNER_TEMP/standalone-reader-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReaderSourceMonitor,ReadingHistory}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,LocalHistory,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReaderSourceMonitor,ReadingHistory}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderInlineEditWorkflows.swift" -o "$RUNNER_TEMP/reader-inline-workflows"
           "$RUNNER_TEMP/reader-inline-workflows"
 

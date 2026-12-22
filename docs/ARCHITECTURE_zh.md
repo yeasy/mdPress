@@ -421,6 +421,7 @@ type wsClient struct {
 
 - 两者共用 `desktop/macos/live-preview` 中的 CodeMirror 编辑器。修改后需重新生成并提交打包文件，CI 会核对。
 - `desktop/app` 的界面进程在沙箱中运行，只能使用 `preload.cjs` 提供的接口。文件读写和引擎调用都在主进程中，导出时禁用插件和原始 HTML。
+- `desktop/macos` 的 `LocalHistory.swift` 把 Markdown 文件的旧版本存放在 Application Support，每个版本是一份完整文件。`MarkdownDraft.save` 会留存被替换的内容。收到其他应用的改动时，磁盘上已是新内容，因此旧文本取自上一次的内存搜索索引。独立测试不设置 `LocalHistory.shared`，不会写入真实的历史记录。
 - 未保存的文字由 `drafts.cjs` 写入用户数据目录，每个会话一个文件，保存或放弃后删除。恢复时保留原文件的版本标识，外部改动仍会提示冲突。
 
 ## 4. 数据流说明

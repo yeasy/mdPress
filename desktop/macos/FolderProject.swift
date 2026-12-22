@@ -272,6 +272,8 @@ struct FolderProjectIndex: Sendable {
         let name: String
         let path: String
         let contents: String?
+        /// Whether `contents` is the whole file rather than its beginning.
+        var isComplete = true
     }
 
     private static let maxFileBytes = 1024 * 1024
@@ -292,13 +294,14 @@ struct FolderProjectIndex: Sendable {
         for (index, item) in snapshot.files.enumerated() {
             if index.isMultiple(of: 16) { try Task.checkCancellation() }
             var contents: String?
+            var isComplete = true
             if item.kind == .markdown || item.kind == .text || item.kind == .table {
                 let limit = min(remaining, maxFileBytes)
                 if limit > 0, let handle = openTextFile(item.relativePath, in: root) {
                     defer { try? handle.close() }
                     do {
                         let bytes = try handle.read(upToCount: limit + 1) ?? Data()
-                        if bytes.count > limit { isPartial = true }
+                        if bytes.count > limit { isPartial = true; isComplete = false }
                         let body = Data(bytes.prefix(limit))
                         remaining -= body.count
                         contents = decode(body, isTruncated: bytes.count > limit)
@@ -308,7 +311,8 @@ struct FolderProjectIndex: Sendable {
                 }
                 if contents != nil { indexedFileCount += 1 } else { isPartial = true }
             }
-            entries.append(Entry(item: item, name: fold(item.name), path: fold(item.relativePath), contents: contents))
+            entries.append(Entry(item: item, name: fold(item.name), path: fold(item.relativePath), contents: contents,
+                                 isComplete: isComplete))
         }
         return Self(indexedFileCount: indexedFileCount, isPartial: isPartial, entries: entries)
     }
@@ -319,6 +323,37 @@ struct FolderProjectIndex: Sendable {
             guard entry.item.kind == .markdown, let text = entry.contents else { return nil }
             return (entry.item.relativePath, text)
         }
+    }
+
+    /// A Markdown file whose text differs between two readings of its folder.
+    struct MarkdownChange: Sendable {
+        let path: String
+        let before: String
+        /// Nil when the file is gone.
+        let after: String?
+    }
+
+    /// The Markdown files whose text changed or went away by the time of
+    /// `newer`, and the text of those that appeared. A file either reading
+    /// holds only in part is left out: its change can't be told from the cut.
+    func markdownChanges(to newer: Self) -> (changed: [MarkdownChange], created: [String: String]) {
+        func texts(_ index: Self) -> [String: String?] {
+            Dictionary(index.entries.lazy.filter { $0.item.kind == .markdown }
+                .map { ($0.item.relativePath, $0.isComplete ? $0.contents : nil) }, uniquingKeysWith: { first, _ in first })
+        }
+        let old = texts(self), new = texts(newer)
+        var changed: [MarkdownChange] = []
+        for (path, text) in old {
+            guard let before = text else { continue }
+            guard let current = new[path] else {
+                changed.append(.init(path: path, before: before, after: nil))
+                continue
+            }
+            if let after = current, after.utf8.count != before.utf8.count || !after.utf8.elementsEqual(before.utf8) {
+                changed.append(.init(path: path, before: before, after: after))
+            }
+        }
+        return (changed, new.compactMapValues { $0 }.filter { old[$0.key] == nil })
     }
 
     func search(_ query: String, textOnly: Bool = false) -> [FolderProjectSearchMatch] {

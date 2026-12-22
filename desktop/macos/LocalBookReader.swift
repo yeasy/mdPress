@@ -912,6 +912,10 @@ struct LocalBookReader: NSViewRepresentable {
                                                                : words("Reload", "重新加载"))
             confirm.hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn, inlineEdits.token == token else { return }
+            // The reload keeps the draft as it closes; asking first lets the writer stop if it can't be kept.
+            if let draft = inlineEdits.pendingDraft,
+               !LocalHistory.keepBeforeLosing(overwriting ? revision?.savedVersion ?? "" : draft.text, of: draft.file,
+                                              origin: overwriting ? .overwritten : .discarded) { return }
             if overwriting, !commitInline(overwriting: revision) { return }
             _ = closeInline(keepingDraft: false, reloading: true)
         }
@@ -1172,6 +1176,7 @@ struct ReaderSettings: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            VersionHistorySettings()
             if updates.installedVersion != nil {
                 Section(words("Updates", "更新")) {
                     Toggle(words("Automatically Check for Updates", "自动检查更新"), isOn: $updates.automaticallyChecks)
