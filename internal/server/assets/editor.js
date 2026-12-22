@@ -29,6 +29,7 @@
   const page = () => article.querySelector('[data-reader-chapter]')?.dataset.readerChapter;
   let current = null;
   let chapterToggle = null;
+  let linesToggle = null;
   let settled = null;
   // Passages saved on a page that has not been rebuilt yet. Each keeps showing
   // its saved text until the rebuilt page replaces it.
@@ -765,16 +766,68 @@
     };
   }
 
+  function scrollSource(input, place) {
+    const ruler = sourceRuler(input);
+    const top = ruler.top(Math.min(place.offset, input.value.length));
+    ruler.done();
+    input.scrollTop = Math.max(0, top - Math.max(0, place.top - input.getBoundingClientRect().top));
+  }
+
   function showSourcePlace(s) {
     const input = s.input, place = s.place;
     if (!place) return;
     const offset = Math.min(place.offset, input.value.length);
-    const ruler = sourceRuler(input);
-    const top = ruler.top(offset);
-    ruler.done();
     input.setSelectionRange(offset, offset);
-    input.scrollTop = Math.max(0, top - Math.max(0, place.top - input.getBoundingClientRect().top));
+    scrollSource(input, place);
     s.placedScroll = input.scrollTop;
+  }
+
+  // Line numbers of the source view: a copy of the text behind the field,
+  // one row a line, wraps the way the field does and shows only its numbers.
+  const linesKey = 'mdpress-source-lines';
+  let linesShown = false;
+  try { linesShown = localStorage.getItem(linesKey) === 'true'; } catch (_) { /* Off, as by default. */ }
+
+  function drawLines(s) {
+    const field = s.input.parentElement, rows = s.rows;
+    field.classList.toggle('has-lines', linesShown);
+    if (!linesShown) { rows.replaceChildren(); s.lines = []; return; }
+    const lines = s.input.value.split('\n'), old = s.lines;
+    // Typing changes a line or two, so only those rows are replaced.
+    let from = 0, end = 0;
+    while (from < lines.length && from < old.length && lines[from] === old[from]) from++;
+    while (end < lines.length - from && end < old.length - from && lines.at(-1 - end) === old.at(-1 - end)) end++;
+    for (let i = old.length - end; i > from; i--) rows.children[i - 1].remove();
+    const added = document.createDocumentFragment();
+    for (const line of lines.slice(from, lines.length - end)) added.append(element('div', '', line || '\u200b'));
+    rows.insertBefore(added, rows.children[from] || null);
+    s.lines = lines;
+    field.style.setProperty('--line-digits', Math.max(2, String(lines.length).length));
+    fitLines(s);
+  }
+
+  function fitLines(s) {
+    s.rows.style.width = s.input.clientLeft + s.input.clientWidth + 'px';
+    s.rows.scrollTop = s.input.scrollTop;
+  }
+
+  function setLinesToggle() {
+    linesToggle.setAttribute('aria-pressed', String(linesShown));
+  }
+
+  function toggleLines() {
+    const s = current;
+    linesShown = !linesShown;
+    try { localStorage.setItem(linesKey, String(linesShown)); } catch (_) { /* Kept for this page only. */ }
+    setLinesToggle();
+    if (!s?.chapter) return;
+    // The text wraps at another width now. Keep the same words in view.
+    const left = leaveSourcePlace(s), place = left || s.place;
+    drawLines(s);
+    if (place) scrollSource(s.input, place);
+    if (!left) s.placedScroll = s.input.scrollTop;
+    fitLines(s);
+    s.input.focus({preventScroll:true});
   }
 
   // The reverse: the source line at the top of the field, or the caret's
@@ -837,6 +890,7 @@
     chapterToggle.setAttribute('aria-label', label);
     chapterToggle.setAttribute('aria-pressed', String(active));
     chapterToggle.removeAttribute('title');
+    linesToggle.hidden = !active;
     chapterToggle.innerHTML = active
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v15h-4a5 5 0 0 0-5 2 5 5 0 0 0-5-2H3z"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.8 2.8 0 0 0-4-4L4 16zm9-13 4 4"/></svg>';
@@ -976,7 +1030,14 @@
     if (chapter) {
       actions.hidden = true;
       actions.append(recovery);
-      form.append(compare, state, input, actions);
+      const field = element('div', 'mdpress-source-field');
+      const rows = s.rows = element('div', 'mdpress-chapter-source-input mdpress-source-lines');
+      s.lines = [];
+      rows.setAttribute('aria-hidden', 'true');
+      field.append(input, rows);
+      input.addEventListener('scroll', () => { rows.scrollTop = input.scrollTop; }, {passive:true});
+      new ResizeObserver(() => fitLines(s)).observe(input);
+      form.append(compare, state, field, actions);
       article.append(form);
       article.classList.add('mdpress-source-mode');
       setChapterToggle(true);
@@ -1007,6 +1068,7 @@
       if (chapter) {
         s.touched = true;
         s.failed = false;
+        drawLines(s);
         autosaveChapter(s);
       }
       syncControls(s);
@@ -1024,7 +1086,7 @@
       s.revision = data.revision;
       const draft = readDraft(draftKey(s));
       input.value = draft ? draft.text : data.text;
-      if (chapter) showSourcePlace(s);
+      if (chapter) { drawLines(s); showSourcePlace(s); }
       status(s, draft && draft.text !== data.text
         ? t('Draft restored from this tab.', '已恢复本标签页的草稿。')
         : t('Save with Ctrl/⌘ S. Closing keeps your draft in this tab.', '按 Ctrl/⌘ S 保存。关闭后，草稿保留在本标签页。'));
@@ -2022,8 +2084,12 @@
         chapterToggle = button('', 'mdpress-source-toggle', () => edit(chapterToggle));
         chapterToggle.dataset.section = '';
         chapterToggle.setAttribute('aria-controls', article.id);
+        linesToggle = button('', 'mdpress-source-toggle mdpress-lines-toggle', toggleLines);
+        linesToggle.setAttribute('aria-label', t('Line numbers', '行号'));
+        linesToggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M4 4l1.5-1v6M3.6 14.6a1.5 1.5 0 0 1 2.9.6c0 1.6-2.9 2.6-2.9 4.8h3"/></svg>';
+        setLinesToggle();
         setChapterToggle(false);
-        authorTools(header).prepend(chapterToggle);
+        authorTools(header).prepend(chapterToggle, linesToggle);
       }
     }
     if (chapterToggle) chapterToggle.hidden = !meta;

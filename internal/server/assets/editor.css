@@ -54,6 +54,24 @@
   background: transparent; color: var(--reader-ink); caret-color: var(--reader-link);
   font: .9rem/1.65 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   tab-size: 4; resize: none; overflow-wrap: anywhere; overscroll-behavior: contain;
+  word-break: normal; text-autospace: no-autospace; text-spacing-trim: space-all;
+}
+.mdpress-source-field { position: relative; }
+/* The numbers sit in the field's own margin, so its text stays selectable
+   right up to them. */
+.mdpress-source-field.has-lines .mdpress-chapter-source-input {
+  padding-inline-start: calc(var(--line-digits, 2) * 1ch + 1.6rem);
+}
+.mdpress-source-lines {
+  position: absolute; inset-block: 0; inset-inline-start: 0; box-sizing: border-box; height: auto; min-height: 0;
+  overflow: hidden; counter-reset: source-line; pointer-events: none; visibility: hidden;
+  letter-spacing: normal; word-spacing: normal; text-align: start; white-space: pre-wrap;
+}
+.mdpress-source-field:not(.has-lines) .mdpress-source-lines { display: none; }
+.mdpress-source-lines > div { counter-increment: source-line; }
+.mdpress-source-lines > div::before {
+  content: counter(source-line); position: absolute; inset-inline-start: 0; visibility: visible;
+  width: calc(var(--line-digits, 2) * 1ch + .6rem); text-align: end; color: var(--reader-muted);
 }
 .mdpress-chapter-source-input:focus-visible {
   outline: none; border-inline-start-color: var(--reader-line);

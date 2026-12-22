@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- The Markdown source in the browser editor (`mdpress serve --edit`) can show line numbers. The button is beside **Return to preview** while the source is open. They are off by default, and the browser remembers the choice.
+
 ### Fixed
 
 - On the site, clicking **My notes**, **Ask this book** or the reading assistant settings again closes the panel it opened. The button also stays highlighted while its panel is open.
