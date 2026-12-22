@@ -1114,8 +1114,9 @@
       const end = glyph.index + glyph.segment.length;
       range.setStart(node, glyph.index);
       range.setEnd(node, end);
-      // A click in the page margin must not edit the closest paragraph.
-      if ([...range.getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) {
+      // A click in the page margin must not edit the closest paragraph. Between
+      // two words the caret can belong to the next one a fraction of a pixel early.
+      if ([...range.getClientRects()].some(rect => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top && y <= rect.bottom)) {
         return {text:glyph.segment, near:precedingText(block, node, glyph.index), after:offset >= end};
       }
     }

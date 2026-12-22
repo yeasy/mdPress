@@ -273,7 +273,7 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 		}
 		return out;
 	})`
-	for _, width := range []int64{360, 390, 430, 1280} {
+	for _, width := range []int64{360, 390, 397, 430, 1280} {
 		for _, block := range []string{"#main-content p", "#main-content li", "#main-content blockquote p"} {
 			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),

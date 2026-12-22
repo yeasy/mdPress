@@ -313,11 +313,13 @@
     var best = [{ cost: 0, worst: 0 }];
     for (var to = 1; to <= count + 1; to++) {
       var point = points[to - 1] || part, ending = to > count;
+      // An editor opened here counts the space that ends a line as part of it.
+      var spare = point.inside ? .5 : point.spaced ? size * .3 : point.mark && point.mark.localName === 'span' ? size / 8 : .5;
       best[to] = null;
       for (var from = to - 1; from >= 0; from--) {
         var start = from ? points[from - 1] : part;
         var rest = width - (from ? 0 : indent) - (point.right - start.left);
-        if (rest < .5) break;
+        if (rest < spare) break;
         if (!best[from]) continue;
         var room = Math.max(1, point.room - (from ? start.room : 0) - 1);
         var loose = ending ? 0 : rest / size / room;

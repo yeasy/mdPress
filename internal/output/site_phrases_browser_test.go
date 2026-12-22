@@ -227,7 +227,8 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 				if (!rect.width || walker.currentNode.parentElement.closest('sup')) continue;
 				if (!before || rect.top > before.rect.bottom - 2) lines.push(line = { spread: 0 });
 				else if (han && before.han) line.spread = Math.max(line.spread, (rect.left - before.rect.left - advance) / size);
-				line.short = (edge - rect.right) / size;
+				// Code keeps the space it is broken at.
+				line.short = walker.currentNode.parentElement.closest('code') ? 0 : (edge - rect.right) / size;
 				before = { rect, han };
 			}
 		}
