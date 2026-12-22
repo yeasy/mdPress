@@ -255,9 +255,11 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 48rem; }
   border-left: 1px solid #e8e8e8;
 }
 .page-toc-header {
-  font-weight: 600; color: #555; margin-bottom: 10px; padding-left: 16px;
-  font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
+  display: block; background: none; border: 0; margin: 0 0 10px; padding: 0 0 0 16px;
+  font-family: inherit; font-size: .75rem; font-weight: 600; line-height: 1.5; text-align: start; cursor: pointer;
+  color: #555; text-transform: uppercase; letter-spacing: 0.05em;
 }
+.page-toc-header:hover { color: var(--reader-link); }
 .page-toc-nav a {
   display: block; padding: 5px 8px 5px 16px; color: #596473;
   text-decoration: none; border-left: 2px solid transparent;
@@ -341,8 +343,13 @@ body[data-reading-preview] .page-toc-nav a {
 /* Ideographs already fill their squares; tightening them makes them touch. */
 html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content h2 { font-size: 1.4em; font-weight: 650; line-height: 1.4; margin: 1.7em 0 .55em; color: var(--color-text, #263342); }
-.content h3 { font-size: 1.2em; margin: 1.3em 0 0.5em; color: #444; }
-.content h4 { font-size: 1.05em; margin: 1em 0 0.4em; color: #555; }
+.content h3 { font-size: 1.2em; margin: 1.6em 0 .5em; color: inherit; }
+/* From here down headings are the size of the text. Weight sets them apart,
+   and the space tells what they belong to: wide above, narrow below. */
+.content :is(h4, h5, h6) { font-size: 1em; font-weight: 650; margin: 1.5em 0 .35em; color: inherit; }
+.content :is(h5, h6) { font-weight: 600; margin-top: 1.25em; color: var(--reader-muted); }
+.content :is(h4, h5, h6) + :is(p, ul, ol) { margin-top: .35em; }
+.content :is(h2 + h3, h3 + h4, h4 + h5, h5 + h6) { margin-top: .8em; }
 .content h1[id] a.header-anchor,
 .content h2[id] a.header-anchor,
 .content h3[id] a.header-anchor,
@@ -719,6 +726,9 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
     display: block; position: static; border: 0; padding: .6rem 0 0; overflow: visible; max-height: none;
   }
   .chapter-menu .page-toc-header { padding-left: 0; margin-bottom: .3rem; }
+  .chapter-menu .page-toc-nav a { padding-left: 0; border-left: 0; margin-left: 0; }
+  .chapter-menu .page-toc-nav a.toc-depth-2 { padding-left: 12px; }
+  .chapter-menu .page-toc-nav a.toc-depth-3 { padding-left: 24px; }
 }
 
 @media (scripting: none) {
@@ -1035,7 +1045,7 @@ html[data-theme="dark"] .content h1 { color: #dce1f2; }
    at h4 left h5/h6 on the light theme's near-black heading color over the dark
    background - 1.27:1 contrast, i.e. invisible - and an author working in light
    mode never saw it. */
-html[data-theme="dark"] .content h2, html[data-theme="dark"] .content h3, html[data-theme="dark"] .content h4,
+html[data-theme="dark"] .content h2, html[data-theme="dark"] .content h3, html[data-theme="dark"] .content h4 { color: #cdd6f4; }
 html[data-theme="dark"] .content h5, html[data-theme="dark"] .content h6 { color: #bac2de; }
 html[data-theme="dark"] .content a { color: #89b4fa; }
 html[data-theme="dark"] .content a:hover { color: #b4d0fb; }
@@ -1065,6 +1075,7 @@ html[data-theme="dark"] body.sidebar-open::before { background: rgba(0,0,0,.5); 
 html[data-theme="dark"] .route-progress-bar { background: #89b4fa; }
 html[data-theme="dark"] .page-toc { border-left-color: #313244; }
 html[data-theme="dark"] .page-toc-header { color: #a6adc8; }
+html[data-theme="dark"] .page-toc-header:hover { color: #cdd6f4; }
 html[data-theme="dark"] .page-toc-nav a { color: #9399b2; }
 html[data-theme="dark"] .page-toc-nav a:hover { color: #cdd6f4; }
 html[data-theme="dark"] .page-toc-nav a.toc-active { color: #89b4fa; border-left-color: #89b4fa; }

@@ -134,7 +134,7 @@
         </footer>
       </div>
       <aside class="page-toc">
-        <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>
+        <button type="button" class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} title="{{.UI.BackToTop}}">{{.UI.OnThisPage}}</button>
         <nav class="page-toc-nav" aria-label="{{.UI.OnThisPage}}"></nav>
       </aside>
     </div>

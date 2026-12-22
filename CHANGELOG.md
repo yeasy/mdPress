@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- On the site, headings from level four down are the size of the text and stand out by weight, with more space above than below. Headings of level three and four have the color of the text instead of a lighter gray, and levels five and six are no longer smaller than the text.
+- The **On this page** list starts at its left edge with the highest heading of the page, so sections are no longer indented under nothing. Click **On this page** to go back to the start of the page.
 - Opening a passage in the browser editor (`mdpress serve --edit`) leaves its text in place. The editor has the page's own line breaks, code boxes and caption styles, and marks such as `**`, `##` and backticks stay folded until the caret is beside them.
 - Turning to another chapter in the Mac app replaces only the text instead of loading a new page, and the chapters before and after are read ahead. Long chapters appear in a third to a half of the time.
 - After a save, the Mac app makes only the changed page again and takes the others from the preview before, which cuts the rebuild of a long book by 60 to 75 percent. A changed title, contents or setting still rebuilds every page.

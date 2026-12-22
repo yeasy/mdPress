@@ -732,6 +732,18 @@
     });
   }
 
+  // The outline's own title leads back to the start of the page, whose title
+  // it does not repeat: the header and the sidebar show that already.
+  pageToc?.querySelector('.page-toc-header')?.addEventListener('click', function() {
+    cancelNavigation();
+    if (chapterMenu?.contains(pageToc)) {
+      closeChapterMenu();
+      chapterLocation.focus({ preventScroll: true });
+    }
+    if (location.hash) visitSection(location.pathname + location.search);
+    window.scrollTo({ top: 0, behavior: readingPreview || prefersReducedMotion ? 'auto' : 'smooth' });
+  });
+
   function headingTextForTOC(heading) {
     if (!heading) return '';
     var clone = heading.cloneNode(true);
@@ -763,10 +775,13 @@
     var html = '';
     var active = pageTocNav.querySelector('.toc-link.toc-active');
     active = active && active.getAttribute('data-toc-target');
+    // The highest heading on the page starts at the edge, whatever its level.
+    var levels = tocHeadings.map(function(heading) { return Number(heading.tagName[1]); });
+    var highest = Math.min.apply(null, levels);
     for (var i = 0; i < tocHeadings.length; i++) {
       var h = tocHeadings[i];
-      var tag = h.tagName.toLowerCase();
-      var depthClass = tag === 'h3' ? ' toc-depth-2' : tag === 'h4' ? ' toc-depth-3' : '';
+      var depth = levels[i] - highest + 1;
+      var depthClass = depth > 1 ? ' toc-depth-' + depth : '';
       var safeId = h.id.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       html += '<a href="#' + safeId + '" data-toc-target="' + safeId + '" class="toc-link' + depthClass + '">' + headingTextForTOC(h) + '</a>';
     }

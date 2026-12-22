@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,6 +209,64 @@ func TestSiteReaderToolsToggleTheirPanel(t *testing.T) {
 		expect("Escape", "", false, false),
 	); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The outline starts at the edge with the page's highest heading, below its
+// own title, which leads back to the start of the page. Headings the size of
+// the text stand closer to what follows them than to what comes before.
+func TestSitePageOutlineAndSmallHeadings(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	filler := strings.Repeat("<p>Text.</p>", 40)
+	gen.AddChapter(SiteChapter{Title: "Sections", Filename: "sections.html", Content: "<h1>Sections</h1><p>Text.</p><h3 id='one'>One</h3><p>Text.</p>" +
+		"<h4 id='detail'>Detail</h4><p>Text.</p><h5 id='fine'>Fine</h5><p>Text.</p><h3 id='two'>Two</h3>" + filler})
+	gen.AddChapter(SiteChapter{Title: "Parts", Filename: "parts.html", Content: "<h1>Parts</h1><h2 id='part'>Part</h2><h3 id='section'>Section</h3><h4 id='step'>Step</h4>" + filler})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	outline := func(want string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+			const edge = el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).borderLeftWidth);
+			const title = edge(document.querySelector('.page-toc-header'));
+			const got = [...document.querySelectorAll('.page-toc-nav a')].map(a => a.textContent + ' ' + Math.round((edge(a) - title) / 12)).join(', ');
+			if (got !== %q) throw Error('outline: ' + got);
+		})()`, want))
+	}
+	for _, width := range []int64{1440, 390} {
+		open := chromedp.Evaluate[chromedp.Void](`document.querySelector('.chapter-location').getClientRects().length && document.querySelector('.chapter-location').click()`)
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(width, 800),
+			chromedp.Navigate(srv.URL+"/parts.html"), open,
+			outline("Part 0, Section 1, Step 2"),
+			chromedp.Navigate(srv.URL+"/sections.html"),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const space = id => {
+					const heading = document.getElementById(id), box = heading.getBoundingClientRect();
+					return [box.top - heading.previousElementSibling.getBoundingClientRect().bottom, heading.nextElementSibling.getBoundingClientRect().top - box.bottom];
+				};
+				const text = getComputedStyle(document.querySelector('.content p'));
+				for (const id of ['detail', 'fine']) {
+					const style = getComputedStyle(document.getElementById(id)), [above, below] = space(id);
+					if (style.fontSize !== text.fontSize || Number(style.fontWeight) < 600) throw Error(id + ' is ' + style.fontSize + ' ' + style.fontWeight);
+					if (above < 2 * below) throw Error(id + ' has ' + above + ' above and ' + below + ' below');
+				}
+				if (getComputedStyle(document.getElementById('detail')).color !== text.color) throw Error('a level-four heading is fainter than the text');
+			})()`),
+			open,
+			outline("One 0, Detail 1, Two 0"),
+			chromedp.Click(chromedp.CSS(`.page-toc-nav a[href="#two"]`)),
+			chromedp.Poll[chromedp.Void](`location.hash === '#two' && scrollY > 100`),
+			open,
+			chromedp.Click(chromedp.CSS(".page-toc-header")),
+			chromedp.Poll[chromedp.Void](`!location.hash && scrollY === 0 && document.querySelector('.chapter-location').getAttribute('aria-expanded') === 'false'`,
+				chromedp.WithPollingTimeout(8*time.Second)),
+		); err != nil {
+			t.Fatalf("width %d: %v", width, err)
+		}
 	}
 }
 

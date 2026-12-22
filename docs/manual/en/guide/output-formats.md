@@ -146,6 +146,8 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 ### Reading tools
 
+**On this page** lists the headings of the page down to level four. Click one to go to it, or click the words **On this page** to return to the start.
+
 In a reading site, hover over an internal link for about a second to preview the passage and a nearby example. On a touch screen, tap the preview icon beside the link. With a keyboard, Tab to the preview button and press Enter. Click the original link or the title in the preview to jump to the passage. Press Escape to dismiss the preview. Answer citations also offer previews.
 
 Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown. Click **My notes** again to close the panel.
