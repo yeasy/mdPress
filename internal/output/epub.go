@@ -105,6 +105,8 @@ type EpubGenerator struct {
 	thm *theme.Theme
 	// ctx bounds remote image downloads; nil means context.Background().
 	ctx context.Context
+	// mathCache, when set, reuses formulas typeset by an earlier build.
+	mathCache katex.SpanCache
 	// rasterizeCover, when set, draws the default cover as a PNG.
 	rasterizeCover CoverRasterizer
 }
@@ -173,6 +175,11 @@ func (g *EpubGenerator) SetContext(ctx context.Context) {
 	g.ctx = ctx
 }
 
+// SetMathCache reuses formulas typeset by an earlier build; nil typesets all.
+func (g *EpubGenerator) SetMathCache(cache katex.SpanCache) {
+	g.mathCache = cache
+}
+
 // AddChapter appends a chapter.
 func (g *EpubGenerator) AddChapter(ch EpubChapter) {
 	g.chapters = append(g.chapters, ch)
@@ -194,7 +201,7 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 	// Formulas are turned into finished markup before anything else looks at a
 	// chapter, so the manifest, the stylesheet link, the asset list and the
 	// XHTML validator all see what the reader will actually get.
-	chapters = renderChapterMath(chapters)
+	chapters = renderChapterMath(chapters, g.mathCache)
 
 	// The stylesheet and fonts that KaTeX's visual output is drawn with are
 	// packaged inside the book, so the publication is self-contained the way
@@ -1063,8 +1070,8 @@ func epubChapterHasRenderedMath(html string) bool {
 // text in place, exactly as the browser-side renderer always did — but it is
 // warned about, because the silent alternative is an author shipping a book
 // with a typo printed where the equation should be and never hearing about it.
-func renderChapterMath(chapters []EpubChapter) []EpubChapter {
-	var mathDoc katex.Document
+func renderChapterMath(chapters []EpubChapter, cache katex.SpanCache) []EpubChapter {
+	mathDoc := katex.Document{Cache: cache}
 	for i, ch := range chapters {
 		rendered, errs := mathDoc.RenderMathSpans(ch.HTML)
 		for _, err := range errs {

@@ -14,7 +14,6 @@ import (
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/renderer"
-	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // BuildPreview builds what serve should preview into outputDir: the same
@@ -133,17 +132,15 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, trust TrustP
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
 	render := func(ctx context.Context) ([]byte, error) {
-		parts, _, err := book.documentParts(ctx, cfg, logger, []string{"html"}, renderer.RenderParts{CustomCSS: customCSS})
+		parts, _, err := book.documentParts(ctx, cfg, logger, []string{"html"}, renderer.RenderParts{
+			MathCache: newMathCache(),
+			CustomCSS: customCSS,
+		})
 		if err != nil {
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
-		}
-		// The background download shares the preview's typeset formulas even
-		// when the surrounding links and image URLs differ.
-		if !utils.CacheDisabled() {
-			parts.MathCache = &previewMathCache{}
 		}
 		html, err := renderStandaloneHTML(cfg, thm, parts, book.ChapterFiles)
 		if err != nil {

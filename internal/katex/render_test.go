@@ -1,6 +1,8 @@
 package katex
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -124,5 +126,30 @@ func TestDocumentReusesOnlySuccessfulFormulas(t *testing.T) {
 	second, again := doc.RenderMathSpans(inline + inline + display + bad + bad)
 	if first != second || len(errs) != 2 || len(again) != 2 || strings.Count(first, "<math") != 5 || strings.Count(first, `class="katex-display"`) != 1 || len(doc.formulas) != 2 {
 		t.Fatalf("cached %d formulas, errors %v / %v, markup %s", len(doc.formulas), errs, again, first)
+	}
+}
+
+// TestOutputVersion: typeset formulas are cached across mdPress updates, so a
+// change to what any formula looks like must come with a new OutputVersion or
+// readers keep the old markup.
+func TestOutputVersion(t *testing.T) {
+	const wantVersion, wantDigest = "1", "9c02b0de23820e5cf6779e9e884188658fcd13955052ed4ef92ccc0b60707fe2"
+	var in strings.Builder
+	for _, tex := range []string{
+		`E = mc^2`, `a &lt; b`, `\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}`,
+		`\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}`, `\sum_{i=1}^{n} \binom{n}{i} \hat{y}_i`,
+		`\underbrace{\mathbf{W}x + b}_{\text{线性 layer}}`, `\left\{\begin{aligned} x &amp;= 1 \\ y &amp;= 2 \end{aligned}\right.`,
+		`\color{red}{\overrightarrow{AB}} \xrightarrow[k]{n} \mathcal{L}\,\mathbb{R}\,\mathfrak{g}`,
+	} {
+		in.WriteString(`<span class="math math-inline">$` + tex + `$</span>`)
+		in.WriteString(`<span class="math math-display">$$` + tex + `$$</span>`)
+	}
+	out, errs := RenderMathSpans(in.String())
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(out)))
+	if OutputVersion != wantVersion || digest != wantDigest {
+		t.Errorf("formula markup changed: raise OutputVersion (now %s) and record it here with digest %s", OutputVersion, digest)
 	}
 }

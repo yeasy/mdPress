@@ -182,9 +182,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 			slog.Warn("A linked file is left out of the preview", slog.String("chapter", source), slog.String("reason", err.Error()))
 		}
 	}
-	if (mode.live || siteGen.ReadingPreview) && !utils.CacheDisabled() {
-		siteGen.MathCache = &previewMathCache{}
-	}
+	siteGen.MathCache = newMathCache()
 	if mode.readingPreview {
 		siteGen.NativeSidebar = os.Getenv("MDPRESS_NATIVE_SIDEBAR") == "1"
 		if siteGen.NativeSidebar && !utils.CacheDisabled() {

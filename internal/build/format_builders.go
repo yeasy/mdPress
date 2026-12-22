@@ -881,6 +881,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Remote images are downloaded while packaging; an interrupted build
 	// must not keep waiting on them.
 	epubGen.SetContext(ctx)
+	epubGen.SetMathCache(newMathCache())
 	// Draw the default cover as a PNG too, in the build's Chrome or one
 	// started for it; without Chrome the ePub keeps the SVG cover.
 	epubGen.SetCoverRasterizer(func(svg []byte, width, height int) ([]byte, error) {

@@ -6,7 +6,7 @@
 
 Inspect or clear the caches mdPress keeps between builds.
 
-mdPress caches parsed chapters (and other build intermediates) under a runtime cache
+mdPress caches parsed chapters, typeset formulas (and other build intermediates) under a runtime cache
 directory so unchanged chapters are not re-rendered. Entries unused for two weeks are
 pruned automatically, so this command is for reclaiming the space now, or for forcing a
 fully cold rebuild.

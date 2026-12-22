@@ -154,6 +154,7 @@ preview server's rebuilds run the same code.
 | `chapter_pipeline.go` | Parallel chapter parsing and post-processing |
 | `chapter_images.go`, `chapter_mermaid.go`, `chapter_plantuml.go` | Images and diagrams inside the chapter workers |
 | `chapter_cache.go` | Parsed-chapter cache |
+| `math_cache.go` | Typeset formulas, shared by the site, HTML, PDF and ePub |
 | `chapter_links.go`, `markdown_links.go`, `wikilinks.go` | Chapter link rewriting, link checks, wiki links |
 | `chapter_title_checks.go`, `heading_numbers.go`, `navigation.go` | Title checks, heading numbers, site navigation |
 | `format_builders.go` | `formatBuilder` registry: html, site, pdf, epub, typst |
@@ -527,6 +528,7 @@ The parsed-chapter cache (`internal/build/chapter_cache.go`) lets an unchanged c
 
 - Each entry holds a chapter's HTML, headings and diagnostics, keyed by its Markdown source, the parser options and a fingerprint of the mdpress binary (`rendererFingerprint`), so a renderer change never serves stale HTML.
 - Entries live under the runtime cache root, are pruned after 14 days unused and capped at 512 MB in total.
+- Typeset formulas (`math_cache.go`) share this directory and its limits. Their key is the formulas and `katex.OutputVersion`, not the executable, so they outlive an update of mdPress.
 - `mdpress cache` inspects or clears the cache; `--no-cache` (or `MDPRESS_DISABLE_CACHE`) bypasses it.
 
 ## 5. Extension Points

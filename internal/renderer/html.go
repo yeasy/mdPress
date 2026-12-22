@@ -64,7 +64,7 @@ type NavHeading struct {
 
 // RenderParts contains the individual parts to be rendered.
 type RenderParts struct {
-	MathCache    katex.SpanCache // Optional reuse for the live preview download.
+	MathCache    katex.SpanCache // Optional reuse of formulas typeset before
 	CoverHTML    string          // Cover page HTML
 	TOCHTML      string          // Table of contents HTML
 	ChaptersHTML []ChapterHTML   // All chapters

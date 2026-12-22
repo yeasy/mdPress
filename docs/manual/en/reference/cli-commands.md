@@ -135,7 +135,7 @@ mdpress cache info
 mdpress cache clear
 ```
 
-mdPress caches parsed chapters and other build intermediates so unchanged chapters are not
+mdPress caches parsed chapters, typeset formulas and other build intermediates so unchanged chapters are not
 re-rendered. `cache info` prints the location, entry count and size without creating or
 changing anything; `cache clear` deletes the cached entries. Entries unused for two weeks
 are pruned automatically, so this is for reclaiming space now or forcing a fully cold

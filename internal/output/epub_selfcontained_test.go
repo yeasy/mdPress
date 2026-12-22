@@ -239,7 +239,7 @@ func TestEpubMathChapterRemoteResourceProperty(t *testing.T) {
 			HTML: `<p><span class="math math-inline">$x$</span></p><p><img src="https://example.com/a.png" alt="a"/></p>`},
 		{Title: "MathOnly", ID: "mathonly", Filename: "mathonly.xhtml",
 			HTML: `<p><span class="math math-inline">$y$</span></p>`},
-	})
+	}, nil)
 	opf := gen.generateOPF(chapters, nil, nil, nil)
 
 	for _, want := range []string{

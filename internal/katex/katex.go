@@ -25,6 +25,12 @@ import (
 // read on the web or out of an EPUB; TestVendoredVersionMatchesCDN pins that.
 const Version = "0.19.1"
 
+// OutputVersion identifies the markup this package draws with that release.
+// Typeset formulas are cached under it across mdPress updates, so raise it
+// whenever the same formula comes out differently; TestOutputVersion fails
+// when that happens.
+const OutputVersion = "1"
+
 //go:embed assets
 var assets embed.FS
 

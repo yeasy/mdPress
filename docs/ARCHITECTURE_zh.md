@@ -150,6 +150,7 @@ graph TD
 | `chapter_pipeline.go` | 并行章节解析与后处理 |
 | `chapter_images.go`、`chapter_mermaid.go`、`chapter_plantuml.go` | 章节工作协程中的图片与图表处理 |
 | `chapter_cache.go` | 解析后章节缓存 |
+| `math_cache.go` | 排好的公式，网站、HTML、PDF 和 ePub 共用 |
 | `chapter_links.go`、`markdown_links.go`、`wikilinks.go` | 章节链接改写、链接检查、wiki 链接 |
 | `chapter_title_checks.go`、`heading_numbers.go`、`navigation.go` | 标题检查、标题编号、站点导航 |
 | `format_builders.go` | `formatBuilder` 注册表：html、site、pdf、epub、typst |
@@ -502,6 +503,7 @@ chapter.md (原始 Markdown)
 
 - 每个条目保存一章的 HTML、标题和诊断信息，键由 Markdown 源码、解析选项和 mdpress 可执行文件指纹（`rendererFingerprint`）组成，渲染器一变就不会再用旧 HTML。
 - 条目存放在运行时缓存根目录下，14 天未使用即清理，总量上限 512 MB。
+- 排好的公式（`math_cache.go`）使用同一目录和同样的上限。它的键由公式和 `katex.OutputVersion` 组成，不含可执行文件，因此更新 mdPress 后仍然有效。
 - `mdpress cache` 查看或清理缓存；`--no-cache`（或 `MDPRESS_DISABLE_CACHE`）可绕过缓存。
 
 ## 5. 扩展点

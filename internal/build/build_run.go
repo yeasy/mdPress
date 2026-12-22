@@ -325,6 +325,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	coverHTML = hook(plugin.HookContext{Phase: plugin.PhaseBeforeRender, Content: coverHTML})
 
 	singlePageParts, pdfParts, err := book.documentParts(ctx, cfg, logger, formats, renderer.RenderParts{
+		MathCache: newMathCache(),
 		CoverHTML: coverHTML,
 		TOCHTML:   tocHTML,
 		CustomCSS: customCSS,
