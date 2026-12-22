@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	dom "golang.org/x/net/html"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 func readerAttr(n *dom.Node, key string) string {
@@ -42,13 +44,14 @@ func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, include
 		known["index.html"] = pages[0].Filename
 	}
 	result := make([][]readerBodyLink, len(pages))
-	for i, p := range pages {
+	utils.ForEach(len(pages), func(i int) {
+		p := pages[i]
 		if !strings.Contains(bodies[i], "<a") {
-			continue
+			return
 		}
 		doc, err := dom.Parse(strings.NewReader(bodies[i]))
 		if err != nil {
-			continue
+			return
 		}
 		section, heading := "", ""
 		seen := map[[3]string]bool{}
@@ -120,6 +123,6 @@ func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, include
 			}
 		}
 		visit(doc)
-	}
+	})
 	return result
 }

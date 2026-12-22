@@ -310,7 +310,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	assets := newAssetExtractor(outputDir)
 	assets.imageRoot = g.ImageRoot
 	assets.readingPreview = g.ReadingPreview
-	assets.attachmentIssue = g.AttachmentIssue
+	assets.tolerant = g.AttachmentIssue != nil
 	assets.imagesStyled = cssImagePattern.MatchString(g.CSS)
 	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
 		// A canceled or superseded preview may already be gone.
@@ -357,15 +357,21 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// stripping tags from that is the same work over a string orders of
 	// magnitude larger, for an identical result (the base64 lives inside an
 	// <img> tag and is discarded either way).
+	//
+	// Downloads that cannot be published are reported in the book's order.
 	extracted := make([]string, len(flatPages))
+	unpublished := make([][]error, len(flatPages))
+	err = forEachPage(flatPages, func(i int) (err error) {
+		extracted[i], err = g.pageContent(assets, flatPages[i], flatPages[i].Filename, &unpublished[i])
+		return err
+	})
+	if err != nil {
+		return err
+	}
 	for i, page := range flatPages {
-		pageContent, err := g.pageContent(assets, page, page.Filename)
-		if err != nil {
-			return err
+		for _, issue := range unpublished[i] {
+			g.AttachmentIssue(page.SourcePath, issue)
 		}
-		// Formulas are left out of the search index: KaTeX markup is the
-		// glyphs, a MathML twin and the LaTeX source, none of it words.
-		extracted[i] = pageContent
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	linkTitles := pageLinkTitles(g.Chapters)
@@ -381,6 +387,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	err = forEachPage(flatPages, func(i int) error {
 		page := flatPages[i]
 		pageContent := extracted[i]
+		// Formulas are left out of the search index: KaTeX markup is the
+		// glyphs, a MathML twin and the LaTeX source, none of it words.
 		extracted[i] = stripKaTeX(pageContent)
 		// The home page below always supplies the final index.html.
 		if page.Filename == "index.html" {
@@ -479,7 +487,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// index.html repeats the first chapter, so its images need extracting
 		// relative to the site root as well (the assets are already written;
 		// this only rewrites the references).
-		firstContent, err := g.pageContent(assets, firstPage, "index.html")
+		// Its missing downloads have been reported with the chapter's own page.
+		firstContent, err := g.pageContent(assets, firstPage, "index.html", new([]error))
 		if err != nil {
 			return err
 		}
@@ -669,11 +678,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	return nil
 }
 
-func (g *SiteGenerator) pageContent(assets *assetExtractor, page SiteChapter, pageFilename string) (string, error) {
+func (g *SiteGenerator) pageContent(assets *assetExtractor, page SiteChapter, pageFilename string, unpublished *[]error) (string, error) {
 	if g.readingShare {
 		return page.Content, nil
 	}
-	return assets.pageContent(page, pageFilename, g.BookRoot)
+	return assets.pageContent(page, pageFilename, g.BookRoot, unpublished)
 }
 
 // flattenChapters expands nested chapters into a flat list.

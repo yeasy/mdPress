@@ -170,10 +170,7 @@ func (d *Document) RenderMathSpans(fragment string) (string, []error) {
 	}
 	var markers, rendered []string
 	if d.Cache != nil {
-		markers = make([]string, len(matches))
-		for i, m := range matches {
-			markers[i] = fragment[m[0]:m[1]]
-		}
+		markers = mathMarkers(fragment, matches)
 		if cached := d.Cache.Load(markers); len(cached) == len(matches) {
 			return replaceFormulas(fragment, matches, cached), nil
 		}
@@ -223,6 +220,32 @@ func (d *Document) RenderMathSpans(fragment string) (string, []error) {
 		d.Cache.Store(markers, rendered)
 	}
 	return replaceFormulas(fragment, matches, rendered), errs
+}
+
+func mathMarkers(fragment string, matches [][]int) []string {
+	markers := make([]string, len(matches))
+	for i, m := range matches {
+		markers[i] = fragment[m[0]:m[1]]
+	}
+	return markers
+}
+
+// CachedMathSpans is RenderMathSpans for a fragment whose formulas are all in
+// the cache. It reports false, having done nothing, when they are not. Unlike
+// a Document it can be used for several fragments at the same time.
+func CachedMathSpans(fragment string, cache SpanCache) (string, bool) {
+	if cache == nil {
+		return "", false
+	}
+	matches := mathSpanPattern.FindAllStringSubmatchIndex(fragment, -1)
+	if len(matches) == 0 {
+		return "", false
+	}
+	cached := cache.Load(mathMarkers(fragment, matches))
+	if len(cached) != len(matches) {
+		return "", false
+	}
+	return replaceFormulas(fragment, matches, cached), true
 }
 
 func replaceFormulas(fragment string, matches [][]int, rendered []string) string {

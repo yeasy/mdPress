@@ -42,7 +42,7 @@ var (
 // below does not jump. The stylesheet still scales the image down to the
 // column, keeping its proportions.
 func (a *assetExtractor) addImageSizes(html string) string {
-	if a.imagesStyled || len(a.sizes) == 0 || !strings.Contains(html, "<img") || pageStylesImagesPattern.MatchString(html) {
+	if a.imagesStyled || !strings.Contains(html, "<img") || pageStylesImagesPattern.MatchString(html) {
 		return html
 	}
 	return siteImageTagPattern.ReplaceAllStringFunc(html, func(tag string) string {
@@ -53,10 +53,11 @@ func (a *assetExtractor) addImageSizes(html string) string {
 		if m == nil {
 			return tag
 		}
-		size, ok := a.sizes[path.Base(m[2])]
+		known, ok := a.sizes.Load(path.Base(m[2]))
 		if !ok {
 			return tag
 		}
+		size := known.(imageSize)
 		if width := imageWidthPattern.FindStringSubmatch(tag); width != nil {
 			// The height that goes with the author's width.
 			pixels, err := strconv.Atoi(width[1])

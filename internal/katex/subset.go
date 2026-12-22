@@ -1,10 +1,13 @@
 package katex
 
 import (
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // Font subsetting by family.
@@ -92,8 +95,10 @@ func UsedFontFamilies(markup ...string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	present := map[string]bool{}
-	for _, part := range markup {
+	classesIn := make([]map[string]bool, len(markup))
+	utils.ForEach(len(markup), func(i int) {
+		part, present := markup[i], map[string]bool{}
+		classesIn[i] = present
 		for {
 			_, rest, ok := strings.Cut(part, `class="`)
 			if !ok {
@@ -108,6 +113,10 @@ func UsedFontFamilies(markup ...string) (map[string]bool, error) {
 			}
 			part = tail
 		}
+	})
+	present := map[string]bool{}
+	for _, classes := range classesIn {
+		maps.Copy(present, classes)
 	}
 	used := map[string]bool{}
 	if !present["katex"] {

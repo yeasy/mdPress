@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yeasy/mdpress/internal/assets"
 	"github.com/yeasy/mdpress/internal/attachment"
@@ -121,28 +122,53 @@ var dataURIExtensions = map[string]string{
 	"image/x-icon":  ".ico",
 }
 
+// onceEach does the work for a key once, however many pages ask for it at the
+// same time.
+type onceEach struct {
+	mu   sync.Mutex
+	work map[string]func() (string, error)
+}
+
+func (o *onceEach) get(key string, work func() (string, error)) (string, error) {
+	o.mu.Lock()
+	result, asked := o.work[key]
+	if !asked {
+		if o.work == nil {
+			o.work = map[string]func() (string, error){}
+		}
+		result = sync.OnceValues(work)
+		o.work[key] = result
+	}
+	o.mu.Unlock()
+	return result()
+}
+
 // assetExtractor writes embedded images to disk, deduplicating by content so
 // an image used on several pages (or repeated on the homepage) is stored once.
+// Pages are extracted at the same time.
 type assetExtractor struct {
-	downloads      map[string]string // resolved source to site path, for this build only
+	downloads      onceEach // resolved source to site path, for this build only
 	outputDir      string
 	imageRoot      string // Wider than the book root when languages share images.
 	previous       *os.Root
 	readingPreview bool
-	// attachmentIssue, when set, receives a download that cannot be
-	// published instead of the page failing.
-	attachmentIssue func(source string, err error)
-	// names maps content hash to the written file's name.
-	names map[string]string
-	// sizes maps a written image's name to its own size, where known.
-	sizes map[string]imageSize
+	// tolerant hands a download that cannot be published to the caller of
+	// pageContent instead of failing the page.
+	tolerant bool
+	// images maps a name made from the content to the written file's name.
+	images onceEach
+	// files maps an image file of the project to its name on the site, so a
+	// picture on every page is read once.
+	files onceEach
+	// sizes maps a written image's name to its own imageSize, where known.
+	sizes sync.Map
 	// imagesStyled leaves image tags as written: the book's CSS has rules for
 	// images, which a size on the tag could distort.
 	imagesStyled bool
 }
 
 func newAssetExtractor(outputDir string) *assetExtractor {
-	return &assetExtractor{outputDir: outputDir, names: map[string]string{}, sizes: map[string]imageSize{}, downloads: map[string]string{}}
+	return &assetExtractor{outputDir: outputDir}
 }
 
 // Extract rewrites every base64 image in html to a file reference, relative to
@@ -201,19 +227,24 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 // returns that name. source is the project file it was read from, if any.
 func (a *assetExtractor) publishImage(data []byte, ext, source string) (string, error) {
 	sum := sha256.Sum256(data)
-	hash := hex.EncodeToString(sum[:])
-	if name, seen := a.names[hash]; seen {
-		return name, nil
-	}
-	name := "img-" + hash[:16] + ext
-	if err := a.write(name, data, source); err != nil {
-		return "", err
-	}
-	a.names[hash] = name
-	if size, ok := imageSizeOf(data, ext); ok {
-		a.sizes[name] = size
-	}
-	return name, nil
+	name := "img-" + hex.EncodeToString(sum[:])[:16] + ext
+	return a.images.get(name, func() (string, error) {
+		if size, ok := imageSizeOf(data, ext); ok {
+			a.sizes.Store(name, size)
+		}
+		return name, a.write(name, data, source)
+	})
+}
+
+// publishImageFile is publishImage for an image file of the project.
+func (a *assetExtractor) publishImageFile(source, ext string) (string, error) {
+	return a.files.get(source, func() (string, error) {
+		data, err := os.ReadFile(source) //nolint:gosec // G304: confined to the project by assets.Resolve
+		if err != nil {
+			return "", err
+		}
+		return a.publishImage(data, ext, source)
+	})
 }
 
 // ExtractLocalFiles rewrites images that are still plain relative paths into
@@ -257,19 +288,13 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		if statErr != nil || !info.Mode().IsRegular() {
 			return match
 		}
-		data, readErr := os.ReadFile(source) //nolint:gosec // G304: confined to the project by assets.Resolve
-		if readErr != nil {
-			slog.Warn("cannot read site image; leaving the reference as authored",
-				slog.String("src", src), slog.Any("error", readErr))
-			return match
-		}
 		ext := strings.ToLower(filepath.Ext(source))
 		if ext == "" {
 			return match
 		}
-		name, err := a.publishImage(data, ext, source)
+		name, err := a.publishImageFile(source, ext)
 		if err != nil {
-			slog.Warn("cannot write site image; leaving the reference as authored",
+			slog.Warn("cannot copy site image; leaving the reference as authored",
 				slog.String("src", src), slog.Any("error", err))
 			return match
 		}
@@ -279,7 +304,7 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 
 // pageContent publishes a chapter's images and downloads, resolving its source
 // paths independently from the page URL (the home page repeats chapter one).
-func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (string, error) {
+func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string, unpublished *[]error) (string, error) {
 	body, err := a.Extract(page.Content, pageName)
 	if err != nil {
 		return "", err
@@ -292,9 +317,9 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 	if a.readingPreview {
 		return attachment.RewriteForReadingPreview(body, root, dir, publish), nil
 	}
-	if a.attachmentIssue != nil {
+	if a.tolerant {
 		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
-			a.attachmentIssue(page.SourcePath, err)
+			*unpublished = append(*unpublished, err)
 		}), nil
 	}
 	body, err = attachment.Rewrite(body, root, dir, "site", publish)
@@ -307,14 +332,9 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 // publishAttachment keeps static/ URLs stable and puts explicitly linked project
 // files under a content-addressed directory, separate from authored site files.
 func (a *assetExtractor) publishAttachment(f attachment.File, page string) (string, error) {
-	target, ok := a.downloads[f.Path]
-	if !ok {
-		var err error
-		target, err = a.storeAttachment(f)
-		if err != nil {
-			return "", err
-		}
-		a.downloads[f.Path] = target
+	target, err := a.downloads.get(f.Path, func() (string, error) { return a.storeAttachment(f) })
+	if err != nil {
+		return "", err
 	}
 	href := (&url.URL{Path: relativeSiteHref(page, target)}).EscapedPath()
 	return href + f.Suffix, nil
@@ -450,13 +470,10 @@ func (a *assetExtractor) BrandingAsset(bookRoot, ref, kind string) string {
 
 	sum := sha256.Sum256(data)
 	name := kind + "-" + hex.EncodeToString(sum[:])[:16] + ext
-	if _, written := a.names[name]; !written {
-		if err := a.write(name, data, source); err != nil {
-			slog.Warn("cannot write branding image; ignoring it",
-				slog.String("setting", kind), slog.String("value", ref), slog.Any("error", err))
-			return ""
-		}
-		a.names[name] = name
+	if _, err := a.images.get(name, func() (string, error) { return name, a.write(name, data, source) }); err != nil {
+		slog.Warn("cannot write branding image; ignoring it",
+			slog.String("setting", kind), slog.String("value", ref), slog.Any("error", err))
+		return ""
 	}
 	return siteAssetDir + "/" + name
 }

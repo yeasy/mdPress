@@ -33,8 +33,8 @@ func TestAssetExtractorExtract(t *testing.T) {
 			t.Errorf("data URI survived extraction: %s", out)
 		}
 		// Identical bytes share one file; different bytes get their own.
-		if len(a.names) != 2 {
-			t.Errorf("expected 2 distinct assets, got %d: %v", len(a.names), a.names)
+		if len(a.images.work) != 2 {
+			t.Errorf("expected 2 distinct assets, got %d: %v", len(a.images.work), a.images.work)
 		}
 		if n := strings.Count(out, `src="`); n != 3 {
 			t.Errorf("expected 3 rewritten src attributes, got %d: %s", n, out)
@@ -171,8 +171,8 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 		if n := strings.Count(got, "../assets/img-"); n != 2 {
 			t.Errorf("expected 2 depth-relative asset refs, got %d: %s", n, got)
 		}
-		if len(a.names) != 1 {
-			t.Errorf("identical images should share one asset, got %d", len(a.names))
+		if len(a.images.work) != 1 {
+			t.Errorf("identical images should share one asset, got %d", len(a.images.work))
 		}
 		if !strings.Contains(got, `alt="a"`) {
 			t.Errorf("surrounding attributes were lost: %s", got)

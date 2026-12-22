@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -43,6 +44,8 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve absolute path: %w", err)
 	}
+
+	ctx = context.WithValue(ctx, gitAnswersKey{}, &gitAnswers{known: map[string]string{}})
 
 	// Priority 1: load book.yaml.
 	bookYamlPath := filepath.Join(absDir, "book.yaml")
@@ -446,45 +449,59 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// gitLatestTag returns the latest semver-like git tag (e.g. "v1.7.0" → "1.7.0"),
-// or an empty string when git is unavailable or no tags exist.
-func gitLatestTag(ctx context.Context, dir string) string {
+// gitAnswers keeps what Git said while one configuration is loaded: book.json
+// and the README both ask for the version and the author.
+type gitAnswers struct {
+	mu    sync.Mutex
+	known map[string]string
+}
+
+type gitAnswersKey struct{}
+
+// askGit returns what a Git command prints, or an empty string when it fails.
+func askGit(ctx context.Context, dir string, args ...string) string {
+	answers, _ := ctx.Value(gitAnswersKey{}).(*gitAnswers)
+	question := strings.Join(append([]string{filepath.Clean(dir)}, args...), "\x00")
+	if answers != nil {
+		answers.mu.Lock()
+		defer answers.mu.Unlock()
+		if answer, asked := answers.known[question]; asked {
+			return answer
+		}
+	}
 	// Enforce a short timeout to prevent blocking on SSH passphrase prompts etc.
 	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
-	// Use describe to find the most recent tag reachable from HEAD.
-	out, err := gitCommand(ctx, dir, "describe", "--tags", "--abbrev=0").Output()
-	if err != nil {
-		return ""
+	out, err := gitCommand(ctx, dir, args...).Output()
+	answer := ""
+	if err == nil {
+		answer = strings.TrimSpace(string(out))
 	}
-	tag := strings.TrimSpace(string(out))
-	return strings.TrimPrefix(tag, "v")
+	if answers != nil {
+		answers.known[question] = answer
+	}
+	return answer
+}
+
+// gitLatestTag returns the latest semver-like git tag (e.g. "v1.7.0" → "1.7.0"),
+// or an empty string when git is unavailable or no tags exist.
+func gitLatestTag(ctx context.Context, dir string) string {
+	// Use describe to find the most recent tag reachable from HEAD.
+	return strings.TrimPrefix(askGit(ctx, dir, "describe", "--tags", "--abbrev=0"), "v")
 }
 
 // gitConfigAuthor returns the git user.name configured in the given directory,
 // or an empty string when git is unavailable or no name is set.
 // The context is used to allow cancellation of the git command.
 func gitConfigAuthor(ctx context.Context, dir string) string {
-	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
-	defer cancel()
-	out, err := gitCommand(ctx, dir, "config", "user.name").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return askGit(ctx, dir, "config", "user.name")
 }
 
 // gitRemoteOwner returns the owner name from the git remote origin URL
 // (GitHub HTTPS/SSH, or generic SSH git@host:owner/repo format),
 // or an empty string when git is unavailable or the remote is not recognized.
 func gitRemoteOwner(ctx context.Context, dir string) string {
-	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
-	defer cancel()
-	out, err := gitCommand(ctx, dir, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	remote := strings.TrimSpace(string(out))
+	remote := askGit(ctx, dir, "remote", "get-url", "origin")
 	// Match the complete remote, not a hostname inside another URL.
 	if matches := githubUserPattern.FindStringSubmatch(remote); len(matches) >= 2 {
 		return matches[1]

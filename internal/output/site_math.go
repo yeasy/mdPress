@@ -23,7 +23,22 @@ var siteKaTeXDir = path.Join(siteAssetDir, "katex-"+katex.Version)
 func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bool, cache katex.SpanCache) (string, error) {
 	var markup []string
 	mathDoc := katex.Document{Cache: cache}
+	// A cached formula only needs to be read. The others are typeset one page
+	// after another, sharing one interpreter and what it has typeset.
+	cached := make([]bool, len(pages))
+	utils.ForEach(len(pages), func(i int) {
+		if strings.Contains(pages[i].Content, `class="math math-`) {
+			var rendered string
+			if rendered, cached[i] = katex.CachedMathSpans(pages[i].Content, cache); cached[i] {
+				pages[i].Content = rendered
+			}
+		}
+	})
 	for i := range pages {
+		if cached[i] {
+			markup = append(markup, pages[i].Content)
+			continue
+		}
 		if !strings.Contains(pages[i].Content, `class="math math-`) {
 			continue
 		}

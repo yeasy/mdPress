@@ -199,6 +199,12 @@ func (r *WikiLinkResolver) addNote(relative string) {
 // PublishedContent resolves the [[links]] of a chapter as the build
 // publishes them, reporting each one it cannot resolve to warn.
 func (r *WikiLinkResolver) PublishedContent(file, content string, warn func(string)) string {
+	return r.publishedContent(file, content, warn)
+}
+
+// publishedContent leaves r alone, so chapters can be published at the same
+// time once r knows the notes and the headings of every chapter.
+func (r WikiLinkResolver) publishedContent(file, content string, warn func(string)) string {
 	r.current = filepath.ToSlash(filepath.Clean(file))
 	return markdown.ResolveWikiLinks(content, func(target string) (string, string) {
 		href, reason := r.resolve(target)

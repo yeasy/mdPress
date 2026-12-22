@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // figureLabel matches a numbered figure or table label, as a caption starts
@@ -36,15 +38,14 @@ func figureAnchor(kind, number string) string {
 // document, where only mentions in the caption's own chapter are linked.
 func LinkFigureReferences(contents, pages []string) []string {
 	anchors := make([]map[string]bool, len(contents))
-	owners := map[string]int{}
 	out := make([]string, len(contents))
-	found := false
-	for i, content := range contents {
-		anchors[i] = map[string]bool{}
+	utils.ForEach(len(contents), func(i int) {
+		content := contents[i]
 		if !strings.Contains(content, `<p class="caption"`) {
 			out[i] = content
-			continue
+			return
 		}
+		anchors[i] = map[string]bool{}
 		out[i] = figureCaption.ReplaceAllStringFunc(content, func(tag string) string {
 			m := figureCaption.FindStringSubmatch(tag)
 			id := figureAnchor(m[3], m[4])
@@ -52,19 +53,23 @@ func LinkFigureReferences(contents, pages []string) []string {
 				return tag
 			}
 			anchors[i][id] = true
-			if owner, seen := owners[id]; seen && owner != i {
+			return `<p class="caption" id="` + id + `"` + tag[len(`<p class="caption"`):]
+		})
+	})
+	owners := map[string]int{}
+	for i := range anchors {
+		for id := range anchors[i] {
+			if _, seen := owners[id]; seen {
 				owners[id] = -1 // Two chapters number a figure alike: neither is the target.
 			} else {
 				owners[id] = i
 			}
-			found = true
-			return `<p class="caption" id="` + id + `"` + tag[len(`<p class="caption"`):]
-		})
+		}
 	}
-	if !found {
+	if len(owners) == 0 {
 		return out
 	}
-	for i := range out {
+	utils.ForEach(len(out), func(i int) {
 		out[i] = linkFigureMentions(out[i], func(kind, number string) string {
 			id := figureAnchor(kind, number)
 			if anchors[i][id] {
@@ -79,7 +84,7 @@ func LinkFigureReferences(contents, pages []string) []string {
 			}
 			return ""
 		})
-	}
+	})
 	return out
 }
 

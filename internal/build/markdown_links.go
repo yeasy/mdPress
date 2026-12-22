@@ -12,6 +12,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 type UnresolvedMarkdownLink struct {
@@ -67,23 +68,27 @@ func findMarkdownLinkIssuesIn(cfg *config.BookConfig, anchorsByChapter map[strin
 	// or reported on, twice.
 	scans := make(map[string]markdownRefs, len(flatChapters))
 	var order []config.ChapterDef
-	parser := NewChapterParser(cfg, nil, nil)
 	for _, ch := range flatChapters {
 		key := linkrewrite.NormalizePath(ch.File)
-		if _, done := scans[key]; done {
-			continue
-		}
-		if source, ok := sources[key]; ok {
-			scans[key] = parser.markdownRefsIn(source)
+		if _, listed := scans[key]; !listed {
+			scans[key] = markdownRefs{}
 			order = append(order, ch)
-			continue
 		}
-		refs, err := parser.scanMarkdownRefs(cfg.ResolvePath(ch.File))
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to extract markdown links from %s: %w", ch.File, err)
+	}
+	parser := NewChapterParser(cfg, nil, nil)
+	found, errs := make([]markdownRefs, len(order)), make([]error, len(order))
+	utils.ForEach(len(order), func(i int) {
+		if source, ok := sources[linkrewrite.NormalizePath(order[i].File)]; ok {
+			found[i] = parser.markdownRefsIn(source)
+			return
 		}
-		scans[key] = refs
-		order = append(order, ch)
+		found[i], errs[i] = parser.scanMarkdownRefs(cfg.ResolvePath(order[i].File))
+	})
+	for i, ch := range order {
+		if errs[i] != nil {
+			return nil, nil, fmt.Errorf("failed to extract markdown links from %s: %w", ch.File, errs[i])
+		}
+		scans[linkrewrite.NormalizePath(ch.File)] = found[i]
 	}
 
 	// An anchor can also come from raw HTML the author wrote by hand

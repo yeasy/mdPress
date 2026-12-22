@@ -332,10 +332,13 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	// reference works in both directions. Resolving inside the rendering loop
 	// meant a reference to a later chapter found nothing and was printed to
 	// the reader as literal "{{ref:sec_x}}" text.
+	captioned := make([]crossref.Captioned, len(parsedChapters))
+	utils.ForEach(len(parsedChapters), func(i int) {
+		captioned[i] = crossref.FindCaptioned(parsedChapters[i].htmlContent)
+	})
 	for i := range parsedChapters {
-		// Registration and rendering are sequential and, on a large book, by
-		// far the longest part of this stage. Without a check here an
-		// interrupt was not noticed until every chapter had been processed.
+		// Without a check here an interrupt was not noticed until every
+		// chapter had been processed.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -353,13 +356,25 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		for at, h := range parsed.headings {
 			resolver.RegisterNumberedChapterSection(parsed.chDef.File, h.ID, h.Text, h.Level, numbers.ref(i, at, h.ID))
 		}
-		resolver.RegisterFromHTML(parsed.htmlContent)
+		resolver.Register(captioned[i])
 	}
 
 	wiki := WikiLinkResolver{config: p.Config, headings: make(map[string][]markdown.HeadingInfo, len(parsedChapters))}
 	for _, parsed := range parsedChapters {
 		wiki.headings[filepath.ToSlash(filepath.Clean(parsed.chDef.File))] = parsed.headings
 	}
+
+	// The text of the chapters no longer depends on each other: only on what
+	// was registered above.
+	if !p.Config.IsFilePreview() {
+		wiki.indexNotes()
+	}
+	bodies := make([]chapterBody, len(parsedChapters))
+	utils.ForEach(len(parsedChapters), func(i int) {
+		if parsedChapters[i].htmlContent != "" && ctx.Err() == nil {
+			bodies[i] = p.finishChapterBody(&parsedChapters[i], wiki, resolver, numbers.headings[i])
+		}
+	})
 
 	// Process results in order
 	for i, parsed := range parsedChapters {
@@ -386,11 +401,9 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		}
 
 		chDef := parsed.chDef
-		htmlContent := parsed.htmlContent
-		if !p.Config.IsFilePreview() {
-			htmlContent = wiki.PublishedContent(chDef.File, htmlContent, func(message string) {
-				issues = append(issues, projectIssue{Rule: "unresolved-wikilink", File: chDef.File, Message: message})
-			})
+		body := bodies[i]
+		for _, message := range body.wikiIssues {
+			issues = append(issues, projectIssue{Rule: "unresolved-wikilink", File: chDef.File, Message: message})
 		}
 		headings := parsed.headings
 		diagnostics := parsed.diagnostics
@@ -446,30 +459,13 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// silently drops a whole chapter, so de-duplicate across the book.
 		chapterID = uniqueChapterID(chapterID, seenChapterIDs)
 
-		// Process cross-references and glossary.
-		var unresolvedRefs []string
-		htmlContent, unresolvedRefs = resolver.ProcessChapterHTMLWithUnresolved(chDef.File, htmlContent)
-		for _, id := range unresolvedRefs {
+		for _, id := range body.unresolvedRefs {
 			issues = append(issues, projectIssue{
 				Rule:    "unresolved-cross-reference",
 				File:    chDef.File,
 				Message: fmt.Sprintf("unknown cross-reference {{ref:%s}} — printed as literal text in the output", id),
 			})
 		}
-		htmlContent = resolver.AddCaptions(htmlContent)
-		if p.Glossary != nil {
-			htmlContent = p.Glossary.ProcessHTML(htmlContent)
-		}
-
-		// Remove duplicate leading h1 if it matches the SUMMARY title.
-		// The template already renders chDef.Title as <h1 class="chapter-title">,
-		// so having the same h1 in the content creates a duplicate.
-		// A folder note also keeps the source heading and its anchor for Wikilinks.
-		bodyHTML := htmlContent
-		if !p.Config.IsFilePreview() {
-			bodyHTML = stripDuplicateLeadingH1(bodyHTML, chDef.Title)
-		}
-		bodyHTML = insertHeadingNumbers(bodyHTML, numbers.headings[i])
 
 		// The printed chapter title comes from the chapter definition, even
 		// when the Markdown starts with prose or a lower-level heading. Give
@@ -484,18 +480,9 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			SourceChapter: chapterID,
 			SourceFile:    filepath.ToSlash(chDef.File),
 		})
-		var titleAnchor string
 		bodyHeadings := headings
-		if len(bodyHeadings) > 0 {
-			first := bodyHeadings[0]
-			// Links still name the removed source heading even if another
-			// chapter already claimed that ID for its title.
-			if first.ID != "" && bodyHTML != htmlContent && !linkrewrite.HasAnchor(bodyHTML, first.ID) {
-				titleAnchor = first.ID
-			}
-			if first.Level == 1 || titleAnchor != "" {
-				bodyHeadings = bodyHeadings[1:]
-			}
+		if len(bodyHeadings) > 0 && (bodyHeadings[0].Level == 1 || body.titleAnchor != "") {
+			bodyHeadings = bodyHeadings[1:]
 		}
 		for _, h := range bodyHeadings {
 			allHeadings = append(allHeadings, toc.HeadingInfo{
@@ -523,8 +510,8 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			Title:       chDef.Title,
 			Number:      numbers.chapterLabel(i, p.Config.Book.Language),
 			ID:          chapterID,
-			TitleAnchor: titleAnchor,
-			Content:     bodyHTML,
+			TitleAnchor: body.titleAnchor,
+			Content:     body.html,
 			Depth:       flatChapter.Depth,
 			Headings:    ToRendererNavHeadings(headingTree),
 			Section:     chDef.Section,
@@ -580,6 +567,54 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		Resolver:        resolver,
 		HeadingRecords:  chapterHeadingRecords,
 	}, nil
+}
+
+// chapterBody is one chapter's text as the book prints it.
+type chapterBody struct {
+	html string
+	// titleAnchor is the ID of a heading that was removed because the page
+	// prints the chapter's title itself.
+	titleAnchor    string
+	wikiIssues     []string
+	unresolvedRefs []string
+}
+
+// finishChapterBody resolves what the text of a parsed chapter says about the
+// rest of the book: links to notes, cross-references, captions, glossary terms
+// and heading numbers. It reads shared state only, so chapters are finished at
+// the same time.
+func (p *chapterPipeline) finishChapterBody(parsed *parsedChapterData, wiki WikiLinkResolver, resolver *crossref.Resolver, numbers map[string]headingNumber) chapterBody {
+	var body chapterBody
+	content := parsed.htmlContent
+	if !p.Config.IsFilePreview() {
+		content = wiki.publishedContent(parsed.chDef.File, content, func(message string) {
+			body.wikiIssues = append(body.wikiIssues, message)
+		})
+	}
+	content, body.unresolvedRefs = resolver.ProcessChapterHTMLWithUnresolved(parsed.chDef.File, content)
+	content = resolver.AddCaptions(content)
+	if p.Glossary != nil {
+		content = p.Glossary.ProcessHTML(content)
+	}
+
+	// Remove duplicate leading h1 if it matches the SUMMARY title.
+	// The template already renders chDef.Title as <h1 class="chapter-title">,
+	// so having the same h1 in the content creates a duplicate.
+	// A folder note also keeps the source heading and its anchor for Wikilinks.
+	body.html = content
+	if !p.Config.IsFilePreview() {
+		body.html = stripDuplicateLeadingH1(content, parsed.chDef.Title)
+	}
+	body.html = insertHeadingNumbers(body.html, numbers)
+
+	// Links still name the removed source heading even if another chapter
+	// already claimed that ID for its title.
+	if len(parsed.headings) > 0 {
+		if id := parsed.headings[0].ID; id != "" && body.html != content && !linkrewrite.HasAnchor(body.html, id) {
+			body.titleAnchor = id
+		}
+	}
+	return body
 }
 
 // defaultEmbeddedChapterImageOptions embeds every image as a base64 data URI,
@@ -787,6 +822,15 @@ func (p *chapterPipeline) numberHeadings(flatChapters []FlattenedChapter, parsed
 	if p.Config.IsFilePreview() {
 		return result
 	}
+	// Whether the first heading repeats the chapter's title, and the headings
+	// left out of the numbering.
+	repeats, excluded := make([]bool, len(parsedChapters)), make([]map[string]bool, len(parsedChapters))
+	utils.ForEach(len(parsedChapters), func(i int) {
+		parsed := &parsedChapters[i]
+		repeats[i] = len(parsed.headings) > 0 && (parsed.headings[0].Level == 1 ||
+			stripDuplicateLeadingH1(parsed.htmlContent, parsed.chDef.Title) != parsed.htmlContent)
+		excluded[i] = unnumberedHeadingIDs(parsed.htmlContent)
+	})
 	type place struct {
 		chapter int
 		id      string
@@ -813,13 +857,11 @@ func (p *chapterPipeline) numberHeadings(flatChapters []FlattenedChapter, parsed
 		places = append(places, place{chapter: i, root: true})
 		body := parsed.headings
 		// The heading that repeats the chapter's title is replaced by it.
-		if len(body) > 0 && (body[0].Level == 1 ||
-			stripDuplicateLeadingH1(parsed.htmlContent, parsed.chDef.Title) != parsed.htmlContent) {
+		if repeats[i] {
 			body = body[1:]
 		}
-		excluded := unnumberedHeadingIDs(parsed.htmlContent)
 		for _, h := range body {
-			if excluded[h.ID] {
+			if excluded[i][h.ID] {
 				unnumbered[len(entries)] = true
 			}
 			entries = append(entries, toc.HeadingInfo{Level: depth + max(2, h.Level), Text: h.Text, ID: h.ID, Subheading: true})

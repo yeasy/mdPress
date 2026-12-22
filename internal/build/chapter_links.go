@@ -2,13 +2,11 @@
 package build
 
 import (
-	"runtime"
 	"slices"
-	"sync"
-	"sync/atomic"
 
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/renderer"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
@@ -42,24 +40,13 @@ func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, p
 	// long book this was the slowest serial step of a preview rebuild, which
 	// the editor waits for after every saved change.
 	rewritten := slices.Clone(chapters)
-	var group sync.WaitGroup
-	next := atomic.Int64{}
-	for range min(runtime.GOMAXPROCS(0), len(chapters)) {
-		group.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(chapters) {
-					return
-				}
-				content := chapters[i].Content
-				if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
-					content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
-				}
-				rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
-			}
-		})
-	}
-	group.Wait()
+	utils.ForEach(len(chapters), func(i int) {
+		content := chapters[i].Content
+		if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
+			content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
+		}
+		rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
+	})
 	if mode == linkrewrite.ModeSite {
 		// Single documents are left alone: there two chapters that both
 		// number a "Figure 1" would end up sharing an anchor.

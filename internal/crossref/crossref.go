@@ -227,11 +227,40 @@ func (r *Resolver) RegisterNumberedChapterSection(chapter, id, title string, lev
 // the image's alt text, so a generated caption repeats what the author wrote
 // instead of being blank.
 func (r *Resolver) RegisterFromHTML(htmlContent string) {
-	for _, m := range figureCaptionRegexp.FindAllStringSubmatch(htmlContent, -1) {
-		r.RegisterFigure(m[1], figureTitle(m[3]))
+	r.Register(FindCaptioned(htmlContent))
+}
+
+// Captioned lists the identified figures and tables of one chapter.
+type Captioned struct{ figures, tables []captioned }
+
+type captioned struct{ id, title string }
+
+// FindCaptioned looks for what RegisterFromHTML registers. It needs no
+// Resolver, so chapters can be searched at the same time and registered in
+// order afterwards.
+func FindCaptioned(htmlContent string) Captioned {
+	var found Captioned
+	if strings.Contains(htmlContent, "<figure") {
+		for _, m := range figureCaptionRegexp.FindAllStringSubmatch(htmlContent, -1) {
+			found.figures = append(found.figures, captioned{m[1], figureTitle(m[3])})
+		}
 	}
-	for _, m := range tableCaptionRegexp.FindAllStringSubmatch(htmlContent, -1) {
-		r.RegisterTable(m[1], innerText(captionRegexp, m[3]))
+	if strings.Contains(htmlContent, "<table") {
+		for _, m := range tableCaptionRegexp.FindAllStringSubmatch(htmlContent, -1) {
+			found.tables = append(found.tables, captioned{m[1], innerText(captionRegexp, m[3])})
+		}
+	}
+	return found
+}
+
+// Register numbers the figures and tables of a chapter, after those of the
+// chapters registered before it.
+func (r *Resolver) Register(found Captioned) {
+	for _, figure := range found.figures {
+		r.RegisterFigure(figure.id, figure.title)
+	}
+	for _, table := range found.tables {
+		r.RegisterTable(table.id, table.title)
 	}
 }
 
