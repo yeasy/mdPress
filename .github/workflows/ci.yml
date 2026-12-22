@@ -6,14 +6,6 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
-    inputs:
-      macos_runner:
-        description: macOS runner for this CI run
-        type: choice
-        default: macos-latest
-        options:
-          - macos-latest
-          - macos-26-intel
   # A dependency CVE is disclosed on its own timetable, not ours. Without a
   # schedule the vuln job below would only ever run when someone happened to
   # push, so a vulnerable release could sit unflagged indefinitely.
@@ -45,7 +37,7 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - ${{ inputs.macos_runner || 'macos-latest' }}
+          - macos-latest
           - windows-latest
         # Preserve the required check names. setup-go reads the patch version from go.mod.
         go-version: ['1.26']
@@ -138,16 +130,18 @@ jobs:
         else
           git worktree add --detach "$RUNNER_TEMP/base" "$COVERAGE_BASE"
           cd "$RUNNER_TEMP/base"
-          go test -race -coverprofile="$RUNNER_TEMP/base.txt" -covermode=atomic ./...
+          go test -race -timeout 20m -coverprofile="$RUNNER_TEMP/base.txt" -covermode=atomic ./...
         fi
 
+    # The browser tests in cmd take eight minutes on the macOS runner, close
+    # to Go's default limit of ten for one package.
     - name: Run tests (with coverage)
       if: matrix.os == 'ubuntu-latest'
-      run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
+      run: go test -v -race -timeout 20m -coverprofile=coverage.txt -covermode=atomic ./...
 
     - name: Run tests
       if: matrix.os != 'ubuntu-latest'
-      run: go test -v -race ./...
+      run: go test -v -race -timeout 20m ./...
 
     - name: Keep the coverage profile
       if: matrix.os == 'ubuntu-latest'

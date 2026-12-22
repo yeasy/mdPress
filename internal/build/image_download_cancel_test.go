@@ -55,6 +55,26 @@ func writeRemoteImageBook(t *testing.T, imageURL string) *config.BookConfig {
 	return cfg
 }
 
+// cancelDuringDownload cancels a build once it waits for the image and returns
+// its error. Only the time after the cancel is limited: a loaded machine can
+// take long to reach the download.
+func cancelDuringDownload(t *testing.T, requested <-chan struct{}, cancel context.CancelFunc, done <-chan error) error {
+	t.Helper()
+	select {
+	case <-requested:
+	case err := <-done:
+		t.Fatalf("the build ended before it asked for the image: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("canceling the build did not abort the image download")
+		return nil
+	}
+}
+
 // Canceling a build (Ctrl+C) must abort remote image downloads in the chapter
 // pipeline instead of waiting out the HTTP timeout and its retries.
 func TestChapterPipelineCancelAbortsImageDownload(t *testing.T) {
@@ -63,11 +83,6 @@ func TestChapterPipelineCancelAbortsImageDownload(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		<-requested
-		cancel()
-	}()
-
 	orchestrator, err := newBuildOrchestrator(cfg, LocalTrust(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -79,13 +94,8 @@ func TestChapterPipelineCancelAbortsImageDownload(t *testing.T) {
 		_, err := assembleBook(ctx, orchestrator)
 		done <- err
 	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("assembleBook() error = %v, want context.Canceled", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("canceling the build did not abort the image download")
+	if err := cancelDuringDownload(t, requested, cancel, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("assembleBook() error = %v, want context.Canceled", err)
 	}
 }
 
@@ -97,11 +107,6 @@ func TestEpubBuildCancelAbortsImageDownload(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		<-requested
-		cancel()
-	}()
-
 	// The pipeline inlines remote images it can download; one it could not
 	// reaches the ePub builder as a plain URL, which the builder retries.
 	bc := &buildContext{
@@ -118,13 +123,8 @@ func TestEpubBuildCancelAbortsImageDownload(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "book")
 	done := make(chan error, 1)
 	go func() { done <- (&epubBuilder{}).Build(ctx, bc, out) }()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("epub Build() error = %v, want context.Canceled", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("canceling the build did not abort the ePub image download")
+	if err := cancelDuringDownload(t, requested, cancel, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("epub Build() error = %v, want context.Canceled", err)
 	}
 	if _, err := os.Stat(out + ".epub"); err == nil {
 		t.Error("a canceled ePub build should not write the book")
