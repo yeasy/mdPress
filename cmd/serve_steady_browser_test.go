@@ -369,7 +369,7 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		window.moved = () => {
 			const now = places(block), text = list => list.map(at => at[0]).join('');
 			if (text(now) !== text(before)) return 'shows ' + text(now);
-			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 6 || Math.abs(place[2] - before[i][2]) > 1.5);
+			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
 			if (at >= 0) return text(now.slice(at, at + 8)) + ' by ' + (now[at][1] - before[at][1]).toFixed(1) + ', ' + (now[at][2] - before[at][2]).toFixed(1);
 			return Math.abs(document.querySelector('#main-content').getBoundingClientRect().height - height) > 1.5 ? 'the page below' : '';
 		};

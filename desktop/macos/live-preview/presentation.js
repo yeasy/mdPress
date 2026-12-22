@@ -977,9 +977,11 @@ const passageMarkers = EditorView.baseTheme({
   // rounds up to more than the column still stays one line.
   "& .md-page-line": { textAlignLast: "justify", textWrap: "nowrap" },
   "& .md-page-line > *": { textAlignLast: "auto" },
-  "& .md-line-space": { whiteSpace: "nowrap" },
-  // Justification would add space before the editor's own empty image.
-  "& .cm-widgetBuffer:has(+ .md-line-space)": { display: "none" },
+  // Safari gives the space its width even at the end of a line.
+  "& .md-line-space": { whiteSpace: "nowrap", fontSize: "0" },
+  // Justification would add space beside the editor's own empty images. Out of
+  // the line, they still tell the editor where the caret goes.
+  "& .md-page-line .cm-widgetBuffer": { position: "absolute" },
   "& .md-line-end::after": { content: '"\\A"', whiteSpace: "pre" },
   // The pages reset the editor's own margins, so these have to win.
   "&.md-list-passage": { marginLeft: "-2em !important" },
