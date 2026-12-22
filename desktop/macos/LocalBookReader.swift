@@ -915,11 +915,10 @@ struct LocalBookReader: NSViewRepresentable {
                 reportInline()
                 let open = { [weak self] in
                     guard let self, inlineEdits.token == request.token else { keys?.dropKeys(); return }
-                    view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret)",
-                                             arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
-                                             in: nil, in: ReaderPositionBridge.world) { [weak self] result in
+                    ReaderInlineEditBridge.open(token: request.token, value: value, marker: request.marker, caret: caret,
+                                                in: view) { [weak self] opened in
                         guard let self, inlineEdits.token == request.token else { keys?.dropKeys(); return }
-                        if (try? result.get()) as? Bool == true {
+                        if opened {
                             reportInline()
                             // What was typed over the selection now lands in the editor.
                             if let keys { Task { await keys.replayKeys() } }

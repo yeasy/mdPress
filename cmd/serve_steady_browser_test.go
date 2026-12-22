@@ -345,6 +345,7 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		"主干随时可以发布，例如内部 Web 服务，从主干生成 `rc` 制品并部署即可，**无须新建发布分支**，见[官方文档](https://example.com/a/long/address)。",
 		"**解冲突**。先手工解决冲突，用 `git add` 标记已解决的文件，再执行 `git cherry-pick --continue`，最后用 `git log -1 --format=%B` 核对来源记录。新版 Git 在 `--continue` 后通常会自动保留这行记录。",
 		"变量未定义时，Compose 会显示警告并将其替换为空字符串。可以用 `${MONGO_VERSION:-8.0}` 指定默认值，或用 `${MONGO_VERSION:?未设置 MONGO_VERSION}` 在变量缺失时报错退出。",
+		"团队把服务部署到Kubernetes集群，用Prometheus采集指标，再由Grafana展示趋势。告警经Alertmanager分派给值班工程师，处理完毕后在Jira补充记录，方便下次Review时查阅，也便于新人了解SLO与Error Budget的由来。",
 		"- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
 		"## 先修主干再向后移植",
 		"![图](p.png)\n\n*图 2-5 同一处入账缺陷*",

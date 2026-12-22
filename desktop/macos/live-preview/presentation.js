@@ -71,9 +71,11 @@ function lineStartsIn(markdown, lines) {
   }).filter(([from, to]) => to - from > 1);
 }
 
-function wordsOf(state, lines) {
+// breaks has the offsets where a line may end, for an editor that cannot call
+// the page's own functions, as in the Mac app.
+function wordsOf(state, lines, breaks) {
   const text = state.doc.toString();
-  const breaks = window.mdpress?.phraseBreaks?.(text) ?? [];
+  breaks ??= window.mdpress?.phraseBreaks?.(text) ?? [];
   if (!breaks.length) return Decoration.none;
   const starts = lines ? lineStartsIn(text, lines) : [];
   const code = Array.from(text.matchAll(codeOnPage), match => [match.index, match.index + match[0].length]);
@@ -105,8 +107,11 @@ const pageWords = StateField.define({
 
 // Until the text is edited, a passage has the page's own line ends, so that
 // opening it moves nothing. pageLineEnds finds them in the Markdown, and gives
-// up where the page shows something else than the source says.
+// up where the page shows something else than the source says. It also finds the
+// characters the page sets off from a Latin word or number beside them: the
+// browser's own gaps (text-autospace) are not quite where the page has them.
 const tokenOnPage = /(`+)(?!`)[\s\S]*?[^`]\1(?!`)|!\[[^\]\n]*\]\([^()\n]*\)|\$\$[^$]+\$\$|\$[^$\n]+\$/y;
+const gapOnPage = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
 function pageLineEnds(markdown, lines) {
   if (!lines?.parts || lines.parts.length !== markdown.split("\n").length) return null;
   // The page draws the marker of an item, and does not show where a link goes.
@@ -157,28 +162,28 @@ function pageLineEnds(markdown, lines) {
       ends.push({ from, to, short });
     }
   }
-  return ends;
+  const starts = new Set(lines.parts.flat().map(line => line.next));
+  const gaps = [];
+  for (let i = 1; i < lines.text.length; i++) {
+    if (starts.has(i) || !gapOnPage.test(lines.text.slice(i - 1, i + 1))) continue;
+    const after = /\p{Script=Han}/u.test(lines.text[i - 1]);
+    gaps.push({ at: shown.get(after ? i - 1 : i).from, after });
+  }
+  return { ends, gaps };
 }
 
 class LineEndWidget extends WidgetType {
-  constructor(short, last, spaced) {
+  constructor(short, last) {
     super();
     this.short = short;
     this.last = last;
-    this.spaced = spaced;
   }
-  eq(other) { return this.short === other.short && this.last === other.last && this.spaced === other.spaced; }
+  eq(other) { return this.short === other.short && this.last === other.last; }
   toDOM() {
     const end = document.createElement("span");
     end.className = this.last ? "md-line-fill" : "md-line-end";
     if (this.short) end.style.paddingInlineStart = this.short.toFixed(2) + "px";
-    if (!this.spaced) return end;
-    // The space the page has there takes no room, but counts when the line is
-    // justified.
-    const space = document.createElement("span");
-    space.className = "md-line-space";
-    space.append(" ", end);
-    return space;
+    return end;
   }
   ignoreEvent() { return false; }
 }
@@ -940,12 +945,14 @@ const liveDecorations = StateField.define({
 });
 
 const passageResized = StateEffect.define();
+const gapBefore = Decoration.mark({ class: "md-gap-before" });
+const gapAfter = Decoration.mark({ class: "md-gap-after" });
 const pageLines = StateField.define({
   create: () => null,
   update: (ends, transaction) => transaction.docChanged || transaction.effects.some(effect => effect.is(passageResized)) ? null : ends,
   provide: field => EditorView.decorations.compute([field, liveDecorations], state => {
-    const ends = state.field(field);
-    if (!ends) return Decoration.none;
+    const lines = state.field(field);
+    if (!lines) return Decoration.none;
     // Open syntax takes room the page's lines do not have.
     let open = false;
     state.field(liveDecorations).between(0, state.doc.length, (_from, _to, { spec }) => {
@@ -954,9 +961,9 @@ const pageLines = StateField.define({
       return false;
     });
     if (open) return Decoration.none;
-    const decorations = [];
-    for (const { from, to, short, last } of ends) {
-      const widget = new LineEndWidget(short, last, from < to);
+    const decorations = lines.gaps.map(({ at, after }) => (after ? gapAfter : gapBefore).range(at, at + 1));
+    for (const { from, to, short, last } of lines.ends) {
+      const widget = new LineEndWidget(short, last);
       decorations.push(from < to ? Decoration.replace({ widget }).range(from, to)
         : Decoration.widget({ widget, side: last ? 1 : -1 }).range(from));
     }
@@ -973,12 +980,16 @@ const passageMarkers = EditorView.baseTheme({
   // Between two words that each forbid breaks with word-break, Chrome and
   // Safari disagree on whether a line may end; with nowrap both allow it.
   "& .md-word": { whiteSpace: "nowrap" },
+  // A space that ends a line hangs past it, as on the page, rather than start
+  // the next one.
+  "& .cm-lineWrapping": { whiteSpace: "pre-wrap" },
   // The page's line ends, as reading.css makes them. A line that the browser
   // rounds up to more than the column still stays one line.
   "& .md-page-line": { textAlignLast: "justify", textWrap: "nowrap" },
+  "& .md-page-line, & .md-page-line :not(code)": { textAutospace: "no-autospace !important" },
+  "& .md-gap-before": { marginInlineStart: ".125em" },
+  "& .md-gap-after": { marginInlineEnd: ".125em" },
   "& .md-page-line > *": { textAlignLast: "auto" },
-  // Safari gives the space its width even at the end of a line.
-  "& .md-line-space": { whiteSpace: "nowrap", fontSize: "0" },
   // Justification would add space beside the editor's own empty images. Out of
   // the line, they still tell the editor where the caret goes.
   "& .md-page-line .cm-widgetBuffer": { position: "absolute" },
@@ -997,7 +1008,7 @@ const passageMarkers = EditorView.baseTheme({
   },
 });
 
-export const passagePresentation = (compactSoftBreaks, lines) =>
-  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, lines)),
+export const passagePresentation = (compactSoftBreaks, lines, breaks) =>
+  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
     Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

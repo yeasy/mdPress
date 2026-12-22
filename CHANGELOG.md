@@ -9,9 +9,11 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - A site's script is about half the size, so the first page of a book has less to load. It is minified, and **Ask this book** arrives when a reader first opens it. Published books no longer carry the cloud connection settings, which only work in a local preview.
+- Clicking a paragraph, list item, heading or caption in the Mac app's reader opens it for editing without moving its text. The editor has the page's own line breaks, spacing and code font, as the browser editor does.
 
 ### Fixed
 
+- In a Chinese paragraph, a Latin word at the start of a line keeps its gap from the Chinese character after it.
 - Clicking a justified Chinese paragraph in the browser editor (`mdpress serve --edit`) no longer shifts its characters by a few pixels, most visibly in Safari.
 
 ---

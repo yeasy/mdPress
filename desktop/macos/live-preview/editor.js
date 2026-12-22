@@ -951,7 +951,7 @@ const listKeys = [
   { key: "Backspace", run: deleteMarkupBackward },
 ];
 
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, pageLines, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
   const inList = listItemSource.test(markdownSource);
   const editable = new Compartment();
   let openingHit;
@@ -963,7 +963,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
         compositionHistory,
         markdown({ extensions: markdownExtensions, addKeymap: false }),
-        passagePresentation(compactSoftBreaks, pageLines),
+        passagePresentation(compactSoftBreaks, pageLines, pageBreaks),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),

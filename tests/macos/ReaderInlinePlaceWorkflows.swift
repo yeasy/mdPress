@@ -1,0 +1,200 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Opening a passage in the book reader, and leaving it, moves none of its
+/// text: the editor has the page's own line ends, fonts and marks.
+@main
+struct ReaderInlinePlaceWorkflows {
+    private static let passages = [
+        "如果修复可以直接随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
+        "主干随时可以发布，例如内部 Web 服务，从主干生成 `rc` 制品并部署即可，**无须新建发布分支**，见[官方文档](https://example.com/a/long/address)。",
+        "**解冲突**。先手工解决冲突，用 `git add` 标记已解决的文件，再执行 `git cherry-pick --continue`，最后用 `git log -1 --format=%B` 核对来源记录。新版 Git 在 `--continue` 后通常会自动保留这行记录。",
+        "1. **先看清修复改了什么**。用 `git show 5be71d0` 查看原修复的差异，分清哪些是修复本身，哪些是主干上的其他改动。如果两边代码相差太大，或修复牵连过多前置改动，就用 `git cherry-pick --abort` 放弃这次拣选，改为在旧版上实现等效修复。",
+        "- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
+        "团队把服务部署到Kubernetes集群，用Prometheus采集指标，再由Grafana展示趋势。告警经Alertmanager分派给值班工程师，处理完毕后在Jira补充记录，方便下次Review时查阅，也便于新人了解SLO与Error Budget的由来。",
+        "Plain English prose keeps its lines as well, with `inline code`, **bold words** and a [link](https://example.com/address) that the page shows without its address, over two lines or more.",
+        "## 先修主干再向后移植",
+        "![图](p.png)\n\n*图 2-5 同一处入账缺陷*",
+    ]
+
+    @MainActor
+    static func main() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        Task {
+            do {
+                try await verify()
+                exit(EXIT_SUCCESS)
+            } catch {
+                print(error)
+                exit(EXIT_FAILURE)
+            }
+        }
+        NSApplication.shared.run()
+    }
+
+    @MainActor
+    private static func verify() async throws {
+        guard CommandLine.arguments.count == 2 else { throw Failure("Usage: ReaderInlinePlaceWorkflows ENGINE") }
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("mdpress-place-\(UUID())", isDirectory: true)
+        let book = root.appendingPathComponent("Book", isDirectory: true)
+        try files.createDirectory(at: book, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 3,
+                                       hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try picture.representation(using: .png, properties: [:])!.write(to: book.appendingPathComponent("p.png"))
+        try "# 手册\n\n\(passages.joined(separator: "\n\n"))\n\n结尾。\n"
+            .write(to: book.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+
+        let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let site = try await engine.makePreview(book: book)
+        defer { try? files.removeItem(at: site.deletingLastPathComponent()) }
+        var moves: [String] = []
+        for width in [620.0, 900, 1300] {
+            moves += try await verifyPlaces(site: site, book: book, root: root, width: width)
+        }
+        guard moves.isEmpty else { throw Failure(moves.joined(separator: "\n")) }
+        print("Reader inline place workflows passed")
+    }
+
+    @MainActor
+    private static func verifyPlaces(site: URL, book: URL, root: URL, width: Double) async throws -> [String] {
+        let snapshot = try FolderProjectSnapshot.scan(in: book)
+        let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: false,
+                                           storage: root.appendingPathComponent("drafts")) { _, _ in }
+        let actions = ReaderActions()
+        let host = NSHostingView(rootView: LocalBookReader(directory: site, actions: actions, notes: [], inlineEdits: edits))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: 700),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        try await wait("the book reader") {
+            guard let view = actions.webView, !view.isLoading else { return false }
+            return (try? await javascript(view, "return !!window.__mdpressCapturePosition?.() && document.readyState === 'complete';")) as? Bool == true
+        }
+        guard let view = actions.webView else { throw Failure("Missing book reader") }
+        let bundle = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview/editor.bundle.js")
+        guard let script = ReaderInlineEditBridge.editorScript(at: bundle) else { throw Failure("Missing Live Preview bundle") }
+        _ = try await javascript(view, script.source + "\nreturn null;")
+
+        let count = try await javascript(view, #"""
+            window.blocks = [...document.querySelectorAll("#main-content [data-mdpress-inline]")]
+                .filter(el => el.matches("p, li, span, h2") && !el.querySelector("img, [data-mdpress-inline]") && el.textContent !== "结尾。");
+            // The words of a block, and where its runs of text start and end.
+            // Safari rounds the box of a character inside a run.
+            window.places = block => {
+                const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), range = document.createRange();
+                const edges = new Map();
+                let text = "";
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    if (node.parentElement.closest(".header-anchor, button, [aria-hidden]")) continue;
+                    range.selectNodeContents(node);
+                    const boxes = [...range.getClientRects()].filter(box => box.width);
+                    if (!boxes.length) continue;
+                    if (/^\S/.test(node.data)) edges.set(text.length + " start", [boxes[0].left, boxes[0].top]);
+                    text += node.data.replace(/\s/g, "");
+                    if (/\S$/.test(node.data)) edges.set(text.length + " end", [boxes.at(-1).right, boxes.at(-1).top]);
+                }
+                return { text, edges };
+            };
+            window.moved = () => {
+                const now = places(block);
+                if (now.text !== before.text) return "shows " + now.text;
+                let compared = 0;
+                const moves = [];
+                for (const [at, [x, y]] of now.edges) {
+                    const old = before.edges.get(at);
+                    if (!old) continue;
+                    compared++;
+                    if (Math.abs(x - old[0]) > .5 || Math.abs(y - old[1]) > 1) {
+                        moves.push(`${now.text.substr(Math.max(0, parseInt(at) - 3), 6)} by ${(x - old[0]).toFixed(1)}, ${(y - old[1]).toFixed(1)}`);
+                    }
+                }
+                if (!compared) return "nothing to compare";
+                if (moves.length) return `${moves.length} of ${compared} runs, ${moves[0]}`;
+                return Math.abs(document.querySelector("#main-content").getBoundingClientRect().height - height) > 1.5 ? "the page below" : "";
+            };
+            await document.fonts.ready;
+            return blocks.length;
+            """#) as? Int
+        try require(count == passages.count, "\(count ?? 0) passages of \(passages.count)")
+
+        var moves: [String] = []
+        for index in passages.indices {
+            // A word between the marks, not beside one.
+            let point = try await javascript(view, """
+                window.block = blocks[\(index)];
+                block.scrollIntoView({ block: "center", behavior: "instant" });
+                window.before = places(block);
+                window.height = document.querySelector("#main-content").getBoundingClientRect().height;
+                // The eighth character, or the third from the end of a short passage.
+                const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), characters = [];
+                while (walker.nextNode()) {
+                    if (walker.currentNode.parentElement.closest(".header-anchor, button, [aria-hidden]")) continue;
+                    for (let i = 0; i < walker.currentNode.length; i++) characters.push([walker.currentNode, i]);
+                }
+                const [node, offset] = characters[Math.min(7, characters.length - 3)];
+                const range = document.createRange();
+                range.setStart(node, offset);
+                range.setEnd(node, offset + 1);
+                const box = range.getBoundingClientRect();
+                return [box.left + 4, box.top + box.height / 2];
+                """) as? [Double]
+            guard let point else { throw Failure("Missing passage \(index)") }
+            let place = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                                                    pressure: kind == .leftMouseDown ? 1 : 0)!)
+            }
+            try await wait("passage \(index) to open") {
+                guard actions.hasInlineEdit else { return false }
+                return (try? await javascript(view, "return !!block.querySelector('.cm-content');")) as? Bool == true
+            }
+            try await Task.sleep(for: .milliseconds(80))
+            let opened = try await javascript(view, "return moved();") as? String
+            try require(await actions.finishInlineEditing(), "Close the unchanged passage")
+            try await wait("passage \(index) to close") {
+                (try? await javascript(view, "return !document.querySelector('.cm-content');")) as? Bool == true
+            }
+            let left = try await javascript(view, "return moved();") as? String
+            if opened != "" || left != "" {
+                moves.append("width \(Int(width)), \(passages[index].prefix(12)): opened \(opened ?? "nil"); left \(left ?? "nil")")
+            }
+        }
+        return moves
+    }
+
+    @MainActor
+    private static func javascript(_ view: WKWebView, _ script: String) async throws -> Any? {
+        try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+    }
+
+    @MainActor
+    private static func wait(_ label: String, until condition: @MainActor () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !(await condition()) {
+            guard ContinuousClock.now < deadline else { throw Failure("Timed out waiting for \(label)") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private static func require(_ condition: Bool, _ message: String) throws {
+        guard condition else { throw Failure(message) }
+    }
+
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+}

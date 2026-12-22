@@ -35,7 +35,7 @@ li > span[data-mdpress-inline].phrase-wrapped { display: block; }
   .phrase-measure { white-space: nowrap !important; text-align: start !important; }
   .phrase-measure wbr { display: none; }
   .phrase-line::after { content: "\A"; white-space: pre; }
-  .phrase-line + .phrase-gap { margin-inline-start: 0; }
+  .phrase-line-gap + .phrase-gap { margin-inline-start: 0; }
 }
 @media print { .phrase-line, .phrase-fill { padding: 0 !important; } }
 

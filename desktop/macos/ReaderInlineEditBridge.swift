@@ -22,6 +22,24 @@ enum ReaderInlineEditBridge {
                             in: ReaderPositionBridge.world)
     }
 
+    /// Opens the passage marked `marker` for editing, with the line ends its page
+    /// has. The scripts that choose them run in the page, out of the editor's reach.
+    static func open(token: String, value: String, marker: String, caret: Int?, in view: WKWebView,
+                     completion: @escaping @MainActor (Bool) -> Void) {
+        view.callAsyncJavaScript(#"""
+            if (typeof mdpress === "undefined" || !mdpress.phraseLines) return null;
+            const block = [...document.querySelectorAll("[data-mdpress-inline]")].find(block => block.dataset.mdpressInline === marker);
+            return { lines: block ? mdpress.phraseLines(block) : null, breaks: mdpress.phraseBreaks(value) };
+            """#, arguments: ["marker": marker, "value": value], in: nil, in: .page) { layout in
+            view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret, layout)",
+                                     arguments: ["token": token, "value": value, "caret": caret as Any? ?? NSNull(),
+                                                 "layout": (try? layout.get()) ?? NSNull()],
+                                     in: nil, in: ReaderPositionBridge.world) { result in
+                completion((try? result.get()) as? Bool == true)
+            }
+        }
+    }
+
     static let script = WKUserScript(source: #"""
         (() => {
             let settings;
@@ -142,7 +160,7 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-edit .md-emphasis { font-style: italic; }
                     .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
                     .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); text-decoration: underline; }
-                    .mdpress-inline-edit .md-code { font-family: ui-monospace, monospace; }
+                    .mdpress-inline-edit .md-code { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
                     .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 42%, transparent); text-decoration: none; }
                     .mdpress-inline-edit .md-code-line {
                         font-family: ui-monospace, monospace;
@@ -347,7 +365,24 @@ enum ReaderInlineEditBridge {
                 if (editor) updateControls();
             };
 
-            window.__mdpressOpenInline = (token, value, caretHint) => {
+            // The page can style a block by what it holds, such as a paragraph
+            // that is nothing but a caption. It looks the same with the editor inside.
+            const look = ["textAlign", "fontSize", "lineHeight", "color", "marginTop", "marginBottom"];
+            function keepLook(block, change) {
+                const style = getComputedStyle(block);
+                const before = look.map(name => style[name]);
+                change();
+                const changed = look.filter((name, i) => style[name] !== before[i]);
+                for (const name of changed) block.style[name] = before[look.indexOf(name)];
+            }
+            function dropLook(block) {
+                if (!block.hasAttribute("style")) return;
+                for (const name of look) block.style[name] = "";
+                if (!block.getAttribute("style")) block.removeAttribute("style");
+            }
+
+            // layout has the lines of the passage on its page, and where they may end.
+            window.__mdpressOpenInline = (token, value, caretHint, layout) => {
                 if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
                     !candidate.block.contains(candidate.node)) return false;
                 introduceStyle();
@@ -356,6 +391,8 @@ enum ReaderInlineEditBridge {
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
                 wrapper.dataset.savedText = block.textContent;
+                const code = block.querySelector("code");
+                if (code) wrapper.style.setProperty("--mdpress-code-font", getComputedStyle(code).fontFamily);
                 const tools = document.createElement("div");
                 tools.className = "mdpress-inline-panel mdpress-inline-controls";
                 tools.id = "mdpress-inline-controls";
@@ -414,6 +451,7 @@ enum ReaderInlineEditBridge {
                 };
                 const live = (prose || diagram) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
                     caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
+                    pageLines: span || diagram ? null : layout?.lines, pageBreaks: layout?.breaks,
                     paragraphBreaks: block.matches("p") && !block.closest("li, blockquote"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });
@@ -463,8 +501,10 @@ enum ReaderInlineEditBridge {
                     block.classList.add("mdpress-inline-hidden");
                     block.before(wrapper);
                 } else {
-                    while (block.firstChild) rendered.append(block.firstChild);
-                    block.append(wrapper);
+                    keepLook(block, () => {
+                        while (block.firstChild) rendered.append(block.firstChild);
+                        block.append(wrapper);
+                    });
                 }
                 document.body.append(tools);
                 editor = field;
@@ -544,6 +584,7 @@ enum ReaderInlineEditBridge {
                 } else {
                     field.destroy?.();
                     field.wrapper.replaceWith(field.rendered);
+                    dropLook(field.block);
                     field.block.classList.remove("mdpress-inline-hidden");
                     for (const element of field.covered) element.classList.remove("mdpress-inline-hidden");
                 }
