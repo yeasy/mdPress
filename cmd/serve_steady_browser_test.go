@@ -424,8 +424,29 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 			}
 		}
 	}
-	// The sentence that fills the column takes one line, as its width allows.
-	if lines, err := chromedp.Run(ctx, chromedp.Evaluate[int](`Math.round(blocks[0].getBoundingClientRect().height / parseFloat(getComputedStyle(blocks[0]).lineHeight))`)); err != nil || lines != 1 {
-		t.Errorf("a sentence as wide as the column takes %d lines, %v", lines, err)
+	// The sentence that fills the column takes one line wherever it fits. Fonts
+	// decide that: some draw characters a little wider than the column counts.
+	type fit struct {
+		Lines              int
+		Text, Column       float64
+		Max, Family, Class string
+	}
+	full, err := chromedp.Run(ctx, chromedp.Evaluate[fit](`(() => {
+		const block = blocks[0], style = getComputedStyle(block), text = document.createElement('span');
+		text.style.cssText = 'position:absolute; white-space:nowrap';
+		text.textContent = block.textContent;
+		const lines = Math.round(block.getBoundingClientRect().height / parseFloat(style.lineHeight));
+		block.append(text);
+		const wide = text.getBoundingClientRect().width;
+		text.remove();
+		return {lines, text: wide, column: block.getBoundingClientRect().width, max: style.maxWidth, family: style.fontFamily, class: block.className};
+	})()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("the sentence as wide as the column: %+v", full)
+	// The measured width is itself rounded up to 1/64px.
+	if full.Text <= full.Column+1.0/64 && full.Lines != 1 {
+		t.Errorf("a sentence that fits the column takes %d lines", full.Lines)
 	}
 }
