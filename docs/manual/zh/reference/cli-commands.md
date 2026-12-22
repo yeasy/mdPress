@@ -271,7 +271,7 @@ mdpress import report.pdf -o report
 mdpress serve report --edit --open
 ```
 
-网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。
+网页只保留正文和图片，去掉导航和评论。导入本地 HTML 时，mdPress 只复制网页所在文件夹及其子文件夹里的本地图片，跳过隐藏路径和符号链接。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。
 
 PDF 每个有文字的页面生成一章，保留原始页码。导入时会列出跳过的页面。要识别扫描件，请安装 [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) 和相应语言包。默认识别英文和简体中文（`eng+chi_sim`），可用环境变量 `MDPRESS_OCR_LANG` 修改。请对照原文检查文字，尤其是表格和公式。PDF 内的图片不会复制到书稿中。
 

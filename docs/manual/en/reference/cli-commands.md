@@ -283,7 +283,7 @@ mdpress import report.pdf -o report
 mdpress serve report --edit --open
 ```
 
-Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`.
+Web pages keep their article text and images, without navigation or comments. When importing local HTML, mdPress copies local images only from the page’s folder and its subfolders. It skips hidden paths and symbolic links. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`.
 
 A PDF yields one Markdown chapter per readable page. Page numbers stay intact, and the command lists skipped pages. For scanned pages, install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) with the language data you need. Set `MDPRESS_OCR_LANG` to change the default (`eng+chi_sim`). Check the text against the original, especially tables and formulas. Embedded PDF images are not copied.
 

@@ -55,6 +55,7 @@ Check the text and reading order against the original, especially for columns, t
 
 - **Book files.** The folder holds `book.yaml`, `SUMMARY.md`, one Markdown file per chapter, and an `images` folder when there are images to save. Web chapters record their address as `source` in the front matter.
 - **Article text only.** For a web page, mdPress keeps the main text and leaves out navigation, sidebars, comments, sharing links, and lists of related articles. Headings, lists, tables, code blocks with their language, figures with captions, and formulas written in TeX for KaTeX, MathML, or Wikipedia carry over.
+- **Local images.** When importing local HTML, mdPress copies local images only from the page’s folder and its subfolders. It skips hidden paths and symbolic links.
 - **Web images.** Images, including lazy-loaded ones, are downloaded into `images/` and named by their content, so the same picture is stored once. An image that cannot be downloaded keeps its web address and is listed as a warning. Use `--no-images` to keep every image on the web.
 - **EPUB structure.** An EPUB keeps its reading order, the parts of its table of contents, its cover, and links between chapters. Books protected with DRM cannot be imported.
 - **Safe Markdown.** Imported books set `markdown.allow_html: false`, so markup copied from a page cannot run in a reader's browser. Text that looks like Markdown, template variables, or math is escaped.
