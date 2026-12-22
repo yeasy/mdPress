@@ -185,13 +185,20 @@ var mdpress = (function() {
 
     root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img').forEach(function(img) {
       function fit() {
-        var height = img.getBoundingClientRect().height;
-        if (height <= screenful || img.style.width || img.style.height || img.style.maxHeight) return;
-        img.style.width = 'auto';
-        img.style.maxHeight = Math.round(shrunk(height)) + 'px';
+        var box = img.getBoundingClientRect();
+        if (box.height <= screenful || img.style.width || img.style.height || img.style.maxHeight) return;
+        var limit = Math.round(shrunk(box.height));
+        img.style.maxHeight = limit + 'px';
+        // Before a picture arrives, only a width in pixels holds its place.
+        img.style.width = img.complete ? 'auto' : box.width * limit / box.height + 'px';
       }
-      if (img.complete) fit();
-      else img.addEventListener('load', fit, { once: true });
+      // A picture that states its size has its place, and so its height,
+      // before it arrives.
+      fit();
+      if (!img.complete) img.addEventListener('load', function() {
+        if (img.style.maxHeight && /px$/.test(img.style.width)) img.style.width = 'auto';
+        else fit();
+      }, { once: true });
     });
   }
 

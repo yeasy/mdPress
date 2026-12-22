@@ -134,10 +134,15 @@ type assetExtractor struct {
 	attachmentIssue func(source string, err error)
 	// names maps content hash to the written file's name.
 	names map[string]string
+	// sizes maps a written image's name to its own size, where known.
+	sizes map[string]imageSize
+	// imagesStyled leaves image tags as written: the book's CSS has rules for
+	// images, which a size on the tag could distort.
+	imagesStyled bool
 }
 
 func newAssetExtractor(outputDir string) *assetExtractor {
-	return &assetExtractor{outputDir: outputDir, names: map[string]string{}, downloads: map[string]string{}}
+	return &assetExtractor{outputDir: outputDir, names: map[string]string{}, sizes: map[string]imageSize{}, downloads: map[string]string{}}
 }
 
 // Extract rewrites every base64 image in html to a file reference, relative to
@@ -176,19 +181,13 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 			continue
 		}
 
-		sum := sha256.Sum256(data)
-		hash := hex.EncodeToString(sum[:])
-		name, seen := a.names[hash]
-		if !seen {
-			name = "img-" + hash[:16] + ext
-			if err := a.write(name, data); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				b.WriteString(match)
-				continue
+		name, err := a.publishImage(data, ext)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
 			}
-			a.names[hash] = name
+			b.WriteString(match)
+			continue
 		}
 		b.WriteString(`src="`)
 		b.WriteString(relativeSiteHref(pageFilename, siteAssetDir+"/"+name))
@@ -196,6 +195,25 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 	}
 	b.WriteString(html[last:])
 	return b.String(), firstErr
+}
+
+// publishImage writes an image once under a name made from its content and
+// returns that name.
+func (a *assetExtractor) publishImage(data []byte, ext string) (string, error) {
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	if name, seen := a.names[hash]; seen {
+		return name, nil
+	}
+	name := "img-" + hash[:16] + ext
+	if err := a.write(name, data); err != nil {
+		return "", err
+	}
+	a.names[hash] = name
+	if size, ok := imageSizeOf(data, ext); ok {
+		a.sizes[name] = size
+	}
+	return name, nil
 }
 
 // ExtractLocalFiles rewrites images that are still plain relative paths into
@@ -249,17 +267,11 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		if ext == "" {
 			return match
 		}
-		sum := sha256.Sum256(data)
-		hash := hex.EncodeToString(sum[:])
-		name, seen := a.names[hash]
-		if !seen {
-			name = "img-" + hash[:16] + ext
-			if err := a.write(name, data); err != nil {
-				slog.Warn("cannot write site image; leaving the reference as authored",
-					slog.String("src", src), slog.Any("error", err))
-				return match
-			}
-			a.names[hash] = name
+		name, err := a.publishImage(data, ext)
+		if err != nil {
+			slog.Warn("cannot write site image; leaving the reference as authored",
+				slog.String("src", src), slog.Any("error", err))
+			return match
 		}
 		return `<img ` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
 	})
@@ -273,7 +285,7 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 		return "", err
 	}
 	dir := chapterSourceDir(page)
-	body = a.ExtractLocalFiles(body, pageName, root, dir)
+	body = a.addImageSizes(a.ExtractLocalFiles(body, pageName, root, dir))
 	publish := func(f attachment.File) (string, error) {
 		return a.publishAttachment(f, pageName)
 	}

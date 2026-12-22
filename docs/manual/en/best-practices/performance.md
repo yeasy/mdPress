@@ -14,7 +14,7 @@ mdpress cache info --cache-dir .mdpress-timing
 
 Read the elapsed time from each build’s final message. The first run fills the cache. The second can reuse parsed chapters. Now edit one paragraph, save, and run the build again to see how long a typical edit takes. For a print book, repeat the comparison with `--format pdf` and a fresh cache directory. Keep the machine, manuscript, and mdPress version the same.
 
-mdPress parses chapters in parallel with up to eight workers by default. It can reuse a chapter’s parsed content when the source and parser settings still match. It still assembles the requested output, including any whole-book layout work. Chapter count alone tells you little about build time.
+mdPress parses chapters in parallel with up to eight workers by default. It can reuse a chapter’s parsed content when the source and parser settings still match. Typeset formulas are kept too, for every format but Typst, and stay usable after you edit the text around them or update mdPress. It still assembles the requested output, including any whole-book layout work. Chapter count alone tells you little about build time.
 
 ## Find and manage the cache
 
@@ -34,5 +34,7 @@ If you suspect a stale result, try one build with `--no-cache`. It leaves the ex
 - **While editing**, run `mdpress serve --open`. Save a chapter and the preview updates. Press Ctrl+C in the terminal when you finish.
 - **For a print proof**, run `mdpress build --format pdf` with Chrome or Chromium installed. To use the Typst renderer, install the Typst CLI and request `--format typst`. Compare the final pagination, diagrams, and build time on your manuscript before choosing a renderer.
 - **For publication**, list the formats your readers need in one command, for example `mdpress build --format site,epub`. A single run can share chapter processing across the requested formats.
+
+On the website, images carry their own width and height, so the text does not jump while they load. An image whose size you set yourself keeps it, and custom CSS with a rule for `img` turns this off for the whole site.
 
 If the book contains many screenshots, resize one image-heavy chapter’s assets to a resolution that still shows the labels clearly. Compare the resulting file size and check the images in the final format before applying the change to the rest of the book. [Output formats](../guide/output-formats.md) · [Continuous integration](ci-cd.md)

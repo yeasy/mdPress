@@ -307,6 +307,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	assets.imageRoot = g.ImageRoot
 	assets.readingPreview = g.ReadingPreview
 	assets.attachmentIssue = g.AttachmentIssue
+	assets.imagesStyled = cssImagePattern.MatchString(g.CSS)
 	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
 		// A canceled or superseded preview may already be gone.
 		if previous, err := os.OpenRoot(g.PreviousPreview); err == nil {

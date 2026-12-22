@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,5 +158,81 @@ func TestSiteFoldsTallBlocks(t *testing.T) {
 	}
 	if !r.Clicked || !r.Closed || !r.Strip || !r.Jumped || !r.Beginning || !r.Revealed || !r.Kept || !refreshed {
 		t.Errorf("the button opens and closes a block, a jump and a search match open it, and it stays as it was (refreshed=%v): %s", refreshed, raw)
+	}
+}
+
+// The page must not move when its pictures arrive, not even for one drawn
+// smaller because it is taller than a screen.
+func TestSitePicturesKeepTheirPlace(t *testing.T) {
+	ctx := newBrowser(t)
+	root := t.TempDir()
+	for name, size := range map[string][2]int{"plain.png": {300, 200}, "tall.png": {400, 1600}, "wide.png": {3000, 1000}} {
+		if err := os.WriteFile(filepath.Join(root, name), encodedPNG(t, size[0], size[1]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Pictures", Language: "en-US"})
+	gen.BookRoot = root
+	gen.AddChapter(SiteChapter{
+		Title: "Pictures", Filename: "pictures.html", SourcePath: "pictures.md",
+		Content: `<h1>Pictures</h1><p><img src="plain.png" alt=""></p><p><img src="tall.png" alt=""></p>` +
+			`<p>Beside <img src="plain.png" width="90" alt=""> text</p><p><img src="wide.png" alt=""></p><p>End</p>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	arrive := make(chan struct{})
+	release := sync.OnceFunc(func() { close(arrive) })
+	files := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".png") {
+			select {
+			case <-arrive:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	defer release()
+
+	// In a frame, the page can be measured while its pictures still load.
+	const measure = `(() => {
+		const doc = document.getElementById('f').contentDocument;
+		const tall = doc.querySelectorAll('.content img')[1];
+		window.boxes = () => JSON.stringify([...doc.querySelectorAll('.content img, .content p')].map(el => {
+			const r = el.getBoundingClientRect();
+			return [r.top + f.contentWindow.scrollY, r.width, r.height].map(Math.round);
+		}));
+		window.loaded = () => [...doc.querySelectorAll('.content img')].filter(img => img.complete && img.naturalWidth).length;
+		return !!tall && tall.style.maxHeight !== '';
+	})()`
+	var before, after string
+	var early int
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 800),
+		chromedp.Navigate(srv.URL+"/404.html"),
+		chromedp.Evaluate[chromedp.Void](`document.body.innerHTML = '<iframe id="f" src="/pictures.html" style="width:1200px;height:700px"></iframe>'; void 0`),
+		chromedp.Poll[chromedp.Void](measure),
+		evalInto(`loaded()`, &early),
+		evalInto(`boxes()`, &before),
+	); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`loaded() === 4`),
+		chromedp.Evaluate[chromedp.Void](`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))`),
+		evalInto(`boxes()`, &after),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if early != 0 {
+		t.Fatalf("%d pictures arrived before the first measurement", early)
+	}
+	if before != after {
+		t.Errorf("the page moved when its pictures arrived:\nbefore %s\nafter  %s", before, after)
 	}
 }
