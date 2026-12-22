@@ -96,6 +96,7 @@ v0.27.0  ███████████████████████�
 v0.28.0  █████████████████████████████████████████ released (2026-12-18)
 v0.28.1  █████████████████████████████████████████ included in v0.29.0
 v0.29.0  █████████████████████████████████████████ released (2026-12-21)
+v0.30.0  █████████████████████████████████████████ released (2026-12-22)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1509,6 +1510,10 @@ On the site and in single-file HTML, a table no longer squeezes short Chinese la
 ## v0.29.0 — From research folder to finished book
 
 Search a folder of PDFs, notes and ebooks and turn a PDF into editable chapters on any system. mdPress Desktop previews writing, search and export in one window, and brings back unsaved text after a crash. Figures and tables are numbered and can be referenced, and `mdpress upgrade` confirms a download with a second source.
+
+## v0.30.0 — Version history and Chinese typography
+
+The Mac app keeps earlier versions of Markdown files, so a change by a coding agent or a discarded draft can be taken back without Git. Chinese text ends its lines between words, and the lines of a paragraph share one width, on the site, in single-file HTML and in mdPress Desktop.
 
 ## v1.0.0 - Stable Release
 

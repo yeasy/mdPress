@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.30.0] - 2026-12-22
+
 ### Added
 
 - **File → Version History…** in the Mac app brings back earlier versions of a Markdown file. Versions are kept before another app (such as a coding agent) changes any Markdown file in the open folder, before edits in mdPress, and when a draft is discarded or overwrites a file. Compare a version with the current text and restore it; the text it replaces is kept too. Versions stay on this Mac, outside your folders, for 30 days and up to 200 MB. Turn this off in **Settings → General**.
@@ -2218,7 +2222,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/yeasy/mdpress/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.29.0
 [0.28.1]: https://github.com/yeasy/mdpress/compare/v0.28.0...18df879d
 [0.28.0]: https://github.com/yeasy/mdpress/compare/v0.27.0...v0.28.0
