@@ -97,6 +97,7 @@ v0.28.0  ███████████████████████�
 v0.28.1  █████████████████████████████████████████ included in v0.29.0
 v0.29.0  █████████████████████████████████████████ released (2026-12-21)
 v0.30.0  █████████████████████████████████████████ released (2026-12-22)
+v0.31.0  █████████████████████████████████████████ released (2026-12-22)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1514,6 +1515,10 @@ Search a folder of PDFs, notes and ebooks and turn a PDF into editable chapters 
 ## v0.30.0 — Version history and Chinese typography
 
 The Mac app keeps earlier versions of Markdown files, so a change by a coding agent or a discarded draft can be taken back without Git. Chinese text ends its lines between words, and the lines of a paragraph share one width, on the site, in single-file HTML and in mdPress Desktop.
+
+## v0.31.0 — Faster rebuilds, steady pages, a smaller Mac app
+
+Typeset formulas are kept between builds and across updates, for the site, HTML, PDF and ePub. Images on the site reserve their space, so the text stays put while they load. The Mac app comes in a ZIP for each chip, half the size.
 
 ## v1.0.0 - Stable Release
 

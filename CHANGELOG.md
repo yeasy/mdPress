@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.31.0] - 2026-12-22
+
 ### Changed
 
-- The Mac app comes in a ZIP for each kind of Mac, ending in `-arm64` (Apple chip) or `-x86_64` (Intel chip), half the size to download and on disk. Homebrew and **Check for Updates…** pick the right one. The universal ZIP is still published.
+- The Mac app comes in a ZIP for each kind of Mac, ending in `-arm64` (Apple chip) or `-x86_64` (Intel chip), half the size to download and on disk. Homebrew and **Check for Updates…** pick the right one. The universal ZIP is still published: earlier versions of the app update themselves with it, and move to the smaller one at the update after that.
 - Typeset formulas are reused between builds in every format but Typst, not only in previews, and after an update of mdPress. Rebuilding a site full of formulas takes a fraction of the time.
 - Images on the site carry their width and height, so the text no longer jumps while they load. Images you sized yourself stay as written, and so does every image when the custom CSS has a rule for `img`.
 
@@ -2228,7 +2232,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/yeasy/mdpress/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/yeasy/mdpress/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.29.0
 [0.28.1]: https://github.com/yeasy/mdpress/compare/v0.28.0...18df879d
