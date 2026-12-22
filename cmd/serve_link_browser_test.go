@@ -164,6 +164,88 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		})
 	}
 
+	// The build links figure references and glossary terms the author wrote as
+	// plain words. They edit like the words around them.
+	startBuiltLinks := func(t *testing.T, edit bool) (context.Context, string, string) {
+		t.Helper()
+		root := t.TempDir()
+		text := "# Chapter\n\n先看表 1-1，再谈 Lantern 的用法。\n\n*表1-1 示例数据*\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"
+		writeTestFile(t, filepath.Join(root, "chapter.md"), text)
+		writeTestFile(t, filepath.Join(root, "GLOSSARY.md"), "# Glossary\n\n## Lantern\n\nA light to carry.\n")
+		writeTestFile(t, filepath.Join(root, "book.yaml"), "book:\n  title: Built links\n  language: zh-CN\nchapters:\n  - title: Chapter\n    file: chapter.md\n")
+		address := startBrowserPreview(t, root, edit)
+		tab, closeTab := chromedp.NewContext(browser)
+		t.Cleanup(closeTab)
+		ctx, cancel := context.WithTimeout(tab, 30*time.Second)
+		t.Cleanup(cancel)
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800),
+			chromedp.Navigate(address+"/chapter.html"),
+			chromedp.WaitVisible(chromedp.CSS(`#main-content a.figure-ref`)),
+			chromedp.WaitVisible(chromedp.CSS(`#main-content a.glossary-term`)),
+			chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`),
+		); err != nil {
+			t.Fatalf("open the chapter with built links: %v", err)
+		}
+		return ctx, address, text
+	}
+	for _, link := range []struct {
+		name, selector, typed, word, replaced string
+		offset                                int
+	}{
+		{"figure reference", "#main-content a.figure-ref", "先看表X 1-1", "表", "先看图 1-1", 1},
+		{"glossary term", "#main-content a.glossary-term", "LantXern", "Lantern", "再谈 图 的", 4},
+	} {
+		t.Run("single click edits a "+link.name, func(t *testing.T) {
+			ctx, address, text := startBuiltLinks(t, true)
+			point := linkTextPoint(t, ctx, link.selector, link.offset)
+			cursor, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).cursor`, link.selector)))
+			if err != nil || cursor != "text" {
+				t.Fatalf("the link should show a text cursor: %q, error=%v", cursor, err)
+			}
+			if err := chromedp.Do(ctx, point.click(1, 0), readyToEdit("Lantern"),
+				assertPage(address+"/chapter.html"), browsertest.Keys("X")); err != nil {
+				t.Fatalf("edit the clicked words without navigating: %v", err)
+			}
+			plain := strings.Replace(link.typed, "X", "", 1)
+			waitForLinkTestSource(t, ctx, strings.Replace(text, plain, link.typed, 1))
+		})
+		t.Run("double click selects a word of a "+link.name, func(t *testing.T) {
+			ctx, address, text := startBuiltLinks(t, true)
+			point := linkTextPoint(t, ctx, link.selector, link.offset)
+			// Hold the source so both clicks land on the page, not in the editor.
+			if err := chromedp.Do(ctx, holdSource("GET"), point.click(1, 0), waitForHeldSource,
+				point.click(2, 0), releaseHeldSource,
+				chromedp.Poll[chromedp.Void](editorFocused+` &&
+					Boolean(document.activeElement.closest('.cm-editor').querySelector('.cm-selectionBackground'))`, chromedp.WithPollingTimeout(5*time.Second)),
+				assertPage(address+"/chapter.html"), browsertest.Keys("图")); err != nil {
+				t.Fatalf("replace the double-clicked word: %v", err)
+			}
+			waitForLinkTestSource(t, ctx, strings.Replace(text, strings.Replace(link.replaced, "图", link.word, 1), link.replaced, 1))
+		})
+		t.Run("modified click opens a "+link.name, func(t *testing.T) {
+			ctx, _, _ := startBuiltLinks(t, true)
+			href, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`document.querySelector(%q).href`, link.selector)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			point := linkTextPoint(t, ctx, link.selector, link.offset)
+			if err := chromedp.Do(ctx, point.click(1, modifier), assertPage(href)); err != nil {
+				t.Fatalf("follow the built link: %v", err)
+			}
+		})
+		t.Run("a read-only click opens a "+link.name, func(t *testing.T) {
+			ctx, _, _ := startBuiltLinks(t, false)
+			href, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`document.querySelector(%q).href`, link.selector)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			point := linkTextPoint(t, ctx, link.selector, link.offset)
+			if err := chromedp.Do(ctx, point.click(1, 0), assertPage(href)); err != nil {
+				t.Fatalf("follow the built link: %v", err)
+			}
+		})
+	}
+
 	for _, selection := range []struct {
 		name, want string
 		clicks     int64

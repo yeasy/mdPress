@@ -38,7 +38,7 @@ These controls work in both Live Preview and Markdown source.
 
 In a file with headings, **Outline** opens on the right. Drag its header to move it as close as the text column, or drag the lower-left handle to change its width and height. Long outlines open taller by default. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline that you can also resize.
 
-In an editable book, click a link in the text to edit its Markdown in place. Hold ⌘ while clicking to follow the link. If automatic saving is off and the current edit has changes, choose whether to save, keep the draft, or cancel the jump.
+In an editable book, click a link in the text to edit its Markdown in place. Hold ⌘ while clicking to follow the link. This includes the links mdPress adds to figure and table references and to glossary terms. If automatic saving is off and the current edit has changes, choose whether to save, keep the draft, or cancel the jump.
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
 

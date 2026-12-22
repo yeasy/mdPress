@@ -21,7 +21,9 @@
     document.head.append(script);
   });
   const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
-  const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
+  // Links the build adds to figures and glossary terms are the author's words,
+  // so a click edits them like any other text.
+  const authoredLink = 'a[href]:not(.header-anchor, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
   const words = new Intl.Segmenter(undefined, {granularity:'word'});
   const drafts = new Map();
@@ -1488,7 +1490,7 @@
     if (!current) reloadAfterSelection();
   }
 
-  // Chrome focuses a link the pointer presses, such as a figure reference a
+  // Chrome focuses a link the pointer presses, such as a footnote number a
   // Shift-click extends the selection onto. It takes no typing of its own.
   function readingLink(focused) {
     return focused.matches('a[href]') && article.contains(focused) && !focused.closest(nonEditable);
