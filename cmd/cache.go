@@ -70,10 +70,11 @@ var cacheClearCmd = &cobra.Command{
 	Long: `Delete the entries mdpress keeps in its cache directory.
 
 Only mdpress's own subdirectories (parsed-chapters, images, chrome-runtime,
-plantuml, mermaid, pdf-toc-pages, knowledge-index) are deleted, and the cache directory itself is removed once it is empty. If the
-directory is not tagged as an mdpress cache (CACHEDIR.TAG) and holds anything
-mdpress did not create (say --cache-dir points at a book project, or at a shared
-directory such as ~/.cache), nothing is deleted and the command fails.`,
+plantuml, mermaid, pdf-toc-pages, knowledge-index, reader-previews) are deleted,
+and the cache directory itself is removed once it is empty. If the directory is
+not tagged as an mdpress cache (CACHEDIR.TAG) and holds anything mdpress did not
+create (say --cache-dir points at a book project, or at a shared directory such
+as ~/.cache), nothing is deleted and the command fails.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return executeCacheClear(utils.CacheRootDir())
@@ -219,6 +220,10 @@ func executeCacheInfo(root string) error {
 	return nil
 }
 
+// readerPreviewCacheSubdir is where the Mac app keeps the last preview of each
+// book; see SavedPreview.store in desktop/macos/SavedPreview.swift.
+const readerPreviewCacheSubdir = "reader-previews"
+
 // mdpressCacheSubdirs is every directory mdpress creates directly under the
 // cache root, current and legacy. `cache clear` deletes these and nothing else:
 //   - parsed-chapters: cmd/chapter_cache.go
@@ -230,8 +235,10 @@ func executeCacheInfo(root string) error {
 //   - pdf-toc-pages:   remembered PDF table-of-contents page numbers
 //     (internal/pdf/toc_cache.go)
 //   - knowledge-index: local SQLite full-text indexes (internal/kb/index.go)
+//   - reader-previews: the Mac app's saved book previews
+//     (desktop/macos/SavedPreview.swift)
 //   - build:           written by releases before v0.6.7; no longer created
-var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", build.PlantUMLCacheSubdir, build.MermaidCacheSubdir, pdf.TOCPageCacheSubdir, kb.IndexCacheDir, "build"}
+var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", build.PlantUMLCacheSubdir, build.MermaidCacheSubdir, pdf.TOCPageCacheSubdir, kb.IndexCacheDir, readerPreviewCacheSubdir, "build"}
 
 // cacheNeutralEntries are files the operating system drops into any directory
 // a file manager has opened. They are not evidence that someone else uses the

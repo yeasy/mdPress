@@ -135,6 +135,10 @@ type SiteGenerator struct {
 	SharedOutputDir bool
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// Provisional marks a reading preview that lacks something another build
+	// may have: a remote image that did not download, a diagram that was not
+	// drawn. The desktop reader keeps other previews until a file changes.
+	Provisional bool
 	// AttachmentIssue makes a download that cannot be published a report
 	// instead of a failed build. The page keeps the link's words as text.
 	AttachmentIssue func(source string, err error)
@@ -599,6 +603,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Subtitle: g.Meta.Subtitle,
 			Author:   g.Meta.Author,
 			Chapters: readerContentsEntries(sidebarChapters(g.Chapters, g.Meta.Title), 0),
+
+			Provisional: g.Provisional,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to marshal reader contents: %w", err)

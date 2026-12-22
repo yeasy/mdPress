@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app shows a book you opened before at once, at the place you left, instead of building it first. It then checks the book's files in the background: pages that are still right stay as they are, and changed ones are updated in place. The last 20 books are kept in the cache for 30 days, up to 512 MB. `mdpress cache clear` and clearing the reading history delete them.
+- Images of a project no longer take up space a second time in the Mac app's previews on APFS disks.
+- Going back to a place in a chapter no longer waits for images that have a known size.
+
+### Fixed
+
+- The Mac app's window could stay blank for seconds when opening a folder while the disk was busy, because it waited for the system's file event service. A file changed during that wait is now noticed too.
+
 ---
 
 ## [0.31.0] - 2026-12-22

@@ -382,7 +382,8 @@ struct ReaderInlineEditWorkflows {
             let number = index + 4
             let token = "edit-\(number)"
             try original.write(to: chapter)
-            let session = try ReaderInlineEditSession(root: marginProject, snapshot: FolderProjectSnapshot.scan(in: marginProject),
+            let marginSnapshot = try FolderProjectSnapshot.scan(in: marginProject)
+            let session = ReaderInlineEditSession(root: marginProject, snapshot: marginSnapshot,
                                                       autosaveEnabled: true,
                                                       storage: marginProject.deletingLastPathComponent().appendingPathComponent("margin-drafts"),
                                                       didSave: { _, _ in })

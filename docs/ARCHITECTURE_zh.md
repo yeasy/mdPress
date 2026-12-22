@@ -504,6 +504,7 @@ chapter.md (原始 Markdown)
 - 每个条目保存一章的 HTML、标题和诊断信息，键由 Markdown 源码、解析选项和 mdpress 可执行文件指纹（`rendererFingerprint`）组成，渲染器一变就不会再用旧 HTML。
 - 条目存放在运行时缓存根目录下，14 天未使用即清理，总量上限 512 MB。
 - 排好的公式（`math_cache.go`）使用同一目录和同样的上限。它的键由公式和 `katex.OutputVersion` 组成，不含可执行文件，因此更新 mdPress 后仍然有效。
+- Mac 应用把每本书最近一次的预览存放在 `reader-previews/`（`desktop/macos/SavedPreview.swift`），打开时不等构建就先显示。键由书的文件夹、引擎和界面语言组成。随后在后台根据页面可能依赖的每个文件的大小、时间和标识计算摘要，判断页面是否仍然有效。引擎运行期间有文件改动、链接指向项目外的文件夹、远程图片没有下载成功、图表没有画出来（`reader-contents.json` 中的 `provisional`），都会重新构建。上限为 20 本书、30 天、512 MB。
 - `mdpress cache` 查看或清理缓存；`--no-cache`（或 `MDPRESS_DISABLE_CACHE`）可绕过缓存。
 
 ## 5. 扩展点

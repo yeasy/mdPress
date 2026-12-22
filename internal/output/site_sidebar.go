@@ -46,6 +46,9 @@ type readerContentsManifest struct {
 	Subtitle string                `json:"subtitle,omitempty"`
 	Author   string                `json:"author,omitempty"`
 	Chapters []readerContentsEntry `json:"chapters"`
+	// Provisional tells the reader to build the book again next time even if
+	// no file changed; see SiteGenerator.Provisional.
+	Provisional bool `json:"provisional,omitempty"`
 }
 
 type readerContentsEntry struct {

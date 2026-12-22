@@ -72,6 +72,8 @@ type buildContext struct {
 	// sibling format's files alone).
 	SharesOutputDir bool
 	ReadingPreview  bool
+	// Provisional marks a reading preview another build may improve on.
+	Provisional bool
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust  TrustPolicy
 	Logger *slog.Logger
@@ -515,7 +517,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	shared := bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName)
 	generate := func(dir string) error {
 		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
-			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
+			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, provisional: bc.Provisional, readingFile: bc.Config.IsFilePreview()})
 		return err
 	}
 

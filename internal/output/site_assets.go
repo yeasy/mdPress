@@ -181,7 +181,7 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 			continue
 		}
 
-		name, err := a.publishImage(data, ext)
+		name, err := a.publishImage(data, ext, "")
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -198,15 +198,15 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 }
 
 // publishImage writes an image once under a name made from its content and
-// returns that name.
-func (a *assetExtractor) publishImage(data []byte, ext string) (string, error) {
+// returns that name. source is the project file it was read from, if any.
+func (a *assetExtractor) publishImage(data []byte, ext, source string) (string, error) {
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	if name, seen := a.names[hash]; seen {
 		return name, nil
 	}
 	name := "img-" + hash[:16] + ext
-	if err := a.write(name, data); err != nil {
+	if err := a.write(name, data, source); err != nil {
 		return "", err
 	}
 	a.names[hash] = name
@@ -267,7 +267,7 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		if ext == "" {
 			return match
 		}
-		name, err := a.publishImage(data, ext)
+		name, err := a.publishImage(data, ext, source)
 		if err != nil {
 			slog.Warn("cannot write site image; leaving the reference as authored",
 				slog.String("src", src), slog.Any("error", err))
@@ -362,13 +362,18 @@ func (a *assetExtractor) storeAttachment(f attachment.File) (string, error) {
 	return target, nil
 }
 
-// write stores one asset under the output directory's asset folder.
-func (a *assetExtractor) write(name string, data []byte) error {
+// write stores one asset under the output directory's asset folder. A desktop
+// preview shares the disk space of source, the project file data was read
+// from, when there is one.
+func (a *assetExtractor) write(name string, data []byte, source string) error {
 	dir := filepath.Join(a.outputDir, siteAssetDir)
 	if err := utils.EnsureDir(dir); err != nil {
 		return fmt.Errorf("create asset directory: %w", err)
 	}
 	path := filepath.Join(dir, name)
+	if a.readingPreview && source != "" && cloneSourceFile(source, path, data) {
+		return nil
+	}
 	if err := a.writeFile(path, data); err != nil { //nolint:gosec // G306: published site assets must be world-readable
 		return fmt.Errorf("write asset %s: %w", name, err)
 	}
@@ -446,7 +451,7 @@ func (a *assetExtractor) BrandingAsset(bookRoot, ref, kind string) string {
 	sum := sha256.Sum256(data)
 	name := kind + "-" + hex.EncodeToString(sum[:])[:16] + ext
 	if _, written := a.names[name]; !written {
-		if err := a.write(name, data); err != nil {
+		if err := a.write(name, data, source); err != nil {
 			slog.Warn("cannot write branding image; ignoring it",
 				slog.String("setting", kind), slog.String("value", ref), slog.Any("error", err))
 			return ""

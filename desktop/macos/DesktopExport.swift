@@ -369,6 +369,9 @@ final class DesktopExport {
         return destination.appendingPathComponent(fromSample ? "preface.md" : "chapter.md")
     }
 
+    /// The language of the controls on a preview's pages.
+    nonisolated static var readerLanguage: String { words("en", "zh-Hans") }
+
     func makePreview(book: URL, previous: URL? = nil) async throws -> URL {
         try checkManuscript(book)
         return try await makeReadingPreview(project: book, previous: previous)
@@ -505,7 +508,14 @@ final class DesktopExport {
         return data
     }
 
+    #if MDPRESS_WORKFLOW_TESTS
+    private(set) static var previewBuilds = 0
+    #endif
+
     private func makeReadingPreview(project: URL, file: String? = nil, previous: URL? = nil) async throws -> URL {
+        #if MDPRESS_WORKFLOW_TESTS
+        Self.previewBuilds += 1
+        #endif
         let folder = try Self.scratchFolder()
         let site = folder.appendingPathComponent("Reader", isDirectory: true)
         var arguments = ["build", project.path, "--format", "site", "--output", site.path,
@@ -514,7 +524,7 @@ final class DesktopExport {
             arguments += ["--reading-file", file]
         }
         do {
-            try await run(arguments, in: folder, readerLanguage: words("en", "zh-Hans"),
+            try await run(arguments, in: folder, readerLanguage: Self.readerLanguage,
                           previousPreview: previous)
             return site
         } catch {

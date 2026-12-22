@@ -82,6 +82,14 @@ struct ProjectTreeMonitorTests {
         try Data("# Contents\n".utf8).write(to: summary, options: .atomic)
         try await Task.sleep(for: .milliseconds(700))
         precondition(changes.isEmpty, "A stopped monitor reported \(changes)")
+
+        // The system can take a while to start sending events. A change made
+        // right after the folder opened must not get lost meanwhile.
+        let start = ContinuousClock.now
+        monitor.setRoot(book, isKnown: { _ in true }) { changes.append($0) }
+        precondition(ContinuousClock.now - start < .seconds(1), "Opening a folder waited for the event service")
+        try Data("# Contents\n\nEarly.\n".utf8).write(to: summary, options: .atomic)
+        await expect("a change made at once") { changes.contains { $0.structural || $0.paths.contains("SUMMARY.md") } }
         print("Project tree monitor reported outside edits and renames, and skipped hidden files and the app's own saves")
     }
 

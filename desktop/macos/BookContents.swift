@@ -5,6 +5,9 @@ struct BookContents: Sendable {
     let subtitle: String?
     let author: String?
     let chapters: [SidebarChapter]
+    /// Whether the engine asks to build these pages again next time, because
+    /// a picture could not be fetched or a diagram could not be drawn.
+    var isProvisional = false
 
     /// The title the contents give a chapter, if they list it.
     func title(ofChapter chapter: String) -> String? {
@@ -27,7 +30,7 @@ struct BookContents: Sendable {
         guard let data = try? file.read(upToCount: limit + 1), data.count <= limit,
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
         return Self(title: manifest.title, subtitle: manifest.subtitle, author: manifest.author,
-                    chapters: sidebarChapters(manifest.chapters, path: ""))
+                    chapters: sidebarChapters(manifest.chapters, path: ""), isProvisional: manifest.provisional == true)
     }
 
     private struct Manifest: Decodable {
@@ -35,6 +38,7 @@ struct BookContents: Sendable {
         let subtitle: String?
         let author: String?
         let chapters: [Node]
+        let provisional: Bool?
     }
 
     private struct Node: Decodable {

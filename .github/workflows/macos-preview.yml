@@ -212,9 +212,17 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor,ProjectTreeMonitor}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,LocalHistory,ReaderSourceMonitor,SavedPreview,ProjectTreeMonitor}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ProjectTreeMonitorTests.swift" -o "$RUNNER_TEMP/project-tree-monitor"
           "$RUNNER_TEMP/project-tree-monitor"
+
+      - name: Verify when a saved book preview may be shown
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/SavedPreview.swift" \
+            "$GITHUB_WORKSPACE/tests/macos/SavedPreviewTests.swift" -o "$RUNNER_TEMP/saved-preview"
+          "$RUNNER_TEMP/saved-preview"
 
       - name: Verify the assistant's answer language
         timeout-minutes: 2
@@ -271,7 +279,7 @@ jobs:
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS -enable-testing -module-name MDPressCore \
             -emit-module -emit-module-path "$core/MDPressCore.swiftmodule" -emit-library -static \
             "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
-          for check in Author ReaderNavigation KnowledgeReview PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck; do
+          for check in Author ReaderNavigation KnowledgeReview PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview; do
             echo "::group::$check workflows"
             swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
               -Xfrontend -testable-import-module -Xfrontend MDPressCore \

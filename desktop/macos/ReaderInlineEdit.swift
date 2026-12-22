@@ -78,7 +78,7 @@ final class ReaderInlineEditSession {
     }
 
     let root: URL
-    private let snapshot: FolderProjectSnapshot
+    private let snapshot: () -> FolderProjectSnapshot?
     private let recovery: MarkdownDraftRecovery
     private let didSave: (String, ReaderSourceMonitor.Revision?) -> Void
     private let didDetectDiskChange: (String) -> Void
@@ -90,7 +90,7 @@ final class ReaderInlineEditSession {
     private(set) var hasDiskConflict = false
     private(set) var comparedDiskRevision: MarkdownDraft?
 
-    init(root: URL, snapshot: FolderProjectSnapshot, autosaveEnabled: Bool, storage: URL? = nil,
+    init(root: URL, snapshot: @autoclosure @escaping () -> FolderProjectSnapshot?, autosaveEnabled: Bool, storage: URL? = nil,
          recoveryOwner: MarkdownDraftRecovery.Owner? = nil,
          didDetectDiskChange: @escaping (String) -> Void = { _ in },
          didRequestReload: @escaping (String) -> Void = { _ in },
@@ -242,7 +242,7 @@ final class ReaderInlineEditSession {
     }
 
     private func sourceURL(_ source: String) -> URL? {
-        guard snapshot.item(at: source)?.kind == .markdown else { return nil }
+        guard let snapshot = snapshot(), snapshot.item(at: source)?.kind == .markdown else { return nil }
         return snapshot.fileURL(for: source)
     }
 

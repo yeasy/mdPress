@@ -119,6 +119,7 @@ type siteOutputMode struct {
 	sharedOutputDir bool
 	live            bool
 	readingPreview  bool
+	provisional     bool
 	readingFile     bool
 }
 
@@ -170,6 +171,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.ImageRoot = imageRoot(cfg)
 	siteGen.SharedOutputDir = mode.sharedOutputDir
 	siteGen.ReadingPreview = mode.readingPreview
+	siteGen.Provisional = mode.provisional
 	siteGen.ReadingFile = mode.readingFile
 	// A live preview compares the whole menu to keep the page across edits.
 	siteGen.FullSidebar = mode.live

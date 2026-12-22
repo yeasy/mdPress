@@ -16,17 +16,81 @@ final class ProjectTreeMonitor {
         var structural = false
     }
 
-    /// Holds the monitor weakly for the event stream, which can deliver one
-    /// last batch after the monitor stops.
-    private final class Relay: @unchecked Sendable {
-        weak var monitor: ProjectTreeMonitor?
+    /// One folder's event stream. The system's file event service can take
+    /// seconds to answer while the disk is busy, so only this queue waits for
+    /// it, never the window.
+    private final class Watch: @unchecked Sendable {
+        @MainActor weak var monitor: ProjectTreeMonitor?
+        private let queue = DispatchQueue(label: "io.github.yeasy.mdpress.project-tree", qos: .utility)
+        private var stream: FSEventStreamRef?
+
+        @MainActor init(_ root: URL, for monitor: ProjectTreeMonitor) {
+            self.monitor = monitor
+            let asked = Date()
+            queue.async { self.start(root, asked: asked) }
+        }
+
+        @MainActor func stop() {
+            monitor = nil
+            end()
+        }
+
+        /// Ends the stream; nothing may be delivered to a monitor after this.
+        func end() {
+            queue.async {
+                guard let stream = self.stream else { return }
+                FSEventStreamStop(stream)
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                self.stream = nil
+            }
+        }
+
+        private func start(_ root: URL, asked: Date) {
+            var context = FSEventStreamContext(
+                version: 0, info: Unmanaged.passRetained(self).toOpaque(), retain: nil,
+                release: { info in
+                    guard let info else { return }
+                    Unmanaged<Watch>.fromOpaque(info).release()
+                },
+                copyDescription: nil)
+            let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+                guard let info else { return }
+                let watch = Unmanaged<Watch>.fromOpaque(info).takeUnretainedValue()
+                let paths = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
+                watch.deliver(paths, Array(UnsafeBufferPointer(start: flags, count: count)))
+            }
+            let options = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes |
+                                                   kFSEventStreamCreateFlagWatchRoot)
+            guard let stream = FSEventStreamCreate(nil, callback, &context, [root.path] as CFArray,
+                                                   FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, options) else {
+                return
+            }
+            FSEventStreamSetDispatchQueue(stream, queue)
+            guard FSEventStreamStart(stream) else {
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                return
+            }
+            self.stream = stream
+            // Events begin only now: look for what changed since the folder
+            // was opened.
+            if let listing = FileListing(root, times: true), listing.changed < asked { return }
+            deliver([root.path], [FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)])
+        }
+
+        private func deliver(_ paths: [String], _ flags: [FSEventStreamEventFlags]) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.monitor?.receive(paths, flags) }
+            }
+        }
     }
 
     typealias PathFilter = @Sendable (_ relativePath: String, _ isDirectory: Bool) -> Bool
 
     private(set) var root: URL?
     private var rootPrefixes: [String] = []
-    private var stream: FSEventStreamRef?
+    private var watch: Watch?
     private var isKnown: (String) -> Bool = { _ in false }
     private var pathFilter: PathFilter?
     private var onChange: ((Change) -> Void)?
@@ -36,11 +100,7 @@ final class ProjectTreeMonitor {
     private var pendingDelivery: Task<Void, Never>?
 
     deinit {
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
+        watch?.end()
         pendingDelivery?.cancel()
     }
 
@@ -64,7 +124,7 @@ final class ProjectTreeMonitor {
             free(real)
         }
         rootPrefixes = Array(Set(prefixes.map { $0.hasSuffix("/") ? $0 : $0 + "/" }))
-        start(root)
+        watch = Watch(root, for: self)
     }
 
     /// Records a revision mdPress wrote itself, so its own save is not
@@ -74,45 +134,9 @@ final class ProjectTreeMonitor {
         acknowledged[relative] = revision
     }
 
-    private func start(_ root: URL) {
-        let relay = Relay()
-        relay.monitor = self
-        var context = FSEventStreamContext(
-            version: 0, info: Unmanaged.passRetained(relay).toOpaque(), retain: nil,
-            release: { info in
-                guard let info else { return }
-                Unmanaged<Relay>.fromOpaque(info).release()
-            },
-            copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
-            guard let info else { return }
-            let relay = Unmanaged<Relay>.fromOpaque(info).takeUnretainedValue()
-            let paths = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
-            let flags = Array(UnsafeBufferPointer(start: flags, count: count))
-            MainActor.assumeIsolated { relay.monitor?.receive(paths, flags) }
-        }
-        let options = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes |
-                                               kFSEventStreamCreateFlagWatchRoot)
-        guard let stream = FSEventStreamCreate(nil, callback, &context, [root.path] as CFArray,
-                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, options) else {
-            return
-        }
-        FSEventStreamSetDispatchQueue(stream, .main)
-        guard FSEventStreamStart(stream) else {
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-            return
-        }
-        self.stream = stream
-    }
-
     private func stop() {
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
-        stream = nil
+        watch?.stop()
+        watch = nil
         root = nil
         rootPrefixes = []
         acknowledged = [:]

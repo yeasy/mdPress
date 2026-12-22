@@ -10,6 +10,9 @@ mdPress caches parsed chapters, typeset formulas (and other build intermediates)
 directory so unchanged chapters are not re-rendered. Entries unused for two weeks are
 pruned automatically, so this command is for reclaiming the space now, or for forcing a
 fully cold rebuild.
+
+The Mac app keeps the pages of recently opened books under `reader-previews/` to show them at once next time. Clearing the cache removes them too, and the next opening builds the book again.
+
 Clearing the cache also removes local full-text indexes for all folders under `knowledge-index/`. Your original files and desktop source cards stay in place. Run `mdpress kb index` to rebuild an index.
 
 

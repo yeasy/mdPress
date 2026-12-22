@@ -368,6 +368,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
 		ReadingPreview:  shared.Run.ReadingPreview,
+		Provisional:     shared.Run.ReadingPreview && book.provisional(),
 		Trust:           orchestrator.Trust,
 		Logger:          logger,
 		PDFBrowser:      shared.PDFBrowser,
@@ -476,6 +477,26 @@ func (b *builtBook) authoredChapterCount() int {
 		return len(b.Chapters) - 1
 	}
 	return len(b.Chapters)
+}
+
+// provisional reports whether another build could turn out better although no
+// file of the book changed: a remote image did not download, or a diagram
+// could not be drawn.
+func (b *builtBook) provisional() bool {
+	for _, issue := range b.Issues {
+		if strings.HasPrefix(issue.Rule, "mermaid-") || strings.HasPrefix(issue.Rule, "plantuml-") {
+			return true
+		}
+	}
+	for _, chapter := range b.Chapters {
+		for _, image := range utils.ImgSrcRegex.FindAllStringSubmatch(chapter.Content, -1) {
+			// A downloaded image is part of the chapter by now.
+			if utils.IsRemoteURL(image[2]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // appendGlossary adds the synthesized glossary appendix. It needs both forms:

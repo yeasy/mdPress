@@ -83,6 +83,9 @@ struct RecentBook: Codable, Equatable, Identifiable {
     fileprivate(set) var position: ReadingPosition?
     fileprivate(set) var folder: FolderResumeState?
 
+    /// Where the book was when it was last opened.
+    var lastLocation: URL { URL(fileURLWithPath: path) }
+
     var parentName: String {
         URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
     }

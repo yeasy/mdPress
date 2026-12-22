@@ -513,6 +513,9 @@ private final class Workspace: ObservableObject {
     private var renamedChapter: (chapter: String, source: String)?
     private var previewNeedsRefresh = false
     private var previewRevision = 0
+    /// The saved preview on screen while nothing has confirmed yet that the
+    /// book still builds to the same pages.
+    private var uncheckedPreview: URL?
     private var bookContentsNeedsRefresh = false
     private var readerChanges: AnyCancellable?
     private var epubChanges: AnyCancellable?
@@ -554,7 +557,12 @@ private final class Workspace: ObservableObject {
         observedSource.flatMap { externalChanges[$0.standardizedFileURL] }
     }
 
-    private static let engineURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mdpress")
+    #if MDPRESS_WORKFLOW_TESTS
+    /// The checks have no app bundle: they are given the engine.
+    private nonisolated static let engineURL = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "")
+    #else
+    private nonisolated static let engineURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mdpress")
+    #endif
     private let engine = DesktopExport(executable: Workspace.engineURL)
     private var sample: ReaderSample?
     private var choosingDestination = false
@@ -667,7 +675,7 @@ private final class Workspace: ObservableObject {
         return folder.pdfSearch
     }
     var canFindInPDF: Bool { pdfSearch != nil }
-    var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
+    var hasBookView: Bool { folder?.snapshot.map { $0.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canToggleProjectSidebar: Bool { folder != nil }
     var canToggleSidebar: Bool { canToggleProjectSidebar || hasBookView || epub?.hasNavigableContents == true }
@@ -1021,7 +1029,7 @@ private final class Workspace: ObservableObject {
     /// Compares the book's SUMMARY.md with the posts on disk (new, renamed,
     /// deleted), leaving out what the author chose to ignore. A failure only
     /// hides the offer; it never touches the book.
-    private func refreshOutlineSync() {
+    private func refreshOutlineSync(after delay: Duration = .zero) {
         outlineSyncTask?.cancel()
         // The book is still marked as opening here; the sidebar offers the
         // sync only once the project can be organized.
@@ -1032,6 +1040,8 @@ private final class Workspace: ObservableObject {
         let root = folder.root
         let ignored = Set(UserDefaults.standard.stringArray(forKey: Self.outlineSyncIgnoredKey(root)) ?? [])
         outlineSyncTask = Task { [weak self, weak folder] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
             let engine = DesktopExport(executable: Self.engineURL)
             var plan = try? await engine.previewOutlineSync(project: root)
             if let all = plan {
@@ -1289,6 +1299,7 @@ private final class Workspace: ObservableObject {
 
     func removeRecent(_ book: RecentBook) {
         history.remove(book.id)
+        SavedPreview.remove(book.lastLocation)
         ReaderStartupHistory().forgetLastDocument(matching: book.id)
         recentBooks = history.books
         if activeBookID == book.id {
@@ -1300,6 +1311,7 @@ private final class Workspace: ObservableObject {
 
     func clearRecent() {
         history.clear()
+        SavedPreview.remove()
         ReaderStartupHistory().forgetLastDocument()
         forgetsCurrentDocument = true
         activeBookID = nil
@@ -2692,8 +2704,13 @@ private final class Workspace: ObservableObject {
         syncKnowledgeBaseBindings(for: folder)
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folderReaderChanges = folder.reader.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        let opening = file == nil ? showSavedPreview(folder) : nil
         folder.start { [weak self, weak folder] snapshot in
             guard let self, let folder, self.folder === folder else { return }
+            if snapshot.bookCandidate != .book {
+                opening?.cancel()
+                if preview != nil { closePreview() }
+            }
             if let file {
                 self.revealProjectSidebar()
                 if let item = snapshot.item(at: file) {
@@ -2703,8 +2720,14 @@ private final class Workspace: ObservableObject {
                     folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
                 }
             } else if snapshot.bookCandidate == .book {
+                guard preview == nil else { return }
                 self.projectSidebarVisible = true
-                self.prepareProjectBook(folder)
+                folder.isOpeningBook = true
+                Task { [weak self, weak folder] in
+                    if await opening?.value == true { return }
+                    guard let self, let folder, self.folder === folder, self.preview == nil, folder.isOpeningBook else { return }
+                    self.prepareProjectBook(folder)
+                }
             } else {
                 self.revealProjectSidebar()
                 if snapshot.bookCandidate == .multilingual {
@@ -2717,6 +2740,56 @@ private final class Workspace: ObservableObject {
                 self.restoreProjectFile(folder)
             }
         }
+    }
+
+    /// Shows the pages the book had last time while its folder is still being
+    /// read, then builds it again if a file changed since. Returns whether
+    /// there were any to show.
+    private func showSavedPreview(_ folder: FolderSession) -> Task<Bool, Never> {
+        let revision = previewRevision
+        let root = folder.root
+        return Task { [weak self, weak folder] in
+            let loaded = await Task.detached(priority: .userInitiated) { () -> (SavedPreview, BuiltPreview)? in
+                guard let saved = SavedPreview.open(root, engine: Workspace.engineURL, language: DesktopExport.readerLanguage)
+                else { return nil }
+                return (saved, BuiltPreview(saved.site))
+            }.value
+            guard let (saved, built) = loaded else { return false }
+            guard let self, let folder, !Task.isCancelled, self.folder === folder, showsFileDocument, preview == nil,
+                  folder.selected == nil, revision == previewRevision else {
+                try? FileManager.default.removeItem(at: saved.site.deletingLastPathComponent())
+                return false
+            }
+            projectSidebarVisible = true
+            install(built, in: folder)
+            uncheckedPreview = saved.site
+            Task { [weak self, weak folder] in
+                let isCurrent = await Task.detached(priority: .userInitiated) { saved.isCurrent(for: root) }.value
+                guard let self, let folder, self.folder === folder, uncheckedPreview == saved.site else { return }
+                if isCurrent, revision == previewRevision {
+                    uncheckedPreview = nil
+                } else {
+                    previewNeedsRefresh = true
+                    refreshInlinePreview()
+                }
+            }
+            return true
+        }
+    }
+
+    /// Goes back to the files of a folder whose book cannot be shown.
+    private func closePreview() {
+        if let preview { removePreview(preview) }
+        preview = nil
+        uncheckedPreview = nil
+        inlineEdits = nil
+        previewNeedsRefresh = false
+        bookContents = nil
+        readingChapter = nil
+        readingSource = nil
+        bookSources.removeAll()
+        bookChapters.removeAll()
+        showsFileDocument = true
     }
 
     private func restoreProjectFile(_ folder: FolderSession) {
@@ -3122,19 +3195,37 @@ private final class Workspace: ObservableObject {
         bookTask = Task { [weak self, weak folder] in
             guard let self, let folder else { return }
             do {
-                if stalePreview != nil {
-                    try await Task.sleep(for: .milliseconds(180))
+                if let stalePreview {
+                    // Several files saved together need one build.
+                    if stalePreview != uncheckedPreview { try await Task.sleep(for: .milliseconds(180)) }
                     guard inlineEdits?.token == nil, canUseReader, canRefreshSavedPreview else { return }
                 }
                 let revision = previewRevision
-                let rendered = try await renderer.makePreview(book: folder.root, previous: stalePreview)
+                let root = folder.root
+                let started = Date()
+                let rendered = try await renderer.makePreview(book: root, previous: stalePreview)
+                guard !Task.isCancelled, self.folder === folder else {
+                    removePreview(rendered)
+                    return
+                }
                 var installed = false
-                defer { if !installed { removePreview(rendered) } }
-                guard !Task.isCancelled, self.folder === folder else { return }
                 if stalePreview == nil && !keepingFileOpen { await folder.checkpoint() }
-                let (index, contents) = await Task.detached(priority: .utility) {
-                    (QuickOpenResult.chapters(in: rendered), BookContents.load(from: rendered))
+                let unchecked = uncheckedPreview.flatMap { $0 == stalePreview ? $0 : nil }
+                let (built, isSame) = await Task.detached(priority: .userInitiated) {
+                    (BuiltPreview(rendered), unchecked.map { SavedPreview.isSame($0, rendered) } ?? false)
                 }.value
+                let saving = Task.detached(priority: .utility) {
+                    SavedPreview.save(rendered, of: root, engine: Workspace.engineURL, language: DesktopExport.readerLanguage,
+                                      started: started, provisional: built.contents?.isProvisional != false)
+                }
+                // Pages nobody is going to read are deleted once they are copied.
+                defer { if !installed { Task { await saving.value; self.removePreview(rendered) } } }
+                if isSame, !Task.isCancelled, self.folder === folder, preview == stalePreview, revision == previewRevision {
+                    // The saved pages were right after all: leave the reader alone.
+                    uncheckedPreview = nil
+                    previewNeedsRefresh = false
+                    return
+                }
                 var picture: NSImage?
                 if let stalePreview {
                     async let page = readerActions.pictureOfPage()
@@ -3154,80 +3245,16 @@ private final class Workspace: ObservableObject {
                     }
                     return
                 }
-                bookSources.removeAll()
-                bookChapters.removeAll()
-                for entry in index {
-                    guard let chapter = entry.f, let source = entry.s else { continue }
-                    bookSources[chapter] = source
-                    if bookChapters[source] == nil {
-                        bookChapters[source] = ReadingPosition(chapter: chapter, anchor: nil, offset: 0,
-                                                               chapterTitle: entry.t, sectionTitle: nil)
-                    }
-                }
-                if let renamed = renamedChapter {
-                    renamedChapter = nil
-                    if readingPosition == nil || readingPosition?.chapter == renamed.chapter,
-                       let position = bookChapters[renamed.source] {
-                        readingPosition = position
-                    }
-                }
-                // The chapter being read was renamed or moved outside mdPress:
-                // stay with it under its new name instead of the cover.
-                if let position = readingPosition, position.chapter != "index.html", bookSources[position.chapter] == nil,
-                   let identity = readingSourceRevision,
-                   let moved = bookChapters.keys.first(where: { source in
-                       ReaderSourceMonitor.Revision.read(at: folder.root.appendingPathComponent(source))?
-                           .isSameFile(as: identity) == true
-                   }), let target = bookChapters[moved] {
-                    readingPosition = ReadingPosition(chapter: target.chapter, anchor: position.anchor, offset: position.offset,
-                                                      fraction: position.fraction, chapterTitle: target.chapterTitle,
-                                                      sectionTitle: position.sectionTitle)
-                }
-                bookContents = contents
-                bookContentsNeedsRefresh = false
-                refreshOutlineSync()
-                if keepingFileOpen {
-                    isLoadingBookContents = false
-                    return
-                }
-                readingChapter = readingPosition?.chapter
-                readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
-                rememberReadingSourceFile()
-                if let preview { removePreview(preview) }
-                readerActions.holdPage(picture)
-                if let snapshot = folder.snapshot {
-                    inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: snapshot,
-                                                          autosaveEnabled: folder.autosaveEnabled,
-                                                          recoveryOwner: recoveryOwner,
-                                                          didDetectDiskChange: { [weak self] _ in self?.invalidateProjectBook() },
-                                                          didRequestReload: { [weak self, weak folder] file in
-                                                              guard let self, let folder, self.folder === folder else { return }
-                                                              let source = folder.root.appendingPathComponent(file).standardizedFileURL
-                                                              requestedSourceReload = externalChanges[source]
-                                                              invalidateProjectBook()
-                                                          },
-                                                          didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] file, revision in
-                        guard let self, let folder, self.folder === folder else { return }
-                        self.invalidateProjectBook()
-                        if let source = folder.snapshot?.fileURL(for: file) {
-                            self.acknowledgeSourceSave(source, revision: revision)
-                            folder.sourceDidSave(source, revision: revision)
-                            self.onSourceSaved?(source, revision)
-                        }
-                    }
-                }
-                preview = rendered
-                installed = true
-                if let change = requestedSourceReload {
-                    finishReloading(change)
-                    requestedSourceReload = nil
-                }
-                previewNeedsRefresh = false
-                showsFileDocument = false
-                folder.isOpeningBook = false
+                installed = install(built, in: folder, keepingFileOpen: keepingFileOpen, over: picture)
             } catch {
                 if stalePreview != nil, !Task.isCancelled { requestedSourceReload = nil }
-                guard stalePreview == nil, !Task.isCancelled, self.folder === folder else { return }
+                guard !Task.isCancelled, self.folder === folder else { return }
+                if let stalePreview {
+                    // Pages from an earlier day must not stand in for a book
+                    // that no longer builds.
+                    guard uncheckedPreview == stalePreview, preview == stalePreview else { return }
+                    closePreview()
+                }
                 folder.isOpeningBook = false
                 isLoadingBookContents = false
                 folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
@@ -3237,6 +3264,97 @@ private final class Workspace: ObservableObject {
                 restoreProjectFile(folder)
             }
         }
+    }
+
+    /// A preview's pages with the lists the sidebar and Quick Open need.
+    private struct BuiltPreview: Sendable {
+        let site: URL
+        let index: [QuickOpenResult.BookEntry]
+        let contents: BookContents?
+
+        init(_ site: URL) {
+            self.site = site
+            index = QuickOpenResult.chapters(in: site)
+            contents = BookContents.load(from: site)
+        }
+    }
+
+    /// Makes a finished preview the book being read. Returns false when only
+    /// its contents were wanted and the pages can go.
+    @discardableResult
+    private func install(_ built: BuiltPreview, in folder: FolderSession, keepingFileOpen: Bool = false,
+                         over picture: NSImage? = nil) -> Bool {
+        bookSources.removeAll()
+        bookChapters.removeAll()
+        for entry in built.index {
+            guard let chapter = entry.f, let source = entry.s else { continue }
+            bookSources[chapter] = source
+            if bookChapters[source] == nil {
+                bookChapters[source] = ReadingPosition(chapter: chapter, anchor: nil, offset: 0,
+                                                       chapterTitle: entry.t, sectionTitle: nil)
+            }
+        }
+        if let renamed = renamedChapter {
+            renamedChapter = nil
+            if readingPosition == nil || readingPosition?.chapter == renamed.chapter,
+               let position = bookChapters[renamed.source] {
+                readingPosition = position
+            }
+        }
+        // The chapter being read was renamed or moved outside mdPress:
+        // stay with it under its new name instead of the cover.
+        if let position = readingPosition, position.chapter != "index.html", bookSources[position.chapter] == nil,
+           let identity = readingSourceRevision,
+           let moved = bookChapters.keys.first(where: { source in
+               ReaderSourceMonitor.Revision.read(at: folder.root.appendingPathComponent(source))?
+                   .isSameFile(as: identity) == true
+           }), let target = bookChapters[moved] {
+            readingPosition = ReadingPosition(chapter: target.chapter, anchor: position.anchor, offset: position.offset,
+                                              fraction: position.fraction, chapterTitle: target.chapterTitle,
+                                              sectionTitle: position.sectionTitle)
+        }
+        bookContents = built.contents
+        bookContentsNeedsRefresh = false
+        // Let saved pages appear before running the engine for a mere offer.
+        refreshOutlineSync(after: folder.snapshot == nil ? .seconds(1) : .zero)
+        if keepingFileOpen {
+            isLoadingBookContents = false
+            return false
+        }
+        readingChapter = readingPosition?.chapter
+        readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
+        rememberReadingSourceFile()
+        if let preview { removePreview(preview) }
+        readerActions.holdPage(picture)
+        inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: folder.snapshot,
+                                              autosaveEnabled: folder.autosaveEnabled,
+                                              recoveryOwner: recoveryOwner,
+                                              didDetectDiskChange: { [weak self] _ in self?.invalidateProjectBook() },
+                                              didRequestReload: { [weak self, weak folder] file in
+                                                  guard let self, let folder, self.folder === folder else { return }
+                                                  let source = folder.root.appendingPathComponent(file).standardizedFileURL
+                                                  requestedSourceReload = externalChanges[source]
+                                                  invalidateProjectBook()
+                                              },
+                                              didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] file, revision in
+            guard let self, let folder, self.folder === folder else { return }
+            self.invalidateProjectBook()
+            if let source = folder.snapshot?.fileURL(for: file) {
+                self.acknowledgeSourceSave(source, revision: revision)
+                folder.sourceDidSave(source, revision: revision)
+                self.onSourceSaved?(source, revision)
+            }
+        }
+        preview = built.site
+        uncheckedPreview = nil
+        if let change = requestedSourceReload {
+            finishReloading(change)
+            requestedSourceReload = nil
+        }
+        previewNeedsRefresh = false
+        showsFileDocument = false
+        folder.isOpeningBook = false
+        return true
     }
 
     private func cancelBookPreparation() {
@@ -3308,6 +3426,7 @@ private final class Workspace: ObservableObject {
         previewNeedsRefresh = false
         if let preview { removePreview(preview) }
         preview = nil
+        uncheckedPreview = nil
         readingChapter = nil
         readingSource = nil
         latestReadingPosition = nil
@@ -6276,6 +6395,140 @@ extension Workspace {
                 && (workspace.latestReadingPosition?.fraction ?? 0) > 0.8
                 && workspace.pageHistory.canGoForward && !workspace.bookmarkInProgress
         }
+    }
+}
+
+@MainActor
+func verifySavedPreviewOpening(in scratch: URL) async throws {
+    try await Workspace.verifySavedPreviewOpening(in: scratch)
+}
+
+extension Workspace {
+    /// Open a book again and again as the app does, in a real WebKit pane:
+    /// its saved pages come first, and the ones left are always right.
+    static func verifySavedPreviewOpening(in scratch: URL) async throws {
+        _ = NSApplication.shared
+        let files = FileManager.default
+        let book = scratch.appendingPathComponent("Book", isDirectory: true).resolvingSymlinksInPath()
+        let chapter = book.appendingPathComponent("two.md")
+        let summary = book.appendingPathComponent("SUMMARY.md")
+        func text(_ word: String) -> String {
+            "# Two\n\n" + (1...60).map { "\(word) paragraph \($0).\n\n" }.joined()
+        }
+        try files.createDirectory(at: book, withIntermediateDirectories: true)
+        try "# One\n\nStart.".write(to: book.appendingPathComponent("one.md"), atomically: true, encoding: .utf8)
+        try text("First").write(to: chapter, atomically: true, encoding: .utf8)
+        try "* [One](one.md)\n* [Two](two.md)\n".write(to: summary, atomically: true, encoding: .utf8)
+
+        let outline = FolderWorkspaceView.OutlinePreferences(
+            isOpen: .constant(false), rightOffset: .constant(0), topOffset: .constant(0),
+            width: .constant(0), height: .constant(0))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 800, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+
+        func wait(_ label: String, until condition: () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while !(await condition()) {
+                guard ContinuousClock.now < deadline else {
+                    throw NSError(domain: "mdPress.SavedPreview: timed out waiting for \(label)", code: 1)
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        func open(_ workspace: Workspace) {
+            window.contentView = NSHostingView(rootView: WorkspaceView(workspace: workspace, outline: outline))
+            let tab = ProjectTab(root: book, file: nil, state: FolderResumeState(),
+                                 position: ReadingPosition(chapter: "two.html", chapterTitle: "Two"),
+                                 sourceMode: false, rendered: false)
+            workspace.openManuscript(book, restoring: tab, asDuplicate: true)
+        }
+        func close(_ workspace: Workspace) {
+            workspace.clearWorkspace()
+            window.contentView = nil
+        }
+        func page(_ workspace: Workspace) async -> String {
+            guard let view = workspace.readerActions.webView, !view.isLoading, view.alphaValue > 0 else { return "" }
+            return (try? await view.evaluateJavaScript("document.querySelector('#main-content')?.innerText ?? ''")) as? String ?? ""
+        }
+        func isSaved() -> Bool {
+            guard let saved = SavedPreview.open(book, engine: engineURL, language: DesktopExport.readerLanguage) else { return false }
+            defer { try? files.removeItem(at: saved.site.deletingLastPathComponent()) }
+            return saved.isCurrent(for: book)
+        }
+        func settled(_ workspace: Workspace) -> Bool {
+            workspace.preview != nil && workspace.uncheckedPreview == nil && !workspace.previewNeedsRefresh
+        }
+
+        // The first time there is nothing to show before the build.
+        var workspace = Workspace()
+        open(workspace)
+        try await wait("the first build") { settled(workspace) }
+        try await wait("the first page") { await page(workspace).contains("First paragraph 60") }
+        try await wait("the preview to be saved") { isSaved() }
+        precondition(DesktopExport.previewBuilds == 1)
+        close(workspace)
+
+        // Unchanged: no build at all.
+        workspace = Workspace()
+        open(workspace)
+        try await wait("the saved page") { await page(workspace).contains("First paragraph 60") }
+        try await wait("the saved page to be checked") { settled(workspace) }
+        try await wait("the folder") { workspace.folder?.snapshot != nil }
+        precondition(workspace.hasBookView && workspace.canUseReader && workspace.projectSidebarVisible)
+        precondition(workspace.bookContents?.chapters.count == 2 && workspace.bookSources["two.html"] == "two.md")
+        precondition(workspace.inlineEdits != nil && workspace.readingSource == "two.md")
+        precondition(DesktopExport.previewBuilds == 1, "Opening an unchanged book must not build it")
+        close(workspace)
+
+        // Changed while closed: the old page first, then the new one in place.
+        try text("Second").write(to: chapter, atomically: true, encoding: .utf8)
+        workspace = Workspace()
+        open(workspace)
+        try await wait("the old page") { workspace.preview != nil }
+        precondition(workspace.uncheckedPreview == workspace.preview, "The old page comes before the build")
+        try await wait("the new page") { await page(workspace).contains("Second paragraph 60") }
+        precondition(settled(workspace) && DesktopExport.previewBuilds == 2)
+        precondition(workspace.readingPosition?.chapter == "two.html", "The reader stays in the same chapter")
+        let fresh = try await DesktopExport(executable: engineURL).makePreview(book: book)
+        precondition(SavedPreview.isSame(fresh, workspace.preview!), "The pages are those of a new build")
+        try files.removeItem(at: fresh.deletingLastPathComponent())
+        try await wait("the new preview to be saved") { isSaved() }
+        close(workspace)
+
+        // Saved again without a difference: built, but the page stays put.
+        let builds = DesktopExport.previewBuilds
+        try text("Second").write(to: chapter, atomically: true, encoding: .utf8)
+        workspace = Workspace()
+        open(workspace)
+        try await wait("the saved page") { workspace.preview != nil }
+        let shown = workspace.preview
+        try await wait("the check to finish") { settled(workspace) }
+        precondition(DesktopExport.previewBuilds == builds + 1 && workspace.preview == shown)
+        try await wait("the preview to be saved once more") { isSaved() }
+        close(workspace)
+
+        // A book that no longer builds must not go on showing old pages.
+        let config = book.appendingPathComponent("book.yaml")
+        try "chapters: [".write(to: config, atomically: true, encoding: .utf8)
+        workspace = Workspace()
+        open(workspace)
+        try await wait("the failure") { workspace.folder?.issue != nil }
+        precondition(workspace.preview == nil && workspace.uncheckedPreview == nil && workspace.showsFileDocument)
+        precondition(workspace.inlineEdits == nil && workspace.folder?.isOpeningBook == false)
+        close(workspace)
+        try files.removeItem(at: config)
+
+        // Nor must a folder that is no longer a book.
+        try files.removeItem(at: summary)
+        workspace = Workspace()
+        open(workspace)
+        try await wait("the folder's files") { workspace.folder?.selected != nil }
+        precondition(workspace.preview == nil && workspace.showsFileDocument && !workspace.hasBookView)
+        close(workspace)
     }
 }
 

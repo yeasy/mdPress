@@ -529,6 +529,7 @@ The parsed-chapter cache (`internal/build/chapter_cache.go`) lets an unchanged c
 - Each entry holds a chapter's HTML, headings and diagnostics, keyed by its Markdown source, the parser options and a fingerprint of the mdpress binary (`rendererFingerprint`), so a renderer change never serves stale HTML.
 - Entries live under the runtime cache root, are pruned after 14 days unused and capped at 512 MB in total.
 - Typeset formulas (`math_cache.go`) share this directory and its limits. Their key is the formulas and `katex.OutputVersion`, not the executable, so they outlive an update of mdPress.
+- The Mac app keeps the last preview of each book under `reader-previews/` (`desktop/macos/SavedPreview.swift`) and shows it before anything is built. The key is the book's folder, the engine and the interface language. A digest of the size, dates and identity of every file the pages can depend on then decides, in the background, whether they still stand. A file changed while the engine ran, a link to a folder outside the project, a remote image that did not download or a diagram that was not drawn (`provisional` in `reader-contents.json`) all mean a new build. Limits: 20 books, 30 days, 512 MB.
 - `mdpress cache` inspects or clears the cache; `--no-cache` (or `MDPRESS_DISABLE_CACHE`) bypasses it.
 
 ## 5. Extension Points

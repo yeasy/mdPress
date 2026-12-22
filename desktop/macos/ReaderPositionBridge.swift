@@ -456,14 +456,15 @@ enum ReaderPositionBridge {
                 if (session && timer === undefined) timer = setTimeout(report, 200);
             }
 
-            // Pictures load when they come near the window and have no height
-            // before that. A place measured without them is too far up, and
+            // Pictures load when they come near the window. Those without a
+            // size on the page have no height before that. A place measured without them is too far up, and
             // WebKit then moves the page again as each one arrives above it:
             // the reader ended up near the bottom. Returns a promise while
             // some are still to load, and null when the page is settled.
             function picturesLoaded() {
                 const waiting = Array.from(document.querySelectorAll("#main-content img"))
-                    .filter(image => !image.complete && image.getClientRects().length);
+                    .filter(image => !image.complete && !(image.hasAttribute("width") && image.hasAttribute("height")) &&
+                        image.getClientRects().length);
                 if (!waiting.length) return null;
                 return Promise.race([
                     Promise.all(waiting.map(image => new Promise(resolve => {
