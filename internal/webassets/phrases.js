@@ -194,7 +194,8 @@
   // spread. An empty .phrase-line ends each line, and the browser justifies
   // it. The page fills its lines as usual where that cannot work out, and
   // without scripts, on paper and until the paragraph is measured.
-  var running = ':is(p, li, dd).phrase-wrapped';
+  // The editable preview holds the text of a list item in an element of its own.
+  var running = ':is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped';
   var layouts = new Map();
   var resized = window.ResizeObserver && new ResizeObserver(function(entries) {
     layoutBlocks(entries.map(function(entry) { return entry.target; }));
@@ -425,14 +426,15 @@
 
   // phraseLines tells an editor opening on block where its lines start: the
   // text it shows, and for each line after the first the run of text, from
-  // offset from up to to, that did not fit at the end of the line before.
+  // offset from up to to, that did not fit at the end of the line before. The
+  // editor sets code and spaces a little narrower, so it is a character more.
   function phraseLines(block) {
     var layout = layouts.get(block);
     if (!layout || !block.classList.contains('phrase-set')) return null;
     var starts = [];
     layout.parts.forEach(function(part) {
       part.lines.slice(0, -1).forEach(function(line) {
-        var next = part.breaks.find(function(point) { return point.at > line.point.at && point.right - line.point.left > line.rest; });
+        var next = part.breaks.find(function(point) { return point.at > line.point.at && point.right - line.point.left > line.rest + layout.size; });
         // Inside a formula or code the editor breaks where it can.
         if (line.point.inside) return;
         starts.push({ from: line.point.at, to: next ? next.at : part.last + 1 });

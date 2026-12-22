@@ -315,6 +315,10 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 				if !strings.Contains(read, "|") && width < 500 {
 					t.Errorf("the block does not wrap: %q", read)
 				}
+				if chosen, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(
+					`!!document.querySelector(%q).parentElement.querySelector('.phrase-set')`, block))); err != nil || !chosen && width < 500 {
+					t.Errorf("the lines of the block were not chosen: %v", err)
+				}
 				if opened != read {
 					t.Errorf("opening the block moved its lines\n read %q\n open %q", read, opened)
 				}
