@@ -3,11 +3,10 @@ package katex
 import (
 	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
-
-	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // Font subsetting by family.
@@ -91,32 +90,60 @@ func lastClassCompound(selector string) []string {
 // kept when its classes all occur anywhere in the markup, not necessarily on
 // one element.
 func UsedFontFamilies(markup ...string) (map[string]bool, error) {
+	present := map[string]bool{}
+	for _, part := range markup {
+		classes, err := FontClasses(part)
+		if err != nil {
+			return nil, err
+		}
+		for _, class := range classes {
+			present[class] = true
+		}
+	}
+	return familiesOf(present)
+}
+
+// FontClasses lists the classes in rendered markup that say which fonts it
+// draws with, sorted. SubsetAssetsFor takes them, so a document's parts can be
+// read on their own.
+func FontClasses(markup string) ([]string, error) {
 	rules, err := loadFamilyRules()
 	if err != nil {
 		return nil, err
 	}
-	classesIn := make([]map[string]bool, len(markup))
-	utils.ForEach(len(markup), func(i int) {
-		part, present := markup[i], map[string]bool{}
-		classesIn[i] = present
-		for {
-			_, rest, ok := strings.Cut(part, `class="`)
-			if !ok {
-				break
-			}
-			classes, tail, ok := strings.Cut(rest, `"`)
-			if !ok {
-				break
-			}
-			for c := range strings.FieldsSeq(classes) {
-				present[c] = true
-			}
-			part = tail
-		}
-	})
 	present := map[string]bool{}
-	for _, classes := range classesIn {
-		maps.Copy(present, classes)
+	for {
+		_, rest, ok := strings.Cut(markup, `class="`)
+		if !ok {
+			break
+		}
+		classes, tail, ok := strings.Cut(rest, `"`)
+		if !ok {
+			break
+		}
+		for c := range strings.FieldsSeq(classes) {
+			present[c] = true
+		}
+		markup = tail
+	}
+	telling := map[string]bool{}
+	if present["katex"] {
+		telling["katex"] = true
+	}
+	for _, rule := range rules {
+		for _, c := range rule.classes {
+			if present[c] {
+				telling[c] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(telling)), nil
+}
+
+func familiesOf(present map[string]bool) (map[string]bool, error) {
+	rules, err := loadFamilyRules()
+	if err != nil {
+		return nil, err
 	}
 	used := map[string]bool{}
 	if !present["katex"] {
@@ -146,7 +173,24 @@ func UsedFontFamilies(markup ...string) (map[string]bool, error) {
 // @font-face rules of the packaged families, so it never names a file that is
 // not shipped next to it.
 func SubsetAssets(markup ...string) ([]Asset, error) {
-	families, err := UsedFontFamilies(markup...)
+	var classes []string
+	for _, part := range markup {
+		found, err := FontClasses(part)
+		if err != nil {
+			return nil, err
+		}
+		classes = append(classes, found...)
+	}
+	return SubsetAssetsFor(classes)
+}
+
+// SubsetAssetsFor is SubsetAssets for markup with these FontClasses.
+func SubsetAssetsFor(classes []string) ([]Asset, error) {
+	present := make(map[string]bool, len(classes))
+	for _, class := range classes {
+		present[class] = true
+	}
+	families, err := familiesOf(present)
 	if err != nil {
 		return nil, err
 	}

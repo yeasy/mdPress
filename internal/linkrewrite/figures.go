@@ -3,8 +3,11 @@ package linkrewrite
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -30,62 +33,85 @@ func figureAnchor(kind, number string) string {
 	return prefix + strings.ReplaceAll(number, ".", "-")
 }
 
-// LinkFigureReferences gives each numbered caption an anchor and turns the
-// mentions of it in running text ("see Figure 2-4") into links, so a reader
-// can jump to the figure or preview it. A mention resolves to a caption in
-// its own chapter first, then to the one other chapter that has it. pages
-// holds each chapter's page file name; pass nil when all chapters share one
+// Figures knows where the numbered captions of a book's chapters are.
+type Figures struct {
+	anchors []map[string]bool
+	owners  map[string]int
+	pages   []string
+}
+
+// FindFigures looks for the numbered captions in the chapters. pages holds
+// each chapter's page file name; pass nil when all chapters share one
 // document, where only mentions in the caption's own chapter are linked.
-func LinkFigureReferences(contents, pages []string) []string {
-	anchors := make([]map[string]bool, len(contents))
-	out := make([]string, len(contents))
+func FindFigures(contents, pages []string) *Figures {
+	f := &Figures{anchors: make([]map[string]bool, len(contents)), owners: map[string]int{}, pages: pages}
 	utils.ForEach(len(contents), func(i int) {
-		content := contents[i]
-		if !strings.Contains(content, `<p class="caption"`) {
-			out[i] = content
-			return
+		if strings.Contains(contents[i], captionTag) {
+			_, f.anchors[i] = nameCaptions(contents[i])
 		}
-		anchors[i] = map[string]bool{}
-		out[i] = figureCaption.ReplaceAllStringFunc(content, func(tag string) string {
-			m := figureCaption.FindStringSubmatch(tag)
-			id := figureAnchor(m[3], m[4])
-			if anchors[i][id] || strings.Contains(m[1], ` id="`) {
-				return tag
-			}
-			anchors[i][id] = true
-			return `<p class="caption" id="` + id + `"` + tag[len(`<p class="caption"`):]
-		})
 	})
-	owners := map[string]int{}
-	for i := range anchors {
-		for id := range anchors[i] {
-			if _, seen := owners[id]; seen {
-				owners[id] = -1 // Two chapters number a figure alike: neither is the target.
+	for i, anchors := range f.anchors {
+		for id := range anchors {
+			if _, seen := f.owners[id]; seen {
+				f.owners[id] = -1 // Two chapters number a figure alike: neither is the target.
 			} else {
-				owners[id] = i
+				f.owners[id] = i
 			}
 		}
 	}
-	if len(owners) == 0 {
-		return out
+	return f
+}
+
+const captionTag = `<p class="caption"`
+
+// nameCaptions gives each numbered caption an anchor and lists them.
+func nameCaptions(content string) (string, map[string]bool) {
+	anchors := map[string]bool{}
+	return figureCaption.ReplaceAllStringFunc(content, func(tag string) string {
+		m := figureCaption.FindStringSubmatch(tag)
+		id := figureAnchor(m[3], m[4])
+		if anchors[id] || strings.Contains(m[1], ` id="`) {
+			return tag
+		}
+		anchors[id] = true
+		return captionTag + ` id="` + id + `"` + tag[len(captionTag):]
+	}), anchors
+}
+
+// Link gives the numbered captions of chapter i an anchor and turns the
+// mentions of one in running text ("see Figure 2-4") into links, so a reader
+// can jump to the figure or preview it. A mention resolves to a caption in
+// its own chapter first, then to the one other chapter that has it.
+func (f *Figures) Link(i int, content string) string {
+	if len(f.owners) == 0 {
+		return content
 	}
-	utils.ForEach(len(out), func(i int) {
-		out[i] = linkFigureMentions(out[i], func(kind, number string) string {
-			id := figureAnchor(kind, number)
-			if anchors[i][id] {
-				return "#" + id
+	if len(f.anchors[i]) > 0 {
+		content, _ = nameCaptions(content)
+	}
+	return linkFigureMentions(content, func(kind, number string) string {
+		id := figureAnchor(kind, number)
+		if f.anchors[i][id] {
+			return "#" + id
+		}
+		if owner, ok := f.owners[id]; ok && owner >= 0 && owner < len(f.pages) && f.pages[owner] != "" {
+			page := f.pages[owner]
+			if i < len(f.pages) && f.pages[i] != "" {
+				page = relativeSiteTarget(f.pages[i], page)
 			}
-			if owner, ok := owners[id]; ok && owner >= 0 && pages != nil && owner < len(pages) && pages[owner] != "" {
-				page := pages[owner]
-				if i < len(pages) && pages[i] != "" {
-					page = relativeSiteTarget(pages[i], page)
-				}
-				return (&url.URL{Path: page}).EscapedPath() + "#" + id
-			}
-			return ""
-		})
+			return (&url.URL{Path: page}).EscapedPath() + "#" + id
+		}
+		return ""
 	})
-	return out
+}
+
+// Key stands for all that Link takes from the text of the other chapters.
+func (f *Figures) Key() string {
+	parts := make([]string, 0, 2*len(f.owners))
+	for _, id := range slices.Sorted(maps.Keys(f.owners)) {
+		parts = append(parts, id, strconv.Itoa(f.owners[id]))
+	}
+	return utils.StableHash(parts...)
 }
 
 // figureSkip lists the elements whose text is never a reference to link:

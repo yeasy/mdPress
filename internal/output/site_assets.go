@@ -258,7 +258,7 @@ func (a *assetExtractor) publishImageFile(source, ext string) (string, error) {
 // chapter cannot pull in a file from elsewhere on the machine. An image that
 // does not resolve is left as authored without a warning: the chapter
 // pipeline has already reported it, with its chapter.
-func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string) string {
+func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string, report *pageReport) string {
 	if bookRoot == "" || !strings.Contains(html, "<img") {
 		return html
 	}
@@ -272,54 +272,82 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 			utils.IsExternalAssetRef(src) {
 			return match
 		}
-		// Resolve relative to the chapter, but contain within the book root.
-		root, dir := bookRoot, filepath.Join(bookRoot, filepath.FromSlash(chapterDir))
-		if a.imageRoot != "" {
-			if _, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
-				root = a.imageRoot
-			}
-		}
-		source, err := assets.Resolve(root, dir, assets.Decode(src))
-		if err != nil {
-			slog.Debug("site image not published", slog.String("src", src), slog.Any("error", err))
-			return match
-		}
-		info, statErr := os.Stat(source)
-		if statErr != nil || !info.Mode().IsRegular() {
-			return match
-		}
-		ext := strings.ToLower(filepath.Ext(source))
-		if ext == "" {
-			return match
-		}
-		name, err := a.publishImageFile(source, ext)
-		if err != nil {
-			slog.Warn("cannot copy site image; leaving the reference as authored",
-				slog.String("src", src), slog.Any("error", err))
+		name := a.chapterImage(src, bookRoot, chapterDir)
+		report.images = append(report.images, imageUse{src, name})
+		if name == "" {
 			return match
 		}
 		return `<img ` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
 	})
 }
 
+// imageUse is what became of one image reference: the name of the published
+// file, empty when the reference was left as authored.
+type imageUse struct{ Source, Name string }
+
+// chapterImage publishes the project file an image reference names.
+func (a *assetExtractor) chapterImage(src, bookRoot, chapterDir string) string {
+	// Resolve relative to the chapter, but contain within the book root.
+	root, dir := bookRoot, filepath.Join(bookRoot, filepath.FromSlash(chapterDir))
+	if a.imageRoot != "" {
+		if _, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
+			root = a.imageRoot
+		}
+	}
+	source, err := assets.Resolve(root, dir, assets.Decode(src))
+	if err != nil {
+		slog.Debug("site image not published", slog.String("src", src), slog.Any("error", err))
+		return ""
+	}
+	info, statErr := os.Stat(source)
+	if statErr != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	ext := strings.ToLower(filepath.Ext(source))
+	if ext == "" {
+		return ""
+	}
+	name, err := a.publishImageFile(source, ext)
+	if err != nil {
+		slog.Warn("cannot copy site image; leaving the reference as authored",
+			slog.String("src", src), slog.Any("error", err))
+		return ""
+	}
+	return name
+}
+
+// pageReport is what making a page's content brought up besides the content.
+type pageReport struct {
+	// unpublished lists the downloads that were left out.
+	unpublished []error
+	// images lists the project files the chapter shows.
+	images []imageUse
+	// ownFiles is set when the page took other files along, inline images or
+	// downloads. Nothing short of making it again tells whether they changed.
+	ownFiles bool
+}
+
 // pageContent publishes a chapter's images and downloads, resolving its source
 // paths independently from the page URL (the home page repeats chapter one).
-func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string, unpublished *[]error) (string, error) {
+func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string, report *pageReport) (string, error) {
 	body, err := a.Extract(page.Content, pageName)
 	if err != nil {
 		return "", err
 	}
+	report.ownFiles = body != page.Content
 	dir := chapterSourceDir(page)
-	body = a.addImageSizes(a.ExtractLocalFiles(body, pageName, root, dir))
+	body = a.addImageSizes(a.ExtractLocalFiles(body, pageName, root, dir, report))
 	publish := func(f attachment.File) (string, error) {
 		return a.publishAttachment(f, pageName)
 	}
 	if a.readingPreview {
-		return attachment.RewriteForReadingPreview(body, root, dir, publish), nil
+		published := attachment.RewriteForReadingPreview(body, root, dir, publish)
+		report.ownFiles = report.ownFiles || published != body
+		return published, nil
 	}
 	if a.tolerant {
 		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
-			*unpublished = append(*unpublished, err)
+			report.unpublished = append(report.unpublished, err)
 		}), nil
 	}
 	body, err = attachment.Rewrite(body, root, dir, "site", publish)
@@ -558,4 +586,16 @@ func (a *assetExtractor) writeFile(dest string, data []byte) error {
 		}
 	}
 	return os.WriteFile(dest, data, 0o644)
+}
+
+// writePage writes one page of the site.
+func (a *assetExtractor) writePage(name string, html []byte) error {
+	dest := filepath.Join(a.outputDir, name)
+	if err := utils.EnsureDir(filepath.Dir(dest)); err != nil {
+		return fmt.Errorf("failed to create page directory for %s: %w", name, err)
+	}
+	if err := a.writeFile(dest, html); err != nil {
+		return fmt.Errorf("failed to write %s: %w", name, err)
+	}
+	return nil
 }

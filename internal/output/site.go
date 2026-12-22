@@ -143,9 +143,19 @@ type SiteGenerator struct {
 	// instead of a failed build. The page keeps the link's words as text.
 	AttachmentIssue func(source string, err error)
 	// NativeSidebar is set only by the desktop reader, which has its own navigation.
-	NativeSidebar   bool
+	NativeSidebar bool
+	// PreviousPreview is the desktop preview this one replaces. Files that
+	// stay the same share its disk space, and pages that do are not made
+	// again (see page_reuse.go).
 	PreviousPreview string
 	MathCache       katex.SpanCache
+	// LinkContent, when set, points the links in a page's Content at the
+	// site's pages. It is called for the pages that are made, several at a
+	// time. LinkKey stands for everything it depends on besides the content.
+	LinkContent func(page, content string) string
+	LinkKey     string
+	// ReusedPages counts the pages Generate took from PreviousPreview.
+	ReusedPages int
 	// ReadingFile renders a single Markdown file within the desktop folder browser.
 	ReadingFile bool
 	// A single-file export publishes referenced downloads without the rest of static/.
@@ -334,15 +344,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// must run after the static/ copy, which is where a favicon may live.
 	branding := g.resolveBranding(assets)
 
-	// Typeset every formula now, as the ePub and single-file HTML do. The site
-	// used to fetch KaTeX from a CDN in the reader's browser: offline and
-	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
-	// The stylesheet and the fonts the formulas use ship as site assets.
-	katexStylesheet, err := renderSiteMath(flatPages, assets, g.readingShare, g.MathCache)
-	if err != nil {
-		return err
-	}
-
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
@@ -350,6 +351,45 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	if err != nil {
 		return err
 	}
+	contentsScript, err := g.writeContents(assets)
+	if err != nil {
+		return err
+	}
+
+	// From here on only the pages that changed cost anything.
+	reused, keys, engine := make([]*pageRecord, len(flatPages)), make([]string, len(flatPages)), ""
+	if g.recordsPages() {
+		engine = engineIdentity()
+		key, err := g.siteKey(engine, flatPages, branding.favicon, branding.logo, branding.cover, shared.stylesheet, shared.script, contentsScript, hasSitemap)
+		if err != nil {
+			return fmt.Errorf("failed to describe the site: %w", err)
+		}
+		utils.ForEach(len(flatPages), func(i int) { keys[i] = pageKey(key, flatPages[i]) })
+		reused = g.reusedPages(assets, flatPages, keys, engine)
+	}
+	g.ReusedPages = 0
+	for _, record := range reused {
+		if record != nil {
+			g.ReusedPages++
+		}
+	}
+	if g.LinkContent != nil {
+		utils.ForEach(len(flatPages), func(i int) {
+			if reused[i] == nil {
+				flatPages[i].Content = g.LinkContent(flatPages[i].Filename, flatPages[i].Content)
+			}
+		})
+	}
+
+	// Typeset every formula now, as the ePub and single-file HTML do. The site
+	// used to fetch KaTeX from a CDN in the reader's browser: offline and
+	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
+	// The stylesheet and the fonts the formulas use ship as site assets.
+	math, err := renderSiteMath(flatPages, reused, assets, g.readingShare, g.MathCache)
+	if err != nil {
+		return err
+	}
+	katexStylesheet := math.stylesheet
 
 	// Render every page. Each page's extracted content is kept so the search
 	// index below can reuse it instead of re-scanning the original: before
@@ -360,32 +400,35 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	//
 	// Downloads that cannot be published are reported in the book's order.
 	extracted := make([]string, len(flatPages))
-	unpublished := make([][]error, len(flatPages))
+	reports := make([]pageReport, len(flatPages))
 	err = forEachPage(flatPages, func(i int) (err error) {
-		extracted[i], err = g.pageContent(assets, flatPages[i], flatPages[i].Filename, &unpublished[i])
+		if reused[i] == nil {
+			extracted[i], err = g.pageContent(assets, flatPages[i], flatPages[i].Filename, &reports[i])
+		}
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	for i, page := range flatPages {
-		for _, issue := range unpublished[i] {
+		for _, issue := range reports[i].unpublished {
 			g.AttachmentIssue(page.SourcePath, issue)
 		}
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	linkTitles := pageLinkTitles(g.Chapters)
 	headTitles := pageHeadTitles(g.Chapters)
-	contentsScript, err := g.writeContents(assets)
-	if err != nil {
-		return err
-	}
+	pageHashes := make([]string, len(flatPages))
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
 	// rebuild here, one page at a time, and the desktop app rebuilds the book
 	// on every save.
 	err = forEachPage(flatPages, func(i int) error {
 		page := flatPages[i]
+		if reused[i] != nil {
+			pageHashes[i] = reused[i].Page
+			return assets.writePage(page.Filename, reused[i].html)
+		}
 		pageContent := extracted[i]
 		// Formulas are left out of the search index: KaTeX markup is the
 		// glyphs, a MathML twin and the LaTeX source, none of it words.
@@ -464,14 +507,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			return fmt.Errorf("failed to render page %s: %w", page.Filename, err)
 		}
 
-		outPath := filepath.Join(outputDir, page.Filename)
-		if err := utils.EnsureDir(filepath.Dir(outPath)); err != nil {
-			return fmt.Errorf("failed to create page directory for %s: %w", page.Filename, err)
+		if g.recordsPages() {
+			pageHashes[i] = contentHash([]byte(buf.String()))
 		}
-		if err := assets.writeFile(outPath, []byte(buf.String())); err != nil {
-			return fmt.Errorf("failed to write %s: %w", page.Filename, err)
-		}
-		return nil
+		return assets.writePage(page.Filename, []byte(buf.String()))
 	})
 	if err != nil {
 		return err
@@ -488,7 +527,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// relative to the site root as well (the assets are already written;
 		// this only rewrites the references).
 		// Its missing downloads have been reported with the chapter's own page.
-		firstContent, err := g.pageContent(assets, firstPage, "index.html", new([]error))
+		firstContent, err := g.pageContent(assets, firstPage, "index.html", &pageReport{})
 		if err != nil {
 			return err
 		}
@@ -627,9 +666,14 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	if len(flatPages) > 0 {
 		// Each page's entries are computed in parallel, then joined in page
 		// order so the index is the same from build to build.
-		pageEntries := make([][]searchEntry, len(flatPages))
-		_ = forEachPage(flatPages, func(i int) error {
+		parts, counts := make([]searchPart, len(flatPages)), make([]int, len(flatPages))
+		utils.ForEach(len(flatPages), func(i int) {
 			page := flatPages[i]
+			if old := reused[i]; old != nil {
+				parts[i] = searchPart{json: old.search}
+				counts[i] = 1 + countHeadings(page.Headings)
+				return
+			}
 			crumbs := g.buildBreadcrumbs(g.Chapters, page.Filename)
 			var pathParts []string
 			for _, c := range crumbs {
@@ -646,23 +690,13 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			if g.ReadingPreview {
 				own[0].Source = readerSourcePath(page.SourcePath)
 			}
-			pageEntries[i] = own
-			return nil
+			parts[i] = searchPart{entries: own}
+			counts[i] = len(own)
 		})
-		entries := make([]searchEntry, 0, len(flatPages))
-		for _, own := range pageEntries {
-			entries = appendPageSearchEntries(entries, own)
-		}
-		// The index lives in shared assets and is never inlined into HTML, so the
-		// encoder's default \u003c-style escaping of <, > and & only adds
-		// bytes: five per character in an index full of code samples.
-		var indexJSON bytes.Buffer
-		enc := json.NewEncoder(&indexJSON)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(entries); err != nil {
+		index, from, err := joinSearchParts(parts, counts)
+		if err != nil {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
-		index := bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n"))
 		if err := assets.writeFile(filepath.Join(outputDir, "search-index.json"), index); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
 		}
@@ -674,15 +708,36 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				return fmt.Errorf("failed to write search-index.js: %w", err)
 			}
 		}
+		if g.recordsPages() {
+			records := pageRecords{Engine: engine, Search: contentHash(index)}
+			for i, page := range flatPages {
+				if i == 0 || pageHashes[i] == "" || math.failed[i] || reports[i].ownFiles {
+					continue
+				}
+				images := reports[i].images
+				if reused[i] != nil {
+					images = reused[i].Images
+				}
+				records.Pages = append(records.Pages, pageRecord{File: page.Filename, Key: keys[i], Page: pageHashes[i], Images: images,
+					Math: math.classes[i], From: from[i], To: from[i] + len(parts[i].json)})
+			}
+			data, err := json.Marshal(records)
+			if err != nil {
+				return fmt.Errorf("failed to marshal page records: %w", err)
+			}
+			if err := assets.writeFile(filepath.Join(outputDir, pageRecordFile), data); err != nil {
+				return fmt.Errorf("failed to write %s: %w", pageRecordFile, err)
+			}
+		}
 	}
 	return nil
 }
 
-func (g *SiteGenerator) pageContent(assets *assetExtractor, page SiteChapter, pageFilename string, unpublished *[]error) (string, error) {
+func (g *SiteGenerator) pageContent(assets *assetExtractor, page SiteChapter, pageFilename string, report *pageReport) (string, error) {
 	if g.readingShare {
 		return page.Content, nil
 	}
-	return assets.pageContent(page, pageFilename, g.BookRoot, unpublished)
+	return assets.pageContent(page, pageFilename, g.BookRoot, report)
 }
 
 // flattenChapters expands nested chapters into a flat list.
@@ -824,6 +879,18 @@ type searchEntry struct {
 	Terms []GlossaryEntry `json:"k,omitempty"`
 }
 
+// countHeadings counts the records appendSearchEntries adds for headings.
+func countHeadings(items []SiteNavHeading) int {
+	count := 0
+	for _, item := range items {
+		if item.ID != "" {
+			count++
+		}
+		count += countHeadings(item.Children)
+	}
+	return count
+}
+
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
 	pageIndex := len(entries)
 	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Path: path, Links: links,
@@ -866,20 +933,6 @@ func WriteProjectKnowledgeIndex(output io.Writer, pages []SiteChapter, tagsByFil
 		Entries []searchEntry `json:"entries"`
 		Partial bool          `json:"partial"`
 	}{entries, partial})
-}
-
-// appendPageSearchEntries appends one page's entries, built on their own by
-// appendSearchEntries, pointing its heading records at the page's record in
-// the joined index.
-func appendPageSearchEntries(entries, own []searchEntry) []searchEntry {
-	if len(own) == 0 {
-		return entries
-	}
-	position := len(entries)
-	for i := range own[1:] {
-		own[i+1].Page = &position
-	}
-	return append(entries, own...)
 }
 
 // forEachPage calls render for every page index across a few workers and

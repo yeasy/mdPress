@@ -164,7 +164,7 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 		out := t.TempDir()
 		a := newAssetExtractor(out)
 		in := `<p><img src="../images/banner.png" alt="a"><img src="../images/banner.png" alt="b"></p>`
-		got := a.ExtractLocalFiles(in, "chapters/ch1.html", book, "chapters")
+		got := a.ExtractLocalFiles(in, "chapters/ch1.html", book, "chapters", &pageReport{})
 		if strings.Contains(got, "../images/banner.png") {
 			t.Errorf("image was not published: %s", got)
 		}
@@ -178,7 +178,7 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 			t.Errorf("surrounding attributes were lost: %s", got)
 		}
 		// A root-level page reaches the same asset without "../".
-		rootGot := a.ExtractLocalFiles(`<img src="images/banner.png">`, "index.html", book, "")
+		rootGot := a.ExtractLocalFiles(`<img src="images/banner.png">`, "index.html", book, "", &pageReport{})
 		if strings.Contains(rootGot, "../") {
 			t.Errorf("root page should not use a parent path: %s", rootGot)
 		}
@@ -186,7 +186,7 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 
 	t.Run("single-quoted src is published too", func(t *testing.T) {
 		a := newAssetExtractor(t.TempDir())
-		got := a.ExtractLocalFiles(`<img alt='q' src='../images/banner.png'>`, "chapters/ch1.html", book, "chapters")
+		got := a.ExtractLocalFiles(`<img alt='q' src='../images/banner.png'>`, "chapters/ch1.html", book, "chapters", &pageReport{})
 		if strings.Contains(got, "banner.png") || !strings.Contains(got, `src="../assets/img-`) {
 			t.Errorf("single-quoted image was not published: %s", got)
 		}
@@ -211,7 +211,7 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 			"missing file":        `<img src="../images/absent.png">`,
 			"symlink out of root": `<img src="../images/link.png">`,
 		} {
-			if got := a.ExtractLocalFiles(in, "chapters/ch1.html", book, "chapters"); got != in {
+			if got := a.ExtractLocalFiles(in, "chapters/ch1.html", book, "chapters", &pageReport{}); got != in {
 				t.Errorf("%s: expected the reference untouched\n got: %s\nwant: %s", name, got, in)
 			}
 		}

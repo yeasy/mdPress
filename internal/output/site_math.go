@@ -1,10 +1,12 @@
 package output
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/katex"
@@ -16,18 +18,33 @@ import (
 // file names are KaTeX's own and do not change between releases.
 var siteKaTeXDir = path.Join(siteAssetDir, "katex-"+katex.Version)
 
+// siteMath is what renderSiteMath leaves besides the formulas.
+type siteMath struct {
+	// stylesheet is the KaTeX stylesheet's path from the site's root, or ""
+	// for a book without math.
+	stylesheet string
+	// classes holds each page's katex.FontClasses.
+	classes [][]string
+	// failed marks the pages with a formula KaTeX rejected.
+	failed []bool
+}
+
+// mathSpanClass starts the class of every formula that is still to be typeset.
+const mathSpanClass = `class="math math-`
+
 // renderSiteMath typesets every formula of every page in place and, when the
 // book has any, writes the KaTeX stylesheet and the fonts the formulas use
 // into the site. It returns the stylesheet's site-root-relative path, or ""
 // for a book without math.
-func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bool, cache katex.SpanCache) (string, error) {
-	var markup []string
+func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtractor, readingShare bool, cache katex.SpanCache) (math siteMath, err error) {
 	mathDoc := katex.Document{Cache: cache}
+	math.classes, math.failed = make([][]string, len(pages)), make([]bool, len(pages))
 	// A cached formula only needs to be read. The others are typeset one page
 	// after another, sharing one interpreter and what it has typeset.
-	cached := make([]bool, len(pages))
+	hasMath, cached := make([]bool, len(pages)), make([]bool, len(pages))
 	utils.ForEach(len(pages), func(i int) {
-		if strings.Contains(pages[i].Content, `class="math math-`) {
+		hasMath[i] = strings.Contains(pages[i].Content, mathSpanClass)
+		if hasMath[i] && reused[i] == nil {
 			var rendered string
 			if rendered, cached[i] = katex.CachedMathSpans(pages[i].Content, cache); cached[i] {
 				pages[i].Content = rendered
@@ -35,11 +52,7 @@ func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bo
 		}
 	})
 	for i := range pages {
-		if cached[i] {
-			markup = append(markup, pages[i].Content)
-			continue
-		}
-		if !strings.Contains(pages[i].Content, `class="math math-`) {
+		if !hasMath[i] || cached[i] || reused[i] != nil {
 			continue
 		}
 		rendered, errs := mathDoc.RenderMathSpans(pages[i].Content)
@@ -47,16 +60,27 @@ func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bo
 			slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 				slog.String("page", pages[i].Filename), slog.String("error", err.Error()))
 		}
+		math.failed[i] = len(errs) > 0
 		pages[i].Content = rendered
-		markup = append(markup, rendered)
 	}
-	if len(markup) == 0 {
-		return "", nil
+	if !slices.Contains(hasMath, true) {
+		return math, nil
 	}
 
-	files, err := katex.SubsetAssets(markup...)
+	errs := make([]error, len(pages))
+	utils.ForEach(len(pages), func(i int) {
+		if reused[i] != nil {
+			math.classes[i] = reused[i].Math
+		} else if hasMath[i] {
+			math.classes[i], errs[i] = katex.FontClasses(pages[i].Content)
+		}
+	})
+	if err := errors.Join(errs...); err != nil {
+		return math, fmt.Errorf("package KaTeX for the site: %w", err)
+	}
+	files, err := katex.SubsetAssetsFor(slices.Concat(math.classes...))
 	if err != nil {
-		return "", fmt.Errorf("package KaTeX for the site: %w", err)
+		return math, fmt.Errorf("package KaTeX for the site: %w", err)
 	}
 	var license []byte
 	if readingShare {
@@ -67,7 +91,6 @@ func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bo
 			}
 		}
 	}
-	stylesheet := ""
 	for _, f := range files {
 		if readingShare {
 			switch f.Path {
@@ -81,16 +104,16 @@ func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bo
 		rel := path.Join(siteKaTeXDir, f.Path)
 		dest := filepath.Join(assets.outputDir, filepath.FromSlash(rel))
 		if err := utils.EnsureDir(filepath.Dir(dest)); err != nil {
-			return "", fmt.Errorf("create %s: %w", filepath.Dir(rel), err)
+			return math, fmt.Errorf("create %s: %w", filepath.Dir(rel), err)
 		}
 		if err := assets.writeFile(dest, f.Data); err != nil {
-			return "", fmt.Errorf("write %s: %w", rel, err)
+			return math, fmt.Errorf("write %s: %w", rel, err)
 		}
 		if f.Path == "katex.min.css" {
-			stylesheet = rel
+			math.stylesheet = rel
 		}
 	}
-	return stylesheet, nil
+	return math, nil
 }
 
 // stripKaTeX removes rendered formulas from page HTML. KaTeX markup is the

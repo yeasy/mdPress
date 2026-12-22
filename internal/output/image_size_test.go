@@ -122,7 +122,7 @@ func TestAddImageSizes(t *testing.T) {
 	src := `src="data:image/png;base64,` + base64.StdEncoding.EncodeToString(encodedPNG(t, 300, 200)) + `"`
 	published := func(a *assetExtractor, html string) string {
 		t.Helper()
-		out, err := a.pageContent(SiteChapter{Content: html}, "index.html", "", nil)
+		out, err := a.pageContent(SiteChapter{Content: html}, "index.html", "", &pageReport{})
 		if err != nil {
 			t.Fatal(err)
 		}

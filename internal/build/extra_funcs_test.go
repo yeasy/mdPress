@@ -182,13 +182,13 @@ func TestRewriteChapterLinksForSite(t *testing.T) {
 	chapters := []renderer.ChapterHTML{{Title: "Ch1", ID: "ch1"}}
 	files := []string{"ch1.md"}
 	pages := []string{"ch_000.html", "ch_001.html"} // wrong length
-	result := rewriteChapterLinksForSite(chapters, files, pages)
+	result := rewriteForSite(chapters, files, pages)
 	if len(result) != 1 {
 		t.Fatalf("expected 1 chapter, got %d", len(result))
 	}
 
 	// Empty chapters return empty.
-	result2 := rewriteChapterLinksForSite(nil, nil, nil)
+	result2 := rewriteForSite(nil, nil, nil)
 	if len(result2) != 0 {
 		t.Errorf("expected empty, got %d", len(result2))
 	}
@@ -197,7 +197,7 @@ func TestRewriteChapterLinksForSite(t *testing.T) {
 	ch := []renderer.ChapterHTML{{Title: "Ch1", ID: "ch1", Content: "<p>hello</p>"}}
 	f := []string{"ch1.md"}
 	p := []string{"ch_000.html"}
-	result3 := rewriteChapterLinksForSite(ch, f, p)
+	result3 := rewriteForSite(ch, f, p)
 	if len(result3) != 1 {
 		t.Fatalf("expected 1, got %d", len(result3))
 	}

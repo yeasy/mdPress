@@ -111,10 +111,6 @@ func sanitizeSitePathSegment(segment string) string {
 	return sb.String()
 }
 
-func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string) []renderer.ChapterHTML {
-	return rewriteChapterLinksForMode(chapters, chapterFiles, pageFilenames, linkrewrite.ModeSite)
-}
-
 type siteOutputMode struct {
 	sharedOutputDir bool
 	live            bool
@@ -129,7 +125,8 @@ type siteOutputMode struct {
 // both publish through it.
 func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string, mode siteOutputMode) ([]string, error) {
 	pageFilenames := sitePageFilenames(chapterFiles)
-	var siteChapters []renderer.ChapterHTML
+	var links *siteLinks
+	siteChapters := chapters
 	if mode.readingFile {
 		siteChapters = slices.Clone(chapters)
 		file := cfg.Chapters[0].File
@@ -139,12 +136,12 @@ func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outpu
 			siteChapters[i].Content = markdown.ResolveWikiLinks(content, wiki.resolve)
 		}
 	} else {
-		siteChapters = rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
+		links = newSiteLinks(chapters, chapterFiles, pageFilenames)
 	}
-	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown, mode)
+	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown, links, mode)
 }
 
-func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string, mode siteOutputMode) error {
+func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string, links *siteLinks, mode siteOutputMode) error {
 	siteGen := output.NewSiteGenerator(output.SiteMeta{
 		Title:            cfg.Book.Title,
 		Version:          cfg.Book.Version,
@@ -202,13 +199,23 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		markdown.HighlightCSSDark(thm.CodeTheme) + "\n" +
 		customCSS)
 
-	chapters, pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames)
+	pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames, links)
+	if links != nil {
+		at := make(map[string]int, len(pageFilenames))
+		for i, name := range pageFilenames {
+			at[name] = i
+		}
+		siteGen.LinkKey = links.key()
+		siteGen.LinkContent = func(page, content string) string { return links.rewrite(at[page], content) }
+	}
 
 	for _, ch := range buildSiteChapterTree(cfg.Chapters, chapters, chapterFiles, pageFilenames, chapterMarkdown) {
 		siteGen.AddChapter(ch)
 	}
 
-	return siteGen.Generate(outputDir)
+	err := siteGen.Generate(outputDir)
+	slog.Debug("Site generated", slog.Int("reused_pages", siteGen.ReusedPages))
+	return err
 }
 
 func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) []output.SiteChapter {
@@ -310,7 +317,7 @@ const siteGlossaryPageName = "glossary.html"
 // and re-points the glossary term links at it. Left alone, every linked term
 // on a published site was a link to nowhere: the anchor it names lives on the
 // glossary page, not on the chapter the reader is looking at.
-func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, pageFilenames []string) ([]renderer.ChapterHTML, []string) {
+func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, pageFilenames []string, links *siteLinks) []string {
 	glossaryIdx := -1
 	taken := make(map[string]bool, len(pageFilenames))
 	for i, ch := range chapters {
@@ -323,23 +330,21 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 		}
 	}
 	if glossaryIdx < 0 || glossaryIdx >= len(pageFilenames) {
-		return chapters, pageFilenames
+		return pageFilenames
 	}
 
 	pages := slices.Clone(pageFilenames)
 	if !taken[strings.ToLower(siteGlossaryPageName)] {
 		pages[glossaryIdx] = siteGlossaryPageName
 	}
-
-	rewritten := slices.Clone(chapters)
-	for i := range rewritten {
-		if i == glossaryIdx || i >= len(pages) {
-			continue
+	if links != nil && links.targets != nil {
+		for i := range links.glossaryPages {
+			if i != glossaryIdx {
+				links.glossaryPages[i] = relativeSitePage(pages[i], pages[glossaryIdx])
+			}
 		}
-		page := relativeSitePage(pages[i], pages[glossaryIdx])
-		rewritten[i].Content = linkrewrite.RewriteGlossaryLinks(chapters[i].Content, page, chapters[i].TitleAnchor)
 	}
-	return rewritten, pages
+	return pages
 }
 
 // relativeSitePage returns the link from one generated page to another, so a

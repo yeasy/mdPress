@@ -46,7 +46,7 @@ func TestChapterLinkTargetsByFormat(t *testing.T) {
 		href string
 	}{
 		{rewriteChapterLinks(chapters, files), "#start"},
-		{rewriteChapterLinksForSite(chapters, files, pages), "../install/index.html?os=mac#start"},
+		{rewriteForSite(chapters, files, pages), "../install/index.html?os=mac#start"},
 	} {
 		if !strings.Contains(tc.out[0].Content, `href="`+tc.href+`"`) {
 			t.Errorf("expected link to %q, got %s", tc.href, tc.out[0].Content)

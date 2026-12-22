@@ -13,7 +13,7 @@ func TestLinkFigureReferences(t *testing.T) {
 		`<p class="caption">表 1-2 对比</p>`
 	second := `<p>See Figure 2.1 and Table 7, not Figures 2.1 or Figure 2.1a. 回看图1-1。</p>` +
 		`<p class="caption">图2-1 流水线</p><p class="caption"><strong>Figure 2.1</strong> Pipeline</p><p class="caption">Table 7 Results</p>`
-	got := LinkFigureReferences([]string{first, second}, []string{"01/one.html", "02/two.html"})
+	got := linkFigures([]string{first, second}, []string{"01/one.html", "02/two.html"})
 
 	for _, want := range []string{
 		`<h2 id="a">图1-1 标题不链接</h2>`,
@@ -40,14 +40,23 @@ func TestLinkFigureReferences(t *testing.T) {
 
 	// In one shared document only a chapter's own captions are targets, and
 	// a number two chapters both use is nobody's.
-	single := LinkFigureReferences([]string{`<p>图1 与图2</p><p class="caption">图1 甲</p>`, `<p>图1</p><p class="caption">图2 乙</p>`,
+	single := linkFigures([]string{`<p>图1 与图2</p><p class="caption">图1 甲</p>`, `<p>图1</p><p class="caption">图2 乙</p>`,
 		`<p>图1</p><p class="caption">图1 丙</p>`, `<p>图1 图2</p>`}, nil)
 	if single[0] != `<p><a class="figure-ref" href="#fig-1">图1</a> 与图2</p><p class="caption" id="fig-1">图1 甲</p>` ||
 		single[1] != `<p>图1</p><p class="caption" id="fig-2">图2 乙</p>` || single[3] != `<p>图1 图2</p>` {
 		t.Errorf("single document: %q", single)
 	}
 	plain := []string{`<p>No figures here, 图 without a number.</p>`}
-	if got := LinkFigureReferences(plain, nil); got[0] != plain[0] {
+	if got := linkFigures(plain, nil); got[0] != plain[0] {
 		t.Errorf("plain text changed: %s", got[0])
 	}
+}
+
+func linkFigures(contents, pages []string) []string {
+	figures := FindFigures(contents, pages)
+	out := make([]string, len(contents))
+	for i := range contents {
+		out[i] = figures.Link(i, contents[i])
+	}
+	return out
 }

@@ -2,6 +2,7 @@ package build
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,7 +72,7 @@ func TestResolveSiteGlossaryPageRepointsTermLinks(t *testing.T) {
 	chapterFiles := []string{"one.md", "guide/deep.md", ""}
 	pages := []string{"one.html", "guide/deep.html", "ch_002.html"}
 
-	got, gotPages := resolveSiteGlossaryPage(chapters, chapterFiles, pages)
+	got, gotPages := withGlossaryPage(chapters, chapterFiles, pages)
 
 	if gotPages[2] != siteGlossaryPageName {
 		t.Errorf("glossary page = %q, want %q", gotPages[2], siteGlossaryPageName)
@@ -104,7 +105,7 @@ func TestResolveSiteGlossaryPageAvoidsACaseOnlyClash(t *testing.T) {
 		{Title: glossaryChapterTitle, ID: glossaryChapterID, Content: `<dt id="glossary-api">API</dt>`},
 	}
 	pages := []string{"one.html", "GLOSSARY.html", "ch_002.html"}
-	got, gotPages := resolveSiteGlossaryPage(chapters, []string{"one.md", "GLOSSARY.md", ""}, pages)
+	got, gotPages := withGlossaryPage(chapters, []string{"one.md", "GLOSSARY.md", ""}, pages)
 	if gotPages[2] != "ch_002.html" {
 		t.Errorf("generated glossary page = %q, want it kept off a name GLOSSARY.html shares", gotPages[2])
 	}
@@ -190,4 +191,23 @@ func TestTOCHeadingsForBookIncludesGlossary(t *testing.T) {
 	if len(all) != 2 {
 		t.Error("tocHeadingsForBook mutated allHeadings")
 	}
+}
+
+// withGlossaryPage is what a site does with its chapters' links and names.
+func withGlossaryPage(chapters []renderer.ChapterHTML, files, pages []string) ([]renderer.ChapterHTML, []string) {
+	links := newSiteLinks(chapters, files, pages)
+	pages = resolveSiteGlossaryPage(chapters, files, pages, links)
+	return linksRewritten(links, chapters), pages
+}
+
+func rewriteForSite(chapters []renderer.ChapterHTML, files, pages []string) []renderer.ChapterHTML {
+	return linksRewritten(newSiteLinks(chapters, files, pages), chapters)
+}
+
+func linksRewritten(links *siteLinks, chapters []renderer.ChapterHTML) []renderer.ChapterHTML {
+	out := slices.Clone(chapters)
+	for i := range out {
+		out[i].Content = links.rewrite(i, out[i].Content)
+	}
+	return out
 }

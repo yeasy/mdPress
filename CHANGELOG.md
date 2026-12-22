@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file. The format 
 
 - Opening a passage in the browser editor (`mdpress serve --edit`) leaves its text in place. The editor has the page's own line breaks, code boxes and caption styles, and marks such as `**`, `##` and backticks stay folded until the caret is beside them.
 - Turning to another chapter in the Mac app replaces only the text instead of loading a new page, and the chapters before and after are read ahead. Long chapters appear in a third to a half of the time.
+- After a save, the Mac app makes only the changed page again and takes the others from the preview before, which cuts the rebuild of a long book by 60 to 75 percent. A changed title, contents or setting still rebuilds every page.
+- Building a site takes about half the time for long books: chapters are finished side by side, and Git is asked for the version and the author once instead of twice.
 - After a save, the page you are reading in the Mac app stays: only the paragraphs that changed are replaced, so diagrams and pictures no longer load again and nothing fades. The page still opens anew when the book's styles or an existing picture changed.
 - Long Chinese chapters appear sooner when you turn to them, on the site too: the lines below the first screens are set right after the page is shown.
 
