@@ -504,6 +504,8 @@ private final class Workspace: ObservableObject {
     private var knowledgeMapTask: Task<Void, Never>?
     private var knowledgeMapEngine: DesktopExport?
     private var bookTask: Task<Void, Never>?
+    /// The pages the build asked for last is to replace, and its revision.
+    private var refreshUnderway: (preview: URL, revision: Int)?
     private var bookEngine: DesktopExport?
     private var folderChanges: AnyCancellable?
     private var folderReaderChanges: AnyCancellable?
@@ -3180,6 +3182,8 @@ private final class Workspace: ObservableObject {
     func refreshInlinePreview(after pause: Duration = .milliseconds(180)) {
         guard previewNeedsRefresh, canUseReader, !isChangingProjectView, canRefreshSavedPreview,
               inlineEdits?.token == nil, let folder, !folder.isOpeningBook, let preview else { return }
+        // A build of these very files is on its way already: let it finish.
+        if let refreshUnderway, refreshUnderway == (preview, previewRevision) { return }
         prepareProjectBook(folder, refreshing: preview, after: pause)
     }
 
@@ -3199,8 +3203,11 @@ private final class Workspace: ObservableObject {
         }
         let renderer = DesktopExport(executable: Self.engineURL)
         bookEngine = renderer
+        refreshUnderway = stalePreview.map { ($0, previewRevision) }
         bookTask = Task { [weak self, weak folder] in
-            guard let self, let folder else { return }
+            guard let self, let folder, !Task.isCancelled else { return }
+            // Whoever cancels this build has cleared it, or set their own.
+            defer { if !Task.isCancelled { refreshUnderway = nil } }
             do {
                 if let stalePreview {
                     // Several files saved together need one build.
@@ -3208,6 +3215,7 @@ private final class Workspace: ObservableObject {
                     guard inlineEdits?.token == nil, canUseReader, canRefreshSavedPreview else { return }
                 }
                 let revision = previewRevision
+                refreshUnderway?.revision = revision
                 let root = folder.root
                 let started = Date()
                 let rendered = try await renderer.makePreview(book: root, previous: stalePreview)
@@ -3387,6 +3395,7 @@ private final class Workspace: ObservableObject {
         bookEngine?.cancel()
         bookTask = nil
         bookEngine = nil
+        refreshUnderway = nil
         isLoadingBookContents = false
         folder?.isOpeningBook = false
     }
@@ -6515,9 +6524,12 @@ extension Workspace {
         open(workspace)
         try await wait("the old page") { workspace.preview != nil }
         precondition(workspace.uncheckedPreview == workspace.preview, "The old page comes before the build")
+        try await wait("the build") { DesktopExport.previewBuilds == 2 }
+        // The reader asks too once it is ready. That must not start over.
+        workspace.refreshInlinePreview()
         try await wait("the new page") { await page(workspace).contains("Second paragraph 60") }
         try await wait("the new book to settle") { settled(workspace) }
-        precondition(DesktopExport.previewBuilds == 2)
+        precondition(DesktopExport.previewBuilds == 2, "One build for one change, not \(DesktopExport.previewBuilds - 1)")
         precondition(workspace.readingPosition?.chapter == "two.html", "The reader stays in the same chapter")
         let fresh = try await DesktopExport(executable: engineURL).makePreview(book: book)
         precondition(SavedPreview.isSame(fresh, workspace.preview!), "The pages are those of a new build")

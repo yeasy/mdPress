@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Reopening a book whose files had changed could build it twice in the Mac app, which doubled the wait for the new text.
 - A Chinese paragraph exactly as wide as the column no longer puts its last word on a second line.
 - Opening a passage near the end of a short page in the browser editor no longer scrolls the page.
 - On the site, clicking **My notes**, **Ask this book** or the reading assistant settings again closes the panel it opened. The button also stays highlighted while its panel is open.
