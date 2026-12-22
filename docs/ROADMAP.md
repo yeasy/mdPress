@@ -98,6 +98,7 @@ v0.28.1  ███████████████████████�
 v0.29.0  █████████████████████████████████████████ released (2026-12-21)
 v0.30.0  █████████████████████████████████████████ released (2026-12-22)
 v0.31.0  █████████████████████████████████████████ released (2026-12-22)
+v0.32.0  █████████████████████████████████████████ released (2026-12-22)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1519,6 +1520,10 @@ The Mac app keeps earlier versions of Markdown files, so a change by a coding ag
 ## v0.31.0 — Faster rebuilds, steady pages, a smaller Mac app
 
 Typeset formulas are kept between builds and across updates, for the site, HTML, PDF and ePub. Images on the site reserve their space, so the text stays put while they load. The Mac app comes in a ZIP for each chip, half the size.
+
+## v0.32.0 — Books open at once
+
+The Mac app shows a book you read before right away, at the place you left, and checks its files afterwards. Unchanged books are not built again, and changed pages are updated in place. The window no longer waits for the system's file event service when the disk is busy.
 
 ## v1.0.0 - Stable Release
 

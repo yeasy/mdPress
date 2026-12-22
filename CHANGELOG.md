@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.32.0] - 2026-12-22
+
 ### Changed
 
 - The Mac app shows a book you opened before at once, at the place you left, instead of building it first. It then checks the book's files in the background: pages that are still right stay as they are, and changed ones are updated in place. The last 20 books are kept in the cache for 30 days, up to 512 MB. `mdpress cache clear` and clearing the reading history delete them.
@@ -2242,7 +2246,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/yeasy/mdpress/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/yeasy/mdpress/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/yeasy/mdpress/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.29.0
