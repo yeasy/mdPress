@@ -121,17 +121,7 @@ else
   xcrun lipo -create "$stage"/webkit-{arm64,amd64} -output "$contents/Helpers/mdpress-webkit"
 fi
 
-# Sign nested code first. Ad-hoc signing is for local testing only.
-if [[ -n "${MDPRESS_SIGN_IDENTITY:-}" ]]; then
-  signature=(--sign "$MDPRESS_SIGN_IDENTITY" --options runtime --timestamp)
-else
-  signature=(--sign - --timestamp=none)
-fi
-codesign --force "${signature[@]}" "$contents/Helpers/mdpress"
-codesign --force "${signature[@]}" "$contents/Helpers/mdpress-webkit"
-codesign --force "${signature[@]}" --entitlements "$desktop/ReadingShare.entitlements" "$share_bundle"
-codesign --force "${signature[@]}" "$bundle"
-codesign --verify --deep --strict "$bundle"
+"$root/scripts/sign-macos-app.sh" "$bundle"
 
 mv "$bundle" "$app"
 printf 'Built %s\n' "$app"

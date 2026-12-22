@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app comes in a ZIP for each kind of Mac, ending in `-arm64` (Apple chip) or `-x86_64` (Intel chip), half the size to download and on disk. Homebrew and **Check for Updates…** pick the right one. The universal ZIP is still published.
+- Typeset formulas are reused between builds in every format but Typst, not only in previews, and after an update of mdPress. Rebuilding a site full of formulas takes a fraction of the time.
+- Images on the site carry their width and height, so the text no longer jumps while they load. Images you sized yourself stay as written, and so does every image when the custom CSS has a rule for `img`.
+
 ---
 
 ## [0.30.0] - 2026-12-22

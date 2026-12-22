@@ -69,7 +69,7 @@ jobs:
         run: ./scripts/require-green-ci.sh "$(git rev-parse HEAD)"
 
   macos-desktop:
-    name: Build the universal macOS desktop app
+    name: Build the macOS desktop app
     runs-on: macos-26
     needs: preflight
     steps:
@@ -81,27 +81,41 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build and verify the desktop ZIP
+      # One ZIP for each kind of Mac, half the size, and the universal one for
+      # direct downloads and for mdPress 0.30.0 and earlier, which update
+      # themselves with it.
+      - name: Build and verify the desktop ZIPs
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          app="$RUNNER_TEMP/mdPress.app"
-          archive="$RUNNER_TEMP/mdPress-macOS-$version.zip"
-          ./scripts/build-macos-app.sh "$app"
-          ditto -c -k --keepParent "$app" "$archive"
-          ditto -x -k "$archive" "$RUNNER_TEMP/desktop-package"
-          app="$RUNNER_TEMP/desktop-package/mdPress.app"
-          engine="$app/Contents/Helpers/mdpress"
-          codesign --verify --deep --strict "$app"
-          test -x "$app/Contents/Resources/mdpress-desktop"
-          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/mdpress-webkit" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
-            lipo "$executable" -verify_arch arm64
-            lipo "$executable" -verify_arch x86_64
+          ./scripts/build-macos-app.sh "$RUNNER_TEMP/universal/mdPress.app"
+          for arch in arm64 x86_64; do
+            ./scripts/thin-macos-app.sh "$RUNNER_TEMP/universal/mdPress.app" "$arch" "$RUNNER_TEMP/$arch/mdPress.app"
           done
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "${version%%-*}"
-          "$engine" version --json | jq -e --arg version "$version" '.version == $version'
-          python3 tests/macos/reading_share_package.py "$app"
+          verify() {
+            local archive="$1" folder="$2" architectures="$3" app engine
+            ditto -x -k "$archive" "$folder"
+            app="$folder/mdPress.app"
+            engine="$app/Contents/Helpers/mdpress"
+            codesign --verify --deep --strict "$app"
+            test -x "$app/Contents/Resources/mdpress-desktop"
+            for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/mdpress-webkit" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
+              test "$(lipo -archs "$executable" | tr ' ' '\n' | sort | xargs)" = "$architectures"
+            done
+            test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
+            test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "${version%%-*}"
+            # The runner is an Apple silicon Mac and may lack Rosetta.
+            [[ "$architectures" != x86_64 ]] || return 0
+            "$engine" version --json | jq -e --arg version "$version" '.version == $version'
+            python3 tests/macos/reading_share_package.py "$app"
+          }
+          for build in universal arm64 x86_64; do
+            suffix="-$build" architectures="$build"
+            [[ "$build" != universal ]] || { suffix="" architectures="arm64 x86_64"; }
+            archive="$RUNNER_TEMP/mdPress-macOS-$version$suffix.zip"
+            ditto -c -k --keepParent "$RUNNER_TEMP/$build/mdPress.app" "$archive"
+            verify "$archive" "$RUNNER_TEMP/package-$build" "$architectures"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -147,7 +161,7 @@ jobs:
           cd _output
           python3 -m zipfile -c mdpress-user-manual.zip manual
 
-      - name: Download the desktop ZIP
+      - name: Download the desktop ZIPs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: macos-desktop
@@ -208,7 +222,7 @@ jobs:
             --pattern 'mdpress_*_linux_amd64.tar.gz' \
             --pattern 'mdpress_*_linux_amd64.deb' \
             --pattern 'mdpress-user-manual.zip' \
-            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}.zip" \
+            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}*.zip" \
             --pattern 'checksums.txt'
           ls -la published
 
@@ -220,7 +234,9 @@ jobs:
           # covers every platform.
           grep -E ' +mdpress_.*_linux_amd64\.(tar\.gz|deb)$' checksums.txt > subset.txt
           grep -F '  mdpress-user-manual.zip' checksums.txt >> subset.txt
-          grep -F "  mdPress-macOS-${GITHUB_REF_NAME#v}.zip" checksums.txt >> subset.txt
+          for suffix in "" -arm64 -x86_64; do
+            grep -F "  mdPress-macOS-${GITHUB_REF_NAME#v}$suffix.zip" checksums.txt >> subset.txt
+          done
           cat subset.txt
           sha256sum -c subset.txt
 
@@ -236,7 +252,11 @@ jobs:
       - name: Verify the macOS desktop ZIP provenance
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh attestation verify "published/mdPress-macOS-${GITHUB_REF_NAME#v}.zip" --repo "$GITHUB_REPOSITORY"
+        run: |
+          set -euo pipefail
+          for suffix in "" -arm64 -x86_64; do
+            gh attestation verify "published/mdPress-macOS-${GITHUB_REF_NAME#v}$suffix.zip" --repo "$GITHUB_REPOSITORY"
+          done
 
   # The only job that sees the tap PAT (secrets.GH_PAT). It used to sit in the
   # GoReleaser step's environment, next to a before-hook that ran the whole
@@ -263,12 +283,12 @@ jobs:
           name: cli-cask
           path: cask
 
-      - name: Download the published desktop ZIP and checksums
+      - name: Download the published desktop ZIPs and checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "${GITHUB_REF_NAME}" --repo "${{ github.repository }}" --dir published \
-            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}.zip" \
+            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}*.zip" \
             --pattern 'checksums.txt'
 
       - name: Publish the CLI Cask

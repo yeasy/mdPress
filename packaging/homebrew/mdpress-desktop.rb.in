@@ -1,8 +1,23 @@
 cask "mdpress-desktop" do
   version "@VERSION@"
+  # The universal ZIP. mdPress 0.30.0 and earlier read this checksum to update
+  # themselves, so it stays the first one in this file.
   sha256 "@SHA256@"
 
   url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}.zip"
+
+  # Homebrew lets these replace the lines above, not the other way round.
+  on_arm do
+    sha256 "@SHA256_ARM64@"
+
+    url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}-arm64.zip"
+  end
+  on_intel do
+    sha256 "@SHA256_X86_64@"
+
+    url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}-x86_64.zip"
+  end
+
   name "mdPress Desktop"
   desc "Read and publish local Markdown projects in a native Mac app"
   homepage "https://github.com/yeasy/mdPress"

@@ -4,7 +4,15 @@
 
 ## macOS 桌面版
 
-macOS 13 及以上版本，Apple 芯片和 Intel Mac 共用一个 ZIP。打开[最新发布页](https://github.com/yeasy/mdPress/releases/latest)，在 **Assets** 中下载 `mdPress-macOS-<版本>.zip`。解压后，把 **mdPress** 拖进「应用程序」并打开。无需安装 Homebrew 或 Xcode。
+mdPress 需要 macOS 13 及以上版本。打开[最新发布页](https://github.com/yeasy/mdPress/releases/latest)，在 **Assets** 中下载适合你电脑的 ZIP。
+
+| 电脑 | 文件 |
+| --- | --- |
+| Apple 芯片的 Mac | `mdPress-macOS-<版本>-arm64.zip` |
+| Intel 芯片的 Mac | `mdPress-macOS-<版本>-x86_64.zip` |
+| 两种都能用，体积大一倍 | `mdPress-macOS-<版本>.zip` |
+
+不确定是哪种芯片时，可以查看「苹果菜单 → 关于本机」。解压后，把 **mdPress** 拖进「应用程序」并打开。无需安装 Homebrew 或 Xcode。
 
 原生 Mac 版使用临时签名，未经 Apple 公证。首次打开或升级后，如果系统提示无法验证开发者，请先核对下载来源和完整性。确认可信后，在「系统设置 → 隐私与安全性」点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件和 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
@@ -72,7 +80,7 @@ macOS 13 及以上版本，Apple 芯片和 Intel Mac 共用一个 ZIP。打开[�
 brew install --cask yeasy/tap/mdpress-desktop
 ```
 
-Homebrew 7 或更高版本会下载并校验桌面安装包。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。如果之前从 ZIP 安装过，请先把那一份应用移出「应用程序」。
+Homebrew 7 或更高版本会下载并校验适合本机芯片的桌面安装包。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。如果之前从 ZIP 安装过，请先把那一份应用移出「应用程序」。
 
 **命令行版**
 
@@ -89,7 +97,7 @@ mdpress-cli --version
 
 随时可以从「mdPress → 检查更新…」查询新版本。应用打开时默认每天检查一次，发现新版会在应用内提示。你可以在「mdPress → 设置… → 通用」关闭「自动检查更新」。
 
-如果是用 ZIP 安装的，同样点「更新并重启」。mdPress 会从 GitHub 下载新版，用发布页和 Homebrew tap 两处公布的 SHA-256 校验后替换正在运行的应用，再自动重新打开。整个过程不需要 Homebrew，macOS 也不会再要求你确认打开新版。如果 mdPress 无法替换自己，例如当前账户不能写入它所在的文件夹，或者是直接从「下载」文件夹打开的，提示里会改为「下载…」，点它打开发布页；退出 mdPress 后，用新版替换「应用程序」里的旧版即可。
+如果是用 ZIP 安装的，同样点「更新并重启」。mdPress 会从 GitHub 下载适合本机芯片的新版，用发布页和 Homebrew tap 两处公布的 SHA-256 校验后替换正在运行的应用，再自动重新打开。整个过程不需要 Homebrew，macOS 也不会再要求你确认打开新版。如果 mdPress 无法替换自己，例如当前账户不能写入它所在的文件夹，或者是直接从「下载」文件夹打开的，提示里会改为「下载…」，点它打开发布页；退出 mdPress 后，用新版替换「应用程序」里的旧版即可。
 
 如果是用 Homebrew 安装的，发现新版后点「更新并重启」。Homebrew 会在后台安装更新。安装完成后，mdPress 会检查未保存的内容，再自动打开新版。如果 macOS 阻止新版打开，请参考上面的首次打开步骤。如果取消退出，可以稍后点「重启」。
 

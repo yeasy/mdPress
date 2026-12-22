@@ -11,6 +11,8 @@ on:
       - 'desktop/**'
       - 'tests/macos/**'
       - 'scripts/build-macos-app.sh'
+      - 'scripts/sign-macos-app.sh'
+      - 'scripts/thin-macos-app.sh'
       - 'scripts/package-macos-preview.sh'
       - '.github/workflows/macos-preview.yml'
   workflow_dispatch:
@@ -126,6 +128,15 @@ jobs:
           MDPRESS_PDF_ENGINE=webkit "$engine" build "$a5" --format pdf --output "$verified/A5.pdf" --no-plugins --no-cache
           xcrun swift "$GITHUB_WORKSPACE/tests/macos/BookPDFTests.swift" "$verified/A5.pdf"
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
+          # The release also ships one app for each chip, cut from this one.
+          for arch in arm64 x86_64; do
+            thin="$verified/$arch/mdPress.app"
+            "$GITHUB_WORKSPACE/scripts/thin-macos-app.sh" "$app" "$arch" "$thin"
+            for executable in MacOS/MDPress Helpers/mdpress Helpers/mdpress-webkit Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server; do
+              test "$(lipo -archs "$thin/Contents/$executable")" = "$arch"
+            done
+          done
+          python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$verified/arm64/mdPress.app"
 
       - name: Upload the WebKit PDF for diagnosis
         if: failure()

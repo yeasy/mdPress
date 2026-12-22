@@ -59,7 +59,7 @@ The extracted `mdPress Preview` folder contains the app and its offline first-op
 
 ## Distributing the app
 
-The release workflow builds a universal ZIP with an ad-hoc signature, includes it in the signed release checksums, and attests its build provenance. The Homebrew desktop Cask points at that ZIP once the published digest and provenance have been verified. [First-launch instructions](../../docs/manual/en/getting-started/installation.md#macos-desktop-app)
+The release workflow builds the universal app with an ad-hoc signature and cuts one app for each chip from it with `scripts/thin-macos-app.sh`. All three ZIPs are in the signed release checksums and have attested build provenance. Once their digests and provenance have been verified, the Homebrew desktop Cask points at the ZIP for each chip. The universal ZIP stays: mdPress 0.30.0 and earlier update themselves with it. [First-launch instructions](../../docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
 ### With a Developer ID certificate
 

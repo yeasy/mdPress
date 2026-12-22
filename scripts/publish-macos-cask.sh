@@ -5,12 +5,23 @@ tap="repos/yeasy/homebrew-tap"
 cask="Casks/mdpress-desktop.rb"
 formula="Formula/mdpress.rb"
 version="${GITHUB_REF_NAME#v}"
-archive="mdPress-macOS-$version.zip"
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-digest="$(sha256sum "published/$archive" | cut -d' ' -f1)"
-grep -Fx "$digest  $archive" published/checksums.txt
-sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
+# The checksum of a published ZIP, once checksums.txt agrees with it.
+digest() {
+  local archive="mdPress-macOS-$version$1.zip" sum
+  sum="$(sha256sum "published/$archive" | cut -d' ' -f1)"
+  grep -Fxq "$sum  $archive" published/checksums.txt || {
+    printf 'checksums.txt does not match %s.\n' "$archive" >&2
+    return 1
+  }
+  printf '%s' "$sum"
+}
+universal="$(digest "")"
+arm64="$(digest -arm64)"
+x86_64="$(digest -x86_64)"
+sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$universal/g" \
+  -e "s/@SHA256_ARM64@/$arm64/g" -e "s/@SHA256_X86_64@/$x86_64/g" \
   "packaging/homebrew/mdpress-desktop.rb.in" > "$RUNNER_TEMP/mdpress-desktop.rb"
 
 parent="$(gh api "$tap/git/ref/heads/main" --jq .object.sha)"

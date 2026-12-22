@@ -16,7 +16,7 @@ mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹�
 
 ## 写下第一句话
 
-1. **安装。** 在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `mdPress-macOS-` 开头的 ZIP。解压，把 **mdPress** 拖到「应用程序」并打开。macOS 13 及以上版本，Apple 芯片和 Intel Mac 共用一个安装包。
+1. **安装。** 在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `mdPress-macOS-` 开头的 ZIP：Apple 芯片的 Mac 选以 `-arm64.zip` 结尾的，Intel 芯片的选以 `-x86_64.zip` 结尾的。解压，把 **mdPress** 拖到「应用程序」并打开。需要 macOS 13 及以上版本。
 2. **试写。** 选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。
 3. **分享。** 选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选好位置保存。把这个 HTML 文件发给朋友，对方用浏览器就能读。
 

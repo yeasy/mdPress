@@ -115,6 +115,20 @@ func verifyReleaseUpgrade() async throws {
         "https://github.com/yeasy/mdPress/releases/download/v0.17.15/mdPress-macOS-0.17.15.zip",
     ], "Fetch the release ZIP and its checksums from the announced tag: \(feed.requests)")
 
+    // On the next update, the ZIP for this Mac's chip replaces the universal app.
+    try files.removeItem(at: app)
+    try writeApp(at: app, identifier: identifier, version: installed, marker: "old")
+    feed.variant = "-arm64"
+    feed.checksums = """
+    \(wrongDigest)  mdPress-macOS-\(newer).zip
+    \(goodDigest)  mdPress-macOS-\(newer)-arm64.zip
+
+    """
+    let chipUpdate = try await installation.upgrade(to: feed.release)
+    precondition(chipUpdate == update)
+    precondition(feed.requests.last == "https://github.com/yeasy/mdPress/releases/download/v0.17.15/mdPress-macOS-0.17.15-arm64.zip",
+                 "Fetch the ZIP for the chip: \(feed.requests)")
+
     // Copies that cannot replace themselves keep pointing at the download.
     let locked = root.appendingPathComponent("Locked", isDirectory: true)
     let lockedApp = locked.appendingPathComponent("mdPress.app", isDirectory: true)
@@ -164,6 +178,7 @@ private final class ReleaseFeed {
     var version: DesktopUpdateVersion
     var zip: URL
     var cask: String? = ""
+    var variant = ""
     var checksums = ""
     private(set) var requests: [String] = []
     private(set) var downloads = 0
@@ -174,7 +189,7 @@ private final class ReleaseFeed {
     }
 
     /// The release the update check announced.
-    var release: HomebrewDesktopUpdate.Release { HomebrewDesktopUpdate.Release(version: version, sha256: cask) }
+    var release: HomebrewDesktopUpdate.Release { HomebrewDesktopUpdate.Release(version: version, sha256: cask, variant: variant) }
 
     var source: ReleaseDesktopInstallation.Source {
         ReleaseDesktopInstallation.Source(

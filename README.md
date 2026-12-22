@@ -16,7 +16,7 @@ Find a passage in your notes. Turn PDFs, web pages, and EPUBs into chapters. Pub
 
 ## Write your first sentence
 
-1. **Install.** Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the ZIP starting with `mdPress-macOS-`. Unzip it, drag **mdPress** to **Applications**, and open it. The same ZIP works on Apple silicon and Intel Macs running macOS 13 or later.
+1. **Install.** Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the `mdPress-macOS-` ZIP ending in `-arm64.zip` for a Mac with an Apple chip, or in `-x86_64.zip` for one with an Intel chip. Unzip it, drag **mdPress** to **Applications**, and open it. It needs macOS 13 or later.
 2. **Write.** Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save.
 3. **Share.** Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose where to save it. Send that HTML file to a friend. All they need is a browser.
 

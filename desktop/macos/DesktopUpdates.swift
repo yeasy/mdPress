@@ -53,6 +53,9 @@ enum HomebrewDesktopUpdate {
         /// SHA-256 of the release ZIP, lowercase hex. Nil when the Cask gives
         /// none usable: the release is still announced, but not installed from the ZIP.
         let sha256: String?
+        /// What the name of that ZIP ends with: "-arm64" or "-x86_64" for the
+        /// app built for this Mac's chip, or nothing for the universal one.
+        var variant = ""
     }
 
     static let command = "brew update && brew upgrade --cask yeasy/tap/mdpress-desktop"
@@ -67,18 +70,39 @@ enum HomebrewDesktopUpdate {
         return try parseRelease(data)
     }
 
-    static func parseRelease(_ data: Data) throws -> Release {
+    /// The Cask gives the universal ZIP's checksum, then overrides it in an
+    /// on_arm and an on_intel block with those of the ZIPs for one chip.
+    static func parseRelease(_ data: Data, appleSilicon: Bool = isAppleSilicon) throws -> Release {
         let version = try parseCask(data)
-        let prefix = #"sha256 ""#
+        var checksums: [String: String] = [:]
+        var block = ""
         for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
             let declaration = line.trimmingCharacters(in: .whitespaces)
-            guard declaration.hasPrefix(prefix) else { continue }
-            let digest = String(declaration.dropFirst(prefix.count).dropLast())
-            guard declaration.last == "\"", isSHA256(digest) else { break }
-            return Release(version: version, sha256: digest)
+            switch declaration {
+            case "on_arm do": block = "-arm64"
+            case "on_intel do": block = "-x86_64"
+            case "end": block = ""
+            default:
+                let prefix = #"sha256 ""#
+                guard declaration.hasPrefix(prefix), checksums[block] == nil else { continue }
+                let digest = String(declaration.dropFirst(prefix.count).dropLast())
+                checksums[block] = declaration.last == "\"" && isSHA256(digest) ? digest : ""
+            }
         }
-        return Release(version: version, sha256: nil)
+        let variant = appleSilicon ? "-arm64" : "-x86_64"
+        if let digest = checksums[variant], !digest.isEmpty {
+            return Release(version: version, sha256: digest, variant: variant)
+        }
+        return Release(version: version, sha256: checksums[""].flatMap { $0.isEmpty ? nil : $0 })
     }
+
+    /// The Mac's chip, not the process's architecture: a copy for Intel that
+    /// runs under Rosetta is replaced by the one that does not need it.
+    static let isAppleSilicon: Bool = {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
+    }()
 
     static func isSHA256(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }

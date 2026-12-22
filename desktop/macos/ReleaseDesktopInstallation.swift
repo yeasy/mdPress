@@ -73,7 +73,7 @@ struct ReleaseDesktopInstallation {
         guard release.version > installedVersion else { throw UpgradeError.noNewerRelease }
         guard let digest = release.sha256 else { throw UpgradeError.missingChecksum }
 
-        let name = "mdPress-macOS-\(release.version).zip"
+        let name = "mdPress-macOS-\(release.version)\(release.variant).zip"
         let folder = Self.releases.appendingPathComponent("v\(release.version)", isDirectory: true)
         let checksums = try await source.data(folder.appendingPathComponent("checksums.txt"))
         guard let published = Self.checksum(of: name, in: checksums) else { throw UpgradeError.missingChecksum }

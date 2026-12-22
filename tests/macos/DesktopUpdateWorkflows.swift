@@ -46,6 +46,36 @@ struct DesktopUpdateWorkflows {
         let digest = String(repeating: "0123456789abcdef", count: 4)
         let release = try HomebrewDesktopUpdate.parseRelease(cask("0.10.0", sha256: digest))
         precondition(release == HomebrewDesktopUpdate.Release(version: available, sha256: digest))
+        // Each Mac gets the ZIP for its chip, by the checksum of that ZIP.
+        let arm = String(repeating: "a", count: 64), intel = String(repeating: "b", count: 64)
+        func chips(_ arm: String, _ intel: String) -> Data {
+            Data("""
+            cask "mdpress-desktop" do
+              version "0.10.0"
+              # The universal ZIP.
+              sha256 "\(digest)"
+
+              on_arm do
+                sha256 "\(arm)"
+
+                url "https://example.com/arm64.zip"
+              end
+              on_intel do
+                sha256 "\(intel)"
+
+                url "https://example.com/x86_64.zip"
+              end
+            end
+            """.utf8)
+        }
+        let forARM = try HomebrewDesktopUpdate.parseRelease(chips(arm, intel), appleSilicon: true)
+        precondition(forARM == .init(version: available, sha256: arm, variant: "-arm64"))
+        let forIntel = try HomebrewDesktopUpdate.parseRelease(chips(arm, intel), appleSilicon: false)
+        precondition(forIntel == .init(version: available, sha256: intel, variant: "-x86_64"))
+        let fallback = try HomebrewDesktopUpdate.parseRelease(chips("broken", intel), appleSilicon: true)
+        precondition(fallback == .init(version: available, sha256: digest),
+                     "Without a usable checksum for the chip, use the universal ZIP")
+
         for invalid in [cask("0.10.0"), cask("0.10.0", sha256: digest.uppercased()), cask("0.10.0", sha256: String(digest.dropLast())),
                         cask("0.10.0", sha256: ":no_check")] {
             let announced = try HomebrewDesktopUpdate.parseRelease(invalid)
