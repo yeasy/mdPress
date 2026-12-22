@@ -770,6 +770,7 @@
     if (builtOutline !== html) {
       pageTocNav.innerHTML = html;
       builtOutline = html;
+      mdpress.wrapPhrases(pageTocNav);
       if (active) pageTocNav.querySelector('[data-toc-target="' + CSS.escape(active) + '"]')?.classList.add('toc-active');
     }
     placeDesktopPageOutline();
@@ -1105,6 +1106,7 @@
     if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
     if (window.__wrapTables) window.__wrapTables(mainContent);
     if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
+    mdpress.wrapPhrases(mainContent);
     return held;
   }
 
@@ -2069,18 +2071,16 @@
       var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (terms.indexOf(query.toLowerCase()) < 0) terms.unshift(query.toLowerCase());
       var ranges = [], first = null;
-      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, { acceptNode: function(node) {
+      var runs = mdpress.textRuns(content, { acceptNode: function(node) {
         var parent = node.parentElement;
         return !parent || parent.closest('script,style,textarea,button,.mdpress-inline-edit,.page-nav,.build-meta,.reader-preview-toggle,svg')
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       } });
-      while (walker.nextNode() && ranges.length < 400) {
-        var node = walker.currentNode, text = node.data.toLowerCase();
+      for (var r = 0; r < runs.length && ranges.length < 400; r++) {
+        var node = runs[r].nodes[0].node, text = runs[r].text.toLowerCase();
         for (var i = 0; i < terms.length; i++) {
           for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < 400; at = text.indexOf(terms[i], at + terms[i].length)) {
-            var range = document.createRange();
-            range.setStart(node, at);
-            range.setEnd(node, at + terms[i].length);
+            var range = mdpress.runRange(runs[r], at, at + terms[i].length);
             ranges.push(range);
             if (!first && (target === content || target.contains(node) ||
                 (target.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))) first = range;
@@ -2561,7 +2561,8 @@
     // Table cells keep Chinese and Japanese phrases whole (word-break:
     // keep-all in site.css). A run with no space or punctuation longer than
     // this would hold its column wider than a phone, so that cell breaks
-    // between characters as usual.
+    // inside the run: between words, or between characters where
+    // mdpress.wrapPhrases cannot tell them apart.
     var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
     function markLongRunCells(root) {
       root.querySelectorAll('.content td, .content th').forEach(function(cell) {
@@ -2629,6 +2630,7 @@
     // are no-ops on the initial load — wrap what the server rendered here,
     // the same way addCopyButtons() above handles the first page.
     wrapTables(document);
+    mdpress.wrapPhrases(document.querySelector('.content'));
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
   })();

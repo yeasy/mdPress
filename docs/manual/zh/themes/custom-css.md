@@ -74,6 +74,22 @@ html[data-theme="dark"] {
 
 要修改代码高亮配色，在 `book.yaml` 中设置 `style.code_theme`。内置主题使用 Chroma 为代码着色。[深色模式与代码配色](dark-mode.md)
 
+## 调整中文换行和行宽
+
+中文网页默认在词与词之间换行，多页网站的正文每行最多 48 个字。要恢复逐字换行，或让宽屏上的行更长，加入以下规则：
+
+```css
+#main-content .phrase-wrapped {
+  word-break: normal;
+}
+
+html:lang(zh) {
+  --prose-measure: 60ric;
+}
+```
+
+第二条规则只对多页网站有效，实际行宽还受正文栏宽度限制。
+
 ## 调整站点导航
 
 多页站点用 `aria-current="page"` 标记侧栏中的当前章节。下面的规则将当前章节加粗，并略微拉开页内目录标题的字间距。

@@ -74,6 +74,22 @@ Use a media query for a smaller screen. Here the paragraph text changes from `1.
 
 For syntax colors, choose a highlighting style with `style.code_theme` in `book.yaml`. The built-in themes use Chroma to highlight code. [Dark mode and code colors](dark-mode.md)
 
+## Adjust Chinese line breaks and line length
+
+Chinese pages end lines between words, and the multi-page site keeps prose to 48 characters a line. To break after any character again, or to allow longer lines on wide screens, add these rules:
+
+```css
+#main-content .phrase-wrapped {
+  word-break: normal;
+}
+
+html:lang(zh) {
+  --prose-measure: 60ric;
+}
+```
+
+The second rule applies to the multi-page site only, and the content column still limits the line.
+
 ## Style the site navigation
 
 On the multi-page site, the current chapter link has `aria-current="page"`. This example makes that link bold and adds space between the letters in the heading above the page’s table of contents.

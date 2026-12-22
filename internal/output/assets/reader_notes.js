@@ -106,10 +106,15 @@
     function render(p, entries) {
       // Only unwrap our own nodes. Authored links, emphasis, inline code and
       // event handlers stay attached to their original DOM elements.
+      // Phrase breaks come off first: a highlight is one mark, not one per word.
+      const wrapped = mdpress.unwrapPhrases(p);
       for (const mark of p.querySelectorAll('mark.reader-mark[data-reader-note]')) mark.replaceWith(...mark.childNodes);
       p.normalize();
       if (p.nextElementSibling?.matches('button.reader-margin-note[data-reader-generated]')) p.nextElementSibling.remove();
-      if (!entries.length) return;
+      if (entries.length) markPassages(p, entries);
+      if (wrapped) mdpress.wrapPhrases(p);
+    }
+    function markPassages(p, entries) {
       const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
       const nodes = [];
       for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);

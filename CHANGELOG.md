@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Chinese text on the site, in single-file HTML and in mdPress Desktop ends its lines between words instead of splitting them (数/据), and keeps 第3章, 3个 and 数据的 together. Copying, searching, highlights and notes see the same text as before. Opening a paragraph to edit it keeps its line breaks.
+- A thin gap separates Chinese from Latin words and numbers written without a space, on the page only.
+- Chinese, Japanese and Korean sites keep prose to 48 characters a line on wide screens, down from 60. Set `--prose-measure` in custom CSS to change it.
+- Korean text breaks at spaces. List items, like paragraphs, no longer end in a line of a single short word.
+
+### Fixed
+
+- Headings that wrap are balanced in Safari and in the Mac app, which ignored it because of the link mark beside them.
+
 ---
 
 ## [0.29.0] - 2026-12-21

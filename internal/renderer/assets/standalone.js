@@ -606,7 +606,8 @@
     // Cells keep Chinese and Japanese phrases whole (keep-all in
     // standalone_web_reset.css). A run with no space or punctuation longer
     // than this would hold its column wider than a phone, so that cell
-    // breaks between characters as usual.
+    // breaks inside the run: between words, or between characters where
+    // mdpress.wrapPhrases cannot tell them apart.
     var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
     document.querySelectorAll('.chapter-content td, .chapter-content th').forEach(function(cell) {
       cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
@@ -848,7 +849,7 @@
       re.lastIndex = 0;
       if (!re.test(content.textContent)) return;
       re.lastIndex = 0;
-      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+      var runs = mdpress.textRuns(content);
 
       // The result for a body-text match is the section it sits in: the
       // nearest heading at or before it in document order. closest() only
@@ -857,9 +858,8 @@
       var headings = content.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
       var headingIdx = -1;
       var seen = new Set();
-      var node;
-      while ((node = walker.nextNode()) && results.length < 50) {
-        var text = node.textContent;
+      for (var i = 0; i < runs.length && results.length < 50; i++) {
+        var text = runs[i].text, node = runs[i].nodes[0].node;
         if (!re.test(text)) continue;
         re.lastIndex = 0;
         var tag = node.parentElement?.tagName;
@@ -950,6 +950,7 @@
     transformCallouts();
     styleExpandableSections();
     wrapTables();
+    document.querySelectorAll('.chapter-content').forEach(mdpress.wrapPhrases);
     initLightbox();
     onScroll(); // Initialize progress bar and TOC highlight
   }

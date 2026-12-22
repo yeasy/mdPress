@@ -102,6 +102,7 @@ func newStandaloneTemplate(resolve func(string) string) (*template.Template, err
 		templatePartial{"standalone.css", standaloneCSS},
 		templatePartial{"content.css", webassets.ContentCSS()},
 		templatePartial{"tall.css", webassets.TallBlocksCSS()},
+		templatePartial{"reading.css", webassets.ReadingCSS()},
 		templatePartial{"common.js", webassets.CommonJS()},
 		templatePartial{"standalone.js", standaloneJS})
 }

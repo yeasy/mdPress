@@ -118,8 +118,10 @@
     s.passage?.destroy();
     if (!s.host) return;
     for (const element of s.span?.hiddenElements ?? []) element.hidden = false;
-    if (s.rendered) s.block.replaceChildren(...s.rendered);
-    else {
+    if (s.rendered) {
+      s.block.replaceChildren(...s.rendered);
+      mdpress.wrapPhrases(s.block);
+    } else {
       s.block.hidden = false;
       s.host.remove();
     }
@@ -525,6 +527,7 @@
         kept.delete(s);
         s.passage.destroy();
         s.block.replaceChildren(...adopt(match));
+        mdpress.wrapPhrases(s.block);
       }
       const s = current;
       const match = s?.stale && s.rendered && !s.wrote && s.block.isConnected && fresh.get(s.block.dataset.mdpressInline);
@@ -567,6 +570,7 @@
         second.remove();
         merged = first;
         merged.dataset.mdpressInline = result.anchor;
+        mdpress.wrapPhrases(merged);
         touch(merged);
       } else s.block.remove();
       // The joined text is on disk; what the page shows for it is a guess.
@@ -1985,6 +1989,7 @@
     // Keep the new title in place until the rebuilt page replaces it.
     titleEdit = null;
     field.replaceWith(title);
+    mdpress.wrapPhrases(h);
     h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
   }
   function installTitle() {

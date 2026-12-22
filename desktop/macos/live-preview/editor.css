@@ -49,6 +49,7 @@ body {
   font: 16px/1.7 var(--prose);
   caret-color: var(--accent);
   line-break: strict;
+  text-autospace: normal;
   overflow-wrap: anywhere;
 }
 .cm-editor .cm-content ::selection { background: color-mix(in srgb, var(--accent) 29%, transparent); }
@@ -67,7 +68,7 @@ body {
 .cm-editor .cm-search [name="close"]:hover { background: var(--line); color: var(--ink); }
 .cm-editor .cm-searchMatch { background-color: color-mix(in srgb, var(--accent) 18%, transparent); }
 .cm-editor .cm-searchMatch-selected { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.md-source .cm-content { font-family: var(--mono); font-size: 14px; }
+.md-source .cm-content { font-family: var(--mono); font-size: 14px; text-autospace: no-autospace; }
 /* Keep the numbers beside the centered text column rather than at the window's edge. */
 .md-lines .cm-gutters {
   margin-inline-start: auto;
@@ -96,6 +97,7 @@ body {
 .md-link { color: var(--accent); text-decoration: underline; text-underline-offset: .19em; }
 .md-code, .md-code-line, .md-block pre {
   font-family: var(--mono);
+  text-autospace: no-autospace;
   font-size: .89em;
 }
 .md-code {

@@ -108,7 +108,7 @@ func TestStandaloneEmbedsRenderedMathAndFonts(t *testing.T) {
 func TestStandaloneWithoutMathCarriesNoKaTeX(t *testing.T) {
 	withoutMath := renderStandalone(t, `<p>Plain prose, no formulas at all.</p>`)
 
-	for _, forbidden := range []string{"KaTeX_", "url(data:font/woff2;base64,", "katex"} {
+	for _, forbidden := range []string{"KaTeX_", "url(data:font/woff2;base64,", `class="katex`, ".katex{", ".katex {"} {
 		if strings.Contains(withoutMath, forbidden) {
 			t.Errorf("a book without math should not carry %q", forbidden)
 		}

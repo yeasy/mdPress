@@ -226,14 +226,15 @@ body.sidebar-resizing .main { transition: none; }
 }
 /* Keep a readable prose measure on wide screens while giving tables,
    code blocks and figures the full column. The Latin zero used by ch is
-   narrower than an ideograph. Use one CJK measure for prose and headings. */
-html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
+   narrower than an ideograph. Use one CJK measure for prose and headings:
+   past about 48 characters the eye loses the start of the next line. */
+html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 48rem; }
 @supports (width: 1ric) {
-  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60ric; }
+  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 48ric; }
 }
 .content > p, .content > ul, .content > ol, .content > blockquote,
 .content > dl, .content > h1, .content > h2, .content > h3,
-.content > h4, .content > h5, .content > h6, .content > .alert {
+.content > h4, .content > h5, .content > h6, .content > .alert, .content > .footnotes > ol {
   max-width: var(--prose-measure, 76ch);
 }
 @media (min-width: 1400px) {
@@ -330,12 +331,15 @@ body[data-reading-preview] .page-toc-nav a {
      the target heading underneath it. */
   scroll-margin-top: var(--header-h, 64px);
 }
+.content :is(h1, h2, h3, h4)[id] { position: relative; }
 .content :is(h1, h2, h3, h4) { text-wrap: balance; }
 .content h1 {
   font-size: clamp(1.85em, 1.55em + .85vw, 2.5em);
   line-height: 1.25; font-weight: 700; letter-spacing: -.018em;
   margin: 0 0 .75em; color: var(--color-heading, #1a1a2e);
 }
+/* Ideographs already fill their squares; tightening them makes them touch. */
+html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content h2 { font-size: 1.4em; font-weight: 650; line-height: 1.4; margin: 1.7em 0 .55em; color: var(--color-text, #263342); }
 .content h3 { font-size: 1.2em; margin: 1.3em 0 0.5em; color: #444; }
 .content h4 { font-size: 1.05em; margin: 1em 0 0.4em; color: #555; }
@@ -343,8 +347,9 @@ body[data-reading-preview] .page-toc-nav a {
 .content h2[id] a.header-anchor,
 .content h3[id] a.header-anchor,
 .content h4[id] a.header-anchor {
-  float: left;
-  margin-left: -1.05em;
+  /* Not a float: Safari does not balance the lines beside one. */
+  position: absolute;
+  top: 0; left: -1.05em;
   font-size: min(.75em, 1rem);
   line-height: 1lh;
   font-weight: 500;
@@ -371,7 +376,7 @@ html[data-theme="dark"] .content h1[id] a.header-anchor,
 html[data-theme="dark"] .content h2[id] a.header-anchor,
 html[data-theme="dark"] .content h3[id] a.header-anchor,
 html[data-theme="dark"] .content h4[id] a.header-anchor { color: #89b4fa; }
-.content p { margin: .85em 0; text-align: left; text-wrap: pretty; }
+.content p { margin: .85em 0; text-align: left; }
 .content img { max-width: 100%; height: auto; border-radius: 4px; vertical-align: middle; }
 .content p:has(> img), .content p:has(> a > img) { text-align: center; }
 /* Only style a following paragraph as a caption when the image stands alone
@@ -495,10 +500,10 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 .content td { text-wrap: balance; }
 /* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
    short label such as 规划 or `存款服务` is never split one character per
-   line. site.js hands a cell whose run is too long for a phone back to
-   normal breaking (.cell-long-run); inline code always stays whole. */
+   line. A cell whose run is too long for a phone (.cell-long-run, set by
+   site.js) breaks between words instead; inline code always stays whole. */
 .content th code, .content td code { overflow-wrap: normal; word-break: keep-all; }
-.content :is(th, td).cell-long-run { word-break: normal; }
+.content :is(th, td).cell-long-run:not(.phrase-wrapped) { word-break: normal; }
 /* Wide tables scroll sideways inside their wrapper instead of crushing the
    columns and shredding identifiers character by character on a phone. */
 .table-scroll { overflow-x: auto; margin: 1em 0; }

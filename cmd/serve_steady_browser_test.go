@@ -244,3 +244,89 @@ func TestServeRebuildPatchesThePage(t *testing.T) {
 		})
 	}
 }
+
+// Opening a Chinese paragraph keeps its lines as they were read, and leaving
+// it puts the page's own line breaks back.
+func TestServeEditKeepsChineseLines(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+
+		"分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升**查询性能**，但是会增加写入开销和存储空间。使用Docker启动后的3个服务会自动注册到集群，第3章介绍了容器的概念。\n\n"+
+		"- 读多写少的业务场景下，合理使用缓存能够把数据库的访问压力降低一个数量级，但也会带来数据不一致的风险。\n\n结尾。\n")
+	url := startBrowserPreview(t, root, true)
+	const lines = `(selector => {
+		const walker = document.createTreeWalker(document.querySelector(selector), NodeFilter.SHOW_TEXT);
+		const range = document.createRange();
+		let out = '', bottom = null;
+		while (walker.nextNode()) {
+			for (let i = 0; i < walker.currentNode.length; i++) {
+				range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i + 1);
+				const rect = range.getBoundingClientRect();
+				if (!rect.width) continue;
+				if (bottom !== null && rect.top >= bottom - 2) out += '|';
+				bottom = rect.bottom;
+				out += walker.currentNode.data[i];
+			}
+		}
+		return out;
+	})`
+	for _, width := range []int64{360, 390, 430, 1280} {
+		for _, block := range []string{"#main-content p", "#main-content li"} {
+			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
+				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
+					chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`,
+						chromedp.WithPollingTimeout(8*time.Second)),
+					// Chrome evens out the last lines of a paragraph, but not of an editor.
+					chromedp.Evaluate[chromedp.Void](`(() => {
+						const style = document.createElement('style');
+						style.textContent = '#main-content * { text-wrap-style: auto !important; }';
+						document.head.append(style);
+					})()`)); err != nil {
+					t.Fatal(err)
+				}
+				measure := func() string {
+					t.Helper()
+					value, err := chromedp.Run(ctx, chromedp.Evaluate[string](lines+fmt.Sprintf("(%q)", block)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return value
+				}
+				read := measure()
+				at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](fmt.Sprintf(`(() => {
+					const box = document.querySelector(%q).getClientRects()[0];
+					const range = document.createRange();
+					range.selectNodeContents(document.querySelector(%[1]q));
+					const line = range.getClientRects()[0];
+					return [line.left + 20, box.top + 14];
+				})()`, block)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1]),
+					chromedp.Poll[chromedp.Void](`document.activeElement.matches('.mdpress-inline-edit .cm-content')`,
+						chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+					t.Fatal(err)
+				}
+				opened := measure()
+				if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
+					chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit')`,
+						chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+					t.Fatal(err)
+				}
+				left := measure()
+				if !strings.Contains(read, "|") && width < 500 {
+					t.Errorf("the block does not wrap: %q", read)
+				}
+				if opened != read {
+					t.Errorf("opening the block moved its lines\n read %q\n open %q", read, opened)
+				}
+				if left != read {
+					t.Errorf("leaving the block moved its lines\n read %q\n left %q", read, left)
+				}
+			})
+		}
+	}
+}

@@ -36,6 +36,8 @@ Line one\
 Line two
 ```
 
+On web pages and in mdPress Desktop, Chinese lines end between words, so 数据 is never split over two lines. Where Chinese meets a Latin word or a number without a space, the page leaves a thin gap; copied text stays as you wrote it. See [Adjust Chinese line breaks and line length](../themes/custom-css.md#adjust-chinese-line-breaks-and-line-length).
+
 ### Emphasis and Strong Text
 
 ```markdown

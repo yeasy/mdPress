@@ -659,6 +659,8 @@ func TestSiteProseMeasureIsCapped(t *testing.T) {
 	}
 }
 
+// Chinese lines stop at 48 characters, wider than the Latin measure and still
+// short enough to find the start of the next line.
 func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
@@ -693,7 +695,7 @@ func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 	); err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
-	if desktop.Prose < 900 || desktop.Prose > 1000 || desktop.Heading != desktop.Prose {
+	if desktop.Prose < 740 || desktop.Prose > 800 || desktop.Heading != desktop.Prose {
 		t.Errorf("Chinese prose and headings should share a wider capped measure: %+v", desktop)
 	}
 	if desktop.Code <= desktop.Prose {

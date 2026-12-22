@@ -31,6 +31,37 @@ const originalBreaks = StateField.define({
   },
 });
 
+// The page ends Chinese lines between words (mdpress.phraseBreaks). A passage
+// opened on it keeps the words it had whole, so its lines stay where they
+// were read. A word that is edited goes back to the usual breaks; the rest
+// are not measured again, which would move the line under the caret.
+// A closing quote ends a word even before 的, as it can end a line on the page.
+const wordOnPage = /[“‘（《「『【]*[\p{Script=Han}\p{Nd}]+[，。、；：！？…”’）》」』】]*/gu;
+const wholeWord = Decoration.mark({ class: "md-word" });
+const pageWords = StateField.define({
+  create(state) {
+    const text = state.doc.toString();
+    const breaks = window.mdpress?.phraseBreaks?.(text) ?? [];
+    if (!breaks.length) return Decoration.none;
+    const words = [];
+    let from = 0;
+    for (const to of breaks.concat(text.length)) {
+      for (const word of text.slice(from, to).matchAll(wordOnPage)) {
+        if (word[0].length > 1 && /\p{Script=Han}/u.test(word[0])) words.push(wholeWord.range(from + word.index, from + word.index + word[0].length));
+      }
+      from = to;
+    }
+    return Decoration.set(words);
+  },
+  update(words, transaction) {
+    if (!transaction.docChanged) return words;
+    const kept = transaction.state.field(interactionState).composing ? words
+      : words.update({ filter: (from, to) => !transaction.changes.touchesRange(from, to) });
+    return kept.map(transaction.changes);
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
 const inlineStyles = {
   StrongEmphasis: "md-strong",
   Emphasis: "md-emphasis",
@@ -772,6 +803,9 @@ export const livePresentation = [liveDecorations, EditorView.editorAttributes.of
 // own. The scroller clips what leaves the editor, so a list passage reaches
 // into that margin itself.
 const passageMarkers = EditorView.baseTheme({
+  // Between two words that each forbid breaks with word-break, Chrome and
+  // Safari disagree on whether a line may end; with nowrap both allow it.
+  "& .md-word": { whiteSpace: "nowrap" },
   // The pages reset the editor's own margins, so these have to win.
   "&.md-list-passage": { marginLeft: "-2em !important" },
   "&.md-list-passage .cm-content": { paddingLeft: "2em !important" },
@@ -787,4 +821,4 @@ const passageMarkers = EditorView.baseTheme({
 });
 
 export const passagePresentation = compactSoftBreaks =>
-  [livePresentation, passage.of(true), passageMarkers, compactSoftBreaks ? originalBreaks : []];
+  [livePresentation, passage.of(true), pageWords, passageMarkers, compactSoftBreaks ? originalBreaks : []];

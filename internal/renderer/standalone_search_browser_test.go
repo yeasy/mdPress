@@ -164,3 +164,13 @@ func TestStandaloneNavigationScrollsReadingPane(t *testing.T) {
 		t.Errorf("reading pane did not reach all targets: chapter=%t previous=%t search=%t", chapterVisible, previousVisible, resultVisible)
 	}
 }
+
+// TestStandaloneSearchCrossesPhraseBreaks: the words of a Chinese paragraph
+// are separate text nodes once its line breaks are marked.
+func TestStandaloneSearchCrossesPhraseBreaks(t *testing.T) {
+	path := writeStandalone(t, `<h1 id="top">原理</h1><p>分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能。</p>`)
+	results := runStandaloneSearch(t, path, "数据库索引")
+	if len(results) != 1 || !strings.Contains(results[0].Excerpt, "权衡，<mark>数据库索引</mark>能够") {
+		t.Errorf("search should match across phrase breaks, got %+v", results)
+	}
+}

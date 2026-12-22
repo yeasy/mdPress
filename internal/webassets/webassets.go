@@ -19,8 +19,14 @@ var contentCSS string
 //go:embed tall.css
 var tallCSS string
 
+//go:embed reading.css
+var readingCSS string
+
 //go:embed common.js
 var commonJS string
+
+//go:embed phrases.js
+var phrasesJS string
 
 // ContentCSS returns the stylesheet of the components mdPress generates inside
 // chapters — GitHub-style callouts (> [!NOTE] …) and build-time PlantUML
@@ -46,9 +52,13 @@ func ContentLightCSS() string {
 // CommonJS.
 func TallBlocksCSS() string { return tallCSS }
 
+// ReadingCSS returns the rules for line breaks and for Chinese beside Latin in
+// running text. Only for outputs that run CommonJS, which marks where Chinese
+// lines may end.
+func ReadingCSS() string { return readingCSS }
+
 // CommonJS returns the helpers both web outputs' scripts use — HTML escaping,
 // search-match highlighting, copy to clipboard, CDN failure notices, fitting of
-// tall blocks — as a
-// script defining the single global "mdpress". Include it before the script
+// tall blocks, Chinese line breaks between words — as a script defining the single global "mdpress". Include it before the script
 // that uses it.
-func CommonJS() string { return commonJS }
+func CommonJS() string { return commonJS + "\n" + phrasesJS }
