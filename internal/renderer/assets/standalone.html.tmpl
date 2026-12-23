@@ -185,7 +185,7 @@
     s.integrity = '{{MERMAID_SRI}}';
     s.crossOrigin = 'anonymous';
     s.referrerPolicy = 'no-referrer';
-    s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); }, { once: true });
+    s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif,-apple-system'}}); }, { once: true });
     s.addEventListener('error', function() {
       mdpress.markAssetFailure('.mermaid', __ui.mermaidFailed);
     }, { once: true });

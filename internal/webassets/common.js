@@ -104,7 +104,9 @@ var mdpress = (function() {
     try { sessionStorage.setItem(openedKey, JSON.stringify(opened)); } catch (_) { /* Kept for this page only. */ }
   }
 
-  function fitTallBlocks(root, ui) {
+  // Given includes, it looks only at the blocks for which that is true.
+  function fitTallBlocks(root, ui, includes) {
+    if (!includes) includes = function() { return true; };
     function shrunk(height) { return Math.max(screenful, height * 0.7); }
 
     function fold(box, limit, label, key) {
@@ -166,6 +168,7 @@ var mdpress = (function() {
     var folds = [];
 
     root.querySelectorAll('.code-wrapper, .code-block-wrapper').forEach(function(box, index) {
+      if (!includes(box)) return;
       var pre = box.querySelector('pre');
       var lines = pre ? pre.textContent.replace(/\n$/, '').split('\n').length : 0;
       if (lines > 60) fold(box, '31rem', ui.showAllLines.replace('%d', lines), 'code ' + index);
@@ -173,6 +176,7 @@ var mdpress = (function() {
 
     var diagrams = [];
     root.querySelectorAll('.mermaid-diagram, .plantuml-diagram').forEach(function(box, index) {
+      if (!includes(box)) return;
       var svg = box.querySelector(':scope > svg');
       var width = svg ? parseFloat(svg.getAttribute('width')) : 0;
       var height = svg ? parseFloat(svg.getAttribute('height')) : 0;
@@ -196,7 +200,7 @@ var mdpress = (function() {
       folds[i].show();
     });
 
-    var pictures = Array.from(root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img'));
+    var pictures = Array.from(root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img')).filter(includes);
     var boxes = pictures.map(function(img) { return img.getBoundingClientRect(); });
     pictures.forEach(function(img, i) {
       function fit(box) {

@@ -70,17 +70,18 @@ struct ReaderTypography: Equatable {
         case .manuscript:
             return """
             html:has(> body[data-reading-preview]) { --reader-measure: \(lineLength); --reader-text: \(size)px; }
-            body[data-reading-preview] .content { \(prose) }
+            body[data-reading-preview] :is(.content, .prose-ruler) { \(prose) }
             body[data-reading-preview] .content > h1 { font-size: 2em; }
             body[data-reading-preview] .content > h2 { font-size: 1.4em; }
             """
         case .liveMarkdown:
-            let column = limitsLineLength ? "max-width: calc(\(lineLength)em + 6rem);" : ""
+            let column = limitsLineLength ? "max-width: calc(\(lineLength)em * var(--reader-character, 1) + 1px + 6rem);" : ""
             return """
             .cm-editor:not(.md-source) .cm-content {
               font-family: \(cssFamily); font-size: \(Double(size) * editorScale)px;
               line-height: \(lineHeight); \(column)
             }
+            .prose-ruler { font: \(Double(size) * editorScale)px \(cssFamily); }
             .cm-editor.md-source .cm-content { font-size: \(14 * editorScale)px; }
             """
         case .document:

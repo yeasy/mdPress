@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app goes from one book to another without passing through an empty window. A book opened before shows its text in about 0.13 seconds instead of 0.5.
+- A book reopened when the Mac app starts shows its text about 0.15 seconds sooner, because a page that is ready no longer fades in.
+- Turning to a long chapter, on a site and in the Mac app, lays out its first screens before the rest. The slowest chapters of a large book appear up to nine times faster.
+- Diagrams and code with characters such as ₜ and ₙ no longer hold up a page for up to 0.6 seconds on a Mac while the system searches every font for them. Diagrams are drawn again once after updating.
+
+### Fixed
+
+- A line of exactly 48 Chinese characters no longer wraps on Macs whose system font is slightly wider than usual, in a book, on a site and in the Markdown editor.
+
 ---
 
 ## [0.36.1] - 2026-12-23

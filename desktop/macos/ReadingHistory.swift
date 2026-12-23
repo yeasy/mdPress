@@ -198,6 +198,15 @@ struct ReadingHistory {
         return book
     }
 
+    /// Where a book would open, before it is recorded as opened.
+    func position(in url: URL, of id: UUID? = nil) -> ReadingPosition? {
+        let directory = url.standardizedFileURL.resolvingSymlinksInPath()
+        let identity = FolderIdentity(directory)
+        let books = books
+        return (id.flatMap { id in books.first { $0.id == id } }
+            ?? books.first { matches($0, directory: directory, identity: identity) })?.position
+    }
+
     func savePosition(_ position: ReadingPosition, for id: UUID) {
         guard !position.chapter.isEmpty, position.offset.isFinite,
               position.fraction.map({ (0...1).contains($0) }) ?? true else { return }

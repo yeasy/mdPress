@@ -293,8 +293,9 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     line-height: 1.8;
   }
   html:is(:lang(zh), :lang(ja), :lang(ko)) body[data-reading-preview] .content {
-    max-width: calc(var(--reader-measure) * 1em + 1px + 2 * var(--reader-gutter));
+    max-width: calc(var(--reader-measure) * var(--reader-character, 1) * 1em + 1px + 2 * var(--reader-gutter));
   }
+  body[data-reading-preview] .prose-ruler { font-size: var(--reader-text); }
   body[data-reading-preview] .content > h1 {
     font-size: var(--size-32);
     line-height: 1.24;
@@ -347,7 +348,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   body[data-reading-preview] .sidebar .page-toc-nav a.toc-depth-3 { padding-inline-start: 1.55rem; }
   body[data-reading-preview] .reader-page-outline {
     width: 100%;
-    max-width: calc(var(--reader-measure) * var(--reader-text) + 2 * var(--reader-gutter));
+    max-width: calc(var(--reader-measure) * var(--reader-character, 1) * var(--reader-text) + 2 * var(--reader-gutter));
     margin: 1.15rem auto 0;
     padding-inline: var(--reader-gutter);
     color: var(--reader-muted);

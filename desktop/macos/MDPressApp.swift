@@ -2657,17 +2657,22 @@ private final class Workspace: ObservableObject {
                                 selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
                                 restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) {
         guard canChooseBook, confirmLeavingEditor() else { return }
+        // The pages of last time are fetched while the book before is put away.
+        let saved = file == nil ? OpeningPages(url.standardizedFileURL.resolvingSymlinksInPath()) : nil
         perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) {
-            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file,
-                                          editing: editing, sourceMode: sourceMode, restoring: tab, asDuplicate: asDuplicate)
+            defer { saved?.discard() }
+            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file, editing: editing,
+                                          sourceMode: sourceMode, restoring: tab, asDuplicate: asDuplicate, saved: saved)
         }
     }
 
     private func loadManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
                                 selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
-                                restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) async throws {
+                                restoring tab: ProjectTab? = nil, asDuplicate: Bool = false,
+                                saved: OpeningPages? = nil) async throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let folderIdentity = FolderIdentity(root) else { throw DesktopError.unreadableManuscript }
+        await saved?.arrive()
         guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
         // A first save can yield to the editor before the folder opens.
@@ -2675,6 +2680,13 @@ private final class Workspace: ObservableObject {
             guard let window, await synchronizeUntitledMarkdown(draft, in: window),
                   !draft.isComposing, !draft.contents.isDirty else { return }
             try Task.checkCancellation()
+        }
+        // An open draft may still be typed in, so nothing waits after its check.
+        if let site = saved?.site, untitledMarkdown == nil {
+            let before = preview
+            await readerActions.openAhead(site, at: tab?.position ?? history.position(in: root, of: bookID) ?? recent?.position,
+                                          in: window)
+            guard preview == before else { throw CancellationError() }
         }
         if manuscript != root { resetPublicationRoutes() }
         clearWorkspace(keepLocalShare: manuscript == root)
@@ -2718,7 +2730,7 @@ private final class Workspace: ObservableObject {
         syncKnowledgeBaseBindings(for: folder)
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folderReaderChanges = folder.reader.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
-        let opening = file == nil ? showSavedPreview(folder) : nil
+        let opening = file == nil ? showSavedPreview(folder, from: saved ?? OpeningPages(folder.root)) : nil
         folder.start { [weak self, weak folder] snapshot in
             guard let self, let folder, self.folder === folder else { return }
             if snapshot.bookCandidate != .book {
@@ -2756,38 +2768,98 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    /// Shows the pages the book had last time while its folder is still being
-    /// read, then builds it again if a file changed since. Returns whether
-    /// there were any to show.
-    private func showSavedPreview(_ folder: FolderSession) -> Task<Bool, Never> {
-        let revision = previewRevision
-        let root = folder.root
-        return Task { [weak self, weak folder] in
-            let loaded = await Task.detached(priority: .userInitiated) { () -> (SavedPreview, BuiltPreview)? in
+    /// The pages a book had last time, fetched before its folder is read.
+    @MainActor
+    private final class OpeningPages {
+        private var loading: Task<(SavedPreview, BuiltPreview)?, Never>?
+        private var hasArrived = false
+        private var pages: (saved: SavedPreview, built: BuiltPreview)?
+        var site: URL? { pages?.saved.site }
+
+        init(_ root: URL) {
+            let loading = Task.detached(priority: .userInitiated) { () -> (SavedPreview, BuiltPreview)? in
                 guard let saved = SavedPreview.open(root, engine: Workspace.engineURL, language: DesktopExport.readerLanguage)
                 else { return nil }
                 return (saved, BuiltPreview(saved.site))
-            }.value
-            guard let (saved, built) = loaded else { return false }
+            }
+            self.loading = loading
+            Task {
+                let pages = await loading.value
+                hasArrived = true
+                if self.loading != nil { self.pages = pages }
+            }
+        }
+
+        /// Waits a moment for the pages, which mostly take a few milliseconds.
+        /// With them the window goes from one book to the next in one step,
+        /// without being arranged for a book that has no pages yet.
+        func arrive() async {
+            for _ in 0..<50 where !hasArrived { try? await Task.sleep(for: .milliseconds(2)) }
+        }
+
+        /// The pages if they are there, which whoever takes them deletes.
+        func takeReady() -> (saved: SavedPreview, built: BuiltPreview)? {
+            guard let pages else { return nil }
+            self.pages = nil
+            loading = nil
+            return pages
+        }
+
+        /// The pages, which whoever takes them deletes.
+        func take() -> Task<(SavedPreview, BuiltPreview)?, Never> {
+            defer { loading = nil }
+            return loading ?? Task { nil }
+        }
+
+        /// Deletes the pages if the book did not open after all.
+        func discard() {
+            pages = nil
+            guard let loading else { return }
+            self.loading = nil
+            Task.detached {
+                guard let (saved, _) = await loading.value else { return }
+                try? FileManager.default.removeItem(at: saved.site.deletingLastPathComponent())
+            }
+        }
+    }
+
+    /// Shows the pages the book had last time while its folder is still being
+    /// read, then builds it again if a file changed since. Returns whether
+    /// there were any to show.
+    private func showSavedPreview(_ folder: FolderSession, from pages: OpeningPages) -> Task<Bool, Never> {
+        if let (saved, built) = pages.takeReady() {
+            show(saved, built, in: folder)
+            return Task { true }
+        }
+        let revision = previewRevision
+        let loading = pages.take()
+        return Task { [weak self, weak folder] in
+            guard let (saved, built) = await loading.value else { return false }
             guard let self, let folder, !Task.isCancelled, self.folder === folder, showsFileDocument, preview == nil,
                   folder.selected == nil, revision == previewRevision else {
                 try? FileManager.default.removeItem(at: saved.site.deletingLastPathComponent())
                 return false
             }
-            projectSidebarVisible = true
-            install(built, in: folder)
-            uncheckedPreview = saved.site
-            Task { [weak self, weak folder] in
-                let isCurrent = await Task.detached(priority: .userInitiated) { saved.isCurrent(for: root) }.value
-                guard let self, let folder, self.folder === folder, uncheckedPreview == saved.site else { return }
-                if isCurrent, revision == previewRevision {
-                    uncheckedPreview = nil
-                } else {
-                    previewNeedsRefresh = true
-                    refreshInlinePreview()
-                }
-            }
+            show(saved, built, in: folder)
             return true
+        }
+    }
+
+    private func show(_ saved: SavedPreview, _ built: BuiltPreview, in folder: FolderSession) {
+        let revision = previewRevision
+        let root = folder.root
+        projectSidebarVisible = true
+        install(built, in: folder)
+        uncheckedPreview = saved.site
+        Task { [weak self, weak folder] in
+            let isCurrent = await Task.detached(priority: .userInitiated) { saved.isCurrent(for: root) }.value
+            guard let self, let folder, self.folder === folder, uncheckedPreview == saved.site else { return }
+            if isCurrent, revision == previewRevision {
+                uncheckedPreview = nil
+            } else {
+                previewNeedsRefresh = true
+                refreshInlinePreview()
+            }
         }
     }
 
@@ -3464,7 +3536,10 @@ private final class Workspace: ObservableObject {
         epub = nil
         inlineEdits = nil
         previewNeedsRefresh = false
-        if let preview { removePreview(preview) }
+        if let preview {
+            // A book has hundreds of pages, and the next one is waiting.
+            Task.detached { try? FileManager.default.removeItem(at: preview.deletingLastPathComponent()) }
+        }
         preview = nil
         uncheckedPreview = nil
         readingChapter = nil

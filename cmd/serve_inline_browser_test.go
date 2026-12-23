@@ -123,7 +123,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			viewport,
 			chromedp.Navigate(address),
 			openLink,
-			chromedp.Poll[chromedp.Void](`location.pathname === '/chapter.html' && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`),
+			chromedp.Poll[chromedp.Void](`location.pathname === '/chapter.html' && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' &&
+				!document.querySelector('.page-rest')`), // The end of a chapter comes in after its first frame.
 		)
 	}
 

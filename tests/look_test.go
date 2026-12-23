@@ -93,7 +93,7 @@ func TestStylesheetsUseTheSharedLook(t *testing.T) {
 func TestEverySharedNameExists(t *testing.T) {
 	light, _, _ := lookNames(t)
 	// Set by a script, the app or the rule around it.
-	set := map[string]bool{"reader-text": true, "reader-measure": true, "reader-gutter": true, "reader-contents-width": true,
+	set := map[string]bool{"reader-text": true, "reader-measure": true, "reader-character": true, "reader-gutter": true, "reader-contents-width": true,
 		"reader-accent-light": true, "reader-accent-dark": true}
 	for _, file := range lookStylesheets {
 		for _, m := range regexp.MustCompile(`var\(--((?:reader|size|corner)-[\w-]+|quick|slow)`).FindAllStringSubmatch(readText(t, file), -1) {

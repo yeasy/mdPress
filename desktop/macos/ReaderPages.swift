@@ -16,6 +16,8 @@ final class ReaderPages: NSObject, WKURLSchemeHandler {
     // Names the book, so that a window showing two books can tell them apart.
     private let host: String
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Whether WebKit has had anything from this book.
+    private(set) var hasAnswered = false
 
     init(_ directory: URL) {
         let directory = directory.resolvingSymlinksInPath()
@@ -45,6 +47,42 @@ final class ReaderPages: NSObject, WKURLSchemeHandler {
             guard FileManager.default.contentsEqual(atPath: file.path, andPath: other.path) else { return false }
         }
         return true
+    }
+
+    var cover: URL { directory.appendingPathComponent("index.html") }
+
+    /// The page with this reading position, also when its file has a new name.
+    func chapter(at position: ReadingPosition?) -> URL? {
+        guard let position else { return nil }
+        return chapter(named: position.chapter) ?? renamedChapter(titled: position.chapterTitle)
+    }
+
+    func chapter(named path: String) -> URL? {
+        guard !path.contains("\\"), path.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let url = directory.appendingPathComponent(path)
+        guard url.pathExtension.lowercased() == "html", contains(url),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return url
+    }
+
+    private struct ChapterEntry: Decodable {
+        let t: String
+        let f: String?
+    }
+
+    private func renamedChapter(titled title: String?) -> URL? {
+        let index = directory.appendingPathComponent("search-index.json")
+        guard let title, !title.isEmpty, contains(index),
+              let data = try? Data(contentsOf: index),
+              let entries = try? JSONDecoder().decode([ChapterEntry].self, from: data) else { return nil }
+        let paths = entries.filter { $0.t == title }.compactMap(\.f)
+        guard paths.count == 1 else { return nil }
+        return chapter(named: paths[0])
+    }
+
+    func contains(_ url: URL) -> Bool {
+        url.isFileURL && url.resolvingSymlinksInPath().path.hasPrefix(directory.path + "/")
     }
 
     func address(of file: URL) -> URL? {
@@ -88,6 +126,7 @@ final class ReaderPages: NSObject, WKURLSchemeHandler {
             task.didReceive(response)
             task.didReceive(answer.data)
             task.didFinish()
+            self?.hasAnswered = true
         }
     }
 

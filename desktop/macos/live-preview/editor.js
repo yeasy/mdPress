@@ -617,6 +617,24 @@ function pasteImage(event) {
   reader.readAsDataURL(files[0]);
 }
 
+// Some Macs have a system font whose ideographs are wider than 1em, which no
+// CSS unit tells. There a line needs a wider column, as in a book's page.
+function widenForFont(signal) {
+  const root = document.documentElement;
+  const ruler = document.createElement("i");
+  ruler.className = "prose-ruler";
+  ruler.setAttribute("aria-hidden", "true");
+  document.body.append(ruler);
+  const observer = new ResizeObserver(() => {
+    const width = ruler.getBoundingClientRect().width;
+    const size = 48 * parseFloat(getComputedStyle(ruler).fontSize);
+    if (width > size + 0.5) root.style.setProperty("--reader-character", String(width / size));
+    else if (width) root.style.removeProperty("--reader-character");
+  });
+  observer.observe(ruler);
+  signal.addEventListener("abort", () => { observer.disconnect(); ruler.remove(); });
+}
+
 function open(text, options = {}) {
   pendingImage = null;
   if (typeof text !== "string") return false;
@@ -709,6 +727,7 @@ function open(text, options = {}) {
     parent: document.getElementById("editor"),
   });
   editor = view;
+  widenForFont(signal);
   // A font change can wrap lines without resizing the scroller. Remeasure
   // the drawn caret and selection without changing the undo history.
   document.addEventListener("mdpress-typography", () => {

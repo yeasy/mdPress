@@ -20,7 +20,7 @@ import (
 // the stack the client-side loaders have always configured, so a diagram
 // looks the same whether it was drawn at build time or in the reader's
 // browser, and CJK labels find a face on every platform.
-const fontFamily = `"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif`
+const fontFamily = `"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif,-apple-system`
 
 // setupJS configures Mermaid on the render page and defines the function each
 // diagram is drawn with. The settings are part of every cache key (see

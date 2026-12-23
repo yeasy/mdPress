@@ -536,6 +536,9 @@ enum ReaderPositionBridge {
             // call takes over first.
             let showing = 0;
             function whenSettled(show) {
+                // A new chapter is laid out no further than its first screens
+                // until those have been drawn.
+                document.querySelector(".page-rest")?.classList.remove("page-rest");
                 const turn = ++showing;
                 const loaded = picturesLoaded();
                 return loaded ? loaded.then(() => turn === showing && show()) : show();

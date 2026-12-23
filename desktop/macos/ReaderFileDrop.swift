@@ -72,6 +72,15 @@ final class FileDropWebView: WKWebView {
     private var isPageHandlingKey = false
     private var dropSequence: Int?
 
+    /// Drops the keys meant for a page that is going away.
+    func forgetKeys() {
+        typedKeys.removeAll()
+        waitingKeys.removeAll()
+        holdingSince = nil
+        isPageHandlingKey = false
+        pageChecks += 1
+    }
+
     override func keyDown(with event: NSEvent) {
         guard !hold(event) else { return }
         super.keyDown(with: event)

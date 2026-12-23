@@ -2165,6 +2165,7 @@
       }
       closeEditor(current, false);
     }
+    if (nextAfterReload || focusAfterReload) mdpress.showWholeChapter?.();
     if (settled) {
       // The router has replaced the chapter, so only release editor resources.
       settled.passage.destroy();

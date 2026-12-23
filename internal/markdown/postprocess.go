@@ -245,7 +245,7 @@ func processMathFences(html string) string {
 // Only include this when the HTML contains .mermaid elements.
 func mermaidScript() string {
 	return `<script src="` + utils.MermaidCDNURL + `"></script>
-<script>mermaid.initialize({startOnLoad:true,theme:'default',securityLevel:'strict',themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}});</script>`
+<script>mermaid.initialize({startOnLoad:true,theme:'default',securityLevel:'strict',themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif,-apple-system'}});</script>`
 }
 
 // NeedsMermaid reports whether the HTML contains any Mermaid diagram elements.

@@ -771,6 +771,109 @@ func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 	}
 }
 
+// Some Macs draw the ideographs of the system font wider than 1em. A line of
+// 48 characters still fits there, and no line holds 49 anywhere.
+func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "阅读测试", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{
+		Title: "正文", Filename: "one.html",
+		Content: `<h1>正文</h1><p>` + strings.Repeat("国", 48) + `</p><p>` + strings.Repeat("国", 49) + `</p>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	const lines = `(async () => {
+		document.body.style.letterSpacing = SPACING;
+		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+		return [...document.querySelectorAll('.content > p')].map(p => {
+			const range = document.createRange();
+			range.selectNodeContents(p);
+			return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
+		});
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1920, 1000),
+		chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.WaitReady(chromedp.CSS(".content > p")),
+	); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	// 0.3px is what such a Mac adds at 16px.
+	for _, spacing := range []string{"'0.3px'", "''"} {
+		var got []int
+		if err := chromedp.Do(ctx, evalInto(strings.Replace(lines, "SPACING", spacing, 1), &got,
+			func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) })); err != nil {
+			t.Fatalf("spacing %s: %v", spacing, err)
+		}
+		if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+			t.Errorf("letter spacing %s: 48 and 49 characters take %v lines, want [1 2]", spacing, got)
+		}
+	}
+}
+
+// A long chapter shows its first screens before the rest of it is laid out.
+// The rest follows at once, and a jump into it still lands on its target.
+func TestSiteLongChapterComesInWhole(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "长章", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "首章", Filename: "one.html", Content: "<h1>首章</h1><p>开头。</p>"})
+	long := "<h1>长章</h1>" + strings.Repeat("<p>"+strings.Repeat("这是很长的一段正文。", 30)+"</p>", 80) +
+		`<h2 id="late">后面的一节</h2><pre><code>` + strings.Repeat("wide ", 200) + "</code></pre>" +
+		strings.Repeat("<p>"+strings.Repeat("这是很长的一段正文。", 30)+"</p>", 20)
+	gen.AddChapter(SiteChapter{Title: "长章", Filename: "two.html", Content: long})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	const turn = `(async () => {
+		const main = document.querySelector('.content'), result = { held: false };
+		new MutationObserver(() => { if (main.querySelector('.page-rest')) result.held = true; })
+			.observe(main, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+		window.sameDocument = true;
+		window.__mdpressNavigate(ADDRESS);
+		while (!main.querySelector('#late') || main.querySelector('.page-rest')) await new Promise(done => setTimeout(done, 10));
+		// The page may still be scrolling to its section.
+		for (let at = NaN; at !== scrollY; ) { at = scrollY; await new Promise(done => setTimeout(done, 300)); }
+		const late = main.querySelector('#late').getBoundingClientRect();
+		result.same = window.sameDocument === true;
+		result.late = late.top;
+		result.high = late.height;
+		result.scrolls = main.querySelector('pre').tabIndex === 0;
+		result.window = innerHeight;
+		return result;
+	})()`
+	var start, jump struct {
+		Held, Same, Scrolls bool
+		Late, High, Window  float64
+	}
+	await := func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1200, 800),
+		chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.WaitReady(chromedp.CSS(".page-nav a.next")),
+		evalInto(strings.Replace(turn, "ADDRESS", "'two.html'", 1), &start, await),
+		chromedp.Navigate(srv.URL+"/one.html?again"),
+		chromedp.WaitReady(chromedp.CSS(".page-nav a.next")),
+		evalInto(strings.Replace(turn, "ADDRESS", "'two.html#late'", 1), &jump, await),
+	); err != nil {
+		t.Fatalf("turn: %v", err)
+	}
+	if !start.Held || !start.Same || !start.Scrolls || start.High == 0 || start.Late < 3*start.Window {
+		t.Errorf("a chapter from its start should hold its later blocks, then lay them all out: %+v", start)
+	}
+	if !jump.Same || !jump.Scrolls || jump.Late < 0 || jump.Late > jump.Window/2 {
+		t.Errorf("a jump should land on its section: %+v", jump)
+	}
+}
+
 // TestSiteSidebarScrollsToActiveOnLoad reproduces the fresh-load race: the
 // nav-activation pass runs from the bottom-of-body script, which can execute
 // before the external stylesheet has applied, so scrollIntoView computed the

@@ -17,7 +17,7 @@ import (
 // of a CSS property declaration (semicolons, braces, backslashes, angle brackets).
 var cssValueSafe = regexp.MustCompile(`^[^;{}<>\\]*$`)
 
-const defaultCJKMonoFontFamily = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans Mono CJK SC', monospace"
+const defaultCJKMonoFontFamily = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans Mono CJK SC', monospace, -apple-system"
 
 // Theme defines the document theme styling.
 type Theme struct {

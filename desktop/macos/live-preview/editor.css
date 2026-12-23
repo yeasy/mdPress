@@ -37,6 +37,12 @@ body {
 .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--reader-link) 29%, transparent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--reader-link); margin-left: -1px; }
 .cm-editor .cm-line { padding: 0; }
+/* 48 characters, to see how wide the font draws them. */
+.prose-ruler {
+  position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
+  white-space: nowrap; font: var(--size-16) var(--prose);
+}
+.prose-ruler::before { content: "国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国国"; }
 .cm-editor .cm-panels { background: var(--reader-soft); color: var(--reader-ink); border-color: var(--reader-line); }
 .cm-editor .cm-search { padding: .55rem 1.9rem .55rem .65rem; font: var(--size-13)/1.65 var(--prose); }
 .cm-editor .cm-search .cm-textfield { width: 13rem; margin: .15rem .4rem .15rem 0; padding: .22rem .5rem; font-size: var(--size-13); border-radius: var(--corner-s); background: var(--reader-paper); color: var(--reader-ink); border-color: var(--reader-line); }

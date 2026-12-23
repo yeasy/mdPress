@@ -43,7 +43,7 @@
         if (src) { nodes[i].removeAttribute('data-processed'); nodes[i].textContent = src; }
       }
       try {
-        window.mermaid.initialize({ startOnLoad: false, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
+        window.mermaid.initialize({ startOnLoad: false, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif,-apple-system' } });
         if (window.mermaid.run) { Promise.resolve(window.mermaid.run({ nodes: nodes })).catch(function (e) { console.warn('[mdpress] Mermaid re-render failed', e); }); }
         else if (window.mermaid.init) { window.mermaid.init(undefined, nodes); }
       } catch (e) { console.warn('[mdpress] Mermaid re-render failed', e); }
@@ -445,6 +445,7 @@
   }
 
   function scrollToHashTarget(hash) {
+    showRest();
     var target = hashTarget(hash);
     if (target) {
       if (!pages.show(target)) target.scrollIntoView({behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start'});
@@ -605,13 +606,15 @@
         return headings[i].id;
       }
     }
-    // Fallback: find topmost heading above viewport
-    for (var k = headings.length - 1; k >= 0; k--) {
-      if (headings[k].getBoundingClientRect().top <= 140) {
-        return headings[k].id;
-      }
-    }
-    return null;
+    return passedHeading(headings);
+  }
+
+  // The last heading scrolled past. Asked from the top, so that a new chapter
+  // is not laid out to its end for it.
+  function passedHeading(list) {
+    var passed = null;
+    for (var k = 0; k < list.length && list[k].getBoundingClientRect().top <= 140; k++) passed = list[k].id;
+    return passed;
   }
 
   function setupHeadingObserver() {
@@ -835,9 +838,7 @@
       }
       if (!activeId) {
         // Fallback: find topmost heading above viewport
-        for (var k = tocHeadings.length - 1; k >= 0; k--) {
-          if (tocHeadings[k].getBoundingClientRect().top <= 140) { activeId = tocHeadings[k].id; break; }
-        }
+        activeId = passedHeading(tocHeadings);
       }
       var links = pageTocNav.querySelectorAll('.toc-link');
       for (var j = 0; j < links.length; j++) {
@@ -931,7 +932,7 @@
             nodes[j].setAttribute('data-mermaid-src', nodes[j].textContent);
           }
         }
-        window.mermaid.initialize({ startOnLoad: true, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
+        window.mermaid.initialize({ startOnLoad: true, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif,-apple-system' } });
         if (window.mermaid.run) {
           // A diagram that fails to parse rejects asynchronously, past the try below.
           Promise.resolve(window.mermaid.run({ nodes: nodes })).catch(function (e) { console.warn('[mdpress] Mermaid render failed', e); });
@@ -1131,12 +1132,69 @@
     }
   }
 
+  // A chapter shown from its first line needs only its first screens laid out
+  // at once. What follows waits outside the layout until those are drawn: the
+  // whole text is on the page, but a long chapter takes no longer to appear
+  // than a short one.
+  var rest = null;
+  function holdRest(from) {
+    if (rest) rest.classList.remove('page-rest');
+    rest = from || null;
+    if (rest) rest.classList.add('page-rest');
+  }
+
+  function measurePart(from, until) {
+    var follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    if (window.__measureBlocks) window.__measureBlocks(mainContent, function(el) {
+      return (!from || el === from || !!(from.compareDocumentPosition(el) & follows)) &&
+        (!until || !(el === until || until.compareDocumentPosition(el) & follows));
+    });
+  }
+
+  function showRest() {
+    if (!rest) return;
+    var from = rest;
+    holdRest(null);
+    measurePart(from, null);
+  }
+
+  // For whatever goes to a place in a chapter that may just have been shown.
+  mdpress.showWholeChapter = showRest;
+  ['keydown', 'pointerdown', 'wheel'].forEach(function(type) {
+    window.addEventListener(type, showRest, { capture: true, passive: true });
+  });
+
+  // Takes in blocks until they fill the window, then measures them. Folding a
+  // long one can make room for more.
+  function measureFirstScreens() {
+    function short() {
+      return rest && rest.getBoundingClientRect().top + window.scrollY <= window.innerHeight * 1.25;
+    }
+    var from = null;
+    do {
+      while (short()) {
+        var next = rest;
+        for (var i = 0; i < 4 && next; i++) next = next.nextElementSibling;
+        holdRest(next);
+      }
+      measurePart(from, rest);
+      from = rest;
+    } while (short());
+    if (!rest) return;
+    var held = rest;
+    function show() { if (held === rest) showRest(); }
+    // A page that is hidden draws no frames.
+    requestAnimationFrame(function() { setTimeout(show); });
+    setTimeout(show, 200);
+  }
+
   // fromStart says that the new page is shown from its first line.
   function replacePageContent(payload, patch, fromStart) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
     if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
     else mainContent.innerHTML = payload.contentHTML;
+    holdRest(fromStart && !pages.active && mainContent.children[8]);
     recordBlocks(payload.contentHTML);
     document.title = payload.title;
     showMetadata(payload.metadata);
@@ -1157,7 +1215,7 @@
     if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
     // The number of pages depends on all of the text.
     mdpress.wrapPhrases(mainContent, fromStart && !pages.active);
-    if (window.__measureBlocks) window.__measureBlocks(mainContent);
+    measureFirstScreens();
     pages.changed(!patch);
     return held;
   }
@@ -2632,6 +2690,25 @@
     window.addEventListener('load', measure);
   })();
 
+  /* ===== Line Length ===== */
+  (function() {
+    /* Some Macs have a system font whose ideographs are wider than 1em, which
+       no CSS unit tells. There a line of 48 characters needs a wider column. */
+    var root = document.documentElement;
+    if (!window.ResizeObserver || !/^(zh|ja|ko)\b/.test(root.lang)) return;
+    var ruler = document.createElement('i');
+    ruler.className = 'prose-ruler';
+    ruler.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(ruler);
+    // Told after layout and before the page is drawn.
+    new ResizeObserver(function() {
+      var width = ruler.getBoundingClientRect().width;
+      var size = 48 * parseFloat(getComputedStyle(ruler).fontSize);
+      if (width > size + 0.5) root.style.setProperty('--reader-character', String(width / size));
+      else if (width) root.style.removeProperty('--reader-character');
+    }).observe(ruler);
+  })();
+
   /* ===== Code Block Copy Buttons ===== */
   (function() {
     function codeLanguage(pre) {
@@ -2740,8 +2817,9 @@
         ['tabindex', 'role', 'aria-label', 'data-mdpress-scroll'].forEach(function(name) { el.removeAttribute(name); });
       }
     }
-    function markScrollRegions(root) {
+    function markScrollRegions(root, includes) {
       var regions = Array.from((root || document).querySelectorAll('.content pre, .content .table-scroll'));
+      if (includes) regions = regions.filter(includes);
       markRegions(regions);
       if (scrollObserver) regions.forEach(function(el) { scrollObserver.observe(el); });
     }
@@ -2762,9 +2840,10 @@
     mdpress.wrapPhrases(document.querySelector('.content'));
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
-    window.__measureBlocks = function(root) {
-      mdpress.fitTallBlocks(root, __ui);
-      markScrollRegions(root);
+    // Measures the blocks in root, or only those that includes accepts.
+    window.__measureBlocks = function(root, includes) {
+      mdpress.fitTallBlocks(root, __ui, includes);
+      markScrollRegions(root, includes);
     };
   })();
 

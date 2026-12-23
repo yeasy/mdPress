@@ -426,6 +426,9 @@ type wsClient struct {
 - `desktop/app` 的界面进程在沙箱中运行，只能使用 `preload.cjs` 提供的接口。文件读写和引擎调用都在主进程中，导出时禁用插件和原始 HTML。
 - `desktop/macos` 的 `LocalHistory.swift` 把 Markdown 文件的旧版本存放在 Application Support，每个版本是一份完整文件。`MarkdownDraft.save` 会留存被替换的内容。收到其他应用的改动时，磁盘上已是新内容，因此旧文本取自上一次的内存搜索索引。独立测试不设置 `LocalHistory.shared`，不会写入真实的历史记录。
 - 图书阅读器从 `mdpress-book://` 载入页面（`ReaderPages.swift`），因为 WebKit 不允许从磁盘打开的页面读取其他页面。这样站点脚本就能像已发布的网站一样，只替换正文来翻章。翻章前脚本会先询问应用（`mdpressTurnPage`），由应用结束页内编辑，并交接阅读位置。自带脚本的章节仍作为新页面载入。
+- 网页视图不随一本书的阅读器一起销毁（`ReaderWebPage.swift`）。下一本书在同一个视图里打开，省去启动 WebKit 进程；`ReaderActions.openAhead` 在重新布置窗口之前就开始载入页面。三秒内没有打开别的书，视图就会释放。`Workspace.OpeningPages` 先取出保存的预览，窗口因此直接从一本书换到另一本，只变化一次。
+- 翻到一章的开头时，`site.js` 给首屏之后的那个块加上 `page-rest` 类，它和后面的内容要等第一帧画出后才参与排版。要跳到刚显示的章节中某处的代码，应先调用 `mdpress.showWholeChapter()`。
+- `site.js` 和 Markdown 编辑器用隐藏的 `.prose-ruler` 量出 48 个字的宽度，因为没有 CSS 单位能反映系统字体的汉字宽度。汉字宽于 1em 时，`--reader-character` 会加宽正文栏。
 - 保存后，阅读器保留当前页面，由 `window.__mdpressShowRebuilt` 只换入有变化的块。书的样式、图片等文件有变化，或当前章节已不存在时，应用会另开一个阅读器（`ReaderPages.sharesFiles`）。
 - 未保存的文字由 `drafts.cjs` 写入用户数据目录，每个会话一个文件，保存或放弃后删除。恢复时保留原文件的版本标识，外部改动仍会提示冲突。
 

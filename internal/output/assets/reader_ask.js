@@ -490,6 +490,7 @@
     const unique = hits.filter(el => !hits.some(other => other !== el && el.contains(other)));
     const mark = unique.length === 1 ? unique[0] : heading;
     if (mark && article.contains(mark)) {
+      window.mdpress?.showWholeChapter?.();
       mark.scrollIntoView({ block: 'center' });
       mark.classList.add('reader-ask-target');
       setTimeout(() => mark.classList.remove('reader-ask-target'), 2200);
