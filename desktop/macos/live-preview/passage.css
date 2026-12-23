@@ -1,5 +1,8 @@
 /* A passage opened in a book's page, in the browser and in the Mac app. It looks
    as the page does: links and tags are the page's own elements. */
+/* Keep the marker and the first line in one line box. Older WebKit puts
+   the marker on a line of its own before a block-level editor. */
+li .mdpress-inline-edit:has(> .md-list-passage) { display: inline-block; width: 100%; vertical-align: top; }
 .mdpress-inline-edit .md-strong { font-weight: bolder; }
 .mdpress-inline-edit .md-emphasis { font-style: italic; }
 .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
@@ -24,7 +27,10 @@
 /* The editor's own empty images would make a hidden fence taller, and without
    them it would have no height. */
 .mdpress-inline-code .cm-widgetBuffer { position: absolute; }
-.mdpress-inline-code .md-code-line { min-height: 1lh; }
+/* Only the hidden fences need a minimum. Some WebKit versions round text
+   lines down to whole pixels but keep a fractional minimum on each row. */
+.mdpress-fence-open .md-code-line:first-child,
+.mdpress-fence-closed .md-code-line:last-child { min-height: 1lh; }
 /* Highlighted words keep their colors; the box around them has its own. */
 .mdpress-inline-edit.mdpress-inline-code.chroma.chroma { background: none; color: inherit; }
 /* Long lines run on and scroll, as they do when read. */
