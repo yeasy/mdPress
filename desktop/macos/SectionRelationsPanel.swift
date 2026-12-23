@@ -55,9 +55,10 @@ final class SectionRelations: ObservableObject {
         buildTask?.cancel()
         // The last book's graph answers until the new one is ready, so a
         // rebuild after a save doesn't flash the panel empty.
+        let previous = graph
         buildTask = Task { [weak self] in
             let worker = Task.detached(priority: .utility) { () -> Result<BookSectionGraph, Error> in
-                Result { try BookSectionGraph.build(in: directory) }
+                Result { try BookSectionGraph.build(in: directory, reusing: previous) }
             }
             let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard let self, !Task.isCancelled, self.directory == directory else { return }
@@ -74,6 +75,9 @@ final class SectionRelations: ObservableObject {
             if isFollowing { show() }
         }
     }
+
+    /// Waits for the graph being built, if any.
+    func finishPreparing() async { await buildTask?.value }
 
     /// Follows the reader to `position` in the book built at `directory`.
     func follow(_ position: ReadingPosition?, in directory: URL) {

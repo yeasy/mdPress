@@ -1603,9 +1603,15 @@ private final class Workspace: ObservableObject {
                 await readKnowledgePages(for: directory)
             }
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
-            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.isEnabled,
-                  BookKnowledgePreparation.canDoMoreWork else { return }
-            await readKnowledgePages(for: directory)
+            await sectionRelations.finishPreparing()
+            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.isEnabled else { return }
+            if BookKnowledgePreparation.canDoMoreWork { await readKnowledgePages(for: directory) }
+            guard !Task.isCancelled, preview == directory else { return }
+            if let root = folder?.root {
+                await Task.detached(priority: .utility) {
+                    SavedPreview.addIndexes(of: directory, to: root, language: DesktopExport.readerLanguage)
+                }.value
+            }
             guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
             // A project's Graph needs the engine; a built book's is read here.
             if folder == nil, knowledgeMapTask == nil, !showsKnowledgeMap, case .loading = knowledgeMapState {

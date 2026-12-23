@@ -59,53 +59,37 @@ struct BookSectionGraph: Sendable {
         }
     }
 
-    let sections: [Section]
+    let sections: Sections
     let revision = UUID()
-    private let texts: [String]
-    private let ids: [String: Int]
-    private let links: [Link]
-    private let terms: [Term]
-    private let vectors: [[(term: Int, weight: Double)]]
-    private let postings: [[(section: Int, weight: Double)]]
-    private let words: [String]
-
-    private struct Link: Hashable, Sendable {
-        let from: Int
-        let to: Int
-        let context: String
-    }
-
-    private struct Term: Sendable {
-        let title: String
-        let key: String
-        let target: Int
-    }
+    private let stored: Stored
 
     // MARK: - Questions
 
     func section(for position: ReadingPosition) -> Section? {
-        if let anchor = position.anchor, let index = ids[Self.id(position.chapter, anchor)] { return sections[index] }
-        return ids[Self.id(position.chapter, nil)].map { sections[$0] }
+        if let anchor = position.anchor, let index = stored.place(of: Self.id(position.chapter, anchor)) { return sections[index] }
+        return stored.place(of: Self.id(position.chapter, nil)).map { sections[$0] }
     }
 
     func relations(for section: Section) -> Relations {
-        guard let index = ids[section.id] else {
+        guard let index = stored.place(of: section.id) else {
             return Relations(section: section, incoming: [], incomingToChapter: [], outgoing: [], mentions: [], related: [])
         }
         var incoming: [Reference] = [], toChapter: [Reference] = [], outgoing: [Reference] = []
         var seenIn = Set<Int>(), seenOut = Set<Int>()
-        for link in links {
-            if link.to == index, seenIn.insert(link.from).inserted {
-                incoming.append(Reference(section: sections[link.from], context: link.context))
-            } else if section.anchor != nil, sections[link.to].chapter == section.chapter, sections[link.to].anchor == nil,
-                      sections[link.from].chapter != section.chapter, seenIn.insert(link.from).inserted {
-                toChapter.append(Reference(section: sections[link.from], context: link.context))
+        let chapter = stored.chapter(of: index)
+        for link in 0..<stored.contexts.count {
+            let from = Int(stored.links[link * 2]), to = Int(stored.links[link * 2 + 1])
+            if to == index, seenIn.insert(from).inserted {
+                incoming.append(Reference(section: sections[from], context: stored.contexts[link]))
+            } else if section.anchor != nil, stored.chapter(of: to) == chapter, !stored.hasAnchor(to),
+                      stored.chapter(of: from) != chapter, seenIn.insert(from).inserted {
+                toChapter.append(Reference(section: sections[from], context: stored.contexts[link]))
             }
-            if link.from == index, seenOut.insert(link.to).inserted {
-                outgoing.append(Reference(section: sections[link.to], context: link.context))
+            if from == index, seenOut.insert(to).inserted {
+                outgoing.append(Reference(section: sections[to], context: stored.contexts[link]))
             }
         }
-        let linkedChapters = Set(outgoing.map(\.section.chapter))
+        let linkedChapters = Set(seenOut.map(stored.chapter(of:)))
         let mentions = mentions(in: index, skipping: linkedChapters)
         let shown = seenIn.union(seenOut)
         return Relations(section: section, incoming: incoming, incomingToChapter: Array(toChapter.prefix(8)),
@@ -114,25 +98,25 @@ struct BookSectionGraph: Sendable {
 
     /// The names prose may give a section, longest first, and the section each names.
     var mentionTargets: [(key: String, title: String, section: Section)] {
-        terms.map { ($0.key, $0.title, sections[$0.target]) }
+        stored.termKeys.indices.map { (stored.termKeys[$0], stored.termTitles[$0], sections[Int(stored.termTargets[$0])]) }
     }
 
-    private func mentions(in index: Int, skipping linkedChapters: Set<String>) -> [Mention] {
-        let original = texts[index]
+    private func mentions(in index: Int, skipping linkedChapters: Set<UInt32>) -> [Mention] {
+        let original = stored.texts[index]
         guard !original.isEmpty else { return [] }
         let text = original.lowercased()
-        let chapter = sections[index].chapter
+        let chapter = stored.chapter(of: index)
         var found: [Mention] = []
         var matchedKeys: [String] = []
         var targets = Set<Int>()
-        for term in terms {
-            let target = sections[term.target]
-            guard target.chapter != chapter, !linkedChapters.contains(target.chapter), !targets.contains(term.target),
-                  !matchedKeys.contains(where: { $0.contains(term.key) }),
-                  BookKnowledgeMap.containsTerm(term.key, in: text) else { continue }
-            targets.insert(term.target)
-            matchedKeys.append(term.key)
-            found.append(Mention(term: term.title, target: target, excerpt: Self.excerpt(around: term.key, in: original)))
+        for term in stored.termKeys.indices {
+            let target = Int(stored.termTargets[term]), itsChapter = stored.chapter(of: target)
+            guard itsChapter != chapter, !linkedChapters.contains(itsChapter), !targets.contains(target) else { continue }
+            let key = stored.termKeys[term]
+            guard !matchedKeys.contains(where: { $0.contains(key) }), BookKnowledgeMap.containsTerm(key, in: text) else { continue }
+            targets.insert(target)
+            matchedKeys.append(key)
+            found.append(Mention(term: stored.termTitles[term], target: sections[target], excerpt: Self.excerpt(around: key, in: original)))
             if found.count == 12 { break }
         }
         return found
@@ -140,25 +124,25 @@ struct BookSectionGraph: Sendable {
 
     private func related(to index: Int, excluding shown: Set<Int>) -> [Related] {
         var scores: [Int: Double] = [:]
-        for (term, weight) in vectors[index] {
-            for (other, otherWeight) in postings[term] where other != index {
-                scores[other, default: 0] += weight * otherWeight
+        for (term, weight) in stored.vector(of: index) {
+            for entry in stored.list(of: term) where Int(stored.listSections[entry]) != index {
+                scores[Int(stored.listSections[entry]), default: 0] += weight * stored.listWeights[entry]
             }
         }
-        let chapter = sections[index].chapter
+        let chapter = stored.chapter(of: index)
         // At most two matches from a chapter, so the list spans the book.
-        var perChapter: [String: Int] = [:]
-        let best = scores.filter { $0.value >= Self.relatedThreshold && sections[$0.key].chapter != chapter && !shown.contains($0.key) }
+        var perChapter: [UInt32: Int] = [:]
+        let best = scores.filter { $0.value >= Self.relatedThreshold && stored.chapter(of: $0.key) != chapter && !shown.contains($0.key) }
             .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
             .filter { match in
-                perChapter[sections[match.key].chapter, default: 0] += 1
-                return perChapter[sections[match.key].chapter]! <= 2
+                perChapter[stored.chapter(of: match.key), default: 0] += 1
+                return perChapter[stored.chapter(of: match.key)]! <= 2
             }
             .prefix(5)
-        let own = Dictionary(uniqueKeysWithValues: vectors[index].map { ($0.term, $0.weight) })
-        let mine = texts[index].lowercased()
+        let own = Dictionary(uniqueKeysWithValues: stored.vector(of: index))
+        let mine = stored.texts[index].lowercased()
         return best.map { other, score in
-            Related(section: sections[other], shared: sharedNames(mine, texts[other].lowercased(), own: own, other: other),
+            Related(section: sections[other], shared: sharedNames(mine, stored.texts[other].lowercased(), own: own, other: other),
                     score: score)
         }
     }
@@ -167,16 +151,19 @@ struct BookSectionGraph: Sendable {
     /// pages and sections both name, or else the words that weigh most in both.
     private func sharedNames(_ first: String, _ second: String, own: [Int: Double], other: Int) -> [String] {
         var names: [String] = []
-        for term in terms where names.count < 3 {
-            guard !names.contains(where: { $0.lowercased().contains(term.key) }),
-                  BookKnowledgeMap.containsTerm(term.key, in: first), BookKnowledgeMap.containsTerm(term.key, in: second)
+        for (term, key) in stored.termKeys.enumerated() where names.count < 3 {
+            guard !names.contains(where: { $0.lowercased().contains(key) }),
+                  BookKnowledgeMap.containsTerm(key, in: first), BookKnowledgeMap.containsTerm(key, in: second)
             else { continue }
-            names.append(term.title)
+            names.append(stored.termTitles[term])
         }
         if !names.isEmpty { return names }
-        let common = vectors[other].compactMap { term, weight in own[term].map { (term, $0 * weight) } }
-            .sorted { $0.1 > $1.1 }
-            .map { words[$0.0] }
+        var both: [(term: Int, weight: Double)] = []
+        for (term, weight) in stored.vector(of: other) {
+            if let mine = own[term] { both.append((term, mine * weight)) }
+        }
+        both.sort { $0.weight == $1.weight ? $0.term < $1.term : $0.weight > $1.weight }
+        let common = both.map { stored.words[$0.term] }
             .filter { $0.count >= 3 && $0.allSatisfy { !$0.isNumber } && $0.unicodeScalars.allSatisfy(\.isASCII)
                 && !Self.fillerWords.contains($0) }
         if !common.isEmpty { return Array(common.prefix(3)) }
@@ -238,50 +225,33 @@ struct BookSectionGraph: Sendable {
 
     // MARK: - Building
 
-    static func build(in directory: URL) throws -> BookSectionGraph {
-        let url = directory.appendingPathComponent("search-index.json")
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 24 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let decoder = JSONDecoder()
-        let entries = if let project = try? decoder.decode(ProjectIndex.self, from: data) {
-            project.entries
-        } else {
-            try decoder.decode([Entry].self, from: data)
+    /// Reads search-index.json in a built book, or the index an earlier
+    /// opening of the same pages left beside them. The words of sections that
+    /// `previous` also has are taken over from it.
+    static func build(in directory: URL, reusing previous: BookSectionGraph? = nil) throws -> BookSectionGraph {
+        let source = try BookIndexSource(in: directory)
+        let url = BookIndexFile.url(.graph, for: directory)
+        if let url, let file = BookIndexFile.open(url, kind: .graph, source: source.digest) {
+            return BookSectionGraph(Stored(file))
         }
-        return try BookSectionGraph(entries: entries)
+        let writer = try writer(for: source.entries(), reusing: previous?.stored)
+        return BookSectionGraph(Stored(writer.finish(.graph, source: source.digest, at: url)))
     }
 
-    private struct ProjectIndex: Decodable { let entries: [Entry] }
-
-    private struct Entry: Decodable {
-        let t: String
-        let f: String?
-        let x: String?
-        let l: [IndexLink]?
-        let i: Int?
-        let h: String?
-        let o: Int?
-        let e: Int?
-        /// On a page record, marks the book's generated glossary.
-        let d: Bool?
+    private init(_ stored: Stored) {
+        self.stored = stored
+        sections = Sections(stored: stored)
     }
 
-    private struct IndexLink: Decodable {
-        let t: String
-        let f: String?
-        let s: String?
-        let x: String?
-    }
-
-    private init(entries: [Entry]) throws {
-        var headingsByPage: [Int: [Entry]] = [:]
+    private static func writer(for entries: [BookIndexSource.Entry], reusing old: Stored?) throws -> BookIndexFile.Writer {
+        var headingsByPage: [Int: [BookIndexSource.Entry]] = [:]
         for entry in entries {
             if let page = entry.i, entries.indices.contains(page), entry.h?.isEmpty == false {
                 headingsByPage[page, default: []].append(entry)
             }
         }
         var sections: [Section] = [], texts: [String] = [], ids: [String: Int] = [:]
+        var chapters: [UInt32] = [], chapterNumbers: [String: UInt32] = [:]
         func add(_ chapter: String, _ chapterTitle: String, _ anchor: String?, _ title: String, _ text: String) {
             let key = Self.id(chapter, anchor)
             guard ids[key] == nil else { return }
@@ -289,13 +259,15 @@ struct BookSectionGraph: Sendable {
             sections.append(Section(id: key, chapter: chapter, chapterTitle: chapterTitle, anchor: anchor,
                                     title: title.trimmingCharacters(in: .whitespacesAndNewlines), order: sections.count))
             texts.append(text)
+            chapters.append(chapterNumbers[chapter, default: UInt32(chapterNumbers.count)])
+            chapterNumbers[chapter] = chapters.last
         }
         for (number, entry) in entries.enumerated() {
             if number.isMultiple(of: 128) { try Task.checkCancellation() }
             // The generated glossary lists terms; it has no sections of its own to relate.
             guard let chapter = entry.f, !chapter.isEmpty, entry.d != true, chapter != "glossary.html" else { continue }
             let text = (entry.x ?? "") as NSString
-            let headings = (headingsByPage[number] ?? []).compactMap { heading -> (Int, Entry)? in
+            let headings = (headingsByPage[number] ?? []).compactMap { heading -> (Int, BookIndexSource.Entry)? in
                 let start = heading.o ?? 0
                 guard let end = heading.e, end > start, start >= 0, end <= text.length else { return nil }
                 return (start, heading)
@@ -312,30 +284,122 @@ struct BookSectionGraph: Sendable {
             }
         }
 
-        var links: [Link] = [], seenLinks = Set<String>()
+        var links: [UInt32] = [], contexts: [String] = [], seenLinks = Set<Int>()
         for entry in entries {
             guard let chapter = entry.f, let pageLinks = entry.l else { continue }
             for link in pageLinks {
                 guard let from = ids[Self.id(chapter, link.s)] ?? ids[Self.id(chapter, nil)],
                       let to = link.f.flatMap({ ids[Self.id(link.t, $0)] }) ?? ids[Self.id(link.t, nil)],
-                      from != to, seenLinks.insert("\(from)>\(to)").inserted else { continue }
-                links.append(Link(from: from, to: to, context: (link.x ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
+                      from != to, seenLinks.insert(from * sections.count + to).inserted else { continue }
+                links += [UInt32(from), UInt32(to)]
+                contexts.append((link.x ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
 
-        self.sections = sections
-        self.texts = texts
-        self.ids = ids
-        self.links = links
-        self.terms = Self.terms(for: sections)
+        let terms = Self.terms(for: sections)
         try Task.checkCancellation()
-        (self.vectors, self.postings, self.words) = try Self.weights(sections: sections, texts: texts)
+        let order = sections.indices.sorted { sections[$0].id.utf8.lexicographicallyPrecedes(sections[$1].id.utf8) }
+        var writer = BookIndexFile.Writer()
+        writer.add(sections.flatMap { [$0.chapter, $0.chapterTitle, $0.anchor ?? "", $0.title] })
+        writer.add(zip(chapters, sections).flatMap { [$0, $1.anchor == nil ? 0 : 1] })
+        writer.add(order.map { sections[$0].id })
+        writer.add(order.map(UInt32.init))
+        writer.add(texts)
+        writer.add(links)
+        writer.add(contexts)
+        writer.add(terms.map(\.key))
+        writer.add(terms.map(\.title))
+        writer.add(terms.map { UInt32($0.target) })
+        try Self.addWeights(sections: sections, texts: texts, reusing: old, to: &writer)
+        return writer
+    }
+
+    private struct Term {
+        let title: String
+        let key: String
+        let target: Int
+    }
+
+    /// The sections in reading order, each made when it is asked for.
+    struct Sections: RandomAccessCollection, Sendable {
+        fileprivate let stored: Stored
+        var startIndex: Int { 0 }
+        var endIndex: Int { stored.texts.count }
+
+        subscript(index: Int) -> Section {
+            let chapter = stored.names[index * 4], anchor = stored.hasAnchor(index) ? stored.names[index * 4 + 2] : nil
+            return Section(id: BookSectionGraph.id(chapter, anchor), chapter: chapter, chapterTitle: stored.names[index * 4 + 1],
+                           anchor: anchor, title: stored.names[index * 4 + 3], order: index)
+        }
+    }
+
+    /// The graph as it is kept in a file.
+    fileprivate struct Stored: Sendable {
+        /// Four a section: chapter, chapter title, anchor and title.
+        let names: BookIndexFile.Strings
+        /// Two a section: the number of its chapter, and whether it has an anchor.
+        private let chapters: BookIndexFile.Numbers<UInt32>
+        private let ids: BookIndexFile.Strings
+        private let idPlaces: BookIndexFile.Numbers<UInt32>
+        let texts: BookIndexFile.Strings
+        /// Two a link: the sections it goes from and to.
+        let links: BookIndexFile.Numbers<UInt32>
+        let contexts: BookIndexFile.Strings
+        let termKeys: BookIndexFile.Strings
+        let termTitles: BookIndexFile.Strings
+        let termTargets: BookIndexFile.Numbers<UInt32>
+        let words: BookIndexFile.Strings
+        let fingerprints: BookIndexFile.Numbers<UInt32>
+        /// Every word of each section with its count, to take over when the book changes.
+        let tallyStarts: BookIndexFile.Numbers<UInt32>
+        let tallyWords: BookIndexFile.Numbers<UInt32>
+        let tallyCounts: BookIndexFile.Numbers<UInt32>
+        private let vectorStarts: BookIndexFile.Numbers<UInt32>
+        private let vectorTerms: BookIndexFile.Numbers<UInt32>
+        private let vectorWeights: BookIndexFile.Numbers<Double>
+        private let listStarts: BookIndexFile.Numbers<UInt32>
+        let listSections: BookIndexFile.Numbers<UInt32>
+        let listWeights: BookIndexFile.Numbers<Double>
+
+        init(_ file: BookIndexFile) {
+            var reader = file.reader
+            names = reader.strings()
+            chapters = reader.numbers()
+            ids = reader.strings()
+            idPlaces = reader.numbers()
+            texts = reader.strings()
+            links = reader.numbers()
+            contexts = reader.strings()
+            termKeys = reader.strings()
+            termTitles = reader.strings()
+            termTargets = reader.numbers()
+            words = reader.strings()
+            fingerprints = reader.numbers()
+            tallyStarts = reader.numbers()
+            tallyWords = reader.numbers()
+            tallyCounts = reader.numbers()
+            vectorStarts = reader.numbers()
+            vectorTerms = reader.numbers()
+            vectorWeights = reader.fractions()
+            listStarts = reader.numbers()
+            listSections = reader.numbers()
+            listWeights = reader.fractions()
+        }
+
+        func place(of id: String) -> Int? { ids.firstIndex(ofSorted: id).map { Int(idPlaces[$0]) } }
+        func chapter(of section: Int) -> UInt32 { chapters[section * 2] }
+        func hasAnchor(_ section: Int) -> Bool { chapters[section * 2 + 1] == 1 }
+        func vector(of section: Int) -> [(Int, Double)] {
+            (Int(vectorStarts[section])..<Int(vectorStarts[section + 1])).map { (Int(vectorTerms[$0]), vectorWeights[$0]) }
+        }
+        func list(of term: Int) -> Range<Int> { Int(listStarts[term])..<Int(listStarts[term + 1]) }
     }
 
     private static func slice(_ text: NSString, _ start: Int, _ end: Int) -> String {
         guard end > start else { return "" }
-        let range = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
-        return text.substring(with: range)
+        return autoreleasepool {
+            text.substring(with: text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start)))
+        }
     }
 
     /// The names a section can be mentioned by: chapter titles and section
@@ -383,49 +447,76 @@ struct BookSectionGraph: Sendable {
 
     /// A short weighted list of each section's most telling words, and the
     /// sections that contain each word, for finding sections that overlap.
-    private static func weights(sections: [Section], texts: [String]) throws
-        -> ([[(term: Int, weight: Double)]], [[(section: Int, weight: Double)]], [String]) {
-        var vocabulary: [String: Int] = [:], words: [String] = []
-        var counts: [[Int: Int]] = []
-        var frequency: [Int] = []
-        counts.reserveCapacity(sections.count)
+    private static func addWeights(sections: [Section], texts: [String], reusing old: Stored?,
+                                   to writer: inout BookIndexFile.Writer) throws {
+        var vocabulary = BookIndexVocabulary(known: old?.words)
+        let oldSections = old.map { BookIndexFingerprint.places(in: $0.fingerprints) } ?? [:]
+        var tally = BookIndexTally()
+        var fingerprints: [UInt32] = []
         for (index, section) in sections.enumerated() {
             if index.isMultiple(of: 64) { try Task.checkCancellation() }
-            var tally: [Int: Int] = [:]
             let title = section.anchor == nil ? section.chapterTitle : section.title
-            for (word, weight) in BookPassageIndex.terms(title).map({ ($0, 2) }) + BookPassageIndex.terms(texts[index]).map({ ($0, 1) }) {
-                let id: Int
-                if let known = vocabulary[word] {
-                    id = known
-                } else {
-                    id = words.count
-                    vocabulary[word] = id
-                    words.append(word)
-                    frequency.append(0)
-                }
-                if tally[id] == nil { frequency[id] += 1 }
-                tally[id, default: 0] += weight
+            let fingerprint = BookIndexFingerprint(title, texts[index])
+            fingerprints += fingerprint.numbers
+            if let old, let same = oldSections[fingerprint] {
+                tally.add((Int(old.tallyStarts[same])..<Int(old.tallyStarts[same + 1])).lazy
+                    .map { (word: old.tallyWords[$0], count: old.tallyCounts[$0]) })
+                continue
             }
-            counts.append(tally)
+            var counts: [UInt32: UInt32] = [:]
+            autoreleasepool {
+                for word in BookPassageIndex.terms(title) { counts[vocabulary.number(of: word), default: 0] += 2 }
+                for word in BookPassageIndex.terms(texts[index]) { counts[vocabulary.number(of: word), default: 0] += 1 }
+            }
+            tally.add(counts.lazy.map { (word: $0.key, count: $0.value) })
         }
+        var frequency = [Int](repeating: 0, count: vocabulary.count)
+        for word in tally.words { frequency[Int(word)] += 1 }
+        let (words, places) = vocabulary.sorted(using: frequency.map { $0 > 0 })
+
         let total = Double(max(sections.count, 1))
-        var vectors: [[(term: Int, weight: Double)]] = []
-        var postings = Array(repeating: [(section: Int, weight: Double)](), count: words.count)
-        for (index, tally) in counts.enumerated() {
-            var vector = tally.compactMap { term, count -> (term: Int, weight: Double)? in
-                let sections = frequency[term]
+        var vectors = BookIndexTally()
+        var weights: [Double] = []
+        var starts = [UInt32](repeating: 0, count: words.count + 1)
+        for section in 0..<tally.rowCount {
+            var vector = tally.row(section).compactMap { entry -> (term: UInt32, weight: Double)? in
+                let term = Int(tally.words[entry]), sections = frequency[term]
                 // Words in one section can't connect it to another, and words
                 // in most sections don't tell them apart.
                 guard sections > 1, Double(sections) <= total * 0.4 else { return nil }
-                return (term, (1 + log(Double(count))) * log(total / Double(sections)))
+                return (places[term], (1 + log(Double(tally.counts[entry]))) * log(total / Double(sections)))
             }
-            vector.sort { $0.weight > $1.weight }
+            vector.sort { $0.weight == $1.weight ? $0.term < $1.term : $0.weight > $1.weight }
             vector = Array(vector.prefix(48))
             let length = sqrt(vector.reduce(0) { $0 + $1.weight * $1.weight })
             if length > 0 { vector = vector.map { ($0.term, $0.weight / length) } }
-            for (term, weight) in vector { postings[term].append((index, weight)) }
-            vectors.append(vector)
+            vectors.add(vector.lazy.map { (word: $0.term, count: 0) })
+            weights += vector.map(\.weight)
+            for (term, _) in vector { starts[Int(term) + 1] += 1 }
         }
-        return (vectors, postings, words)
+        for index in starts.indices.dropFirst() { starts[index] += starts[index - 1] }
+        var next = starts
+        var listSections = [UInt32](repeating: 0, count: weights.count)
+        var listWeights = [Double](repeating: 0, count: weights.count)
+        for section in 0..<vectors.rowCount {
+            for entry in vectors.row(section) {
+                let term = Int(vectors.words[entry])
+                listSections[Int(next[term])] = UInt32(section)
+                listWeights[Int(next[term])] = weights[entry]
+                next[term] += 1
+            }
+        }
+        writer.add(words)
+        writer.add(fingerprints)
+        tally = tally.sorted(by: places)
+        writer.add(tally.starts)
+        writer.add(tally.words)
+        writer.add(tally.counts)
+        writer.add(vectors.starts)
+        writer.add(vectors.words)
+        writer.add(weights)
+        writer.add(starts)
+        writer.add(listSections)
+        writer.add(listWeights)
     }
 }

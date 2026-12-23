@@ -39,7 +39,7 @@ struct ConceptMatrix: Sendable {
     let rows: [Row]
     /// The most passages any one cell has.
     let peak: Int
-    private let passages: [BookPassageIndex.Passage]
+    private let passages: BookPassageIndex.Passages
     private let cells: [String: [Int]]
 
     /// Counts each concept of the map in the book's passages.

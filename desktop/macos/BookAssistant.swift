@@ -91,6 +91,8 @@ final class BookAssistant: ObservableObject {
     private var knowledgeProviderOverride: AIProvider?
     private var knowledgeModelOverride: String?
     private var indexes: [URL: (date: Date, value: BookPassageIndex)] = [:]
+    /// The book's index before it was built again, whose unchanged sections the next one takes over.
+    private var lastPrepared: BookPassageIndex?
     private var merged: (key: [String], value: BookPassageIndex)?
     private var task: Task<Void, Never>?
     private var activeTurn: UUID?
@@ -159,12 +161,14 @@ final class BookAssistant: ObservableObject {
         let file = directory.appendingPathComponent("search-index.json")
         let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
         if let cached = indexes[directory], cached.date == date { return }
-        let worker = Task.detached(priority: .utility) { try? BookPassageIndex.build(in: directory) }
+        let previous = lastPrepared
+        let worker = Task.detached(priority: .utility) { try? BookPassageIndex.build(in: directory, reusing: previous) }
         let index = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard let index, !Task.isCancelled else { return }
         // Earlier builds of the book are gone once it is rebuilt.
         indexes = indexes.filter { FileManager.default.fileExists(atPath: $0.key.path) }
         indexes[directory] = (date, index)
+        lastPrepared = index
     }
 
     /// The passages read ahead for the book built at `directory`, if any.
@@ -177,6 +181,7 @@ final class BookAssistant: ObservableObject {
         turns = []
         draft = ""
         indexes = [:]
+        lastPrepared = nil
         merged = nil
         directory = nil
         knowledgeIndex = nil
@@ -731,7 +736,10 @@ final class BookAssistant: ObservableObject {
                 index = cached.value
             } else {
                 let directory = book.directory
-                let worker = Task.detached(priority: .userInitiated) { try BookPassageIndex.build(in: directory) }
+                let previous = indexes[directory]?.value ?? lastPrepared
+                let worker = Task.detached(priority: .userInitiated) {
+                    try BookPassageIndex.build(in: directory, reusing: previous)
+                }
                 index = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 indexes[book.directory] = (date, index)
             }

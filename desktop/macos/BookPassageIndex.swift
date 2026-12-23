@@ -59,94 +59,104 @@ struct BookPassageIndex: Sendable {
         let quote: String
     }
 
-    let passages: [Passage]
+    let passages: Passages
     /// The main language, such as "zh-Hans".
     let language: String?
     /// Every book's main language, most passages first.
     let languages: [String]
-    private let postings: [String: [(passage: Int, count: Int)]]
-    private let lengths: [Int]
     private let averageLength: Double
 
     static let passageLength = 900
-    private static let sizeLimit = 24 * 1024 * 1024
 
-    /// Reads search-index.json in a built book.
-    static func build(in directory: URL) throws -> BookPassageIndex {
-        let url = directory.appendingPathComponent("search-index.json")
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= sizeLimit else { throw CocoaError(.fileReadTooLarge) }
-        let entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url, options: .mappedIfSafe))
-        return try BookPassageIndex(passages: passages(from: entries))
+    /// Reads search-index.json in a built book, or the index an earlier
+    /// opening of the same pages left beside them. Sections that `previous`
+    /// also has are taken over from it instead of being read again.
+    static func build(in directory: URL, reusing previous: BookPassageIndex? = nil) throws -> BookPassageIndex {
+        let source = try BookIndexSource(in: directory)
+        let url = BookIndexFile.url(.passages, for: directory)
+        if let url, let file = BookIndexFile.open(url, kind: .passages, source: source.digest) {
+            return BookPassageIndex(StoredPassages(file))
+        }
+        let writer = try StoredPassages.writer(for: source.entries(), reusing: previous?.passages.onlyStored)
+        return BookPassageIndex(StoredPassages(writer.finish(.passages, source: source.digest, at: url)))
+    }
+
+    private init(_ stored: StoredPassages) {
+        passages = Passages([Passages.Part(content: .stored(stored), words: stored.words, start: 0, book: nil)])
+        averageLength = Self.averageLength(in: passages)
+        language = stored.language
+        languages = language.map { [$0] } ?? []
     }
 
     init(passages: [Passage]) throws {
-        self.passages = passages
-        var postings: [String: [(passage: Int, count: Int)]] = [:]
-        var lengths: [Int] = []
-        for passage in passages {
-            if passage.id.isMultiple(of: 256) { try Task.checkCancellation() }
-            // A heading names what its section is about, so its words count twice.
-            let words = Self.terms(passage.text) + Self.terms(passage.heading ?? passage.chapterTitle)
-            lengths.append(words.count)
-            var counts: [String: Int] = [:]
-            for word in words { counts[word, default: 0] += 1 }
-            for (word, count) in counts { postings[word, default: []].append((passage.id, count)) }
+        var words = PassageWords.Builder(known: nil)
+        for (number, passage) in passages.enumerated() {
+            if number.isMultiple(of: 256) { try Task.checkCancellation() }
+            words.add(passage.text, title: passage.heading ?? passage.chapterTitle)
         }
-        self.postings = postings
-        self.lengths = lengths
-        averageLength = lengths.isEmpty ? 1 : Double(lengths.reduce(0, +)) / Double(lengths.count)
-        // Enough text to tell the language; counting UTF-16 units keeps this quick on large books.
-        var sample = ""
-        for passage in passages {
-            sample += passage.text + "\n"
-            if sample.utf16.count >= 20_000 { break }
-        }
-        language = TextLanguage.dominant(in: sample)
+        var writer = BookIndexFile.Writer()
+        words.write(to: &writer)
+        var reader = writer.finish(.passages, source: nil, at: nil).reader
+        self.passages = Passages([Passages.Part(content: .listed(passages), words: PassageWords(&reader), start: 0, book: nil)])
+        averageLength = Self.averageLength(in: self.passages)
+        language = Self.language(of: passages.lazy.map(\.text))
         languages = language.map { [$0] } ?? []
     }
 
     /// Several books' passages searched as one, so words rare across all of
     /// them rank highest wherever they appear.
     init(merging parts: [(book: Book, index: BookPassageIndex)]) {
-        var passages: [Passage] = []
-        var postings: [String: [(passage: Int, count: Int)]] = [:]
-        var lengths: [Int] = []
+        var merged: [Passages.Part] = []
         var weights: [String: Int] = [:]
+        var start = 0
         for (book, index) in parts {
-            let offset = passages.count
-            passages += index.passages.map {
-                Passage(id: $0.id + offset, chapter: $0.chapter, chapterTitle: $0.chapterTitle, anchor: $0.anchor,
-                        heading: $0.heading, text: $0.text, book: book)
+            for part in index.passages.parts {
+                merged.append(Passages.Part(content: part.content, words: part.words, start: start, book: book))
+                start += part.count
             }
-            for (word, list) in index.postings {
-                postings[word, default: []] += list.map { (passage: $0.passage + offset, count: $0.count) }
-            }
-            lengths += index.lengths
             if let language = index.language { weights[language, default: 0] += index.passages.count }
         }
-        self.passages = passages
-        self.postings = postings
-        self.lengths = lengths
-        averageLength = lengths.isEmpty ? 1 : Double(lengths.reduce(0, +)) / Double(lengths.count)
+        passages = Passages(merged)
+        averageLength = Self.averageLength(in: passages)
         languages = weights.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.map(\.key)
         language = languages.first
+    }
+
+    private static func averageLength(in passages: Passages) -> Double {
+        let total = passages.parts.reduce(0) { $0 + $1.words.lengths.reduce(0) { $0 + Int($1) } }
+        return passages.isEmpty ? 1 : Double(total) / Double(passages.count)
+    }
+
+    /// Enough text to tell the language; counting UTF-16 units keeps this quick on large books.
+    fileprivate static func language(of texts: some Sequence<String>) -> String? {
+        var sample = ""
+        for text in texts {
+            sample += text + "\n"
+            if sample.utf16.count >= 20_000 { break }
+        }
+        return TextLanguage.dominant(in: sample)
     }
 
     /// The passages that best match a query, most relevant first, at most
     /// two from any one section so an answer can draw on several places.
     func search(_ query: String, limit: Int = 8) -> [Match] {
-        let words = Array(Set(Self.queryTerms(query)).subtracting(Self.stopWords))
+        // In a fixed order, as adding fractions in another one can round differently.
+        let words = Set(Self.queryTerms(query)).subtracting(Self.stopWords).sorted()
         guard !words.isEmpty, !passages.isEmpty else { return [] }
         let count = Double(passages.count)
         var scores: [Int: Double] = [:]
         for word in words {
-            guard let list = postings[word] else { continue }
-            let rarity = log(1 + (count - Double(list.count) + 0.5) / (Double(list.count) + 0.5))
-            for (passage, occurrences) in list {
-                let frequency = Double(occurrences)
-                let norm = 1.2 * (0.25 + 0.75 * Double(lengths[passage]) / averageLength)
-                scores[passage, default: 0] += rarity * frequency * 2.2 / (frequency + norm)
+            let lists = passages.parts.compactMap { part in part.words.list(for: word).map { (part, $0) } }
+            guard !lists.isEmpty else { continue }
+            let found = Double(lists.reduce(0) { $0 + $1.1.count })
+            let rarity = log(1 + (count - found + 0.5) / (found + 0.5))
+            for (part, list) in lists {
+                for entry in list {
+                    let passage = Int(part.words.passages[entry])
+                    let frequency = Double(part.words.counts[entry])
+                    let norm = 1.2 * (0.25 + 0.75 * Double(part.words.lengths[passage]) / averageLength)
+                    scores[part.start + passage, default: 0] += rarity * frequency * 2.2 / (frequency + norm)
+                }
             }
         }
         guard let best = scores.values.max(), best > 0 else { return [] }
@@ -185,14 +195,18 @@ struct BookPassageIndex: Sendable {
         let words = Set(Self.queryTerms(query)).subtracting(Self.stopWords)
         guard !words.isEmpty else { return 0 }
         let found = Set(matches.map(\.passage.id))
-        let covered = words.filter { word in postings[word]?.contains { found.contains($0.passage) } == true }
+        let covered = words.filter { word in
+            passages.parts.contains { part in
+                part.words.list(for: word)?.contains { found.contains(part.start + Int(part.words.passages[$0])) } == true
+            }
+        }
         return Double(covered.count) / Double(words.count)
     }
 
     /// A chapter's passages in reading order, spread evenly across it when
     /// the whole chapter is longer than the budget.
     func passages(inChapter chapter: String, budget: Int) -> [Match] {
-        let all = passages.filter { $0.chapter == chapter }
+        let all = passages.places(inChapter: chapter).map { passages[$0] }
         let total = all.reduce(0) { $0 + $1.text.count }
         let chosen: [Passage]
         if total <= budget {
@@ -202,7 +216,7 @@ struct BookPassageIndex: Sendable {
             let step = Double(all.count) / Double(keep)
             chosen = (0..<min(keep, all.count)).map { all[Int(Double($0) * step)] }
         }
-        return chosen.map { Match(passage: $0, quote: Self.quote(in: $0.text, for: [])) }
+        return chosen.map(match(for:))
     }
 
     /// A passage as a search result, scrolled to its first sentence.
@@ -212,52 +226,36 @@ struct BookPassageIndex: Sendable {
 
     // MARK: - Passages
 
-    private struct Entry: Decodable {
-        let t: String
-        let f: String?
-        let x: String?
-        let i: Int?
-        let h: String?
-        let o: Int?
-        /// Where the heading's title ends; absent when the build could not find it in the page.
-        let e: Int?
-    }
-
-    /// Splits each page at its headings, and long sections at sentences.
-    /// Offsets in the index count UTF-16 units, so slicing keeps that unit.
-    private static func passages(from entries: [Entry]) throws -> [Passage] {
+    /// Splits each page at its headings. Offsets in the index count UTF-16
+    /// units, so slicing keeps that unit.
+    fileprivate static func sections(in entries: [BookIndexSource.Entry],
+                                     _ body: (_ page: Int, _ anchor: String?, _ heading: String?, _ text: String) -> Void) throws {
         var headings: [Int: [(start: Int, title: String, anchor: String)]] = [:]
         for entry in entries {
             // A heading the build could not place would otherwise claim the start of its page.
             guard let page = entry.i, let anchor = entry.h, !anchor.isEmpty, entry.e != nil else { continue }
             headings[page, default: []].append((entry.o ?? 0, entry.t, anchor))
         }
-        var passages: [Passage] = []
         for (number, entry) in entries.enumerated() {
-            guard let chapter = entry.f, !chapter.isEmpty, let body = entry.x, !body.isEmpty else { continue }
+            guard let chapter = entry.f, !chapter.isEmpty, let page = entry.x, !page.isEmpty else { continue }
             try Task.checkCancellation()
-            let text = body as NSString
+            let text = page as NSString
             let starts = (headings[number] ?? []).filter { $0.start >= 0 && $0.start < text.length }.sorted { $0.start < $1.start }
-            var sections: [(range: NSRange, title: String?, anchor: String?)] = []
+            func add(_ start: Int, _ end: Int, _ title: String?, _ anchor: String?) {
+                autoreleasepool {
+                    let whole = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+                    body(number, anchor, title, text.substring(with: whole))
+                }
+            }
             var previous = 0
             var current: (title: String?, anchor: String?) = (nil, nil)
             for start in starts where start.start >= previous {
-                if start.start > previous {
-                    sections.append((NSRange(location: previous, length: start.start - previous), current.title, current.anchor))
-                }
+                if start.start > previous { add(previous, start.start, current.title, current.anchor) }
                 previous = start.start
                 current = (start.title, start.anchor)
             }
-            sections.append((NSRange(location: previous, length: text.length - previous), current.title, current.anchor))
-            for section in sections {
-                let whole = text.rangeOfComposedCharacterSequences(for: section.range)
-                for piece in chunks(text.substring(with: whole)) {
-                    passages.append(Passage(id: passages.count, chapter: chapter, chapterTitle: entry.t,
-                                            anchor: section.anchor, heading: section.title, text: piece))
-                }
-            }
+            add(previous, text.length, current.title, current.anchor)
         }
-        return passages
     }
 
     /// Cuts a section into passages of about passageLength characters, at
@@ -414,4 +412,260 @@ struct BookPassageIndex: Sendable {
         "什么", "怎么", "如何", "为什", "什么", "哪些", "哪个", "这本", "本书", "书中", "一下", "可以", "是否",
         "这个", "那个", "这里", "里面", "关于", "请问", "介绍", "解释", "说明", "讲了", "讲的", "的是", "是什", "么是",
     ]
+}
+
+// MARK: - Kept in a file
+
+extension BookPassageIndex {
+    /// The passages in reading order, each made when it is asked for.
+    struct Passages: RandomAccessCollection, Sendable {
+        /// One book's passages, and where they start among all of them.
+        fileprivate struct Part: Sendable {
+            enum Content: Sendable {
+                case stored(StoredPassages)
+                case listed([Passage])
+            }
+
+            let content: Content
+            let words: PassageWords
+            let start: Int
+            let book: Book?
+
+            var count: Int { words.lengths.count }
+
+            subscript(index: Int) -> Passage {
+                switch content {
+                case .stored(let stored):
+                    return stored.passage(index, id: start + index, book: book)
+                case .listed(let passages):
+                    let passage = passages[index]
+                    guard let book else { return passage }
+                    return Passage(id: passage.id + start, chapter: passage.chapter, chapterTitle: passage.chapterTitle,
+                                   anchor: passage.anchor, heading: passage.heading, text: passage.text, book: book)
+                }
+            }
+        }
+
+        fileprivate let parts: [Part]
+        let count: Int
+
+        fileprivate init(_ parts: [Part]) {
+            self.parts = parts
+            count = parts.last.map { $0.start + $0.count } ?? 0
+        }
+
+        var startIndex: Int { 0 }
+        var endIndex: Int { count }
+
+        subscript(index: Int) -> Passage {
+            let part = parts[parts.count == 1 ? 0 : parts.lastIndex { $0.start <= index }!]
+            return part[index - part.start]
+        }
+
+        fileprivate var onlyStored: StoredPassages? {
+            guard parts.count == 1, case .stored(let stored) = parts[0].content else { return nil }
+            return stored
+        }
+
+        /// Where the passages of a chapter, or of one section of it, are,
+        /// found without reading their text. The anchor of the text before
+        /// the first heading is "".
+        func places(inChapter chapter: String, anchor: String? = nil) -> [Int] {
+            parts.flatMap { part -> [Int] in
+                switch part.content {
+                case .stored(let stored):
+                    stored.places(inChapter: chapter, anchor: anchor).map { part.start + $0 }
+                case .listed(let passages):
+                    passages.indices.filter {
+                        passages[$0].chapter == chapter && (anchor == nil || (passages[$0].anchor ?? "") == anchor)
+                    }.map { part.start + $0 }
+                }
+            }
+        }
+    }
+
+    /// Which passages each word is in, and how often.
+    fileprivate struct PassageWords: Sendable {
+        let lengths: BookIndexFile.Numbers<UInt32>
+        let words: BookIndexFile.Strings
+        /// Where each word's list starts in `passages` and `counts`.
+        let starts: BookIndexFile.Numbers<UInt32>
+        let passages: BookIndexFile.Numbers<UInt32>
+        let counts: BookIndexFile.Numbers<UInt32>
+
+        init(_ reader: inout BookIndexFile.Reader) {
+            lengths = reader.numbers()
+            words = reader.strings()
+            starts = reader.numbers()
+            passages = reader.numbers()
+            counts = reader.numbers()
+        }
+
+        func list(for word: String) -> Range<Int>? {
+            words.firstIndex(ofSorted: BookIndexVocabulary.canonical(word)).map { Int(starts[$0])..<Int(starts[$0 + 1]) }
+        }
+
+        /// The words of each passage: the lists turned around.
+        func tally() -> BookIndexTally {
+            var places = [Int](repeating: 0, count: lengths.count + 1)
+            for passage in passages { places[Int(passage) + 1] += 1 }
+            for index in places.indices.dropFirst() { places[index] += places[index - 1] }
+            let rows = places
+            var entries = [(word: UInt32, count: UInt32)](repeating: (0, 0), count: passages.count)
+            for word in words.indices {
+                for entry in Int(starts[word])..<Int(starts[word + 1]) {
+                    let passage = Int(passages[entry])
+                    entries[places[passage]] = (UInt32(word), counts[entry])
+                    places[passage] += 1
+                }
+            }
+            var tally = BookIndexTally()
+            for passage in lengths.indices { tally.add(entries[rows[passage]..<rows[passage + 1]]) }
+            return tally
+        }
+
+        struct Builder {
+            private var vocabulary: BookIndexVocabulary
+            private var tally = BookIndexTally()
+            private var lengths: [UInt32] = []
+
+            init(known: BookIndexFile.Strings?) {
+                vocabulary = BookIndexVocabulary(known: known)
+            }
+
+            var count: Int { lengths.count }
+
+            mutating func add(_ text: String, title: String) {
+                // A heading names what its section is about, so its words count twice.
+                let words = BookPassageIndex.terms(text) + BookPassageIndex.terms(title)
+                lengths.append(UInt32(words.count))
+                var counts: [UInt32: UInt32] = [:]
+                for word in words { counts[vocabulary.number(of: word), default: 0] += 1 }
+                tally.add(counts.lazy.map { (word: $0.key, count: $0.value) })
+            }
+
+            /// Takes over a passage of the index whose words are known.
+            mutating func add(_ passage: Int, of old: BookIndexTally, length: UInt32) {
+                lengths.append(length)
+                tally.add(old.row(passage).lazy.map { (word: old.words[$0], count: old.counts[$0]) })
+            }
+
+            func write(to writer: inout BookIndexFile.Writer) {
+                var sizes = [UInt32](repeating: 0, count: vocabulary.count)
+                for word in tally.words { sizes[Int(word)] += 1 }
+                let (words, places) = vocabulary.sorted(using: sizes.map { $0 > 0 })
+                var starts = [UInt32](repeating: 0, count: words.count + 1)
+                for (number, size) in sizes.enumerated() where size > 0 { starts[Int(places[number]) + 1] = size }
+                for index in starts.indices.dropFirst() { starts[index] += starts[index - 1] }
+                var next = starts
+                var passages = [UInt32](repeating: 0, count: tally.words.count)
+                var counts = passages
+                for passage in 0..<tally.rowCount {
+                    for entry in tally.row(passage) {
+                        let word = Int(places[Int(tally.words[entry])])
+                        passages[Int(next[word])] = UInt32(passage)
+                        counts[Int(next[word])] = tally.counts[entry]
+                        next[word] += 1
+                    }
+                }
+                writer.add(lengths)
+                writer.add(words)
+                writer.add(starts)
+                writer.add(passages)
+                writer.add(counts)
+            }
+        }
+    }
+
+    /// A built book's passages as they are kept in a file.
+    fileprivate struct StoredPassages: Sendable {
+        let words: PassageWords
+        let language: String?
+        private let texts: BookIndexFile.Strings
+        /// The section each passage is from.
+        private let sections: BookIndexFile.Numbers<UInt32>
+        /// Four numbers a section: its page, its first passage, and whether it has an anchor and a heading.
+        private let places: BookIndexFile.Numbers<UInt32>
+        private let fingerprints: BookIndexFile.Numbers<UInt32>
+        /// Two a section: anchor and heading.
+        private let names: BookIndexFile.Strings
+        /// Two a page: file and title.
+        private let pages: BookIndexFile.Strings
+
+        init(_ file: BookIndexFile) {
+            var reader = file.reader
+            words = PassageWords(&reader)
+            language = reader.strings().first.flatMap { $0.isEmpty ? nil : $0 }
+            texts = reader.strings()
+            sections = reader.numbers()
+            places = reader.numbers()
+            fingerprints = reader.numbers()
+            names = reader.strings()
+            pages = reader.strings()
+        }
+
+        func passage(_ index: Int, id: Int, book: Book?) -> Passage {
+            let section = Int(sections[index])
+            let page = Int(places[section * 4])
+            return Passage(id: id, chapter: pages[page * 2], chapterTitle: pages[page * 2 + 1],
+                           anchor: places[section * 4 + 2] == 1 ? names[section * 2] : nil,
+                           heading: places[section * 4 + 3] == 1 ? names[section * 2 + 1] : nil, text: texts[index], book: book)
+        }
+
+        func places(inChapter chapter: String, anchor: String?) -> [Int] {
+            let isIn = stride(from: 0, to: pages.count, by: 2).map { pages.isEqual($0, to: chapter) }
+            return (0..<places.count / 4).filter { section in
+                isIn[Int(places[section * 4])] && (anchor.map { names.isEqual(section * 2, to: $0) } ?? true)
+            }.flatMap(passages(ofSection:))
+        }
+
+        private func passages(ofSection section: Int) -> Range<Int> {
+            let next = (section + 1) * 4
+            return Int(places[section * 4 + 1])..<(next < places.count ? Int(places[next + 1]) : texts.count)
+        }
+
+        static func writer(for entries: [BookIndexSource.Entry], reusing old: StoredPassages?) throws -> BookIndexFile.Writer {
+            var words = PassageWords.Builder(known: old?.words.words)
+            let oldTally = old?.words.tally()
+            let oldSections = old.map { BookIndexFingerprint.places(in: $0.fingerprints) } ?? [:]
+            var texts: [String] = [], sections: [UInt32] = [], places: [UInt32] = [], fingerprints: [UInt32] = []
+            var names: [String] = [], pages: [String] = []
+            var page = -1
+            try BookPassageIndex.sections(in: entries) { number, anchor, heading, text in
+                if number != page {
+                    page = number
+                    pages += [entries[number].f ?? "", entries[number].t]
+                }
+                let section = UInt32(places.count / 4)
+                places += [UInt32(pages.count / 2 - 1), UInt32(texts.count), anchor == nil ? 0 : 1, heading == nil ? 0 : 1]
+                names += [anchor ?? "", heading ?? ""]
+                let title = heading ?? entries[number].t
+                let fingerprint = BookIndexFingerprint(title, text)
+                fingerprints += fingerprint.numbers
+                if let old, let oldTally, let same = oldSections[fingerprint] {
+                    for passage in old.passages(ofSection: same) {
+                        texts.append(old.texts[passage])
+                        words.add(passage, of: oldTally, length: old.words.lengths[passage])
+                    }
+                } else {
+                    for piece in BookPassageIndex.chunks(text) {
+                        texts.append(piece)
+                        words.add(piece, title: title)
+                    }
+                }
+                sections += Array(repeating: section, count: texts.count - sections.count)
+            }
+            try Task.checkCancellation()
+            var writer = BookIndexFile.Writer()
+            words.write(to: &writer)
+            writer.add([BookPassageIndex.language(of: texts) ?? ""])
+            writer.add(texts)
+            writer.add(sections)
+            writer.add(places)
+            writer.add(fingerprints)
+            writer.add(names)
+            writer.add(pages)
+            return writer
+        }
+    }
 }

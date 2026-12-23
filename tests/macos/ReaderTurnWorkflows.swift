@@ -107,8 +107,9 @@ struct ReaderTurnWorkflows {
         // A link in the text, to a section.
         _ = try await javascript(view, "document.querySelector('#main-content p a').click()", world: .page)
         try await wait("the linked section") {
-            view.url?.lastPathComponent == "second.html" && view.url?.fragment == "a-section" &&
-                reported.last?.chapter == second && reported.last?.offset ?? 0 > 1000
+            guard let url = view.url, let last = reported.last else { return false }
+            return url.lastPathComponent == "second.html" && url.fragment == "a-section"
+                && last.chapter == second && last.offset > 1000
         }
         try require(try await isMarked(view), "A link turns the page without loading a new one")
         try require(try await javascript(view, "return Math.abs(document.getElementById('a-section').getBoundingClientRect().top) < 200") as? Bool == true,
@@ -122,7 +123,7 @@ struct ReaderTurnWorkflows {
         try require(try await javascript(view, "return Math.round(scrollY);") as? Int == 700, "The chapter opens at the reader's place")
         try require(try await isMarked(view), "The app turns the page without loading a new one")
         let captured = await actions.captureBookmarkPosition()
-        try require(captured?.chapter == "last.html" && captured?.offset ?? 0 > 0, "The new page reports its place: \(String(describing: captured))")
+        try require(captured?.chapter == "last.html" && (captured?.offset ?? 0) > 0, "The new page reports its place: \(String(describing: captured))")
         async let first = go(actions, ReadingPosition(chapter: "first.html"))
         async let second = go(actions, ReadingPosition(chapter: second))
         let outcome = await [first, second]

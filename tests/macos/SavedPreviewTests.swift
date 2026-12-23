@@ -163,6 +163,43 @@ struct SavedPreviewTests {
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: store.path)
         close(open())
 
+        // The indexes the app made of the pages come back with them.
+        try write("[1]", to: site.appendingPathComponent("search-index.json"))
+        save()
+        let made = site.deletingLastPathComponent().appendingPathComponent("passages.index")
+        try write("index", to: made)
+        func addIndexes() { SavedPreview.addIndexes(of: site, to: book, language: "en", in: store) }
+        func openedIndex() -> String? {
+            let preview = open()
+            precondition(preview != nil && SavedPreview.isSame(preview!.site, site), "Indexes leave the pages as they are")
+            defer { close(preview) }
+            return try? String(contentsOf: preview!.site.deletingLastPathComponent().appendingPathComponent("passages.index"),
+                               encoding: .utf8)
+        }
+        precondition(openedIndex() == nil)
+        addIndexes()
+        precondition(openedIndex() == "index")
+        try write("newer index", to: made)
+        addIndexes()
+        precondition(openedIndex() == "newer index")
+        try files.removeItem(at: made)
+        save()
+        precondition(openedIndex() == "newer index", "A build that changed no text keeps them")
+        try write("[3]", to: site.appendingPathComponent("search-index.json"))
+        save()
+        precondition(openedIndex() == nil, "A build with other text starts without them")
+        try write("index", to: made)
+        save()
+        precondition(openedIndex() == "index", "Indexes made before the pages were saved are saved with them")
+        try files.removeItem(at: made)
+        try write("[1]", to: site.appendingPathComponent("search-index.json"))
+        save()
+        try write("[2]", to: site.appendingPathComponent("search-index.json"))
+        try write("stale index", to: made)
+        addIndexes()
+        try write("[1]", to: site.appendingPathComponent("search-index.json"))
+        precondition(openedIndex() == nil, "An index of other pages is not added")
+
         for index in 0..<25 {
             SavedPreview.save(site, of: root.appendingPathComponent("book \(index)"), engine: engine, language: "en",
                               started: .now, provisional: true, in: store)

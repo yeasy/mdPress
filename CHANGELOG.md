@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app uses less memory with a book open. What it prepares for the Book Assistant and Section Relations is kept with the book's saved preview instead of in memory, so a book opened again has it ready at once, and a save goes over only the sections that changed.
+
 ---
 
 ## [0.34.0] - 2026-12-23

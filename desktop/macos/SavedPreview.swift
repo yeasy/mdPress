@@ -9,7 +9,8 @@ import Foundation
 /// Previews live beside the engine's own caches, so `mdpress cache` lists and
 /// clears them. They are APFS clones: a preview shares its disk space with the
 /// pages being read, and its pictures with the book. A volume that cannot
-/// clone keeps none.
+/// clone keeps none. The indexes the app made of the pages are kept beside
+/// them, so they need not be made again either.
 struct SavedPreview: Sendable {
     /// The pages, in a temporary folder of their own that the reader deletes.
     let site: URL
@@ -82,10 +83,44 @@ struct SavedPreview: Sendable {
         }
         // Another window may be reading the entry: swap it whole.
         let entry = entry(for: book, language: language, in: store)
+        // A build that changed no text can keep the indexes made for the last one.
+        let earlier = hasSameText(site, entry.appendingPathComponent(siteName)) ? indexes(in: entry) : []
+        for index in indexes(in: site.deletingLastPathComponent()) + earlier {
+            clonefile(index.path, folder.appendingPathComponent(index.lastPathComponent).path, UInt32(CLONE_NOFOLLOW))
+        }
         if renamex_np(folder.path, entry.path, UInt32(RENAME_SWAP)) != 0 {
             _ = renamex_np(folder.path, entry.path, UInt32(RENAME_EXCL))
         }
         prune(store)
+    }
+
+    /// Adds the indexes made beside a preview to the saved copy of its pages.
+    static func addIndexes(of site: URL, to book: URL, language: String, in store: URL? = store()) {
+        guard let store, isPrivate(store) else { return }
+        let files = FileManager.default
+        let entry = entry(for: book, language: language, in: store)
+        // The saved copy may already be of a later build.
+        guard hasSameText(site, entry.appendingPathComponent(siteName)) else { return }
+        for index in indexes(in: site.deletingLastPathComponent()) {
+            let kept = entry.appendingPathComponent(index.lastPathComponent)
+            guard !files.contentsEqual(atPath: index.path, andPath: kept.path) else { continue }
+            let copy = entry.appendingPathComponent(".new-\(UUID().uuidString)")
+            if clonefile(index.path, copy.path, UInt32(CLONE_NOFOLLOW)) != 0 || rename(copy.path, kept.path) != 0 {
+                try? files.removeItem(at: copy)
+            }
+        }
+    }
+
+    /// Whether an index made for one preview's text also fits the other's.
+    private static func hasSameText(_ first: URL, _ second: URL) -> Bool {
+        FileManager.default.contentsEqual(atPath: first.appendingPathComponent("search-index.json").path,
+                                          andPath: second.appendingPathComponent("search-index.json").path)
+    }
+
+    /// The index files beside a preview's pages.
+    private static func indexes(in folder: URL) -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        return files?.filter { $0.pathExtension == "index" } ?? []
     }
 
     /// Whether two previews hold the same pages, so one need not replace the
@@ -155,6 +190,9 @@ struct SavedPreview: Sendable {
                 .flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
             count += 1
             bytes += record?.bytes ?? 0
+            for index in indexes(in: folder) {
+                bytes += Int64((try? index.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
             if record == nil || count > maxCount || bytes > maxBytes || age > maxAge { try? files.removeItem(at: folder) }
         }
     }

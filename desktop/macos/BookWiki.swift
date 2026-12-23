@@ -86,31 +86,27 @@ struct BookWiki: Codable, Equatable, Sendable {
     struct Chapter: Identifiable, Sendable {
         let chapter: String
         let title: String
-        let passages: [BookPassageIndex.Passage]
+        /// Where the chapter's passages are among the book's.
+        fileprivate let book: BookPassageIndex.Passages
+        fileprivate let places: [Int]
         let fingerprint: String
         var id: String { chapter }
+        var passages: [BookPassageIndex.Passage] { places.map { book[$0] } }
     }
 
     /// The book's chapters in reading order.
     static func chapters(in index: BookPassageIndex) -> [Chapter] {
         var order: [String] = []
-        var grouped: [String: [BookPassageIndex.Passage]] = [:]
-        for passage in index.passages {
+        var grouped: [String: (title: String, places: [Int], hash: SHA256)] = [:]
+        for (place, passage) in index.passages.enumerated() {
             if grouped[passage.chapter] == nil { order.append(passage.chapter) }
-            grouped[passage.chapter, default: []].append(passage)
+            grouped[passage.chapter, default: (passage.chapterTitle, [], SHA256())].places.append(place)
+            grouped[passage.chapter]?.hash.update(data: Data("\(passage.anchor ?? "")\0\(passage.text)\0".utf8))
         }
-        return order.map { chapter in
-            let passages = grouped[chapter] ?? []
-            var hash = SHA256()
-            for passage in passages {
-                hash.update(data: Data((passage.anchor ?? "").utf8))
-                hash.update(data: Data([0]))
-                hash.update(data: Data(passage.text.utf8))
-                hash.update(data: Data([0]))
-            }
+        return order.compactMap { chapter in
+            guard let (title, places, hash) = grouped[chapter] else { return nil }
             let fingerprint = hash.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
-            return Chapter(chapter: chapter, title: passages.first?.chapterTitle ?? chapter, passages: passages,
-                           fingerprint: fingerprint)
+            return Chapter(chapter: chapter, title: title, book: index.passages, places: places, fingerprint: fingerprint)
         }
     }
 
@@ -148,15 +144,16 @@ struct BookWiki: Codable, Equatable, Sendable {
 
     /// The book's current passages by the citations that point at them.
     struct Resolver: Sendable {
-        private let sections: [String: [BookPassageIndex.Passage]]
+        private let passages: BookPassageIndex.Passages
 
         init(index: BookPassageIndex) {
-            sections = Dictionary(grouping: index.passages) { "\($0.chapter)#\($0.anchor ?? "")" }
+            passages = index.passages
         }
 
         /// The passage a citation points at, or nil once that text has changed.
         func passage(for citation: Citation) -> BookPassageIndex.Passage? {
-            sections["\(citation.chapter)#\(citation.anchor ?? "")"]?.first { $0.text.hasPrefix(citation.opening) }
+            passages.places(inChapter: citation.chapter, anchor: citation.anchor ?? "").lazy.map { passages[$0] }
+                .first { $0.text.hasPrefix(citation.opening) }
         }
     }
 
