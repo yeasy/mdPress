@@ -1,12 +1,12 @@
   'use strict';
 
   // ============================================================
-  // Theme Management: three-way toggle (light / dark / system)
+  // Theme Management: toggle (light / warm paper / dark / system)
   // with smooth icon rotation animation
   // ============================================================
   var THEME_KEY = 'mdpress-theme';
   var themeBtn  = document.getElementById('btn-theme');
-  var themes    = ['light', 'dark', 'system'];
+  var themes    = ['light', 'warm', 'dark', 'system'];
 
   // The sun and monitor glyphs are line drawings: their paths enclose no area
   // (rays, stand) or are meant to stay hollow (dial, screen). Filling them
@@ -14,11 +14,12 @@
   // The moon is a genuine filled silhouette and keeps its fill.
   var themeSvgs = {
     light: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v6m0 6v6M23 12h-6m-6 0H1M20.485 3.515l-4.243 4.243m0 5.484l4.243 4.243M3.515 3.515l4.243 4.243m0 5.484l-4.243 4.243"/></svg>',
+    warm: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
     dark: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
     system: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'
   };
 
-  var themeLabels = { light: __ui.themeLight, dark: __ui.themeDark, system: __ui.themeSystem };
+  var themeLabels = { light: __ui.themeLight, warm: __ui.themeWarm, dark: __ui.themeDark, system: __ui.themeSystem };
   // Storage can be blocked (privacy settings, sandboxed frames); reading it
   // must not stop the rest of the page script.
   var currentTheme = 'system';
@@ -28,7 +29,7 @@
     currentTheme = t;
     try { localStorage.setItem(THEME_KEY, t); } catch(e) {}
     var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : '');
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : t === 'warm' ? 'warm' : '');
     // Deprecated alias for custom CSS written against html.dark.
     document.documentElement.classList.toggle('dark', dark);
     themeBtn.innerHTML = themeSvgs[t];

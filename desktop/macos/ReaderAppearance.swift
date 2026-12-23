@@ -4,12 +4,13 @@ import WebKit
 
 enum ReaderAppearance: String, CaseIterable {
     static let preference = "readerAppearance"
-    case system, light, dark
+    case system, light, warm, dark
 
     var title: String {
         switch self {
         case .system: words("Follow System", "跟随系统")
         case .light: words("Light", "浅色")
+        case .warm: words("Warm Paper", "护眼")
         case .dark: words("Dark", "深色")
         }
     }
@@ -17,7 +18,7 @@ enum ReaderAppearance: String, CaseIterable {
     var colorScheme: ColorScheme? {
         switch self {
         case .system: nil
-        case .light: .light
+        case .light, .warm: .light
         case .dark: .dark
         }
     }

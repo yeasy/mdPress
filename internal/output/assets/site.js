@@ -20,9 +20,10 @@
     function applyTheme(mode) {
       var root = document.documentElement;
       var wasDark = isDarkTheme();
-      var dark = mode === 'dark' || (mode !== 'light' && prefersDark.matches);
-      if (dark) {
-        root.setAttribute('data-theme', 'dark');
+      var warm = mode === 'warm';
+      var dark = mode === 'dark' || (!warm && mode !== 'light' && prefersDark.matches);
+      if (dark || warm) {
+        root.setAttribute('data-theme', dark ? 'dark' : 'warm');
       } else {
         root.removeAttribute('data-theme');
       }

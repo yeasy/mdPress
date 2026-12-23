@@ -26,7 +26,7 @@
 
 * [Built-in Themes](themes/builtin-themes.md)
 * [Custom CSS](themes/custom-css.md)
-* [Dark Mode](themes/dark-mode.md)
+* [Dark Mode and Warm Paper](themes/dark-mode.md)
 * [Headers & Footers](themes/headers-footers.md)
 
 ## Plugin Development

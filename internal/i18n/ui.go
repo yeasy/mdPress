@@ -27,6 +27,7 @@ type UI struct {
 	BuiltWith     string // "%s" is the generator
 	HideSidebar   string
 	LightMode     string
+	WarmMode      string
 	DarkMode      string
 	SystemDefault string
 	Copy          string // code copy button
@@ -79,6 +80,7 @@ type UI struct {
 	NoResultsHint           string
 	ToggleTheme             string
 	ThemeLight              string // theme names for ThemeTitle
+	ThemeWarm               string
 	ThemeDark               string
 	ThemeSystem             string
 	ThemeTitle              string // "%s" is the current theme's name
@@ -115,6 +117,7 @@ var uiStrings = map[string]UI{
 		BuiltWith:               "Built with %s",
 		HideSidebar:             "Hide sidebar",
 		LightMode:               "Light mode",
+		WarmMode:                "Warm paper",
 		DarkMode:                "Dark mode",
 		SystemDefault:           "System default",
 		Copy:                    "Copy",
@@ -156,6 +159,7 @@ var uiStrings = map[string]UI{
 		NoResultsHint:           "Try different keywords or check the spelling",
 		ToggleTheme:             "Toggle theme",
 		ThemeLight:              "Light",
+		ThemeWarm:               "Warm paper",
 		ThemeDark:               "Dark",
 		ThemeSystem:             "System",
 		ThemeTitle:              "Theme: %s (click to toggle)",
@@ -189,6 +193,7 @@ var uiStrings = map[string]UI{
 		BuiltWith:               "使用 %s 构建",
 		HideSidebar:             "隐藏侧边栏",
 		LightMode:               "浅色模式",
+		WarmMode:                "护眼模式",
 		DarkMode:                "深色模式",
 		SystemDefault:           "跟随系统",
 		Copy:                    "复制",
@@ -230,6 +235,7 @@ var uiStrings = map[string]UI{
 		NoResultsHint:           "请尝试其他关键词或检查拼写",
 		ToggleTheme:             "切换主题",
 		ThemeLight:              "浅色",
+		ThemeWarm:               "护眼",
 		ThemeDark:               "深色",
 		ThemeSystem:             "跟随系统",
 		ThemeTitle:              "主题：%s（点击切换）",
@@ -263,6 +269,7 @@ var uiStrings = map[string]UI{
 		BuiltWith:               "%s で構築",
 		HideSidebar:             "サイドバーを隠す",
 		LightMode:               "ライトモード",
+		WarmMode:                "あたたかい紙色",
 		DarkMode:                "ダークモード",
 		SystemDefault:           "システムデフォルト",
 		Copy:                    "コピー",
@@ -304,6 +311,7 @@ var uiStrings = map[string]UI{
 		NoResultsHint:           "別のキーワードを試すか、綴りを確認してください",
 		ToggleTheme:             "テーマ切り替え",
 		ThemeLight:              "ライト",
+		ThemeWarm:               "紙色",
 		ThemeDark:               "ダーク",
 		ThemeSystem:             "システム",
 		ThemeTitle:              "テーマ：%s（クリックで切り替え）",
@@ -337,6 +345,7 @@ var uiStrings = map[string]UI{
 		BuiltWith:               "%s(으)로 제작",
 		HideSidebar:             "사이드바 숨기기",
 		LightMode:               "라이트 모드",
+		WarmMode:                "따뜻한 종이색",
 		DarkMode:                "다크 모드",
 		SystemDefault:           "시스템 기본값",
 		Copy:                    "복사",
@@ -378,6 +387,7 @@ var uiStrings = map[string]UI{
 		NoResultsHint:           "다른 키워드를 사용하거나 철자를 확인하세요",
 		ToggleTheme:             "테마 전환",
 		ThemeLight:              "라이트",
+		ThemeWarm:               "종이색",
 		ThemeDark:               "다크",
 		ThemeSystem:             "시스템",
 		ThemeTitle:              "테마: %s (클릭하여 전환)",
@@ -411,6 +421,7 @@ var uiStrings = map[string]UI{
 		BuiltWith:               "Créé avec %s",
 		HideSidebar:             "Masquer la barre latérale",
 		LightMode:               "Mode clair",
+		WarmMode:                "Papier chaud",
 		DarkMode:                "Mode sombre",
 		SystemDefault:           "Réglage système",
 		Copy:                    "Copier",
@@ -452,6 +463,7 @@ var uiStrings = map[string]UI{
 		NoResultsHint:           "Essayez d'autres mots-clés ou vérifiez l'orthographe",
 		ToggleTheme:             "Changer de thème",
 		ThemeLight:              "Clair",
+		ThemeWarm:               "Papier chaud",
 		ThemeDark:               "Sombre",
 		ThemeSystem:             "Système",
 		ThemeTitle:              "Thème : %s (cliquer pour changer)",

@@ -1310,3 +1310,39 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 		t.Fatal(failure)
 	}
 }
+
+// TestWarmPaper: the reader's choice holds from page to page, reaches what a
+// book's theme colors, and is left again for the system's.
+func TestWarmPaper(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en"})
+	gen.CSS = `:root { --color-background: #ffffff; --color-text: #111111; } body { background: #ffffff; } th { background: #ffffff; }`
+	for _, name := range []string{"one", "two"} {
+		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html",
+			Content: `<h1>` + name + `</h1><pre><code>code</code></pre><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>`})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	const colors = `['.main', '.content pre', '.content th'].map(at => getComputedStyle(document.querySelector(at)).backgroundColor).join(' | ')`
+	var chosen, kept, left string
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.theme-toggle [data-theme="warm"]').click()`),
+		evalInto(colors, &chosen),
+		chromedp.Navigate(srv.URL+"/two.html"),
+		evalInto(colors, &kept),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.theme-toggle [data-theme="light"]').click()`),
+		evalInto(`document.documentElement.getAttribute('data-theme') || 'none'`, &left)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "rgb(248, 242, 229) | rgb(243, 235, 218) | rgb(233, 223, 201)"; chosen != want || kept != want {
+		t.Errorf("warm paper: %s, on the next page: %s, want %s", chosen, kept, want)
+	}
+	if left != "none" {
+		t.Errorf("light mode after warm paper leaves data-theme %q", left)
+	}
+}

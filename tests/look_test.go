@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -89,7 +90,7 @@ func TestStylesheetsUseTheSharedLook(t *testing.T) {
 // TestEverySharedNameExists catches a misspelled name, which CSS passes over
 // in silence.
 func TestEverySharedNameExists(t *testing.T) {
-	light, _ := lookNames(t)
+	light, _, _ := lookNames(t)
 	// Set by a script, the app or the rule around it.
 	set := map[string]bool{"reader-text": true, "reader-measure": true, "reader-gutter": true, "reader-contents-width": true,
 		"reader-accent-light": true, "reader-accent-dark": true}
@@ -103,10 +104,10 @@ func TestEverySharedNameExists(t *testing.T) {
 }
 
 // TestLookIsReadable measures each text color on each ground it is used on,
-// in light and dark, against the 4.5:1 of WCAG AA.
+// in light, dark and warm, against the 4.5:1 of WCAG AA.
 func TestLookIsReadable(t *testing.T) {
-	light, dark := lookNames(t)
-	for scheme, names := range map[string]map[string]string{"light": light, "dark": dark} {
+	light, dark, warm := lookNames(t)
+	for scheme, names := range map[string]map[string]string{"light": light, "dark": dark, "warm": warm} {
 		link := names["reader-link"]
 		// The tint lies over the sidebar's or the page's ground.
 		share := 0.12
@@ -153,7 +154,7 @@ func TestEditorCarriesTheSharedLook(t *testing.T) {
 // TestAppUsesTheSharedLook holds ReaderLook.swift to look.css, and the app's
 // views to ReaderLook.swift.
 func TestAppUsesTheSharedLook(t *testing.T) {
-	light, dark := lookNames(t)
+	light, dark, _ := lookNames(t)
 	look := readText(t, "../desktop/macos/ReaderLook.swift")
 	for name, value := range light {
 		size, ok := strings.CutPrefix(name, "size-")
@@ -203,27 +204,28 @@ func TestAppUsesTheSharedLook(t *testing.T) {
 	}
 }
 
-// lookNames returns the names look.css gives values to, light and dark, with
+// lookNames returns the names look.css gives values to, light, dark and warm, with
 // var(--color-link, x) read as x.
-func lookNames(t *testing.T) (light, dark map[string]string) {
+func lookNames(t *testing.T) (light, dark, warm map[string]string) {
 	t.Helper()
 	rules := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(cssComment.ReplaceAllString(webassets.LookCSS(), ""), -1)
-	if len(rules) != 2 {
-		t.Fatalf("look.css has %d rules, want the light one and the dark one", len(rules))
+	if len(rules) != 3 {
+		t.Fatalf("look.css has %d rules, want the light, the dark and the warm one", len(rules))
 	}
 	light = map[string]string{}
 	for _, m := range cssDeclaration.FindAllStringSubmatch(rules[0][2], -1) {
 		light[strings.TrimPrefix(m[1], "--")] = strings.TrimSuffix(strings.TrimPrefix(m[2], "var(--color-link, "), ")")
 	}
 	light["reader-tint"] += ")"
-	dark = map[string]string{}
-	for name, value := range light {
-		dark[name] = value
+	over := func(rule string) map[string]string {
+		names := maps.Clone(light)
+		for _, m := range cssDeclaration.FindAllStringSubmatch(rule, -1) {
+			names[strings.TrimPrefix(m[1], "--")] = m[2]
+		}
+		names["reader-link"] = names["color-link"]
+		return names
 	}
-	for _, m := range cssDeclaration.FindAllStringSubmatch(rules[1][2], -1) {
-		dark[strings.TrimPrefix(m[1], "--")] = m[2]
-	}
-	dark["reader-link"] = dark["color-link"]
+	dark, warm = over(rules[1][2]), over(rules[2][2])
 
 	colors := 0
 	for name := range light {
@@ -234,7 +236,7 @@ func lookNames(t *testing.T) (light, dark map[string]string) {
 	if colors > 23 {
 		t.Errorf("look.css names %d colors; use one of those there before adding another", colors)
 	}
-	return light, dark
+	return light, dark, warm
 }
 
 func readText(t *testing.T, path string) string {

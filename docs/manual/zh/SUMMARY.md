@@ -26,7 +26,7 @@
 
 * [内置主题](themes/builtin-themes.md)
 * [自定义 CSS](themes/custom-css.md)
-* [深色模式](themes/dark-mode.md)
+* [深色与护眼模式](themes/dark-mode.md)
 * [页眉与页脚](themes/headers-footers.md)
 
 ## 插件开发

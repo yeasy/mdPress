@@ -291,8 +291,8 @@ function setAppearance(appearance, accent) {
   const [light, dark] = explicit ? [accent, accent] : palette[accent] ?? palette.book;
   const system = matchMedia("(prefers-color-scheme: dark)");
   system.onchange = () => {
-    const isDark = appearance === "dark" || (appearance !== "light" && system.matches);
-    root.dataset.theme = isDark ? "dark" : "light";
+    const isDark = appearance === "dark" || (appearance === "system" && system.matches);
+    root.dataset.theme = isDark ? "dark" : appearance === "warm" ? "warm" : "light";
     root.style.setProperty("--color-link", isDark ? dark : light);
   };
   system.onchange();

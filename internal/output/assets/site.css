@@ -992,18 +992,18 @@ select:focus-visible {
 }
 @media print { .shortcut-list { display: none; } }
 
-/* ===== Dark Mode ===== */
+/* ===== Dark Mode and Warm Paper ===== */
 /* JS sets data-theme="dark" on <html> from the reader's choice or the system
-   preference. Always qualify the attribute with html: the theme toggle
+   preference, and data-theme="warm" from the reader's choice alone. Always qualify the attribute with html: the theme toggle
    buttons carry data-theme too. The colors themselves change by name, in
    webassets/look.css; only what a name cannot say is here. */
-html[data-theme="dark"] .content th { background: var(--reader-hover); }
+html:is([data-theme="dark"], [data-theme="warm"]) .content th { background: var(--reader-hover); }
 /* A book's own stylesheet may name a color outright instead of a --color-*. */
-html[data-theme="dark"] :is(body, .main) { background: var(--reader-paper); color: var(--reader-ink); }
+html:is([data-theme="dark"], [data-theme="warm"]) :is(body, .main) { background: var(--reader-paper); color: var(--reader-ink); }
 /* The syntax colors bring a ground of their own. */
-html[data-theme="dark"] .content pre { background: var(--reader-soft); color: var(--reader-ink); }
-html[data-theme="dark"] .content :not(pre) > code { color: var(--reader-ink); }
-html[data-theme="dark"] .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
+html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var(--reader-soft); color: var(--reader-ink); }
+html:is([data-theme="dark"], [data-theme="warm"]) .content :not(pre) > code { color: var(--reader-ink); }
+html:is([data-theme="dark"], [data-theme="warm"]) .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
 html[data-theme="dark"] .content .mermaid text,
 html[data-theme="dark"] .content .mermaid tspan,
 html[data-theme="dark"] .content .mermaid .nodeLabel,

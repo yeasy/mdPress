@@ -113,6 +113,30 @@
     }
 
     /* ============================================================
+       Warm Paper: the colors of webassets/look.css, under the names used here
+       ============================================================ */
+    html[data-theme="warm"] {
+      --color-bg:           #f8f2e5;
+      --color-background:   #f8f2e5;
+      --color-bg-alt:       #f3ebda;
+      --color-bg-sidebar:   #f3ebda;
+      --color-text:         #3b3226;
+      --color-text-muted:   #62553f;
+      --color-heading:      #3b3226;
+      --color-link:         #7a4a1f;
+      --color-border:       #ddd0b6;
+      --color-accent:       #7a4a1f;
+      --color-code-bg:      #f3ebda;
+      --color-code-border:  #ddd0b6;
+      --color-code-text:    #3b3226;
+      --color-code-lang:    #62553f;
+      --color-table-header: #e9dfc9;
+      --color-table-stripe: #f8f2e5;
+      --color-table-stripe-alt: #f3ebda;
+      --color-cover-bg:     #102a43;
+    }
+
+    /* ============================================================
        Global Styles
        ============================================================ */
     * {

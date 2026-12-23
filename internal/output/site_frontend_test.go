@@ -256,12 +256,12 @@ func TestSiteDarkModeConvention(t *testing.T) {
 			t.Errorf("%s still styles dark mode through html.dark", name)
 		}
 		for _, m := range darkSelectorPattern.FindAllStringSubmatch(src, -1) {
-			if m[1] != "html" {
+			if m[1] != "html" && m[1] != "html:is(" {
 				t.Errorf("%s: dark selector %q is not qualified with html", name, m[0])
 			}
 		}
 	}
-	for _, want := range []string{"setAttribute('data-theme', 'dark')", "classList.toggle('dark', dark)"} {
+	for _, want := range []string{"setAttribute('data-theme', dark ? 'dark' : 'warm')", "classList.toggle('dark', dark)"} {
 		if !strings.Contains(siteScriptSource, want) {
 			t.Errorf("site script should contain %q", want)
 		}

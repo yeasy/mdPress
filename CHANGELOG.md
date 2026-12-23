@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Read on warm paper: dark brown text on a cream page, with less light and less contrast than a white one. Choose **Warm paper** in a site's **More** menu, with the theme button of single-file HTML, or under **Settings → Reading → Appearance** in the Mac app, where it also applies to the Markdown editor.
+
+### Fixed
+
+- In Chrome, a line of Chinese with two brackets side by side, such as 「打开」「新建」, no longer runs over and leaves a word or two spread across a line of their own.
+
 ---
 
 ## [0.35.1] - 2026-12-23

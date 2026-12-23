@@ -17,6 +17,7 @@
       var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       // Dark mode is data-theme="dark" on <html>; the "dark" class is a
       // deprecated alias for custom CSS written against html.dark.
+      if (t === 'warm') document.documentElement.setAttribute('data-theme', 'warm');
       if (dark) {
         document.documentElement.setAttribute('data-theme', 'dark');
         document.documentElement.classList.add('dark');
@@ -138,6 +139,7 @@
   // Interface labels in the book's language.
   var __ui = {
     themeLight: "{{.UI.ThemeLight}}",
+    themeWarm: "{{.UI.ThemeWarm}}",
     themeDark: "{{.UI.ThemeDark}}",
     themeSystem: "{{.UI.ThemeSystem}}",
     themeTitle: "{{.UI.ThemeTitle}}",

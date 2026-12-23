@@ -24,7 +24,7 @@
 /* Prevent flash of wrong theme. Dark mode is data-theme="dark" on <html>;
    the "dark" class is a deprecated alias kept for custom CSS written
    against html.dark. */
-(function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
+(function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}var d=document.documentElement;if(t==='warm')d.setAttribute('data-theme',t);else if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>{{end}}
 {{with .StructuredData}}{{safeHTML .}}
 {{end}}{{with .HeadHTML}}{{safeHTML .}}
@@ -105,6 +105,7 @@
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
               <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
+              <button type="button" data-theme="warm" title="{{.UI.WarmMode}}" aria-label="{{.UI.WarmMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
               <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
               <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
             </div>
