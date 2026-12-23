@@ -101,10 +101,26 @@ jobs:
             verify "$archive" "$RUNNER_TEMP/package-$build" "$architectures"
           done
 
+      # Its name has no version, so one link always downloads the latest app:
+      # releases/latest/download/mdPress-macOS.dmg.
+      - name: Build and verify the disk image
+        run: |
+          set -euo pipefail
+          image="$RUNNER_TEMP/mdPress-macOS.dmg"
+          ./scripts/package-macos-dmg.sh "$RUNNER_TEMP/universal/mdPress.app" "$image"
+          mount="$RUNNER_TEMP/image"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$image"
+          codesign --verify --deep --strict "$mount/mdPress.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$mount/mdPress.app/Contents/Info.plist")" = "$(v="${GITHUB_REF_NAME#v}"; echo "${v%%-*}")"
+          test "$(readlink "$mount/Applications")" = /Applications
+          hdiutil detach -quiet "$mount"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-desktop
-          path: ${{ runner.temp }}/mdPress-macOS-*.zip
+          path: |
+            ${{ runner.temp }}/mdPress-macOS-*.zip
+            ${{ runner.temp }}/mdPress-macOS.dmg
           if-no-files-found: error
           compression-level: 0
 
@@ -182,6 +198,8 @@ jobs:
             dist/*.rpm
             dist/*.apk
             _output/mdPress-macOS-*.zip
+            _output/mdPress-macOS.dmg
+            scripts/install.sh
 
   # v0.7.15 and v0.8.0 both published binaries that reported "<tag>+dirty" while
   # every job stayed green, because nothing in the pipeline ever ran a released
@@ -207,6 +225,8 @@ jobs:
             --pattern 'mdpress_*_linux_amd64.deb' \
             --pattern 'mdpress-user-manual.zip' \
             --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}*.zip" \
+            --pattern 'mdPress-macOS.dmg' \
+            --pattern 'install.sh' \
             --pattern 'checksums.txt'
           ls -la published
 
@@ -218,6 +238,7 @@ jobs:
           # covers every platform.
           grep -E ' +mdpress_.*_linux_amd64\.(tar\.gz|deb)$' checksums.txt > subset.txt
           grep -F '  mdpress-user-manual.zip' checksums.txt >> subset.txt
+          grep -E '  (mdPress-macOS\.dmg|install\.sh)$' checksums.txt >> subset.txt
           for suffix in "" -arm64 -x86_64; do
             grep -F "  mdPress-macOS-${GITHUB_REF_NAME#v}$suffix.zip" checksums.txt >> subset.txt
           done
@@ -233,7 +254,18 @@ jobs:
           sudo dpkg -i published/mdpress_*_linux_amd64.deb
           ./scripts/verify-release-version.sh "${GITHUB_REF_NAME#v}" "$(command -v mdpress)"
 
-      - name: Verify the macOS desktop ZIP provenance
+      # The command installs the latest release, which a rerun or a backport is not.
+      - name: The published install command must install this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          [[ "$latest" == "$GITHUB_REF_NAME" ]] || exit 0
+          MDPRESS_INSTALL_DIR="$RUNNER_TEMP/installed" sh published/install.sh
+          ./scripts/verify-release-version.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/installed/mdpress"
+
+      - name: Verify the macOS desktop app provenance
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -241,6 +273,7 @@ jobs:
           for suffix in "" -arm64 -x86_64; do
             gh attestation verify "published/mdPress-macOS-${GITHUB_REF_NAME#v}$suffix.zip" --repo "$GITHUB_REPOSITORY"
           done
+          gh attestation verify published/mdPress-macOS.dmg --repo "$GITHUB_REPOSITORY"
 
   # The only job that sees the tap PAT (secrets.GH_PAT). It used to sit in the
   # GoReleaser step's environment, next to a before-hook that ran the whole

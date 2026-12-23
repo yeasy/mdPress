@@ -92,6 +92,8 @@ checksum:
   extra_files:
     - glob: _output/mdpress-user-manual.zip
     - glob: _output/mdPress-macOS-*.zip
+    - glob: _output/mdPress-macOS.dmg
+    - glob: scripts/install.sh
 
 # An unsigned checksums.txt was the only trust anchor for both the documented
 # `sha256sum -c` recipe and `mdpress upgrade`: anyone able to replace an asset
@@ -167,6 +169,8 @@ release:
   extra_files:
     - glob: _output/mdpress-user-manual.zip
     - glob: _output/mdPress-macOS-*.zip
+    - glob: _output/mdPress-macOS.dmg
+    - glob: scripts/install.sh
   draft: false
   prerelease: auto
   # A release is never rebuilt in place: once assets are published, users and
