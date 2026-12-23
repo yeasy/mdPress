@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.
+- A longer Chinese caption under a table or figure is centered again on sites and in single-file HTML. It started at the left edge of the column, on wide screens well outside the text.
 
 ---
 

@@ -408,3 +408,57 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 	}
 	check("a long page", far.Lines, len(far.Lines)-1)
 }
+
+// TestSiteLongChineseCaptionsStayCentered: a caption long enough to have its
+// words marked was justified like a paragraph. As wide as the whole column, it
+// started left of the text.
+func TestSiteLongChineseCaptionsStayCentered(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	const long = "表 2-6 扩大放量比例时三个账户在每一档的开关状态以及对应的桶号，列出它们在两档之间的变化。"
+	gen.AddChapter(SiteChapter{Title: "开关", Filename: "flags.html",
+		Content: `<h1>开关</h1><p id="text">` + strings.Repeat("账户活跃度不同，每一档还要核对实际入账笔数。", 8) + `</p>
+			<table><tbody><tr><td>10002</td><td>打开</td></tr></tbody></table>
+			<p class="caption"><em>表2-5 扩大放量比例时三个账户的开关状态</em></p>
+			<table><tbody><tr><td>10008</td><td>关闭</td></tr></tbody></table>
+			<p class="caption">` + long + `</p>`})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	for _, width := range []int64{390, 1920} {
+		var faults string
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(width, 1000),
+			chromedp.Navigate(srv.URL+"/flags.html"),
+			chromedp.WaitReady(chromedp.CSS("#text.phrase-set")),
+			evalInto(`(() => {
+				const text = document.getElementById('text').getBoundingClientRect(), found = [];
+				for (const caption of document.querySelectorAll('p.caption')) {
+					if (!caption.matches('.phrase-wrapped')) found.push('not prepared: ' + caption.textContent);
+					const range = document.createRange(), lines = [];
+					range.selectNodeContents(caption);
+					for (const box of range.getClientRects()) {
+						if (!box.width) continue;
+						const line = lines.at(-1);
+						if (line && box.top < line.bottom - 2) { line.left = Math.min(line.left, box.left); line.right = Math.max(line.right, box.right); }
+						else lines.push({ left: box.left, right: box.right, bottom: box.bottom });
+					}
+					for (const line of lines) {
+						const off = (line.left + line.right - text.left - text.right) / 2;
+						if (Math.abs(off) > 2) found.push(off.toFixed(1) + 'px off center: ' + caption.textContent);
+					}
+				}
+				return found.join('; ');
+			})()`, &faults),
+		); err != nil {
+			t.Fatalf("%dpx: %v", width, err)
+		}
+		if faults != "" {
+			t.Errorf("%dpx: %s", width, faults)
+		}
+	}
+}

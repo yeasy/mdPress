@@ -24,8 +24,8 @@
 /* Lines of Chinese are of one width, the rest spread between the characters.
    phrases.js chooses the lines that need the least of it: a .phrase-line ends
    each one, its padding keeping a line from being spread too far, and
-   .phrase-fill takes up what the last line leaves. */
-:is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped { text-align: justify; }
+   .phrase-fill takes up what the last line leaves. A caption stays centered. */
+:is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped:not(:where(.caption)) { text-align: justify; }
 li > span[data-mdpress-inline].phrase-wrapped { display: block; }
 :where(.phrase-wrapped) > :where(blockquote, div, dl, ol, p, pre, table, ul) { text-align: start; text-align-last: auto; }
 @media screen {
