@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,11 +38,11 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
 	}
-	slow := time.Duration(0)
+	var slow atomic.Int64 // How long a request by the page takes.
 	files := http.FileServer(http.Dir(dir))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slow > 0 && r.Header.Get("Sec-Fetch-Dest") == "empty" {
-			time.Sleep(slow)
+		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
+			time.Sleep(time.Duration(slow.Load()))
 		}
 		files.ServeHTTP(w, r)
 	}))
@@ -187,7 +188,7 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 
 	// Where the other sections take long, the one asked for is shown first, and
 	// turning past its end goes on through the chapter.
-	slow = 1500 * time.Millisecond
+	slow.Store(int64(1500 * time.Millisecond))
 	got = see("slow", chromedp.Navigate(srv.URL+"/two/index.html"), chromedp.Poll[chromedp.Void](`document.documentElement.classList.contains('two-pages')`), chromedp.Sleep(900*time.Millisecond))
 	if got.Sections != "two/index.html*" {
 		t.Errorf("sections before they arrived: %q", got.Sections)
@@ -196,7 +197,7 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 	if got.Sections != "two/index.html*" {
 		t.Errorf("the text changed under the reader: %q", got.Sections)
 	}
-	slow = 0
+	slow.Store(0)
 	got = see("slow, turned", press("ArrowRight"), joined(2))
 	if !strings.HasPrefix(got.Path, "/two/") {
 		t.Errorf("turned to %+v", got)

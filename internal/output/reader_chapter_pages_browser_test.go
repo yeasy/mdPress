@@ -142,7 +142,7 @@ func TestReaderNotesInJoinedSections(t *testing.T) {
 		assert(wasOn.endsWith('one.html') && reading() === 'two', 'reading ' + reading() + ' after the press');
 		assert(getSelection().toString() === 'The opening', 'selected ' + getSelection());
 		const box = tools.getBoundingClientRect(), line = getSelection().getRangeAt(0).getBoundingClientRect(), column = $('#two-first').getClientRects()[0];
-		assert(box.left >= column.right && box.left < column.right + 20 && Math.abs(box.top + 19 - line.top - line.height / 2) < 3, 'the tools stand elsewhere: ' + box.left + ', ' + box.top);
+		assert(box.left >= column.right && box.left < column.right + 20 && Math.abs(box.top - Math.min(line.top + line.height / 2 - 19, innerHeight - box.height - 6)) < 3, 'the tools stand elsewhere: ' + box.left + ', ' + box.top);
 		tools.querySelector('[data-action=note]').click();
 		const field = $('.reader-note-input'); field.value = 'About two.'; field.dispatchEvent(new Event('input'));
 		click('Save note'); mdpressReader.closePanel(); await wait(300);

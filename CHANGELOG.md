@@ -6,10 +6,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Fixed
-
-- **Auto-organize** in the Mac app names more topics and compares more concepts across sources. Longer answers were cut off, thrown away and asked for again each time the app opened.
-
 ---
 
 ## [0.37.1] - 2026-12-23
@@ -20,6 +16,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- **Auto-organize** in the Mac app names more topics and compares more concepts across sources. Longer answers were cut off, thrown away and asked for again each time the app opened.
 - Opening notes or the reading assistant on a site with two facing pages no longer covers most of the right page. The pages are laid out again in the room that is left, in one column where two do not fit, and come back when the panel closes.
 
 ---
