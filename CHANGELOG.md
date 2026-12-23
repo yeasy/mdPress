@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- On a wide screen, tables, code blocks, images and the links at the end of a chapter are as wide as the text, so both edges of the page are straight. A table or a code block that does not fit grows to both sides, and scrolls only when that is not enough.
+
+### Fixed
+
+- In two facing pages, the lines of a long chapter title no longer overlap.
+- On a phone, a table with previews in its cells no longer makes the whole page scroll sideways.
+
 ---
 
 ## [0.36.0] - 2026-12-23

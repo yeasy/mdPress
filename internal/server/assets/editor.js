@@ -118,8 +118,9 @@
   }
 
   // The page can style a block by what it holds, such as a paragraph that is
-  // nothing but a caption. It looks the same with the editor inside.
-  const look = ['textAlign', 'fontSize', 'lineHeight', 'color', 'marginTop', 'marginBottom'];
+  // nothing but a caption, or as wide as its longest line of code. It looks
+  // the same with the editor inside.
+  const look = ['textAlign', 'fontSize', 'lineHeight', 'color', 'marginTop', 'marginBottom', 'width', 'maxWidth'];
   function keepLook(block, change) {
     const style = getComputedStyle(block);
     const before = look.map(name => style[name]);

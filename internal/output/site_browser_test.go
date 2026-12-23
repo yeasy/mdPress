@@ -672,6 +672,58 @@ func TestSiteProseMeasureIsCapped(t *testing.T) {
 	}
 }
 
+// Code, tables and pictures share the edges of the text. What does not fit
+// grows to both sides, so everything stays on one axis.
+func TestSiteBlocksShareTheEdgesOfTheText(t *testing.T) {
+	ctx := newBrowser(t)
+	for _, lang := range []string{"zh-CN", "en"} {
+		dir := t.TempDir()
+		gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: lang})
+		cells := func(cell string) string { return `<tr>` + strings.Repeat(`<td>`+cell+`</td>`, 4) + `</tr>` }
+		gen.AddChapter(SiteChapter{
+			Title: "One", Filename: "one.html",
+			Content: `<h1>One</h1><p id="text">` + strings.Repeat("A line of text. ", 40) + `</p>
+				<pre class="same"><code>short</code></pre>
+				<table class="same"><tbody>` + cells("a cell of several words that can wrap onto other lines") + `</tbody></table>
+				<blockquote class="same"><p>Quoted.</p></blockquote>
+				<pre class="wide"><code>` + strings.Repeat("0123456789", 11) + `</code></pre>
+				<table class="wide"><tbody>` + cells(strings.Repeat("x", 30)) + `</tbody></table>
+				<p class="caption">Table 1 Words</p>`,
+		})
+		if err := gen.Generate(dir); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+		defer srv.Close()
+
+		const faults = `(() => {
+			const box = el => (el.closest('.code-wrapper, .table-scroll') || el).getBoundingClientRect(), found = [];
+			const text = box(document.getElementById('text')), column = document.getElementById('main-content').getBoundingClientRect();
+			for (const el of document.querySelectorAll('.content > h1, .same, .wide, .caption, .page-nav')) {
+				const own = box(el), name = el.tagName + '.' + el.className + ' ' + own.width + ' beside ' + text.width;
+				if (!own.width) continue;
+				if (Math.abs(own.left + own.right - text.left - text.right) > 1.5) found.push('off center: ' + name);
+				if (el.matches('h1, .same, .page-nav') && Math.abs(own.width - text.width) > 1) found.push('not as wide: ' + name);
+				if (el.matches('.wide') && (own.width < text.width + 20 || own.right > column.right)) found.push('did not grow: ' + name);
+			}
+			if (document.documentElement.scrollWidth > innerWidth) found.push('the page scrolls sideways');
+			return found.join('; ');
+		})()`
+		var got string
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(1920, 1000),
+			chromedp.Navigate(srv.URL+"/one.html"),
+			chromedp.WaitReady(chromedp.CSS(".table-scroll")),
+			evalInto(faults, &got),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if got != "" {
+			t.Errorf("%s: %s", lang, got)
+		}
+	}
+}
+
 // Chinese lines stop at 48 characters, wider than the Latin measure and still
 // short enough to find the start of the next line.
 func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {

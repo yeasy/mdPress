@@ -125,6 +125,8 @@ a.mdpress-editable-link { cursor: text; }
   :is(.mdpress-editor textarea,.mdpress-chapter-source-input,.mdpress-chapter-source .mdpress-editor-conflict textarea) { font-size: var(--size-16); }
   .content.mdpress-source-mode { padding-inline: .65rem; }
 }
+/* Not part of the chapter's text, so not held to its width. */
+.content > :is(.mdpress-chapter-source, .mdpress-selection-backdrop):is(section, span) { max-width: none; }
 @media print {
   .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-title-trigger, .mdpress-title-status, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
