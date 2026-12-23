@@ -132,7 +132,41 @@ struct ReaderTwoPagesWorkflows {
 
         defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
         try await wait("the scrolling page") { await !paged(view) }
+        try await hintOnce(actions, reader: window, view)
         print("Reader two pages workflows passed")
+    }
+
+    /// The status bar says that two pages have room when they do, once, and a click turns them on.
+    @MainActor
+    private static func hintOnce(_ actions: ReaderActions, reader: NSWindow, _ view: WKWebView) async throws {
+        let defaults = UserDefaults.standard, key = ReaderPageLayout.twoPagesHintPreference
+        defaults.set(false, forKey: key)
+        defer { defaults.removeObject(forKey: key) }
+        let hint = { (source: String) in
+            mount(TwoPagesHint(actions: actions, isReading: true, source: source, space: 600, isAppActive: { true })
+                .frame(width: 600, height: 24, alignment: .leading), width: 600, height: 24)
+        }
+        reader.setContentSize(NSSize(width: 760, height: 800))
+        try await wait("no room for two pages") { await !actions.invitesTwoPages() }
+        let narrow = hint("README.md")
+        try await Task.sleep(for: .seconds(3))
+        unmount(narrow)
+        try require(!defaults.bool(forKey: key), "A narrow window has no hint")
+
+        reader.setContentSize(NSSize(width: 1400, height: 800))
+        try await wait("room for two pages") { await actions.invitesTwoPages() }
+        let bar = hint("README.md")
+        defer { unmount(bar) }
+        try await wait("the hint") { defaults.bool(forKey: key) }
+        try await Task.sleep(for: .milliseconds(500))
+        click(NSPoint(x: 40, y: 12), in: bar)
+        try await wait("two pages after a click on the hint") { await paged(view) }
+        defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
+        try await wait("the scrolling page") { await !paged(view) }
+        try await Task.sleep(for: .seconds(3))
+        click(NSPoint(x: 40, y: 12), in: bar)
+        try await Task.sleep(for: .milliseconds(300))
+        try require(!defaults.bool(forKey: ReaderPageLayout.twoPagesPreference), "The hint does not come back")
     }
 
     @MainActor
@@ -242,13 +276,17 @@ struct ReaderTwoPagesWorkflows {
             return [left + 4, top + height / 2];
             """) as? [Double]
         guard let point else { throw Failure("Missing passage") }
-        let place = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
+        click(view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil), in: window)
+        return point
+    }
+
+    @MainActor
+    private static func click(_ place: NSPoint, in window: NSWindow) {
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                                                 pressure: kind == .leftMouseDown ? 1 : 0)!)
         }
-        return point
     }
 
     @MainActor
@@ -265,9 +303,9 @@ struct ReaderTwoPagesWorkflows {
     }
 
     @MainActor
-    private static func mount(_ reader: LocalBookReader) -> NSWindow {
-        let host = NSHostingView(rootView: reader)
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1400, height: 800),
+    private static func mount(_ content: some View, width: CGFloat = 1400, height: CGFloat = 800) -> NSWindow {
+        let host = NSHostingView(rootView: content)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: height),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

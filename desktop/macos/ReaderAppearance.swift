@@ -27,6 +27,8 @@ enum ReaderAppearance: String, CaseIterable {
 enum ReaderPageLayout {
     /// Shows a chapter as two facing pages where the window is wide enough.
     static let twoPagesPreference = "readerTwoPages"
+    /// Whether the reader was told that two pages have room, which happens once.
+    static let twoPagesHintPreference = "readerTwoPagesHintShown"
 }
 
 struct ReaderTypography: Equatable {

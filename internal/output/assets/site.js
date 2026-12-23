@@ -3018,6 +3018,7 @@
     try { wanted = readingPreview ? !!window.__mdpressTwoPages : localStorage.getItem(key) === '2'; } catch (e) {}
     function choose(on) {
       wanted = on;
+      if (on) dismissHint();
       if (button) button.setAttribute('aria-pressed', String(on));
       pages.set(on);
     }
@@ -3039,6 +3040,65 @@
       // Offered only where two pages have room.
       fits: function(fits) { if (button) button.hidden = !fits; }
     });
+    // The first time the window has room for two pages, the header says so,
+    // once ever. It takes free space in the header: no text is covered, and
+    // none moves. Left alone, it goes away by itself.
+    var hintKey = 'mdpress-pages-hint', hint = null, hintTimer = 0, hinted = true;
+    try { hinted = !button || readingPreview || localStorage.getItem(hintKey) === '1'; } catch (e) {}
+    function dismissHint() {
+      clearTimeout(hintTimer);
+      if (!hinted) {
+        hinted = true;
+        try { localStorage.setItem(hintKey, '1'); } catch (e) {}
+      }
+      if (!hint) return;
+      var gone = hint;
+      hint = null;
+      gone.classList.remove('is-shown');
+      setTimeout(function() { gone.remove(); }, 400);
+    }
+    function offerHint() {
+      if (hint && !pages.inviting) dismissHint();
+      if (hinted) return;
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(showHint, 2500);
+    }
+    function showHint() {
+      if (hinted || document.hidden || !pages.inviting || !getSelection().isCollapsed ||
+          document.querySelector('dialog[open], .header-more-btn[aria-expanded="true"], .chapter-location[aria-expanded="true"]')) return;
+      var tools = document.querySelector('.header-right');
+      var offer = document.createElement('div');
+      offer.className = 'pages-hint';
+      offer.setAttribute('role', 'status');
+      var act = document.createElement('button');
+      act.type = 'button';
+      act.append(button.querySelector('svg').cloneNode(true), __ui.twoPagesHint);
+      act.addEventListener('click', function() { button.click(); });
+      offer.append(act);
+      tools.prepend(offer);
+      // A long chapter name leaves no space for it. Another page may.
+      var left = offer.getBoundingClientRect().left - 12;
+      var taken = Array.from(document.querySelectorAll('.page-header :is(.chapter-location, .page-breadcrumb) > *')).some(function(el) {
+        return el.getBoundingClientRect().right > left;
+      });
+      if (taken) { offer.remove(); return; }
+      dismissHint();
+      hint = offer;
+      requestAnimationFrame(function() { offer.classList.add('is-shown'); });
+      (function leave() {
+        hintTimer = setTimeout(function() {
+          if (hint !== offer) return;
+          if (offer.matches(':hover, :focus-within')) leave(); else dismissHint();
+        }, 8000);
+      })();
+    }
+    if (wanted) dismissHint();
+    else if (!hinted) {
+      offerHint();
+      window.addEventListener('resize', offerHint);
+      document.addEventListener('reader-page-change', offerHint);
+      document.addEventListener('visibilitychange', offerHint);
+    }
     if (!pages.active) return;
     if (languagePlace) pages.show(languagePlace);
     else if (location.hash && !hasSavedScroll()) scrollToHashTarget(location.hash);

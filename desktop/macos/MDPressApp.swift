@@ -4961,7 +4961,8 @@ private struct WorkspaceView: View {
                folder.snapshot?.item(at: source)?.kind == .markdown {
                 ReaderStatusBar(folder: folder, edits: folder.edits, source: source,
                                 isEditing: workspace.canToggleMarkdownMode ? workspace.showsMarkdownSource : nil,
-                                toggleEditing: workspace.toggleMarkdownMode, openFile: workspace.openProjectPath)
+                                toggleEditing: workspace.toggleMarkdownMode, openFile: workspace.openProjectPath,
+                                actions: workspace.readerActions)
             }
             if let tool = workspace.publishReturn {
                 Divider()

@@ -12,12 +12,16 @@ struct ReaderStatusBar: View {
     let isEditing: Bool?
     let toggleEditing: () -> Void
     let openFile: (String) -> Void
+    let actions: ReaderActions
     @State private var stats = ReaderPageStats()
     @State private var showsBacklinks = false
 
     var body: some View {
         HStack(spacing: 14) {
-            Spacer(minLength: 0)
+            GeometryReader { space in
+                TwoPagesHint(actions: actions, isReading: isEditing != true, source: source, space: space.size.width)
+                    .frame(maxHeight: .infinity)
+            }
             backlinks
             if stats.properties > 0 {
                 Text(documentCount(stats.properties, words("property", "个属性"), words("properties", "个属性")))
@@ -129,6 +133,67 @@ struct ReaderStatusBar: View {
         let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled, key == self.key else { return }
         if stats != result { stats = result }
+    }
+}
+
+/// Says, the first time a window has room for two facing pages, that a book
+/// can be read that way. It takes free space in the status bar, so it covers
+/// no text and moves none. Left alone it goes away, and it never returns.
+struct TwoPagesHint: View {
+    let actions: ReaderActions
+    let isReading: Bool
+    let source: String
+    let space: CGFloat
+    var isAppActive: @MainActor () -> Bool = { NSApp.isActive }
+    @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
+    @AppStorage(ReaderPageLayout.twoPagesHintPreference) private var shown = false
+    @State private var isVisible = false
+    @State private var isHovered = false
+
+    private struct Occasion: Equatable {
+        let source: String
+        let space: CGFloat
+        let isReading: Bool
+        let twoPages: Bool
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if isVisible {
+                Button { twoPages = true } label: {
+                    Label(words("Room for two pages – try it", "窗口够宽，试试双页阅读"), systemImage: "book")
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .fixedSize()
+                .help(words("Later, choose View → Two Pages", "以后可在「显示」菜单中选「双页阅读」"))
+                .onHover { isHovered = $0 }
+                .transition(.opacity)
+            }
+        }
+        .animation(ReaderLook.slow, value: isVisible)
+        .task(id: Occasion(source: source, space: space, isReading: isReading, twoPages: twoPages)) { await offer() }
+        .task(id: isVisible) { await leave() }
+    }
+
+    private func offer() async {
+        if twoPages || !isReading { isVisible = false }
+        if twoPages { shown = true }
+        guard !shown, isReading, space > 240 else { return }
+        // Once the window and the page have come to rest.
+        do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+        guard isAppActive(), await actions.invitesTwoPages(), !Task.isCancelled, !shown else { return }
+        shown = true
+        isVisible = true
+    }
+
+    private func leave() async {
+        guard isVisible else { return }
+        repeat {
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+        } while isHovered
+        isVisible = false
     }
 }
 

@@ -59,6 +59,14 @@ final class ReaderActions: ObservableObject {
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
 
+    /// Whether the chapter shown would gain from two facing pages, and has room for them.
+    func invitesTwoPages() async -> Bool {
+        guard let webView, !webView.isLoading, !inlineEditStatus.isActive else { return false }
+        let answer = try? await webView.callAsyncJavaScript("return !!window.mdpress?.pages?.inviting", arguments: [:],
+                                                           in: nil, contentWorld: .page)
+        return answer as? Bool == true
+    }
+
     /// Starts to load a book's page before the window is arranged for it. That
     /// keeps the app busy, so this waits a moment for WebKit to have the page
     /// and go on by itself. The book before gives up its web page for this and

@@ -623,6 +623,10 @@
     start: start,
     set: set,
     get active() { return active; },
+    // Whether two pages have room, and the chapter is long enough to gain from them.
+    get inviting() {
+      return !!content && !wanted && !content.querySelector(editing + ', ' + source) && content.scrollHeight > root.clientHeight * 1.5 && room().fits;
+    },
     // The place in the chapter as if it were one long column.
     get top() { return active ? spread * 2 * tall : window.scrollY; },
     set top(y) {

@@ -148,6 +148,8 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.
 
+The first time the window has room for two pages, the header says so; click the hint to switch. Left alone, it goes away after a few seconds and never returns. It takes only free space in the header, so it neither covers nor moves the text.
+
 - Press ← / →, Space or Page Up / Page Down, turn the mouse wheel, swipe sideways, or click the outer margins to turn both pages. Past the last page comes the next chapter, and before the first page the last page of the previous one. Home and End go to the start and the end of the chapter.
 - The foot of the page shows its number and how many the chapter has. The page outline is in the menu under the chapter's name in the header.
 - A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. The lines of facing pages are level.

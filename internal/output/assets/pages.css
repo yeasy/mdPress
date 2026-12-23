@@ -149,4 +149,19 @@
   content: ""; width: 5px; height: 9px; margin-inline-start: auto; margin-inline-end: 3px;
   border: solid var(--reader-link); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
-@media print { .page-frame { display: none; } }
+/* Said once, in the free space of the header beside the tools. */
+.page-header .header-right:has(> .pages-hint) { position: relative; }
+.pages-hint {
+  position: absolute; right: calc(100% + 10px); top: 50%; translate: 6px -50%;
+  opacity: 0; transition: opacity var(--slow) ease-out, translate var(--slow) ease-out;
+}
+.pages-hint.is-shown { opacity: 1; translate: 0 -50%; }
+.pages-hint button {
+  display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 0; border-radius: var(--corner-m);
+  background: var(--reader-soft); color: var(--reader-link); font-family: inherit; font-size: var(--size-13); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.pages-hint button:hover { background: var(--reader-hover); }
+.pages-hint button:focus-visible { outline: 2px solid var(--reader-link); outline-offset: 2px; }
+.pages-hint svg { width: 17px; height: 17px; flex: none; }
+@media (prefers-reduced-motion: reduce) { .pages-hint { transition: none; translate: 0 -50%; } }
+@media print { .page-frame, .pages-hint { display: none; } }

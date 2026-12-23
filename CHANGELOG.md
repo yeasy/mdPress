@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- The first time a window has room for two facing pages, a small hint says so: in the header of a site, and in the status bar of the Mac app. Click it to switch. Left alone it goes away after a few seconds and never returns, and it neither covers nor moves the text.
+
 ### Changed
 
 - Turning to another chapter in the Mac app takes about half as long. In a book with long chapters full of formulas the new text now shows within about 20 ms, and the slowest chapter within about 40 ms where it took over 100 ms. Sites prepare a chapter in the same way when you point at its link.
