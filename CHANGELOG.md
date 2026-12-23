@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.37.0] - 2026-12-23
+
 ### Added
 
 - The first time a window has room for two facing pages, a small hint says so: in the header of a site, and in the status bar of the Mac app. Click it to switch. Left alone it goes away after a few seconds and never returns, and it neither covers nor moves the text.
@@ -2430,7 +2434,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.3...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/yeasy/mdpress/compare/v0.36.3...v0.37.0
 [0.36.3]: https://github.com/yeasy/mdpress/compare/v0.36.2...v0.36.3
 [0.36.2]: https://github.com/yeasy/mdpress/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/yeasy/mdpress/compare/v0.36.0...v0.36.1

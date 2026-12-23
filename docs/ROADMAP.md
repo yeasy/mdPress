@@ -106,6 +106,7 @@ v0.35.1  ███████████████████████�
 v0.36.1  █████████████████████████████████████████ released (2026-12-23)
 v0.36.2  █████████████████████████████████████████ released (2026-12-23)
 v0.36.3  █████████████████████████████████████████ released (2026-12-23)
+v0.37.0  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1559,6 +1560,10 @@ The Mac app goes from book to book in one step, long chapters show their first s
 ## v0.36.3 — One line to install
 
 One command installs or updates mdPress on a Mac or on Linux, one link downloads the latest Mac disk image, and each release carries the Windows and Linux desktop preview.
+
+## v0.37.0 — Knowledge beside the document
+
+Project Knowledge stands beside the document and fills in as files are organized, several at a time. Two facing pages can be edited in place, and turning to a long chapter takes about 20 ms.
 
 ## v1.0.0 - Stable Release
 
