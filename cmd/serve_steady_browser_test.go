@@ -21,6 +21,7 @@ import (
 // it is first drawn, which a slow machine does late.
 const columnFitsFont = `(() => {
 	const ruler = document.querySelector('.prose-ruler');
+	if (!ruler) return document.readyState === 'complete';
 	const wide = ruler.getBoundingClientRect().width > 48 * parseFloat(getComputedStyle(ruler).fontSize) + 0.5;
 	return wide === !!document.documentElement.style.getPropertyValue('--reader-character');
 })()`
@@ -72,6 +73,7 @@ func TestServeEditLeavesThePageStill(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 1400), chromedp.Navigate(url),
 					chromedp.Poll[chromedp.Void](`document.querySelector('#main-content img')?.complete &&
 						document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`, chromedp.WithPollingTimeout(8*time.Second)),
+					chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 					chromedp.Evaluate[chromedp.Void](steadyWatch)); err != nil {
 					t.Fatal(err)
 				}
@@ -282,7 +284,8 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
 					chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`,
-						chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+						chromedp.WithPollingTimeout(8*time.Second)),
+					chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
 					t.Fatal(err)
 				}
 				measure := func() string {

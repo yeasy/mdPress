@@ -45,6 +45,7 @@ func TestServeEditKeepsWrappedChineseStill(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
 					chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && !!document.querySelector('.phrase-wrapped')`,
 						chromedp.WithPollingTimeout(8*time.Second)),
+					chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 					chromedp.Sleep(300*time.Millisecond)); err != nil {
 					t.Fatal(err)
 				}
@@ -64,6 +65,7 @@ func TestServeEditKeepsWrappedChineseStill(t *testing.T) {
 				}
 				if err := chromedp.Do(ctx, chromedp.MouseClickXY(x+4, y+8),
 					chromedp.Poll[chromedp.Void](`document.activeElement?.matches('.mdpress-inline-edit .cm-content')`, chromedp.WithPollingTimeout(8*time.Second)),
+					chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 					chromedp.Sleep(300*time.Millisecond)); err != nil {
 					t.Fatalf("open the paragraph: %v", err)
 				}
