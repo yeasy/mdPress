@@ -781,6 +781,8 @@ final class KnowledgeCompiler: ObservableObject {
     struct Progress: Equatable, Sendable {
         var compiledCount = 0
         var pendingCount = 0
+        /// Sources this run gave up on; the next run tries them again.
+        var failedCount = 0
         var isCompiling = false
         var pausedForBudget = false
         var pausedForLowPower = false
@@ -824,7 +826,7 @@ final class KnowledgeCompiler: ObservableObject {
         let idx = index
         let store = artifacts
         return await Task.detached(priority: .utility) {
-            let sources = (try? idx.allSources()) ?? []
+            let sources = Self.oneLanguageEach((try? idx.allSources()) ?? [], in: store)
             var pending = 0
             var totalTokens = 0
             for src in sources where (src.status == "ok" || src.status == "partialOCR") && src.kind != "ai-answer" {
@@ -841,6 +843,16 @@ final class KnowledgeCompiler: ObservableObject {
         }.value
     }
 
+    /// One language of each text: the one organized before, on this Mac or
+    /// another, else the reader's. Changing the interface language costs nothing.
+    private nonisolated static func oneLanguageEach(_ sources: [KnowledgeIndex.SourceSummary],
+                                                    in store: KnowledgeArtifactStore) -> [KnowledgeIndex.SourceSummary] {
+        let versions = KnowledgeVersions(sources)
+        let done = Set(versions.groups.joined().map(\.sourceID).filter { store.loadSourceCard(sourceID: $0) != nil })
+        let started = Set(versions.groups.filter { $0.contains { done.contains($0.sourceID) } }.joined().map(\.sourceID))
+        return versions.keepingOne(of: sources.filter { done.contains($0.id) || !started.contains($0.id) }, sourceID: \.id)
+    }
+
     /// Compiles all sources missing an up-to-date card on disk, newest sources first.
     func compilePending(model: String, dailyTokenLimit: Int?,
                         existingTags: [String] = [],
@@ -849,6 +861,8 @@ final class KnowledgeCompiler: ObservableObject {
         lastError = nil
         progress.pausedForBudget = false
         progress.pausedForLowPower = false
+        progress.failedCount = 0
+        progress.pendingCount = 0
 
         let idx = index
         let store = artifacts
@@ -863,8 +877,8 @@ final class KnowledgeCompiler: ObservableObject {
             }
 
             let allSources = await Task.detached(priority: .utility) {
-                ((try? idx.allSources()) ?? [])
-                    .filter { ($0.status == "ok" || $0.status == "partialOCR") && $0.kind != "ai-answer" }
+                Self.oneLanguageEach(((try? idx.allSources()) ?? [])
+                    .filter { ($0.status == "ok" || $0.status == "partialOCR") && $0.kind != "ai-answer" }, in: store)
                     .sorted { $0.indexedAt > $1.indexedAt } // newest first (§5.5)
             }.value
 
@@ -934,6 +948,7 @@ final class KnowledgeCompiler: ObservableObject {
                     return
                 } catch {
                     self.lastError = error.localizedDescription
+                    self.progress.failedCount += 1
                     self.progress.pendingCount = max(0, self.progress.pendingCount - 1)
                 }
             }

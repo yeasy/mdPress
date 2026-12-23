@@ -137,9 +137,8 @@ struct KnowledgeHealthReport: Equatable, Sendable {
     var contradictions: [KnowledgeContradiction] = []
     var attentionEntries: [KnowledgeLocalState.Entry] = []
 
-    var totalIssueCount: Int {
-        nearDuplicates.count + isolatedSources.count + staleSources.count + contradictions.count + attentionEntries.count
-    }
+    /// What someone can do something about.
+    var reviewCount: Int { contradictions.count + nearDuplicates.count + attentionEntries.count }
 }
 
 enum KnowledgeHealthChecker {
@@ -155,6 +154,8 @@ enum KnowledgeHealthChecker {
         // AI-generated answer notes (kind == "ai-answer") are intentionally searchable-only, never compiled.
         var stale: [KnowledgeHealthReport.StaleSource] = []
         for src in allSources where (src.status == "ok" || src.status == "partialOCR") && src.kind != "ai-answer" {
+            // One language of a text is organized; the others aren't waiting.
+            if cardByID[src.id] == nil, snapshot.versions.others(of: src.id).contains(where: { cardByID[$0.sourceID] != nil }) { continue }
             let expectedFP = KnowledgeCompileRequest.fingerprint(contentHash: src.contentHash)
             if cardByID[src.id]?.fingerprint != expectedFP {
                 stale.append(.init(sourceID: src.id, path: src.path, title: src.title))

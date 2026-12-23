@@ -45,6 +45,11 @@ enum TextLanguage {
         }
     }
 
+    /// The language's name in that language, such as "English" or "中文".
+    static func ownName(of language: String) -> String {
+        Locale(identifier: language).localizedString(forLanguageCode: primary(language)) ?? language
+    }
+
     /// The language to answer a question in: the question's own when it is
     /// plainly written in one, such as any question with Chinese in it or a
     /// sentence in English; otherwise, as for a bare term like "RAG", the

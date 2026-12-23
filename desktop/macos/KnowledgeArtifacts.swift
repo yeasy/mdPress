@@ -268,6 +268,16 @@ struct KnowledgeOverride: Codable, Equatable, Sendable {
         case mergeConcept
         case splitConcept
         case mergeTag
+
+        var title: String {
+            switch self {
+            case .hide: words("Hidden", "已隐藏")
+            case .markWrong: words("Marked as incorrect", "已标为错误")
+            case .restore: words("Restored", "已恢复")
+            case .mergeConcept, .mergeTag: words("Merged", "已合并")
+            case .splitConcept: words("Split", "已拆分")
+            }
+        }
     }
 
     let id: UUID

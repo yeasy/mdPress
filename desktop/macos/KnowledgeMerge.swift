@@ -36,6 +36,8 @@ struct KnowledgeSnapshot: Equatable, Sendable {
     var relations: [MergedRelation] = []
     var topTags: [String] = []
     var lastClusteredSourceCount: Int = 0
+    /// Texts the folder has in several languages; `cards` holds one of each.
+    var versions = KnowledgeVersions()
 }
 
 /// Merges source cards into concept pages, converges tags, clusters concepts into
@@ -307,14 +309,20 @@ enum KnowledgeMerge {
     @discardableResult
     static func runAndPersist(artifacts: KnowledgeArtifactStore,
                               index: KnowledgeIndex,
-                              clusterStateURL: URL) throws -> KnowledgeSnapshot {
-        let cards = artifacts.loadAllSourceCards()
+                              clusterStateURL: URL,
+                              shownTopics: [KnowledgeTopicPage] = []) throws -> KnowledgeSnapshot {
+        let versions = (try? index.versions()) ?? KnowledgeVersions()
+        // Another language of the same text is not another source for a concept.
+        let cards = versions.keepingOne(of: artifacts.loadAllSourceCards(), sourceID: \.id)
         let overrides = artifacts.loadOverrides()
         let existingConcepts = artifacts.loadAllConceptPages()
-        let existingTopics = artifacts.loadAllTopicPages()
+        // A first pass has no topics on disk yet, but may already show some:
+        // they keep their IDs, so an open topic doesn't vanish when it ends.
+        let savedTopics = artifacts.loadAllTopicPages()
+        let existingTopics = savedTopics.isEmpty ? shownTopics : savedTopics
         var clusterState = ClusterState.load(from: clusterStateURL)
 
-        let snapshot = merge(
+        var snapshot = merge(
             cards: cards,
             overrides: overrides,
             existingConcepts: existingConcepts,
@@ -322,6 +330,7 @@ enum KnowledgeMerge {
             lastClusteredSourceCount: clusterState.lastClusteredSourceCount
         )
 
+        snapshot.versions = versions
         if !cards.isEmpty {
             try artifacts.ensureLayout()
         }

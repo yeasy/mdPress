@@ -22,7 +22,11 @@ final class KnowledgeBaseController: ObservableObject {
     @Published var showsSetupSheet = false
     @Published var showsSettingsSheet = false
     @Published var showsAssistant = false
-    @Published var showsKnowledgeHome = false
+    @Published private(set) var showsKnowledgeHome = false
+    /// In a window too narrow for both, whether the document has the space.
+    @Published private(set) var showsDocumentOverHome = false
+    /// Whether the window is that narrow; set by the view that lays them out.
+    @Published var homeCoversDocument = false
     @Published var issue: String?
 
     private let store: KnowledgeBaseStore
@@ -41,6 +45,11 @@ final class KnowledgeBaseController: ObservableObject {
     private var progressCancellable: AnyCancellable?
     private var compileCancellable: AnyCancellable?
     private var preflightTask: Task<Void, Never>?
+    /// Cards organized since the last full merge, shown before the pass ends.
+    private var freshCards: [String: KnowledgeSourceCard] = [:]
+    private var liveMergeTask: Task<Void, Never>?
+    private var mergeTask: Task<Void, Never>?
+    private var needsMerge = false
 
     var onStateChanged: (() -> Void)?
 
@@ -95,6 +104,7 @@ final class KnowledgeBaseController: ObservableObject {
         reconcileTask = nil
         failedReconcileKeys.removeAll()
         failedTopicNamingKeys.removeAll()
+        stopMerging()
         progressCancellable = nil
         compileCancellable = nil
         compiler?.stop()
@@ -159,7 +169,8 @@ final class KnowledgeBaseController: ObservableObject {
             startCoordinator(for: folder, record: saved, executable: executable)
             guard isEnabled else { return }
             showsSetupSheet = false
-            showsAssistant = true
+            // Organizing fills Project Knowledge as it goes, so show that.
+            if mode == .autoOrganize { openKnowledgeHome() } else { showsAssistant = true }
             onStateChanged?()
         } catch {
             issue = error.localizedDescription
@@ -218,6 +229,7 @@ final class KnowledgeBaseController: ObservableObject {
             topicNamingTask = nil
             reconcileTask?.cancel()
             reconcileTask = nil
+            stopMerging()
             compileCancellable = nil
             compiler = nil
             coordinator?.stop()
@@ -261,23 +273,46 @@ final class KnowledgeBaseController: ObservableObject {
     func toggleAssistant() {
         guard isEnabled else { return }
         showsAssistant.toggle()
+        // One panel at a time beside the document.
+        if showsAssistant { closeKnowledgeHome() }
     }
 
-    /// Opens the knowledge home in a tab of its own; set by the app, which
-    /// falls back to showing it in place when there is no window to add a tab to.
-    var openHomeInTab: (() -> Void)?
+    /// Whether Project Knowledge is on screen, not just behind the document.
+    var isKnowledgeHomeInView: Bool {
+        showsKnowledgeHome && !(homeCoversDocument && showsDocumentOverHome)
+    }
 
     func toggleKnowledgeHome() {
+        if isKnowledgeHomeInView { closeKnowledgeHome() } else { openKnowledgeHome() }
+    }
+
+    func openKnowledgeHome() {
         guard isEnabled else { return }
-        if let openHomeInTab {
-            refreshMergedSnapshot()
-            openHomeInTab()
+        showsAssistant = false
+        showsDocumentOverHome = false
+        guard !showsKnowledgeHome else { return }
+        showsKnowledgeHome = true
+        refreshMergedSnapshot()
+    }
+
+    func closeKnowledgeHome() {
+        showsKnowledgeHome = false
+        showsDocumentOverHome = false
+    }
+
+    /// Something was opened to read. Beside the document nothing changes; a
+    /// narrow window shows the document, with a way back.
+    func revealDocument() {
+        if showsKnowledgeHome, !showsDocumentOverHome { showsDocumentOverHome = true }
+    }
+
+    /// Organizes what is waiting now, or says what is missing.
+    func organizeNow() {
+        guard resolveAIConfiguration(background: true) != nil else {
+            issue = words("Connect an AI provider in Settings to organize sources.", "请先在设置中连接 AI 服务商，再整理资料。")
             return
         }
-        showsKnowledgeHome.toggle()
-        if showsKnowledgeHome {
-            refreshMergedSnapshot()
-        }
+        startAutoCompileIfReady()
     }
 
     func applyChanges(_ change: ProjectTreeMonitor.Change) {
@@ -302,15 +337,21 @@ final class KnowledgeBaseController: ObservableObject {
     }
 
     /// Re-merges `.mdpress/knowledge/` cards, overrides, concepts, and topics on a background thread.
+    /// One merge at a time: they write the same files. A request made during
+    /// one runs once more afterwards.
     func refreshMergedSnapshot() {
+        guard mergeTask == nil else { needsMerge = true; return }
         guard let artifacts, let index, let record else { return }
+        needsMerge = false
+        let shownTopics = snapshot.topics
         let clusterURL = store.clusterStateURL(for: record.id)
         let budgetURL = store.budgetFileURL(for: record.id)
         let attention = attentionEntries
         let existingContradictions = detectedContradictions
-        Task { [weak self] in
+        mergeTask = Task { [weak self] in
             let outcome = await Task.detached(priority: .utility) { () -> (KnowledgeSnapshot, KnowledgeHealthReport, [KnowledgeOverride], KnowledgeTokenBudget)? in
-                guard let snap = try? KnowledgeMerge.runAndPersist(artifacts: artifacts, index: index, clusterStateURL: clusterURL) else {
+                guard let snap = try? KnowledgeMerge.runAndPersist(artifacts: artifacts, index: index, clusterStateURL: clusterURL,
+                                                                   shownTopics: shownTopics) else {
                     return nil
                 }
                 let health = KnowledgeHealthChecker.runLocalChecks(
@@ -321,8 +362,20 @@ final class KnowledgeBaseController: ObservableObject {
                 let budget = KnowledgeTokenBudget.load(from: budgetURL)
                 return (snap, health, overrides, budget)
             }.value
-            guard let self, let (merged, report, overrides, budget) = outcome else { return }
-            self.snapshot = merged
+            guard let self, !Task.isCancelled else { return }
+            self.mergeTask = nil
+            defer { if self.needsMerge { self.refreshMergedSnapshot() } }
+            guard let (merged, report, overrides, budget) = outcome else { return }
+            // What was organized while this ran is still to come.
+            let known = Dictionary(uniqueKeysWithValues: merged.cards.map { ($0.id, $0.fingerprint) })
+            self.freshCards = self.freshCards.filter { known[$0.key] != $0.value.fingerprint }
+            if self.freshCards.isEmpty {
+                self.liveMergeTask?.cancel()
+                self.liveMergeTask = nil
+                self.snapshot = merged
+            } else {
+                self.showFreshCards(over: merged)
+            }
             self.healthReport = report
             self.activeOverrides = overrides
             self.tokenBudget = budget
@@ -332,6 +385,52 @@ final class KnowledgeBaseController: ObservableObject {
             self.nameUnnamedTopicsIfNeeded(for: merged)
             self.reconcilePendingConceptsIfEnabled(for: merged)
             self.onStateChanged?()
+        }
+    }
+
+    private func stopMerging() {
+        mergeTask?.cancel()
+        mergeTask = nil
+        liveMergeTask?.cancel()
+        liveMergeTask = nil
+        needsMerge = false
+        freshCards = [:]
+    }
+
+    /// Shows a card soon after it is organized. Only in memory: the pass that
+    /// ends the run writes the files, groups topics and asks the model.
+    func showFreshCard(_ card: KnowledgeSourceCard) {
+        freshCards[card.id] = card
+        guard liveMergeTask == nil else { return }
+        liveMergeTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.liveMergeDelay)
+            guard let self, !Task.isCancelled else { return }
+            self.liveMergeTask = nil
+            // A merge under way picks the new cards up when it ends.
+            if self.mergeTask == nil, !self.freshCards.isEmpty { self.showFreshCards(over: self.snapshot) }
+        }
+    }
+
+    static let liveMergeDelay = Duration.milliseconds(1200)
+
+    private func showFreshCards(over base: KnowledgeSnapshot) {
+        guard let artifacts else { return }
+        let fresh = freshCards
+        liveMergeTask?.cancel()
+        liveMergeTask = Task { [weak self] in
+            let merged = await Task.detached(priority: .utility) {
+                var merged = KnowledgeMerge.merge(cards: base.cards.filter { fresh[$0.id] == nil } + fresh.values,
+                                     overrides: artifacts.loadOverrides(),
+                                     existingConcepts: base.concepts, existingTopics: base.topics,
+                                     lastClusteredSourceCount: base.lastClusteredSourceCount)
+                merged.versions = base.versions
+                return merged
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.liveMergeTask = nil
+            if self.mergeTask == nil { self.snapshot = merged }
+            // Cards that arrived meanwhile get their turn.
+            if let next = self.freshCards.values.first(where: { fresh[$0.id] != $0 }) { self.showFreshCard(next) }
         }
     }
 
@@ -776,6 +875,7 @@ final class KnowledgeBaseController: ObservableObject {
                 self.refreshMergedSnapshot()
                 self.startAutoCompileIfReady()
             }
+            compilerInstance.onCardCompiled = { [weak self] in self?.showFreshCard($0) }
             compilerInstance.onBatchFinished = { [weak self] in
                 self?.refreshMergedSnapshot()
             }
@@ -785,6 +885,18 @@ final class KnowledgeBaseController: ObservableObject {
         } catch {
             issue = error.localizedDescription
         }
+    }
+}
+
+/// The sheets belong to the document, not the sidebar, which may be hidden.
+struct KnowledgeSheets: ViewModifier {
+    @ObservedObject var controller: KnowledgeBaseController
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $controller.showsSetupSheet) { KnowledgeSetupSheet(controller: controller) }
+            .background(Color.clear
+                .sheet(isPresented: $controller.showsSettingsSheet) { KnowledgeSettingsSheet(controller: controller) })
     }
 }
 
@@ -803,12 +915,6 @@ struct KnowledgeSidebarBanner: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .sheet(isPresented: $controller.showsSetupSheet) {
-            KnowledgeSetupSheet(controller: controller)
-        }
-        .sheet(isPresented: $controller.showsSettingsSheet) {
-            KnowledgeSettingsSheet(controller: controller)
-        }
         .confirmationDialog(
             words("Turn Off Knowledge Base?", "关闭这个文件夹的知识库？"),
             isPresented: $confirmsDisable,
@@ -856,27 +962,11 @@ struct KnowledgeSidebarBanner: View {
     }
 
     private func enabledBar(_ record: KnowledgeBaseRecord) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let activity = controller.activity
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: (controller.progress.isIngesting || controller.compileProgress.isCompiling)
-                      ? "arrow.triangle.2.circlepath" : "books.vertical.fill")
-                    .font(.system(size: ReaderLook.size12))
-                    .foregroundStyle((controller.showsAssistant || controller.showsKnowledgeHome) ? Color.accentColor : .secondary)
-                Text(statusText)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                KnowledgeActivityLine(activity: activity)
                 Spacer(minLength: 2)
-                Button(action: controller.togglePause) {
-                    Image(systemName: controller.progress.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: ReaderLook.size9))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help(controller.progress.isPaused ? words("Resume Indexing", "继续吸收") : words("Pause Indexing", "暂停吸收"))
-
                 Menu {
                     ForEach(KnowledgeBaseMode.allCases) { mode in
                         Button {
@@ -890,16 +980,16 @@ struct KnowledgeSidebarBanner: View {
                         }
                     }
                     Divider()
-                    Button(words("Knowledge Base Settings…", "知识库设置…")) {
-                        controller.showsSettingsSheet = true
-                    }
+                    Button(controller.progress.isPaused ? words("Resume Updating", "继续更新") : words("Pause Updating", "暂停更新"),
+                           action: controller.togglePause)
                     Button(words("Rescan Folder", "重新扫描文件夹")) {
                         controller.coordinator?.syncAll()
                     }
                     if record.mode == .autoOrganize {
-                        Button(words("Compile Pending Now", "立即整理待编译资料")) {
-                            controller.startAutoCompileIfReady()
-                        }
+                        Button(words("Organize Now", "立即整理"), action: controller.organizeNow)
+                    }
+                    Button(words("Knowledge Base Settings…", "知识库设置…")) {
+                        controller.showsSettingsSheet = true
                     }
                     Divider()
                     Button(words("Turn Off Knowledge Base…", "关闭知识库…"), role: .destructive) {
@@ -911,73 +1001,38 @@ struct KnowledgeSidebarBanner: View {
                         .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
+                .accessibilityLabel(words("Knowledge base options", "知识库选项"))
             }
 
             HStack(spacing: 6) {
-                Button(action: controller.toggleAssistant) {
-                    Label(words("Find Passages", "查找段落"), systemImage: "magnifyingglass")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                        .background(controller.showsAssistant ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(words("Search passages in this folder's indexed files", "搜索此文件夹已索引的段落"))
-                .accessibilityValue(controller.showsAssistant ? words("Open", "已打开") : words("Closed", "已关闭"))
+                panelButton(words("Find Passages", "查找段落"), symbol: "magnifyingglass",
+                            isOpen: controller.showsAssistant, action: controller.toggleAssistant)
+                    .help(words("Search passages in this folder's indexed files", "搜索此文件夹已索引的段落"))
                 if record.mode == .autoOrganize || !controller.snapshot.cards.isEmpty {
-                    Button(action: controller.toggleKnowledgeHome) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.system(size: ReaderLook.size12))
-                            Text(words("Project Knowledge", "项目知识"))
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                        .background(controller.showsKnowledgeHome ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    panelButton(words("Project Knowledge", "项目知识"), symbol: "square.grid.2x2",
+                                isOpen: controller.isKnowledgeHomeInView, action: controller.toggleKnowledgeHome)
+                        .help(words("Topics and sources, beside the document", "在正文旁查看主题与资料"))
                 }
             }
         }
     }
 
-    private var statusText: String {
-        let p = controller.progress
-        let c = controller.compileProgress
-        if p.isPaused {
-            return words("Paused · \(p.indexedCount)/\(p.totalCount)", "已暂停 · \(p.indexedCount)/\(p.totalCount)")
+    private func panelButton(_ title: String, symbol: String, isOpen: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .background(isOpen ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                .contentShape(Rectangle())
         }
-        let availability: String
-        if p.isIngesting && p.totalCount == 0 {
-            availability = words("Scanning files…", "正在扫描文件…")
-        } else if p.totalCount == 0 {
-            availability = words("No searchable files", "没有可搜索的文件")
-        } else {
-            availability = words("Indexed \(p.indexedCount)/\(p.totalCount)", "已索引 \(p.indexedCount)/\(p.totalCount)")
-        }
-        var parts = [availability]
-        if c.isCompiling && c.pendingCount > 0 {
-            parts.append(words("Compiling \(c.pendingCount)", "正在整理 \(c.pendingCount)"))
-        }
-        if p.pendingOCRPages > 0 {
-            parts.append(p.isOCRPausedForPower
-                         ? words("OCR \(p.pendingOCRPages)p (AC)", "OCR \(p.pendingOCRPages)页（插电继续）")
-                         : words("OCR \(p.pendingOCRPages)p", "OCR 等待 \(p.pendingOCRPages)页"))
-        }
-        if p.failedCount > 0 {
-            parts.append(words("\(p.failedCount) failed", "\(p.failedCount) 失败"))
-        }
-        return parts.joined(separator: " · ")
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? words("Open", "已打开") : words("Closed", "已关闭"))
     }
 }
 
@@ -1292,9 +1347,9 @@ struct KnowledgeSettingsSheet: View {
                     VStack(spacing: 6) {
                         ForEach(controller.activeOverrides, id: \.id) { item in
                             HStack {
-                                Text("\(item.targetKind.rawValue): \(item.targetKey)")
+                                Text(item.targetKey)
                                     .font(.caption.weight(.medium))
-                                Text("· \(item.action.rawValue)" + (item.value.map { " → \($0)" } ?? ""))
+                                Text(item.action.title + (item.value.map { " → \($0)" } ?? ""))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()

@@ -6,6 +6,7 @@ struct KnowledgeIndexTests {
     static func main() throws {
         try runUnitTests(mode: .standard)
         try runUnitTests(mode: .contentless)
+        try testLanguageVersions()
         print("KnowledgeIndex unit tests passed for both standard and contentless FTS5 modes.")
 
         if CommandLine.arguments.contains("--benchmark") {
@@ -15,6 +16,45 @@ struct KnowledgeIndexTests {
             try runBenchmark(mode: .standard, targetPassages: targetPassages)
             try runBenchmark(mode: .contentless, targetPassages: targetPassages)
         }
+    }
+
+    /// Names pair translations up, and the text has the last word.
+    private static func testLanguageVersions() throws {
+        func source(_ path: String, _ language: String?) -> KnowledgeIndex.SourceSummary {
+            .init(id: path, path: path, title: path, contentHash: path, kind: "markdown", status: "ok", language: language, indexedAt: Date())
+        }
+        let versions = KnowledgeVersions([
+            source("README.md", "en"), source("README_zh.md", "zh-Hans"),
+            source("docs/en/guide/start.md", "en"), source("docs/zh/guide/start.md", "zh-Hans"), source("docs/ja/guide/start.md", "ja"),
+            source("a.zh-CN.md", "zh-Hans"), source("a.zh-TW.md", "zh-Hant"),
+            // Not translations: one language, no other version, unknown text, another format.
+            source("notes/make-it.md", "en"), source("notes/make.md", "en"),
+            source("only_zh.md", "zh-Hans"), source("x.md", nil), source("x_zh.md", "zh-Hans"),
+            source("paper.pdf", "en"), source("paper_zh.md", "zh-Hans"),
+        ])
+        precondition(versions.groups.map { $0.map(\.path) } == [
+            ["a.zh-CN.md", "a.zh-TW.md"], ["docs/en/guide/start.md", "docs/ja/guide/start.md", "docs/zh/guide/start.md"],
+            ["README.md", "README_zh.md"],
+        ], "Unexpected versions: \(versions.groups.map { $0.map(\.path) })")
+        precondition(versions.others(of: "README.md").map(\.path) == ["README_zh.md"] && versions.others(of: "only_zh.md").isEmpty)
+        let found = ["README.md", "only_zh.md", "README_zh.md", "README.md", "docs/ja/guide/start.md", "docs/en/guide/start.md"]
+        precondition(versions.keepingOne(of: found, preferred: "zh") { $0 } == ["only_zh.md", "README_zh.md", "docs/en/guide/start.md"],
+                     "The reader's language, else English")
+        precondition(versions.keepingOne(of: ["README.md"], preferred: "zh") { $0 } == ["README.md"], "A match in one language is never lost")
+        precondition(KnowledgeVersions.language(for: "注意力 Transformer") == "zh")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-versions-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = try KnowledgeIndex(databaseURL: dir.appendingPathComponent("index.sqlite"))
+        for (path, language, text) in [("raft.md", "en", "# Raft\n\nRaft elects one leader."), ("raft_zh.md", "zh-Hans", "# Raft\n\nRaft 选出一个领导者。")] {
+            try index.upsert(source: .init(id: path, path: path, title: "Raft", contentHash: path, kind: "markdown", language: language), text: text)
+        }
+        let everything = try index.search("Raft", limit: 8), one = try index.searchVersions("Raft", limit: 8)
+        precondition(Set(everything.map(\.passage.sourceID)).count == 2 && Set(one.map(\.passage.sourceID)).count == 1,
+                     "A text in two languages is found once")
+        let leader = try index.searchVersions("领导者", limit: 8)
+        precondition(leader.first?.passage.sourceID == "raft_zh.md")
     }
 
     private static func runUnitTests(mode: KnowledgeIndex.StorageMode) throws {

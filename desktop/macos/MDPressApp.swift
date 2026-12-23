@@ -246,7 +246,7 @@ private final class Workspace: ObservableObject {
     }
 
     var isEmpty: Bool {
-        untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook && !showsKnowledgeTab
+        untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook
     }
 
     struct ProjectTab: Codable {
@@ -367,10 +367,6 @@ private final class Workspace: ObservableObject {
     }
 
     var windowTitle: String? {
-        if showsKnowledgeTab {
-            let name = knowledgeOwner?.folder?.root.lastPathComponent
-            return words("Project Knowledge", "项目知识") + (name.map { " · " + $0 } ?? "")
-        }
         if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }
         if let epub { return epub.title }
@@ -794,22 +790,6 @@ private final class Workspace: ObservableObject {
     /// Opens an untitled draft in a new tab; set by the app delegate.
     var openDraftInTab: (() -> Void)?
 
-    /// Whether this tab shows another tab's knowledge home. It borrows that
-    /// tab's knowledge base rather than opening the folder again, which would
-    /// start a second compiler on the same files.
-    @Published private(set) var showsKnowledgeTab = false
-    private(set) weak var knowledgeOwner: Workspace?
-    /// Brings the owner's tab forward, to open a citation there; set by the app delegate.
-    var focusKnowledgeOwner: (() -> Void)?
-
-    func showKnowledge(of owner: Workspace, focusOwner: @escaping () -> Void) {
-        didCheckLaunch = true
-        knowledgeOwner = owner
-        focusKnowledgeOwner = focusOwner
-        showsKnowledgeTab = true
-    }
-
-    func closeTab() { window?.performClose(nil) }
     /// Shows a saved draft in an open project that contains it, as source or
     /// in Live Preview; set by the app delegate.
     var showSavedDraft: ((URL, _ sourceMode: Bool) -> Bool)?
@@ -2041,6 +2021,7 @@ private final class Workspace: ObservableObject {
             hasOpenedKnowledgeMap = true
             hasGraphTab = true
             showsKnowledgeMap = true
+            knowledgeBase.revealDocument()
             if let preview { Task { await readKnowledgePages(for: preview) } }
         }
     }
@@ -2985,6 +2966,7 @@ private final class Workspace: ObservableObject {
     /// Anything that opens a document brings it back in place of the home page.
     private func leaveProjectHome() {
         if showsProjectHome { showsProjectHome = false }
+        knowledgeBase.revealDocument()
     }
 
     /// Opens a document closed earlier, from the book's home page.
@@ -3610,7 +3592,6 @@ private final class Workspace: ObservableObject {
               folder.openKnowledgeMatch(match) else { return false }
         leaveProjectHome()
         leaveKnowledgeMap()
-        knowledgeBase.showsKnowledgeHome = false
         showsFileDocument = true
         return true
     }
@@ -3630,15 +3611,6 @@ private final class Workspace: ObservableObject {
             sourceID: citation.sourceID
         )
         return await revealKnowledgePassage(BookPassageIndex.Match(passage: passage, quote: citation.opening))
-    }
-
-    /// Keep the project knowledge context visible when a citation cannot open
-    /// in the reader (for example after a source is removed).
-    func openCitationFromKnowledgeTab(_ citation: KnowledgeCitation) async {
-        guard let owner = knowledgeOwner,
-              await owner.revealKnowledgeCitation(citation),
-              knowledgeOwner === owner, window?.isKeyWindow != false else { return }
-        focusKnowledgeOwner?()
     }
 
     /// Brings the book up to date after its files changed outside mdPress:
@@ -3860,7 +3832,6 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var scenes: [UUID: Scene] = [:]
     private var pendingTabs: [UUID: ReaderSelection] = [:]
     private var pendingDuplicates: [UUID: Workspace.TabContents] = [:]
-    private var pendingKnowledge: [UUID: Workspace] = [:]
     private var finderQueue: [ReaderSelection] = []
     private var launchWindow: ((ReaderWindowLaunch) -> Void)?
     private var lastActiveScene: UUID?
@@ -3944,10 +3915,6 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         if let owner = splitOwner(containing: id) { detachSplit(from: owner) }
         let scene = scenes.removeValue(forKey: id)
         scene?.workspace?.removeTemporaryBooks()
-        // A knowledge tab has nothing to show once the tab it belongs to closes.
-        if let owner = scene?.workspace {
-            for other in scenes.values where other.workspace?.knowledgeOwner === owner { other.window?.performClose(nil) }
-        }
         if lastActiveScene == id { lastActiveScene = nil }
         Task { @MainActor [weak self] in
             self?.syncTabVisibility()
@@ -4036,22 +4003,6 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let window = item.representedObject as? NSWindow,
               let workspace = scenes.values.first(where: { $0.window === window })?.workspace else { return }
         duplicateTab(for: workspace)
-    }
-
-    /// Shows a tab's knowledge home in a tab of its own, beside it, so the
-    /// reader can switch back to the document; an open one is brought forward.
-    private func openKnowledgeTab(for owner: Workspace) {
-        if let window = scenes.values.first(where: { $0.workspace?.knowledgeOwner === owner })?.window {
-            activate(window)
-            return
-        }
-        guard !confirmingQuit, !confirmedQuit, let launchWindow, let window = scenes[owner.id]?.window else {
-            owner.knowledgeBase.showsKnowledgeHome = true
-            return
-        }
-        let request = ReaderWindowLaunch(parentWindowNumber: window.windowNumber)
-        pendingKnowledge[request.id] = owner
-        launchWindow(request)
     }
 
     func duplicateTab(for workspace: Workspace) {
@@ -4321,10 +4272,6 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspace.openDraftInTab = { [weak self, weak window] in
             if let window { self?.newTab(from: window, opensDraft: true) }
         }
-        workspace.knowledgeBase.openHomeInTab = { [weak self, weak workspace] in
-            guard let self, let workspace else { return }
-            openKnowledgeTab(for: workspace)
-        }
         workspace.showSavedDraft = { [weak self, weak workspace] url, sourceMode in
             guard let self, let workspace else { return false }
             return showSavedDraft(url, sourceMode: sourceMode, from: workspace)
@@ -4337,11 +4284,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         if let launch {
-            if let owner = pendingKnowledge.removeValue(forKey: launch.id) {
-                workspace.showKnowledge(of: owner) { [weak self, weak owner] in
-                    if let self, let owner, let window = scenes[owner.id]?.window { activate(window) }
-                }
-            } else if let id = launch.missingRecentID {
+            if let id = launch.missingRecentID {
                 if let book = workspace.recentBooks.first(where: { $0.id == id }) { workspace.openRecent(book) }
             } else if launch.opensDraft == true {
                 workspace.openUntitledMarkdown(in: launch.draftDirectory)
@@ -4932,6 +4875,8 @@ private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     let outline: FolderWorkspaceView.OutlinePreferences
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
+    /// Zero until the reader drags the edge: then the window decides.
+    @AppStorage("projectKnowledgeWidth") private var knowledgeHomeWidth = 0.0
     @State private var showsSourceDiff = false
 
     var body: some View {
@@ -5148,7 +5093,50 @@ private struct WorkspaceView: View {
         }
     }
 
+    private var showsKnowledgeHome: Bool {
+        workspace.knowledgeBase.showsKnowledgeHome && workspace.knowledgeBase.isEnabled && workspace.folder != nil
+    }
+
+    /// Project Knowledge stands beside the document. In a window too narrow
+    /// for both, one of them has the space and the other stays mounted.
     private var documentPane: some View {
+        GeometryReader { area in
+            let knowledge = workspace.knowledgeBase
+            let layout = KnowledgeHomeLayout(available: area.size.width, chosen: knowledgeHomeWidth)
+            let showDocument: (() -> Void)? = layout.isBeside ? nil : { knowledge.revealDocument() }
+            let covers = showsKnowledgeHome && !layout.isBeside && !knowledge.showsDocumentOverHome
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 0) {
+                    if showsKnowledgeHome, !layout.isBeside {
+                        KnowledgeReturnBar(title: words("Back to Project Knowledge", "返回项目知识"),
+                                           back: knowledge.openKnowledgeHome, close: knowledge.closeKnowledgeHome)
+                        Divider()
+                    }
+                    documentAndSearch
+                }
+                .padding(.trailing, showsKnowledgeHome && layout.isBeside ? layout.width : 0)
+                .workspaceTab(selected: !covers)
+                if showsKnowledgeHome {
+                    KnowledgeHomeView(controller: knowledge, openCitation: workspace.revealKnowledgeCitation,
+                                      close: knowledge.closeKnowledgeHome,
+                                      showDocument: showDocument)
+                        .overlay(alignment: .leading) {
+                            if layout.isBeside {
+                                KnowledgeHomeEdge(width: layout.width, chosen: $knowledgeHomeWidth)
+                            }
+                        }
+                        .frame(width: layout.isBeside ? layout.width : area.size.width)
+                        .workspaceTab(selected: layout.isBeside || covers)
+                }
+            }
+            .frame(width: area.size.width, height: area.size.height)
+            .onAppear { knowledge.homeCoversDocument = !layout.isBeside }
+            .onChange(of: layout.isBeside) { knowledge.homeCoversDocument = !$0 }
+        }
+        .modifier(KnowledgeSheets(controller: workspace.knowledgeBase))
+    }
+
+    private var documentAndSearch: some View {
         HStack(spacing: 0) {
             documentStack
             if let folder = workspace.knowledgeSearchFolder {
@@ -5248,19 +5236,7 @@ private struct WorkspaceView: View {
 
     @ViewBuilder
     private var projectContent: some View {
-        if workspace.showsKnowledgeTab {
-            if let owner = workspace.knowledgeOwner {
-                KnowledgeHomeView(controller: owner.knowledgeBase,
-                                  openCitation: { [weak workspace] citation in
-                                      Task { await workspace?.openCitationFromKnowledgeTab(citation) }
-                                  },
-                                  close: workspace.closeTab)
-            } else {
-                Text(words("The tab this knowledge base belongs to was closed.", "这个知识库所属的标签页已关闭。"))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } else if let draft = workspace.untitledMarkdown {
+        if let draft = workspace.untitledMarkdown {
             if draft.usesNativeEditor {
                 MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: draft.caret, initialScroll: nil,
                                      revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
@@ -5282,12 +5258,6 @@ private struct WorkspaceView: View {
             .id(revision)
         } else if let book = workspace.epub {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
-        } else if workspace.knowledgeBase.showsKnowledgeHome, workspace.knowledgeBase.isEnabled {
-            KnowledgeHomeView(controller: workspace.knowledgeBase,
-                              openCitation: { citation in
-                                  Task { await workspace.revealKnowledgeCitation(citation) }
-                              },
-                              close: { workspace.knowledgeBase.showsKnowledgeHome = false })
         } else if workspace.showsFileDocument, let folder = workspace.folder {
             FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
                                 outlinePreferences: outline, pathBar: pathBar)
@@ -6746,6 +6716,16 @@ extension Workspace {
         workspace.recentBooks = recent
         return workspace
     }
+
+    static func filesFixture(_ folder: FolderSession, knowledgeBase: KnowledgeBaseController) -> Workspace {
+        let workspace = Workspace(knowledgeBase: knowledgeBase)
+        workspace.manuscript = folder.root
+        workspace.folder = folder
+        workspace.showsFileDocument = true
+        workspace.projectSidebarMode = .files
+        workspace.projectSidebarVisible = true
+        return workspace
+    }
 }
 
 @MainActor
@@ -6769,6 +6749,53 @@ func verifyFolderKnowledgeSearchRouting(in scratch: URL, executable: URL) async 
     try await Workspace.verifyKnowledgeSearchRouting(in: scratch, executable: executable)
 }
 
+/// Project Knowledge in a whole window: beside the document when there is room,
+/// in its place when there isn't, and the sidebar stays either way.
+@MainActor
+func verifyKnowledgeBesideDocument(root: URL, file: String, controller: KnowledgeBaseController, scratch: URL, executable: URL,
+                                   picture: (NSView, String) throws -> Void) async throws {
+    let folder = FolderSession(root: root, state: nil, executable: executable,
+                               recoveryStorage: scratch.appendingPathComponent("window-recovery"), autosaveEnabled: false) { _ in }
+    defer { folder.close() }
+    let workspace = Workspace.filesFixture(folder, knowledgeBase: controller)
+    await withCheckedContinuation { continuation in folder.start { _ in continuation.resume() } }
+    guard let item = folder.snapshot?.item(at: file) else { preconditionFailure("Expected the project to be scanned") }
+    precondition(folder.openFile(item, editing: true, sourceMode: true))
+    controller.openKnowledgeHome()
+
+    let window = NSWindow(contentRect: NSRect(x: -8000, y: -4000, width: 1400, height: 700), styleMask: [.titled, .resizable],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.ignoresMouseEvents = true
+    window.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+        owner: workspace, split: workspace.split, updates: DesktopUpdates(bundle: .main), lifecycle: ApplicationDelegate(),
+        shortcutHints: ReaderShortcutHints(), windowIdentity: nil
+    ))
+    window.orderBack(nil)
+    defer { window.close() }
+    func show(_ width: CGFloat, _ name: String) async throws {
+        window.setContentSize(NSSize(width: width, height: 700))
+        for _ in 0..<4 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        precondition(workspace.projectSidebarVisible, "The project stays in the sidebar")
+        try window.contentView.map { try picture($0, name) }
+    }
+    try await show(3000, "window-very-wide")
+    precondition(!controller.homeCoversDocument && controller.isKnowledgeHomeInView)
+    try await show(1400, "window-usual")
+    precondition(!controller.homeCoversDocument && controller.isKnowledgeHomeInView)
+    try await show(760, "window-narrow")
+    precondition(controller.homeCoversDocument && controller.isKnowledgeHomeInView)
+    workspace.openProjectFile(item)
+    try await show(760, "window-narrow-document")
+    precondition(controller.showsKnowledgeHome && !controller.isKnowledgeHomeInView,
+                 "Opening a file from the sidebar shows it, even the one already open")
+    try await show(1400, "window-usual-again")
+    precondition(controller.isKnowledgeHomeInView, "With room again, both show")
+}
+
 @MainActor
 func verifyProjectKnowledgeCitationNavigation(root: URL, recovery: URL, executable: URL) async throws {
     try await Workspace.verifyCitationNavigation(root: root, recovery: recovery, executable: executable)
@@ -6782,7 +6809,8 @@ extension Workspace {
         try "Cited text.".write(to: cited, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: current); try? FileManager.default.removeItem(at: cited) }
 
-        let owner = Workspace()
+        let owner = Workspace(knowledgeBase: KnowledgeBaseController(store: KnowledgeBaseStore(
+            baseDirectory: recovery.deletingLastPathComponent().appendingPathComponent("Citation Knowledge", isDirectory: true))))
         let folder = FolderSession(root: root, state: nil, executable: executable, recoveryStorage: recovery,
                                    autosaveEnabled: false) { _ in }
         defer { folder.close() }
@@ -6806,19 +6834,30 @@ extension Workspace {
         folder.rememberCaret(5, for: "Current.md")
         if let page = owner.currentPage { owner.pageHistory.record(page, in: root) }
 
-        let knowledge = Workspace()
-        var focuses = 0
-        knowledge.showKnowledge(of: owner) { focuses += 1 }
+        let knowledge = owner.knowledgeBase
+        knowledge.attach(folder: root, executable: executable)
+        knowledge.enable(mode: .searchOnly)
+        knowledge.toggleKnowledgeHome()
+        defer { knowledge.detach() }
+        precondition(knowledge.isKnowledgeHomeInView && owner.knowledgeSearchFolder == nil,
+                     "Project Knowledge takes the place of the search panel")
         func citation(_ path: String) -> KnowledgeCitation {
             .init(sourceID: path, path: path, anchor: nil, page: nil, opening: "Cited text.")
         }
 
-        await knowledge.openCitationFromKnowledgeTab(citation("Removed.md"))
-        precondition(focuses == 0, "A stale citation must not switch away from Project Knowledge")
+        let foundRemoved = await owner.revealKnowledgeCitation(citation("Removed.md"))
+        precondition(!foundRemoved && !knowledge.showsDocumentOverHome, "A stale citation must not switch away from Project Knowledge")
         precondition(folder.selected?.id == "Current.md" && folder.markdownDraft?.text == unsavedDraft)
 
-        await knowledge.openCitationFromKnowledgeTab(citation("Cited.txt"))
-        precondition(focuses == 1, "A successful reveal brings the owning reader forward")
+        let foundCited = await owner.revealKnowledgeCitation(citation("Cited.txt"))
+        precondition(foundCited && knowledge.isKnowledgeHomeInView, "Beside the document, Project Knowledge stays open")
+        knowledge.homeCoversDocument = true
+        precondition(knowledge.showsKnowledgeHome && !knowledge.isKnowledgeHomeInView,
+                     "In a narrow window the source takes the space")
+        knowledge.toggleKnowledgeHome()
+        precondition(knowledge.isKnowledgeHomeInView, "The same sidebar button brings Project Knowledge back")
+        knowledge.toggleKnowledgeHome()
+        precondition(!knowledge.showsKnowledgeHome)
         let sourceDeadline = ContinuousClock.now + .seconds(5)
         while folder.selected?.id != "Cited.txt", ContinuousClock.now < sourceDeadline {
             try await Task.sleep(for: .milliseconds(15))

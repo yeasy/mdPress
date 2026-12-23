@@ -378,6 +378,10 @@ struct KnowledgeCompilerTests {
         let aiNote = KnowledgeIndex.SourceRecord(id: "src333333333", path: "Answer Notes/2026-q.md", title: "Saved AI Answer",
                                                  contentHash: "hash3333", kind: "ai-answer", language: "en")
         try index.upsert(source: s1, text: "<!-- page 3 -->\nScaled Dot-Product Attention powers the Transformer architecture.\n")
+        // The same paper in Chinese: the English card stands for both.
+        try index.upsert(source: .init(id: "src1zh1zh1zh", path: "papers/attention_zh.pdf", title: "注意力论文",
+                                       contentHash: "hash1zh1", kind: "pdf", language: "zh-Hans"),
+                         text: "<!-- page 3 -->\n缩放点积注意力是 Transformer 架构的核心。\n")
         try index.upsert(source: s2, text: "# Raft\n\nRaft achieves distributed consensus via leader election and log replication.\n")
         try index.upsert(source: aiNote, text: "# Saved AI Answer\n\nThis AI answer is searchable but must never be compiled as evidence.\n")
 

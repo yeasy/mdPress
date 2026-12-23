@@ -35,7 +35,7 @@ enum KnowledgeHomeSearch {
     }
 
     static func run(_ query: String, in index: KnowledgeIndex) throws -> [Result] {
-        try index.search(query, limit: 20).compactMap { match in
+        try index.searchVersions(query, limit: 20).compactMap { match in
             let passage = match.passage
             guard let sourceID = passage.sourceID else { return nil }
             let snippet = match.quote.isEmpty ? String(passage.text.prefix(200)) : match.quote
@@ -44,54 +44,219 @@ enum KnowledgeHomeSearch {
                                           anchor: passage.anchor, page: passage.page, opening: snippet))
         }
     }
-}
 
-/// Distinguishes an empty collection from a filter that hides existing items.
-enum KnowledgeHomeFilter {
-    enum EmptyState: Equatable { case noItems, noMatches }
-
-    static func emptyState(total: Int, visible: Int) -> EmptyState? {
-        guard visible == 0 else { return nil }
-        return total == 0 ? .noItems : .noMatches
+    /// What was organized under these words: concepts by any of their names,
+    /// sources by title or tag. Passages cover the rest of the text.
+    static func organized(_ query: String, in snapshot: KnowledgeSnapshot) -> (concepts: [KnowledgeConceptPage], cards: [KnowledgeSourceCard]) {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return ([], []) }
+        let concepts = snapshot.concepts.lazy.filter { ([$0.name] + $0.aliases).contains { $0.localizedCaseInsensitiveContains(needle) } }
+        let cards = snapshot.cards.lazy.filter { ([$0.title] + $0.tags).contains { $0.localizedCaseInsensitiveContains(needle) } }
+        return (Array(concepts.prefix(8)), Array(cards.prefix(5)))
     }
 }
 
-/// Search original files first; organized material and maintenance remain separate views.
-struct KnowledgeHomeView: View {
-    enum SectionTab: String, CaseIterable, Identifiable {
-        case search
-        case topics
-        case recent
-        case attention
+/// How Project Knowledge and the document share the window.
+struct KnowledgeHomeLayout: Equatable {
+    static let minimumDocument = 420.0
+    static let widthRange = 360.0...900.0
 
-        var id: String { rawValue }
+    let isBeside: Bool
+    let width: Double
 
-        var title: String {
-            switch self {
-            case .search: words("Search Sources", "搜原文")
-            case .topics: words("Topics", "主题")
-            case .recent: words("Recent Sources", "最近资料")
-            case .attention: words("Needs Attention", "待处理")
+    /// `chosen` is the width the reader dragged to, or zero.
+    init(available: Double, chosen: Double) {
+        isBeside = available >= Self.minimumDocument + Self.widthRange.lowerBound
+        let usual = min(max(available * 0.36, 400), 560)
+        let limit = min(Self.widthRange.upperBound, available - Self.minimumDocument)
+        width = max(Self.widthRange.lowerBound, min(chosen > 0 ? chosen : usual, limit))
+    }
+}
+
+/// Lists that grow while someone reads them: what is shown keeps its place.
+enum KnowledgeHomeOrder {
+    static func keeping(_ shown: [String], in current: [String]) -> [String] {
+        let currentIDs = Set(current), shownIDs = Set(shown)
+        return shown.filter(currentIDs.contains) + current.filter { !shownIDs.contains($0) }
+    }
+}
+
+/// In a window too narrow for both, the way from one to the other: always in
+/// the same place, so going back and forth is a click without moving.
+struct KnowledgeReturnBar: View {
+    let title: String
+    let back: () -> Void
+    var close: (() -> Void)?
+
+    var body: some View {
+        HStack {
+            Button(action: back) {
+                Label(title, systemImage: "chevron.left").contentShape(Rectangle())
             }
+            Spacer()
+            if let close {
+                Button(action: close) { Image(systemName: "xmark") }
+                    .help(words("Close Project Knowledge", "关闭项目知识"))
+                    .accessibilityLabel(words("Close Project Knowledge", "关闭项目知识"))
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+}
+
+/// The line between the document and Project Knowledge: drag it to share the
+/// window out, double-click it for the usual width.
+struct KnowledgeHomeEdge: View {
+    let width: Double
+    @Binding var chosen: Double
+    @State private var start: Double?
+    @State private var hovering = false
+
+    var body: some View {
+        Color(nsColor: .separatorColor)
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .overlay {
+                Color.clear
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        guard inside != hovering else { return }
+                        hovering = inside
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .onDisappear {
+                        if hovering { NSCursor.pop() }
+                        hovering = false
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let from = start ?? width
+                            start = from
+                            chosen = bounded(from - Double(value.translation.width))
+                        }
+                        .onEnded { _ in start = nil })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { chosen = 0 })
+                    .help(words("Drag to resize. Double-click to restore the usual width.", "拖动调整宽度，双击恢复默认宽度。"))
+            }
+            .accessibilityElement()
+            .accessibilityLabel(words("Project Knowledge width", "项目知识宽度"))
+            .accessibilityValue("\(Int(width))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: chosen = bounded(width + 40)
+                case .decrement: chosen = bounded(width - 40)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func bounded(_ width: Double) -> Double {
+        min(max(width, KnowledgeHomeLayout.widthRange.lowerBound), KnowledgeHomeLayout.widthRange.upperBound)
+    }
+}
+
+/// Chips in rows as wide as the words in them.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(subviews, width: bounds.width).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
         }
     }
 
-    @ObservedObject var controller: KnowledgeBaseController
-    let openCitation: (KnowledgeCitation) -> Void
-    let close: () -> Void
-
-    @State private var tab: SectionTab = .search
-    @State private var sourceQuery = ""
-    @FocusState private var sourceQueryFocused: Bool
-    @State private var sourceSearchResult: (request: KnowledgeHomeSearch.Request, results: [KnowledgeHomeSearch.Result]?)?
-
-    private var sourceSearchRequest: KnowledgeHomeSearch.Request {
-        .init(folder: controller.folder, query: sourceQuery, index: controller.index)
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += row + spacing
+                row = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            row = max(row, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (frames, CGSize(width: widest, height: y + row))
     }
+}
+
+/// A row that opens something: plain until the pointer is over it.
+private struct KnowledgeRow<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        // The words line up with the headings, the highlight reaches past them.
+        .padding(.horizontal, -8)
+    }
+}
+
+/// Everything a folder's knowledge base knows, beside the document: one field
+/// searches it all, and without a query there is something to browse.
+struct KnowledgeHomeView: View {
+    enum SectionTab: String, CaseIterable, Identifiable {
+        case topics
+        case sources
+        case attention
+
+        var id: String { rawValue }
+    }
+
+    @ObservedObject var controller: KnowledgeBaseController
+    /// Opens a source at a passage; false when it can't be shown here.
+    let openCitation: (KnowledgeCitation) async -> Bool
+    let close: () -> Void
+    /// Set in a window too narrow for both: goes back to the document.
+    let showDocument: (() -> Void)?
+
+    @State private var tab: SectionTab = .topics
+    @State private var query = ""
+    @FocusState private var queryFocused: Bool
+    @State private var searchResult: (request: KnowledgeHomeSearch.Request, results: [KnowledgeHomeSearch.Result]?)?
     @State private var navigation = KnowledgeHomeNavigation()
     @State private var graphViewports = KnowledgeGraphViewportHistory()
-    @State private var topicFilter = ""
-    @State private var recentFilter = ""
+    @State private var expanded = Set<String>()
+    @State private var topicOrder: [String] = []
+    @State private var sourceOrder: [String] = []
+
+    init(controller: KnowledgeBaseController, openCitation: @escaping (KnowledgeCitation) async -> Bool,
+         close: @escaping () -> Void, showDocument: (() -> Void)? = nil, tab: SectionTab = .topics, query: String = "",
+         navigation: KnowledgeHomeNavigation = .init()) {
+        self.controller = controller
+        self.openCitation = openCitation
+        self.close = close
+        self.showDocument = showDocument
+        _tab = State(initialValue: tab)
+        _query = State(initialValue: query)
+        _navigation = State(initialValue: navigation)
+    }
+
+    private var request: KnowledgeHomeSearch.Request {
+        .init(folder: controller.folder, query: query, index: controller.index)
+    }
 
     private var selectedConcept: KnowledgeConceptPage? {
         guard case .concept(let slug) = navigation.destination else { return nil }
@@ -100,8 +265,13 @@ struct KnowledgeHomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
+            if let showDocument {
+                KnowledgeReturnBar(title: words("Back to Document", "返回正文"), back: showDocument)
+                Divider()
+            }
+            header
+            Divider().overlay(alignment: .leading) { progressBar }
+            if let issue = controller.issue { issueRow(issue) }
             if let concept = selectedConcept {
                 conceptDetail(concept)
             } else if case .graph(let layer) = navigation.destination {
@@ -110,775 +280,686 @@ struct KnowledgeHomeView: View {
                     layer: Binding(get: { layer }, set: { navigation.open(.graph($0)) }),
                     searchFilter: "",
                     viewports: graphViewports,
-                    openConcept: { slug in
-                        navigation.open(.concept(slug))
-                    },
-                    openCitation: openCitation
+                    openConcept: { navigation.open(.concept($0)) },
+                    openCitation: open
                 )
                 .id(layer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        switch tab {
-                        case .search: sourceSearchContent
-                        case .topics: topicsContent
-                        case .recent: recentCardsContent
-                        case .attention: attentionContent
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if !request.query.isEmpty {
+                            searchResults
+                        } else {
+                            switch tab {
+                            case .topics: topicsContent
+                            case .sources: sourcesContent
+                            case .attention: attentionContent
+                            }
                         }
                     }
-                    .padding(20)
-                    .frame(maxWidth: 920, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .onChange(of: controller.snapshot) { snapshot in navigation.discardMissing(in: snapshot) }
+        .onAppear(perform: keepOrder)
+        .onChange(of: controller.snapshot) { snapshot in
+            navigation.discardMissing(in: snapshot)
+            keepOrder()
+        }
+        .task(id: request) { await search() }
     }
 
-    // The sections get a row of their own: beside the title, a segmented
-    // control that doesn't fit draws over it instead of shrinking.
-    private var headerBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            titleRow
-            if navigation.destination == nil {
-                if tab == .topics || tab == .recent {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { sectionPicker; Spacer(minLength: 0); organizedFilter }
-                        VStack(alignment: .leading, spacing: 8) { sectionPicker; organizedFilter }
+    private func keepOrder() {
+        topicOrder = KnowledgeHomeOrder.keeping(topicOrder, in: controller.snapshot.topics.map(\.id))
+        sourceOrder = KnowledgeHomeOrder.keeping(sourceOrder, in: controller.snapshot.cards.map(\.id))
+    }
+
+    private func open(_ citation: KnowledgeCitation) {
+        Task {
+            guard await !openCitation(citation), let folder = controller.folder,
+                  !FileManager.default.fileExists(atPath: folder.appendingPathComponent(citation.path).path) else { return }
+            controller.issue = words("“\(citation.path)” is no longer in this folder.", "「\(citation.path)」已不在这个文件夹里。")
+        }
+    }
+
+    private func openFile(_ path: String, sourceID: String) {
+        open(KnowledgeCitation(sourceID: sourceID, path: path, anchor: nil, page: nil, opening: ""))
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if navigation.destination != nil {
+                    Button { navigation.back() } label: {
+                        Label(words("Back", "返回"), systemImage: "chevron.left")
                     }
                 } else {
-                    sectionPicker
+                    Text(words("Project Knowledge", "项目知识"))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                 }
+                Spacer()
+                Menu {
+                    if controller.record?.mode == .autoOrganize {
+                        Button(words("Organize Now", "立即整理"), action: controller.organizeNow)
+                            .disabled(controller.compileProgress.isCompiling)
+                    }
+                    Button(controller.progress.isPaused ? words("Resume Updating", "继续更新") : words("Pause Updating", "暂停更新"),
+                           action: controller.togglePause)
+                    Divider()
+                    Button(words("Knowledge Base Settings…", "知识库设置…")) { controller.showsSettingsSheet = true }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel(words("Knowledge base options", "知识库选项"))
+                Button(action: close) { Image(systemName: "xmark") }
+                    .help(words("Close Project Knowledge", "关闭项目知识"))
+                    .accessibilityLabel(words("Close Project Knowledge", "关闭项目知识"))
             }
+            .buttonStyle(.borderless)
+            if navigation.destination == nil { searchField }
+            KnowledgeActivityLine(activity: controller.activity)
+            if navigation.destination == nil, request.query.isEmpty { sectionPicker }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
+    }
+
+    /// Drawn on the line under the header, so it takes no space of its own.
+    @ViewBuilder
+    private var progressBar: some View {
+        if let fraction = controller.activity.fraction {
+            GeometryReader { area in
+                Color.accentColor
+                    .frame(width: area.size.width * fraction, height: 2)
+                    .animation(ReaderLook.slow, value: fraction)
+            }
+            .frame(height: 2)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(words("Search topics and original text", "搜索主题和原文"), text: $query)
+                .textFieldStyle(.plain)
+                .focused($queryFocused)
+                .onAppear { queryFocused = true }
+                .onSubmit {
+                    if let result = searchResult, result.request == request, let first = result.results?.first {
+                        open(first.citation)
+                    }
+                }
+                .onExitCommand { if query.isEmpty { showDocument?() } else { query = "" } }
+                .accessibilityLabel(words("Search project knowledge", "搜索项目知识"))
+                .accessibilityHint(words("Press Return to open the first passage", "按回车打开第一条原文"))
+                .accessibilityIdentifier("knowledge-source-search")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    queryFocused = true
+                } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(words("Clear search", "清除搜索"))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     private var sectionPicker: some View {
         Picker(words("Knowledge view", "项目知识视图"), selection: $tab) {
-            ForEach(SectionTab.allCases) { item in
-                Text(tabLabel(item)).tag(item)
-            }
+            ForEach(SectionTab.allCases) { Text(label(of: $0)).tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .fixedSize()
     }
 
-    private var organizedFilter: some View {
-        let filter = tab == .topics ? $topicFilter : $recentFilter
-        let label = tab == .topics
-            ? words("Filter topics…", "筛选主题…")
-            : words("Filter sources…", "筛选资料…")
-
-        return HStack(spacing: 6) {
-            TextField(label, text: filter)
-                .textFieldStyle(.roundedBorder)
-            if !filter.wrappedValue.isEmpty {
-                Button { filter.wrappedValue = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(words("Clear filter", "清除筛选"))
-            }
+    private func label(of tab: SectionTab) -> String {
+        let (title, count) = switch tab {
+        case .topics: (words("Topics", "主题"), controller.snapshot.topics.count)
+        case .sources: (words("Sources", "资料"), controller.snapshot.cards.count)
+        case .attention: (words("To Review", "待处理"), controller.healthReport.reviewCount)
         }
-        .id(tab)
-        .frame(width: 180)
-        .controlSize(.small)
+        return count > 0 ? "\(title) \(count)" : title
     }
 
-    private var titleRow: some View {
-        HStack(spacing: 12) {
-            if navigation.destination != nil {
-                Button {
-                    navigation.back()
-                } label: {
-                    Label(words("Back", "返回"), systemImage: "chevron.left")
-                }
-                .buttonStyle(.borderless)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(words("Project Knowledge", "项目知识"))
-                        .font(.headline)
-                    if let folder = controller.folder {
-                        Text(folder.lastPathComponent)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .help(folder.path)
-                    }
-                }
-                .lineLimit(1)
-            }
-
+    private func issueRow(_ issue: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label(issue, systemImage: "exclamationmark.circle")
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
+            Button { controller.issue = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(words("Dismiss", "关闭提示"))
+        }
+        .font(.callout)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.1))
+    }
 
-            if tab != .search, controller.record?.mode == .autoOrganize {
-                Button {
-                    controller.startAutoCompileIfReady()
-                } label: {
-                    Label(controller.compileProgress.isCompiling
-                          ? words("Compiling…", "正在整理…")
-                          : words("Compile", "整理"),
-                          systemImage: "sparkles")
-                }
-                .controlSize(.small)
-                .disabled(controller.compileProgress.isCompiling)
-            }
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, 6)
+    }
 
-            Button {
-                controller.showsSettingsSheet = true
-            } label: {
-                Image(systemName: "gearshape")
-            }
-            .buttonStyle(.borderless)
-            .help(words("Knowledge Base Settings", "知识库设置"))
+    // MARK: - Search
 
-            Button(action: close) {
-                Image(systemName: "xmark")
+    private func search() async {
+        let request = request
+        guard !request.query.isEmpty, let index = controller.index else {
+            searchResult = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(180))
+        guard !Task.isCancelled else { return }
+        for await progress in KnowledgeHomeSearch.updates(controller.$progress).values {
+            guard !Task.isCancelled, request == self.request else { return }
+            guard progress.indexedCount > 0 else {
+                searchResult = nil
+                continue
             }
-            .buttonStyle(.borderless)
-            .help(words("Close Project Knowledge", "关闭项目知识"))
+            let matches = try? await Task.detached(priority: .userInitiated) {
+                try KnowledgeHomeSearch.run(request.query, in: index)
+            }.value
+            guard !Task.isCancelled, request == self.request else { return }
+            searchResult = (request, matches)
         }
     }
 
-    private func tabLabel(_ item: SectionTab) -> String {
-        switch item {
-        case .search:
-            return item.title
-        case .topics:
-            let n = controller.snapshot.topics.count
-            return n > 0 ? "\(item.title) (\(n))" : item.title
-        case .recent:
-            let n = controller.snapshot.cards.count
-            return n > 0 ? "\(item.title) (\(n))" : item.title
-        case .attention:
-            let n = controller.healthReport.totalIssueCount
-            return n > 0 ? "\(item.title) (\(n))" : item.title
+    @ViewBuilder
+    private var searchResults: some View {
+        let found = KnowledgeHomeSearch.organized(request.query, in: controller.snapshot)
+        if !found.concepts.isEmpty {
+            sectionTitle(words("Concepts", "概念"))
+            FlowLayout { ForEach(found.concepts) { conceptChip($0) } }
+                .padding(.bottom, 18)
         }
-    }
-
-    // MARK: - Search Sources
-
-    private var sourceSearchContent: some View {
-        let request = sourceSearchRequest
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(words("Search original files", "搜原文")).font(.title2.weight(.semibold))
-            Text(words("Find a passage in the files in this folder and open its source. Search stays on this Mac.",
-                       "在当前文件夹里找段落并打开出处。搜索只在本机运行。"))
-                .font(.callout).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(words("Enter a term or phrase", "输入关键词或短语"), text: $sourceQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($sourceQueryFocused)
-                    .onAppear { sourceQueryFocused = true }
-                    .onSubmit {
-                        guard let result = sourceSearchResult, result.request == request,
-                              let first = result.results?.first else { return }
-                        openCitation(first.citation)
-                    }
-                    .accessibilityLabel(words("Search original files", "搜原文"))
-                    .accessibilityHint(words("Press Return to open the first result", "按回车打开第一条结果"))
-                    .accessibilityIdentifier("knowledge-source-search")
-                if !sourceQuery.isEmpty {
-                    Button {
-                        sourceQuery = ""
-                        sourceQueryFocused = true
-                    } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel(words("Clear search", "清除搜索"))
+        if !found.cards.isEmpty {
+            sectionTitle(words("Sources", "资料"))
+            ForEach(found.cards) { card in
+                KnowledgeRow { openFile(card.primaryPath, sourceID: card.id) } content: {
+                    Text(card.title).font(.callout.weight(.medium)).lineLimit(1)
                 }
             }
-            let progress = controller.progress
-            Text(sourceSearchStatus(progress))
-                .font(.caption).foregroundStyle(.secondary)
-            if !request.query.isEmpty, progress.indexedCount > 0 {
-                if controller.index == nil {
-                    Text(words("Search is unavailable. Check the knowledge base settings.",
-                               "搜索暂不可用，请检查知识库设置。")).foregroundStyle(.secondary)
-                } else if let result = sourceSearchResult, result.request == request {
-                    if let matches = result.results {
-                        if matches.isEmpty {
-                            Text(words("No passages found. Try a shorter phrase or a different term.",
-                                       "没有找到相关段落。试试更短的短语或换一个词。"))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(matches) { match in
-                                Button {
-                                    openCitation(match.citation)
-                                } label: {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(match.location).font(.callout.weight(.semibold))
-                                            Text(match.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(3)
-                                        }
-                                        Spacer(minLength: 4)
-                                        Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-                                            .accessibilityHidden(true)
-                                    }
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint(words("Opens the original at this passage", "打开原文中的这段内容"))
-                            }
+            Spacer().frame(height: 14)
+        }
+        passages
+    }
+
+    @ViewBuilder
+    private var passages: some View {
+        let progress = controller.progress
+        if progress.indexedCount == 0 {
+            note(progress.isIngesting || progress.isOCRRunning
+                 ? words("Preparing this folder for search…", "正在准备搜索这个文件夹…")
+                 : words("There is nothing to search yet.", "还没有可搜的内容。"))
+        } else if controller.index == nil {
+            note(words("Search is unavailable. Check the knowledge base settings.", "搜索暂不可用，请检查知识库设置。"))
+        } else if let result = searchResult, result.request.folder == request.folder {
+            // The last results stay until the next ones are ready.
+            if let matches = result.results, !matches.isEmpty {
+                sectionTitle(words("Passages", "原文"))
+                ForEach(matches) { match in
+                    KnowledgeRow { open(match.citation) } content: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(match.snippet.trimmingCharacters(in: CharacterSet(charactersIn: "# \n"))).font(.callout).lineLimit(3)
+                            Text(match.location.isEmpty ? match.citation.path : match.location).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         }
-                    } else {
-                        Text(words("Search couldn’t finish. Try again with a different term.",
-                                   "搜索未能完成，请换个词重试。")).foregroundStyle(.secondary)
                     }
-                } else {
-                    ProgressView(words("Searching…", "正在搜索…")).controlSize(.small)
+                    .accessibilityHint(words("Opens the original at this passage", "打开原文中的这段内容"))
                 }
+            } else if result.request == request {
+                note(result.results == nil
+                     ? words("Search couldn’t finish. Try again with a different term.", "搜索未能完成，请换个词重试。")
+                     : words("No passages found. Try a shorter phrase or a different term.",
+                             "没有找到相关段落。试试更短的短语或换一个词。"))
             }
-        }
-        .task(id: request) {
-            guard !request.query.isEmpty, let index = controller.index else {
-                sourceSearchResult = nil
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            for await progress in KnowledgeHomeSearch.updates(controller.$progress).values {
-                guard !Task.isCancelled, request == sourceSearchRequest else { return }
-                guard progress.indexedCount > 0 else {
-                    sourceSearchResult = nil
-                    continue
-                }
-                let matches = try? await Task.detached(priority: .userInitiated) {
-                    try KnowledgeHomeSearch.run(request.query, in: index)
-                }.value
-                guard !Task.isCancelled, request == sourceSearchRequest else { return }
-                sourceSearchResult = (request, matches)
-            }
+        } else {
+            ProgressView().controlSize(.small)
         }
     }
 
-    private func sourceSearchStatus(_ progress: KnowledgeIngestCoordinator.Progress) -> String {
-        if progress.isPaused && progress.indexedCount == 0 {
-            return words("Indexing is paused. Resume it in Knowledge Base settings to make files searchable.",
-                         "索引已暂停。请在知识库设置中继续，才能搜索文件。")
-        }
-        if progress.indexedCount > 0 {
-            return progress.isIngesting
-                ? words("\(progress.indexedCount) files searchable · Indexing more files…",
-                        "已有 \(progress.indexedCount) 份文件可搜，正在索引其余文件…")
-                : words("\(progress.indexedCount) files searchable", "\(progress.indexedCount) 份文件可搜")
-        }
-        if progress.isIngesting || progress.isOCRRunning {
-            return words("Preparing this folder for search…", "正在准备搜索这个文件夹…")
-        }
-        if progress.isOCRPausedForPower, progress.pendingOCRPages > 0 {
-            return words("Scanned pages are waiting for text recognition. Check Needs Attention for details.",
-                         "扫描页正在等待文字识别。可在「待处理」查看详情。")
-        }
-        if progress.failedCount > 0 {
-            return words("Some files could not be indexed. Check Needs Attention for details.",
-                         "有文件未能索引。请在「待处理」查看详情。")
-        }
-        return words("No searchable files yet. Add a supported file or check Needs Attention.",
-                     "还没有可搜索的文件。可以添加支持的文件，或查看「待处理」。")
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Topics Tab
+    // MARK: - Topics
+
+    private static let shownConcepts = 8
 
     @ViewBuilder
     private var topicsContent: some View {
-        let query = topicFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let topics = controller.snapshot.topics.filter { topic in
-            guard !query.isEmpty else { return true }
-            return topic.name.lowercased().contains(query)
-                || topic.conceptNames.contains { $0.lowercased().contains(query) }
-        }
-        let conceptBySlug = Dictionary(uniqueKeysWithValues: controller.snapshot.concepts.map { ($0.slug, $0) })
-
-        switch KnowledgeHomeFilter.emptyState(total: controller.snapshot.topics.count, visible: topics.count) {
-        case .noMatches:
-            emptyState(
-                icon: "magnifyingglass",
-                title: words("No matching topics", "没有匹配的主题"),
-                detail: words("Try a different topic or concept name.", "试试其他主题或概念名称。")
-            )
-        case .noItems:
-            emptyState(
-                icon: "square.grid.2x2",
-                title: words("No topics yet", "还没有生成的主题"),
-                detail: words("Switch to Auto-organize mode and click Compile to build source cards, concepts, and topics automatically.",
-                              "开启「自动整理」模式并点击「整理」，系统会在后台自动归纳主题与概念。")
-            )
-        case nil:
-            ForEach(topics) { topic in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(topic.name)
-                            .font(.title3.weight(.semibold))
-                        Spacer()
-                        Text(words("\(topic.sourceIDs.count) sources", "\(topic.sourceIDs.count) 份资料"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button {
-                            navigation.open(.graph(.topic(topic.id)))
-                        } label: {
-                            Label(words("Relationships", "关系图"), systemImage: "point.3.connected.trianglepath.dotted")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                        .help(words("Explore this topic’s relationships", "查看此主题的关系"))
-                    }
-                    if !topic.summary.isEmpty {
-                        Text(topic.summary)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(topic.conceptSlugs.prefix(24), id: \.self) { slug in
-                            if let concept = conceptBySlug[slug] {
-                                Button {
-                                    navigation.open(.concept(concept.slug))
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text(concept.name)
-                                            .font(.callout)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 2)
-                                        Text("\(concept.sourceIDs.count)")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
+        let byID = Dictionary(uniqueKeysWithValues: controller.snapshot.topics.map { ($0.id, $0) })
+        let concepts = Dictionary(uniqueKeysWithValues: controller.snapshot.concepts.map { ($0.slug, $0) })
+        if byID.isEmpty {
+            organizedPlaceholder(icon: "square.grid.2x2", title: words("No topics yet", "还没有主题"))
+        } else {
+            ForEach(topicOrder.compactMap { byID[$0] }) { topic in
+                topicSection(topic, concepts: topic.conceptSlugs.compactMap { concepts[$0] })
             }
         }
     }
 
-    // MARK: - Recent Compiled Source Cards Tab
+    private func topicSection(_ topic: KnowledgeTopicPage, concepts: [KnowledgeConceptPage]) -> some View {
+        let showsAll = expanded.contains(topic.id) || concepts.count <= Self.shownConcepts + 1
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(topic.name)
+                    .font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Text(words("\(topic.sourceIDs.count) sources", "\(topic.sourceIDs.count) 份资料"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                Button { navigation.open(.graph(.topic(topic.id))) } label: {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                }
+                .buttonStyle(.borderless)
+                .help(words("Explore this topic’s relationships", "查看此主题的关系"))
+                .accessibilityLabel(words("Relationships of \(topic.name)", "\(topic.name)的关系图"))
+            }
+            // Without a model's words, the summary only counts what is below.
+            if topic.nameGeneratedByAI, !topic.summary.isEmpty {
+                Text(topic.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            FlowLayout {
+                ForEach(showsAll ? concepts : Array(concepts.prefix(Self.shownConcepts))) { conceptChip($0) }
+                if !showsAll {
+                    Button(words("\(concepts.count - Self.shownConcepts) more", "另外 \(concepts.count - Self.shownConcepts) 个")) {
+                        expanded.insert(topic.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.callout)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(.bottom, 24)
+    }
+
+    private func conceptChip(_ concept: KnowledgeConceptPage) -> some View {
+        Button { navigation.open(.concept(concept.slug)) } label: {
+            Text(concept.name)
+                .font(.callout)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(words("In \(concept.sourceIDs.count) sources", "出现在 \(concept.sourceIDs.count) 份资料中"))
+    }
+
+    // MARK: - Sources
 
     @ViewBuilder
-    private var recentCardsContent: some View {
-        let query = recentFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let cards = controller.snapshot.cards.filter { card in
-            guard !query.isEmpty else { return true }
-            return card.title.lowercased().contains(query)
-                || card.tags.contains { $0.lowercased().contains(query) }
-                || card.summary.contains { $0.text.lowercased().contains(query) }
-        }
-
-        switch KnowledgeHomeFilter.emptyState(total: controller.snapshot.cards.count, visible: cards.count) {
-        case .noMatches:
-            emptyState(
-                icon: "magnifyingglass",
-                title: words("No matching sources", "没有匹配的资料"),
-                detail: words("Clear the filter or try a different term.", "清除筛选，或换一个词试试。")
-            )
-        case .noItems:
-            emptyState(
-                icon: "doc.text.magnifyingglass",
-                title: words("No compiled source cards yet", "还没有编译好的资料卡"),
-                detail: words("Compiled cards will appear here as background compilation completes.",
-                              "后台自动编译完成后，每份资料的摘要与要点卡会出现在这里。")
-            )
-        case nil:
-            ForEach(cards) { card in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(card.title)
-                            .font(.headline)
-                        Text(card.type)
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        Spacer()
-                        Text(card.primaryPath)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-
-                    if !card.tags.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(card.tags.prefix(6), id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    ForEach(Array(card.summary.enumerated()), id: \.offset) { _, stmt in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("• \(stmt.text)")
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let cite = stmt.citations.first {
-                                citationButton(cite)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
-            }
+    private var sourcesContent: some View {
+        let byID = Dictionary(uniqueKeysWithValues: controller.snapshot.cards.map { ($0.id, $0) })
+        if byID.isEmpty {
+            organizedPlaceholder(icon: "doc.text", title: words("No summaries yet", "还没有资料摘要"))
+        } else {
+            ForEach(sourceOrder.compactMap { byID[$0] }) { sourceSection($0) }
         }
     }
 
-    // MARK: - Concept Detail View (with lazy overview & one-click overrides)
+    private func sourceSection(_ card: KnowledgeSourceCard) -> some View {
+        let showsAll = expanded.contains(card.id) || card.summary.count <= 3
+        return VStack(alignment: .leading, spacing: 6) {
+            Button { openFile(card.primaryPath, sourceID: card.id) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading)
+                    Text([card.type, card.date ?? "", card.primaryPath].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(words("Open \(card.primaryPath)", "打开 \(card.primaryPath)"))
+            let others = controller.snapshot.versions.others(of: card.id)
+            if !others.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(others, id: \.sourceID) { version in
+                        Button { openFile(version.path, sourceID: version.sourceID) } label: {
+                            Label(TextLanguage.ownName(of: version.language), systemImage: "globe")
+                        }
+                        .help(words("The same text in another language: ", "同一篇的另一种语言：") + version.path)
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+            ForEach(Array(card.summary.prefix(showsAll ? .max : 2).enumerated()), id: \.offset) { statement($0.element) }
+            if !showsAll {
+                Button(words("\(card.summary.count - 2) more points", "另外 \(card.summary.count - 2) 条要点")) {
+                    expanded.insert(card.id)
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+        .padding(.bottom, 22)
+    }
+
+    /// A sentence and, at its end, where it comes from.
+    private func statement(_ statement: KnowledgeStatement, isSuperseded: Bool = false) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 6) {
+            Text(statement.text)
+                .font(.callout)
+                .strikethrough(isSuperseded, color: Color.secondary.opacity(0.6))
+                .foregroundStyle(isSuperseded ? Color.secondary : Color.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let cite = statement.citations.first { citationButton(cite) }
+        }
+    }
+
+    // MARK: - Concept
 
     private func conceptDetail(_ concept: KnowledgeConceptPage) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(concept.name)
-                            .font(.title2.weight(.semibold))
-                        if !concept.aliases.isEmpty {
-                            Text(words("Aliases: ", "别名：") + concept.aliases.joined(separator: ", "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        navigation.open(.graph(.concept(concept.slug)))
-                    } label: {
-                        Label(words("Relationships", "关系图"), systemImage: "point.3.connected.trianglepath.dotted")
-                    }
-                    .controlSize(.small)
-                    if concept.sourceIDs.count >= 2 {
-                        Button {
-                            controller.reconcileConcept(concept)
-                        } label: {
-                            Label(controller.isReconcilingConcept
-                                  ? words("Reconciling…", "对账中…")
-                                  : words("Reconcile", "概念对账"),
-                                  systemImage: "arrow.triangle.merge")
-                        }
-                        .controlSize(.small)
-                        .disabled(controller.isReconcilingConcept)
-
-                        Button {
-                            controller.checkContradictions(for: concept)
-                        } label: {
-                            Label(controller.isCheckingContradictions
-                                  ? words("Checking…", "检查中…")
-                                  : words("Check Conflicts", "检查矛盾"),
-                                  systemImage: "exclamationmark.bubble")
-                        }
-                        .controlSize(.small)
-                        .disabled(controller.isCheckingContradictions)
-                    }
-                    Menu {
-                        Button(words("Hide Concept", "隐藏此概念")) {
-                            navigation.back()
-                            controller.recordOverride(KnowledgeOverride(
-                                targetKind: .concept,
-                                targetKey: BookWiki.folded(concept.name),
-                                action: .hide
-                            ))
-                        }
-                        Button(words("Mark as Incorrect", "标为错误"), role: .destructive) {
-                            navigation.back()
-                            controller.recordOverride(KnowledgeOverride(
-                                targetKind: .concept,
-                                targetKey: BookWiki.folded(concept.name),
-                                action: .markWrong
-                            ))
-                        }
-                    } label: {
-                        Label(words("Correct", "纠错"), systemImage: "flag")
-                    }
-                    .controlSize(.small)
-                }
-
+            VStack(alignment: .leading, spacing: 20) {
+                conceptHeading(concept)
                 if let overview = concept.overview, !overview.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(words("Overview", "综述"))
-                            .font(.callout.weight(.semibold))
-                        Text(overview)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    Text(overview)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if concept.sourceIDs.count >= 3 {
-                    HStack {
-                        Text(words("Appears in \(concept.sourceIDs.count) sources.", "出现在 \(concept.sourceIDs.count) 份资料中。"))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            controller.generateOverview(for: concept)
-                        } label: {
-                            Label(controller.isGeneratingOverview
-                                  ? words("Generating…", "正在生成…")
-                                  : words("Write AI Overview", "生成 AI 综述"),
-                                  systemImage: "sparkles")
-                        }
-                        .controlSize(.small)
-                        .disabled(controller.isGeneratingOverview)
+                    Button { controller.generateOverview(for: concept) } label: {
+                        Label(controller.isGeneratingOverview ? words("Writing an overview…", "正在写综述…")
+                                                              : words("Write an Overview with AI", "用 AI 写一段综述"),
+                              systemImage: "sparkles")
                     }
-                    .padding(10)
-                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    .controlSize(.small)
+                    .disabled(controller.isGeneratingOverview)
                 }
-
                 if !concept.conflicts.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Color.orange)
-                            Text(words("Conflicts Across Sources", "资料冲突（未自动裁决）"))
-                                .font(.callout.weight(.semibold))
-                        }
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionTitle(words("Sources Disagree", "资料说法不一"))
                         ForEach(concept.conflicts) { conflict in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(conflict.explanation)
-                                    .font(.callout)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                HStack(spacing: 8) {
-                                    let d1 = conflict.firstSourceDate.map { " (\($0))" } ?? ""
-                                    let d2 = conflict.secondSourceDate.map { " (\($0))" } ?? ""
-                                    Button("\(conflict.firstSourceTitle)\(d1)") { openCitation(conflict.firstCitation) }
-                                        .controlSize(.small)
-                                    Text("vs").font(.caption).foregroundStyle(.secondary)
-                                    Button("\(conflict.secondSourceTitle)\(d2)") { openCitation(conflict.secondCitation) }
-                                        .controlSize(.small)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                            conflictBlock(conflict.explanation,
+                                          first: (conflict.firstSourceTitle, conflict.firstSourceDate, conflict.firstCitation),
+                                          second: (conflict.secondSourceTitle, conflict.secondSourceDate, conflict.secondCitation))
                         }
                     }
                 }
-
-                Text(words("Statements Across Sources", "各资料的说法"))
-                    .font(.headline)
-
-                ForEach(Array(concept.entries.enumerated()), id: \.offset) { _, entry in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text(entry.sourceTitle)
-                                .font(.callout.weight(.medium))
-                            if let date = entry.sourceDate, !date.isEmpty {
-                                Text(date)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let status = entry.reconciliationStatus {
-                                reconciliationBadge(for: entry, status: status)
-                            }
-                            Spacer()
-                            if let cite = entry.statement.citations.first {
-                                citationButton(cite)
-                            }
-                        }
-                        Text(entry.statement.text)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .strikethrough(entry.reconciliationStatus == .superseded, color: Color.secondary.opacity(0.6))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .background(.quaternary.opacity(entry.reconciliationStatus == .superseded ? 0.12 : 0.22),
-                                in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                    .opacity(entry.reconciliationStatus == .superseded ? 0.78 : 1.0)
+                VStack(alignment: .leading, spacing: 14) {
+                    sectionTitle(words("What the Sources Say", "各资料的说法")).padding(.bottom, -8)
+                    ForEach(Array(concept.entries.enumerated()), id: \.offset) { conceptEntry($0.element) }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: 860, alignment: .leading)
+            .padding(16)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Needs Attention & Health Tab
+    private func conceptHeading(_ concept: KnowledgeConceptPage) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(concept.name)
+                    .font(.title2.weight(.semibold))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if !concept.aliases.isEmpty {
+                    Text(words("Also: ", "又称：") + concept.aliases.joined(separator: words(", ", "、")))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if controller.isReconcilingConcept || controller.isCheckingContradictions {
+                ProgressView().controlSize(.small)
+            }
+            Button { navigation.open(.graph(.concept(concept.slug))) } label: {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+            }
+            .help(words("Explore this concept’s relationships", "查看此概念的关系"))
+            .accessibilityLabel(words("Relationships", "关系图"))
+            Menu {
+                if concept.sourceIDs.count >= 2 {
+                    Button(words("Compare What Sources Say", "核对各资料的说法")) { controller.reconcileConcept(concept) }
+                        .disabled(controller.isReconcilingConcept)
+                    Button(words("Check for Contradictions", "检查矛盾")) { controller.checkContradictions(for: concept) }
+                        .disabled(controller.isCheckingContradictions)
+                    Divider()
+                }
+                Button(words("Hide Concept", "隐藏此概念")) { correct(concept, .hide) }
+                Button(words("Mark as Incorrect", "标为错误"), role: .destructive) { correct(concept, .markWrong) }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(words("Concept options", "概念选项"))
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func correct(_ concept: KnowledgeConceptPage, _ action: KnowledgeOverride.Action) {
+        navigation.back()
+        controller.recordOverride(KnowledgeOverride(targetKind: .concept, targetKey: BookWiki.folded(concept.name), action: action))
+    }
+
+    private func conceptEntry(_ entry: KnowledgeConceptPage.Entry) -> some View {
+        let isSuperseded = entry.reconciliationStatus == .superseded
+        return VStack(alignment: .leading, spacing: 3) {
+            statement(entry.statement, isSuperseded: isSuperseded)
+            HStack(spacing: 6) {
+                Text([entry.sourceTitle, entry.sourceDate ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let status = entry.reconciliationStatus, let label = label(of: status, in: entry) {
+                    Text(label)
+                        .foregroundStyle(status == .conflict ? Color.orange : Color.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    /// Agreement is what a reader expects; only the rest is worth a word.
+    private func label(of status: KnowledgeConceptPage.Entry.ReconciliationStatus, in entry: KnowledgeConceptPage.Entry) -> String? {
+        switch status {
+        case .same: return nil
+        case .supplements: return words("Adds to the others", "补充")
+        case .conflict: return words("Disagrees", "说法不一")
+        case .superseded:
+            let by = entry.supersededByTitle ?? words("a newer source", "较新资料")
+            let date = entry.supersededByDate.map { words(" (\($0))", "（\($0)）") } ?? ""
+            return words("Superseded by \(by)\(date)", "已被 \(by)\(date) 取代")
+        }
+    }
+
+    private func conflictBlock(_ explanation: String, first: (title: String, date: String?, cite: KnowledgeCitation),
+                               second: (title: String, date: String?, cite: KnowledgeCitation)) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(explanation).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            FlowLayout(spacing: 10) {
+                ForEach(Array([first, second].enumerated()), id: \.offset) { _, side in
+                    Button(side.title + (side.date.map { " · \($0)" } ?? "")) { open(side.cite) }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.leading, 10)
+        .overlay(alignment: .leading) { Color.orange.frame(width: 2) }
+    }
+
+    // MARK: - To Review
 
     @ViewBuilder
     private var attentionContent: some View {
         let report = controller.healthReport
-        if report.totalIssueCount == 0 {
-            emptyState(
-                icon: "checkmark.circle",
-                title: words("Everything looks good", "暂无待处理项"),
-                detail: words("No contradictions, near-duplicates, isolated/stale files, or failed extractions.",
-                              "没有疑似矛盾、近似重复、孤立/过期资料或提取失败的文件。")
-            )
-        } else {
-            if !report.contradictions.isEmpty {
-                healthSectionHeader(words("Possible Contradictions", "疑似矛盾"), count: report.contradictions.count, icon: "exclamationmark.bubble")
+        if report.reviewCount == 0 {
+            placeholder(icon: "checkmark.circle", title: words("Nothing to review", "没有待处理的内容"),
+                        detail: words("Contradictions, near-duplicate files, and files that can’t be read appear here.",
+                                      "资料间的矛盾、几乎相同的文件和读不了的文件会列在这里。"))
+        }
+        if !report.contradictions.isEmpty {
+            reviewSection(words("Sources Disagree", "资料说法不一")) {
                 ForEach(report.contradictions) { conflict in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(conflict.conceptName).font(.callout.weight(.semibold))
-                        Text(conflict.explanation).font(.callout).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Button(conflict.firstSourceTitle) { openCitation(conflict.firstCitation) }
-                                .controlSize(.small)
-                            Text("vs").font(.caption).foregroundStyle(.secondary)
-                            Button(conflict.secondSourceTitle) { openCitation(conflict.secondCitation) }
-                                .controlSize(.small)
-                        }
+                        conflictBlock(conflict.explanation, first: (conflict.firstSourceTitle, nil, conflict.firstCitation),
+                                      second: (conflict.secondSourceTitle, nil, conflict.secondCitation))
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                }
-            }
-
-            if !report.nearDuplicates.isEmpty {
-                healthSectionHeader(words("Near-Duplicate Files", "近似重复资料"), count: report.nearDuplicates.count, icon: "doc.on.doc")
-                ForEach(report.nearDuplicates) { dup in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(dup.firstPath).font(.callout.weight(.medium))
-                            Text(dup.secondPath).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(words("SimHash Δ\(dup.distance)", "指纹差异 \(dup.distance)"))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(10)
-                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                }
-            }
-
-            if !report.attentionEntries.isEmpty {
-                healthSectionHeader(words("Extraction & Download Issues", "提取失败与待下载"), count: report.attentionEntries.count, icon: "exclamationmark.triangle")
-                ForEach(report.attentionEntries, id: \.sourceID) { item in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: item.status == .pendingDownload ? "icloud.and.arrow.down" : "exclamationmark.triangle")
-                            .foregroundStyle(item.status == .pendingDownload ? Color.secondary : Color.orange)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.primaryPath ?? item.sourceID).font(.callout.weight(.medium))
-                            Text(item.errorMessage ?? item.status.rawValue).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
-                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                }
-            }
-
-            if !report.staleSources.isEmpty {
-                healthSectionHeader(words("Pending / Stale Compilation", "待编译或已过期"), count: report.staleSources.count, icon: "arrow.triangle.2.circlepath")
-                ForEach(report.staleSources.prefix(30)) { item in
-                    HStack {
-                        Text(item.title).font(.callout)
-                        Spacer()
-                        Text(item.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-                }
-            }
-
-            if !report.isolatedSources.isEmpty {
-                healthSectionHeader(words("Isolated Sources", "孤立资料（无共同概念）"), count: report.isolatedSources.count, icon: "circle.dotted")
-                ForEach(report.isolatedSources.prefix(30)) { item in
-                    HStack {
-                        Text(item.title).font(.callout)
-                        Spacer()
-                        Text(item.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    .padding(.bottom, 12)
                 }
             }
         }
-    }
-
-    private func healthSectionHeader(_ title: String, count: Int, icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(.secondary)
-            Text("\(title) (\(count))").font(.headline)
+        if !report.nearDuplicates.isEmpty {
+            reviewSection(words("Almost the Same", "几乎相同的文件")) {
+                ForEach(report.nearDuplicates) { pair in
+                    VStack(spacing: 0) {
+                        fileRow(pair.firstPath, sourceID: pair.firstSourceID)
+                        fileRow(pair.secondPath, sourceID: pair.secondSourceID)
+                    }
+                    .padding(.bottom, 8)
+                }
+            }
         }
-        .padding(.top, 4)
-    }
-
-    @ViewBuilder
-    private func reconciliationBadge(for entry: KnowledgeConceptPage.Entry,
-                                     status: KnowledgeConceptPage.Entry.ReconciliationStatus) -> some View {
-        switch status {
-        case .superseded:
-            let by = entry.supersededByTitle ?? words("newer source", "较新资料")
-            let dateSuffix = entry.supersededByDate.map { " (\($0))" } ?? ""
-            Text(words("Superseded by \(by)\(dateSuffix)", "已被 \(by)\(dateSuffix) 取代"))
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.14), in: Capsule())
-        case .conflict:
-            Text(words("Conflict", "冲突"))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Color.orange)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.orange.opacity(0.14), in: Capsule())
-        case .supplements:
-            Text(words("Supplements", "补充"))
-                .font(.caption2)
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
-        case .same:
-            Text(words("Corroborated", "一致"))
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.10), in: Capsule())
+        if !report.attentionEntries.isEmpty {
+            reviewSection(words("Not Included", "未能收入的文件")) {
+                ForEach(report.attentionEntries, id: \.sourceID) { entry in
+                    fileRow(entry.primaryPath ?? entry.sourceID, sourceID: entry.sourceID, detail: reason(for: entry))
+                }
+            }
+        }
+        if !report.isolatedSources.isEmpty {
+            quietList("isolated", words("Share no concept with other sources", "与其他资料没有共同概念"),
+                      report.isolatedSources.map { ($0.sourceID, $0.path) })
+        }
+        if controller.record?.mode == .autoOrganize, !report.staleSources.isEmpty {
+            quietList("stale", words("Waiting to be organized", "等待整理"), report.staleSources.map { ($0.sourceID, $0.path) })
         }
     }
+
+    private func reviewSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionTitle(title)
+            content()
+        }
+        .padding(.bottom, 18)
+    }
+
+    /// Worth knowing, but nothing to do about it: closed until asked for.
+    private func quietList(_ id: String, _ title: String, _ files: [(sourceID: String, path: String)]) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { expanded.contains(id) },
+                                            set: { if $0 { expanded.insert(id) } else { expanded.remove(id) } })) {
+            LazyVStack(spacing: 0) {
+                ForEach(files, id: \.sourceID) { fileRow($0.path, sourceID: $0.sourceID) }
+            }
+            .padding(.horizontal, 8)
+        } label: {
+            Text("\(title) · \(files.count)").font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func fileRow(_ path: String, sourceID: String, detail: String? = nil) -> some View {
+        KnowledgeRow { openFile(path, sourceID: sourceID) } content: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(path).font(.callout).lineLimit(1).truncationMode(.middle)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+        .help(path)
+    }
+
+    private func reason(for entry: KnowledgeLocalState.Entry) -> String {
+        if let message = entry.errorMessage, !message.isEmpty { return message }
+        return switch entry.status {
+        case .pendingDownload: words("Still in iCloud. It is added once downloaded.", "还在 iCloud 中，下载后会自动收入。")
+        case .skippedLimit: words("Over the size limit.", "超过大小上限。")
+        default: words("The text couldn’t be read.", "未能读取文字。")
+        }
+    }
+
+    // MARK: - Shared pieces
 
     private func citationButton(_ cite: KnowledgeCitation) -> some View {
-        Button {
-            openCitation(cite)
-        } label: {
-            let label = cite.page.map { words("p. \($0)", "第 \($0) 页") } ?? words("Source", "原文")
-            Text(label)
-                .font(.caption2.weight(.medium))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
+        Button { open(cite) } label: {
+            if let page = cite.page {
+                Text(words("p. \(page)", "第 \(page) 页"))
+            } else {
+                Image(systemName: "arrow.up.right").font(.system(size: ReaderLook.size9, weight: .semibold))
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.link)
+        .font(.caption)
+        .fixedSize()
+        .help(words("Open in ", "打开原文：") + cite.path)
+        .accessibilityLabel(words("Open the source", "打开原文"))
     }
 
-    private func emptyState(icon: String, title: String, detail: String) -> some View {
-        VStack(spacing: 10) {
+    /// Why there is nothing organized: it is on its way, or it is switched off.
+    @ViewBuilder
+    private func organizedPlaceholder(icon: String, title: String) -> some View {
+        if controller.compileProgress.isCompiling || controller.progress.isIngesting {
+            placeholder(icon: icon, title: words("On its way", "正在准备"),
+                        detail: words("Topics and summaries appear here as each source is organized.",
+                                      "每整理好一份资料，主题和摘要就会出现在这里。"))
+        } else if controller.record?.mode == .autoOrganize {
+            placeholder(icon: icon, title: title,
+                        detail: words("Organize the sources to see their topics and summaries.", "整理资料后，这里会列出主题和摘要。"),
+                        action: (words("Organize Now", "立即整理"), controller.organizeNow))
+        } else {
+            placeholder(icon: icon, title: title,
+                        detail: words("Search works already. Choose Auto-organize to have AI write topics and summaries.",
+                                      "现在就能搜索原文。想让 AI 归纳主题和摘要，请选择「自动整理」。"),
+                        action: (words("Settings…", "打开设置…"), { controller.showsSettingsSheet = true }))
+        }
+    }
+
+    private func placeholder(icon: String, title: String, detail: String, action: (title: String, run: () -> Void)? = nil) -> some View {
+        VStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: ReaderLook.size32, weight: .light))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
             Text(title).font(.headline)
             Text(detail)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 320)
+            if let action { Button(action.title, action: action.run).padding(.top, 4) }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        .padding(.vertical, 40)
     }
 }
 
@@ -960,7 +1041,7 @@ struct KnowledgeGraphView: View {
             let activeNodeID = selectedNodeID.flatMap { id in map.concepts.contains(where: { $0.id == id }) ? id : nil }
 
             VStack(spacing: 0) {
-                toolbarBar(map: map)
+                toolbarBar
                 Divider()
                 let key = layer.viewportKey
                 let canvas = CGSize(width: max(680, layout.size.width * zoom),
@@ -1015,7 +1096,7 @@ struct KnowledgeGraphView: View {
 
     // MARK: - Breadcrumb & Zoom Toolbar
 
-    private func toolbarBar(map: BookKnowledgeMap) -> some View {
+    private var toolbarBar: some View {
         HStack(spacing: 8) {
             // Breadcrumb drill-down trail
             HStack(spacing: 4) {
@@ -1042,11 +1123,6 @@ struct KnowledgeGraphView: View {
             }
 
             Spacer()
-
-            Text(words("\(map.concepts.count) nodes · \(map.edges.count) links",
-                       "\(map.concepts.count) 节点 · \(map.edges.count) 关联"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
             HStack(spacing: 4) {
                 Button {

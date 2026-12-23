@@ -12,6 +12,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- Project Knowledge in the Mac app opens beside the document and no longer in a tab that hides the project. In a narrow window it takes the place of the document, with **Back to Document** at the top. One search field finds concepts, sources and passages.
+- You can see a knowledge base being updated. A line shows what is being read or organized and how much is left, and new topics and summaries appear as each file is finished, without moving those already listed.
+- A text that exists in several languages counts as one source in a Mac knowledge base. Lists, search and answers show one version, in the language of the app when there is one, with a link to the others. Only one version is sent to the AI to be organized.
 - Turning to another chapter in the Mac app takes about half as long. In a book with long chapters full of formulas the new text now shows within about 20 ms, and the slowest chapter within about 40 ms where it took over 100 ms. Sites prepare a chapter in the same way when you point at its link.
 
 - Click the text of two facing pages to edit it right there, in a browser and in the Mac app. The chapter no longer goes back to one column. Nothing moves when a passage opens, text that grows runs on over the page, and the pages turn with the caret. Only the source of a whole chapter, and a code block much longer than a page, still take one column.

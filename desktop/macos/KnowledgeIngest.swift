@@ -670,7 +670,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 localState.record(.init(
                     sourceID: item.sourceID, paths: paths, contentHash: item.hash,
                     kind: item.file.kind, status: ok ? .ok : .failed,
-                    errorMessage: ok ? nil : "Could not index synced extracted text",
+                    errorMessage: ok ? nil : words("The synced text couldn’t be indexed.", "同步来的文字未能索引。"),
                     pendingOCRPages: [],
                     fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
                 ))
@@ -783,7 +783,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                         localState.record(.init(
                             sourceID: item.sourceID, paths: paths, contentHash: item.hash,
                             kind: item.file.kind, status: .failed,
-                            errorMessage: byID[item.sourceID]?.error ?? "Extraction failed",
+                            errorMessage: byID[item.sourceID]?.error ?? words("The text couldn’t be read.", "未能读取文字。"),
                             pendingOCRPages: [],
                             fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
                         ))
@@ -807,7 +807,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                     localState.record(.init(
                         sourceID: item.sourceID, paths: paths, contentHash: item.hash,
                         kind: item.file.kind, status: indexedOK ? .ok : .failed,
-                        errorMessage: indexedOK ? nil : "Could not index extracted text",
+                        errorMessage: indexedOK ? nil : words("The text couldn’t be indexed.", "提取的文字未能索引。"),
                         pendingOCRPages: [],
                         fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
                     ))

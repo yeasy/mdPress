@@ -18,7 +18,7 @@ The [native Mac app](../getting-started/installation.md#macos-desktop-app) index
 
 ## Choose your mode
 
-Every folder has its own mode, AI provider override (including a local Ollama server), and optional daily token budget. You can switch modes at any time from **Knowledge Base Settings** (the gear button in the sidebar or Knowledge Home).
+Every folder has its own mode, AI provider override (including a local Ollama server), and optional daily token budget. You can switch modes at any time from **Knowledge Base Settings** (the **…** menu in the sidebar or Project Knowledge).
 
 ![Three Folder Knowledge Base modes: Passage search, Ask Questions, and Auto-Organize](../assets/kb-modes.png)
 
@@ -37,25 +37,35 @@ When you ask a question in the assistant panel:
 - **Try another phrase if you get no answer.** Retrieval covers only matching passages in the index. You can also open the original document and search it directly.
 - **Save answers without self-citation loops.** Click **Save as Note** to keep a useful answer in `<folder>/Answer Notes/` with relative links back to the cited sources. Saved answers carry `source: ai-answer` in frontmatter: they stay searchable in FTS5, but mdPress never compiles them into source cards or concept evidence.
 
-## Knowledge Home & interactive graph
+## Project Knowledge & interactive graph
 
-**Knowledge Home** opens on **Search Sources**. Search runs locally and works with Auto-Organize off. Start typing and press Return to open the first match. Results update as more files are indexed.
+With **Auto-Organize** on, click **Project Knowledge** in the sidebar. In a wide window it opens beside the document, so you can read a summary and its source together. Drag the edge to change the width, or double-click it for the usual width. In a narrow window it takes the place of the document. Click **Back to Document** at the top to return. The sidebar stays where it is.
 
-**Auto-Organize** adds four views:
+One search field covers concepts, sources, and the original text. Type a few words and press Return to open the first passage. Search runs on your Mac.
 
-- **Topics** — Related concepts grouped deterministically into stable topic clusters, with automatic AI topic titles when new themes emerge.
-- **Graph** — An interactive tiered knowledge graph capped at 150 nodes per layer so large folders stay responsive:
-  - Start at **All Topics**, double-click any topic to inspect its concepts and citing documents, and double-click a concept to focus its direct neighborhood.
-  - Semantic relations show their provenance confidence (`EXTRACTED`, `INFERRED`, or dashed amber `AMBIGUOUS`), and clicking any node opens an inspector with direct source citations.
-- **Recent Sources** — Compiled source cards summarizing each document with grounded links back to its pages and sections.
-- **Needs Attention** — Local health checks that surface near-duplicate files (64-bit SimHash), isolated or stale files, failed extractions, and flagged contradictions.
+- **Topics** — Related concepts grouped into stable topics. Click a concept to read what each source says about it.
+- **Sources** — A short summary of each document, with links back to its pages and sections.
+- **To Review** — Local checks list files that are almost the same (64-bit SimHash), sources that disagree, files that couldn't be read, and sources that share no concept with the others.
+- **Relationships** — An interactive graph, capped at 150 nodes per layer so large folders stay responsive. Open it from the icon beside a topic:
+  - Double-click a topic to see its concepts and sources, and double-click a concept to see its direct neighbors.
+  - Links show how certain they are (`EXTRACTED`, `INFERRED`, or dashed amber `AMBIGUOUS`). Click any node to see its sources.
+
+### See progress as it happens
+
+While files are being read or organized, a line in the sidebar and at the top of Project Knowledge shows what is happening and how much is left. New topics and summaries appear as each file is finished, and the ones already listed keep their places. Pause and resume from the **…** menu.
+
+### Texts in several languages
+
+When a text exists in more than one language, such as `guide.md` and `guide_zh.md` or `en/intro.md` and `zh/intro.md`, mdPress treats the versions as one source. Lists and search show one entry, in the language of the app when there is one, with a link to the others. Auto-Organize sends only one version to the AI, which saves tokens. The files themselves are never changed.
+
+mdPress pairs files by name and location, and only when their text really is in different languages. The `mdpress kb` commands still list each version.
 
 ### Optional cross-source concept reconciliation
 
-Enable **Cross-source concept reconciliation** in **Knowledge Base Settings** (or click **Reconcile** on any concept with 2+ sources) to have mdPress compare statements across documents in a single batched pass per concept:
+Enable **Cross-source concept reconciliation** in **Knowledge Base Settings** (or choose **Compare What Sources Say** from the menu of any concept with 2+ sources) to have mdPress compare statements across documents in a single batched pass per concept:
 
 - **Keep history instead of deleting it.** When a clearly dated newer source replaces an older statement, the old claim remains visible and is annotated as `Superseded by <Source> (<Date>)`. A date guardrail ensures undated or older notes never silently overwrite dated facts.
-- **Surface conflicts neutrally.** Genuine disagreements are written directly into the concept page under `## Conflicts` (with both sources, dates, and citation links) and mirrored into **Needs Attention**—without picking a winner for you.
+- **Surface conflicts neutrally.** Genuine disagreements are written directly into the concept page under `## Conflicts` (with both sources, dates, and citation links) and mirrored into **To Review**—without picking a winner for you.
 - **Split homonyms cleanly.** When the same term means two different things across sources (for example, *Transformer* in machine learning vs. power engineering), mdPress records a source-scoped split override so the two concepts stay separate across future merges.
 - **In-app Q&A integration.** Matching reconciled key points, superseded warnings, and conflicts are automatically supplied as context to the in-app assistant alongside raw passages.
 

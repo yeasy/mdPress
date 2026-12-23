@@ -235,6 +235,21 @@ final class KnowledgeIndex: KnowledgeSQLiteStore, @unchecked Sendable {
 
     // MARK: - Queries
 
+    /// The texts this folder has in several languages.
+    func versions() throws -> KnowledgeVersions {
+        KnowledgeVersions(try allSources().filter { $0.status == "ok" || $0.status == "partialOCR" })
+    }
+
+    /// Passages, from one language of each text: a search for a name both
+    /// languages use would list everything twice.
+    func searchVersions(_ query: String, sourceIDs: [String]? = nil, limit: Int) throws -> [BookPassageIndex.Match] {
+        let versions = try versions()
+        guard !versions.groups.isEmpty else { return try search(query, sourceIDs: sourceIDs, limit: limit) }
+        let found = try search(query, sourceIDs: sourceIDs, limit: limit * 2)
+        return Array(versions.keepingOne(of: found, preferred: KnowledgeVersions.language(for: query)) { $0.passage.sourceID ?? "" }
+            .prefix(limit))
+    }
+
     func source(id: String) throws -> SourceSummary? {
         try readerQueue.sync {
             guard let db = readerDB else { throw Issue.openFailed("database closed") }
@@ -1230,5 +1245,99 @@ enum KnowledgePassageSplitter {
         guard !needle.isEmpty, range.lowerBound < range.upperBound,
               needle.count <= range.upperBound - range.lowerBound else { return nil }
         return haystack.range(of: needle, options: [], in: range)
+    }
+}
+
+/// Texts a folder holds in several languages, such as `README.md` with
+/// `README_zh.md`, or `en/intro.md` with `zh/intro.md`. The names pair them up
+/// and the text decides: only files that really are in different languages count.
+struct KnowledgeVersions: Equatable, Sendable {
+    struct Version: Equatable, Sendable {
+        let sourceID: String
+        let path: String
+        let language: String
+    }
+
+    private(set) var groups: [[Version]] = []
+    private var groupOf: [String: Int] = [:]
+
+    init() {}
+
+    init(_ sources: [KnowledgeIndex.SourceSummary]) {
+        var byKey: [String: (versions: [Version], isMarked: Bool)] = [:]
+        for source in sources {
+            guard let language = source.language, !language.isEmpty else { continue }
+            let (key, isMarked) = Self.key(of: source.path)
+            byKey[key, default: ([], false)].versions.append(.init(sourceID: source.id, path: source.path, language: language))
+            if isMarked { byKey[key]?.isMarked = true }
+        }
+        groups = byKey.sorted { $0.key < $1.key }.compactMap { _, found in
+            let languages = Set(found.versions.map { Self.distinct($0.language) })
+            guard found.isMarked, found.versions.count > 1, languages.count == found.versions.count else { return nil }
+            return found.versions.sorted { $0.path < $1.path }
+        }
+        for (number, group) in groups.enumerated() { for version in group { groupOf[version.sourceID] = number } }
+    }
+
+    func others(of sourceID: String) -> [Version] {
+        groupOf[sourceID].map { groups[$0].filter { $0.sourceID != sourceID } } ?? []
+    }
+
+    /// The items without those of a text whose better language is also there.
+    func keepingOne<Item>(of items: [Item], preferred: String = Self.interfaceLanguage, sourceID: (Item) -> String) -> [Item] {
+        guard !groups.isEmpty else { return items }
+        let present = Set(items.map(sourceID))
+        var kept: [Int: String] = [:]
+        for number in Set(present.compactMap { groupOf[$0] }) {
+            kept[number] = groups[number].filter { present.contains($0.sourceID) }
+                .min { Self.rank($0.language, preferred) < Self.rank($1.language, preferred) }?.sourceID
+        }
+        return items.filter { item in
+            let id = sourceID(item)
+            return groupOf[id].map { kept[$0] == id } ?? true
+        }
+    }
+
+    static var interfaceLanguage: String { InterfaceLanguage.usesChinese ? "zh" : "en" }
+
+    /// A question in Chinese is best met by Chinese text, whatever the menus say.
+    static func language(for query: String) -> String {
+        guard query.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return interfaceLanguage }
+        return TextLanguage.dominant(in: query).map(TextLanguage.primary) ?? "zh"
+    }
+
+    private static func rank(_ language: String, _ preferred: String) -> Int {
+        let primary = TextLanguage.primary(language)
+        return primary == preferred ? 0 : primary == "en" ? 1 : 2
+    }
+
+    /// Simplified and Traditional Chinese are two versions; en-US and en-GB one language.
+    private static func distinct(_ language: String) -> String {
+        TextLanguage.primary(language) == "zh" ? language.lowercased() : TextLanguage.primary(language)
+    }
+
+    private static let codes: Set<String> = [
+        "en", "zh", "cn", "tw", "ja", "jp", "ko", "kr", "fr", "de", "es", "pt", "it", "ru", "ar", "hi", "id", "nl", "pl", "tr", "uk", "vi",
+        "zh-cn", "zh-tw", "zh-hk", "zh-hans", "zh-hant", "en-us", "en-gb", "pt-br", "pt-pt", "es-es", "es-mx", "fr-fr", "de-de", "ja-jp", "ko-kr",
+    ]
+
+    private static func isCode(_ name: some StringProtocol) -> Bool {
+        codes.contains(name.lowercased().replacingOccurrences(of: "_", with: "-"))
+    }
+
+    /// The path without its language, and whether it named one.
+    static func key(of path: String) -> (key: String, isMarked: Bool) {
+        var parts = path.split(separator: "/").map(String.init)
+        guard let file = parts.popLast() else { return (path, false) }
+        let name = (file as NSString).deletingPathExtension, ext = (file as NSString).pathExtension.lowercased()
+        if let folder = parts.firstIndex(where: isCode) {
+            parts[folder] = "*"
+            return ((parts + ["\(name).\(ext)"]).joined(separator: "/").lowercased(), true)
+        }
+        // `intro_zh` and `intro.zh-CN`: the longest ending that is a language.
+        for index in name.indices.dropFirst() where "_-.".contains(name[index]) && isCode(name[name.index(after: index)...]) {
+            return ((parts + ["\(name[..<index]).\(ext)"]).joined(separator: "/").lowercased(), true)
+        }
+        return ((parts + ["\(name).\(ext)"]).joined(separator: "/").lowercased(), false)
     }
 }

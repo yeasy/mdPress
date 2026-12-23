@@ -464,7 +464,7 @@ final class BookAssistant: ObservableObject {
     private func searchKnowledgeOnly(_ id: UUID, question: String, index: KnowledgeIndex) async {
         do {
             let matches = try await Task.detached(priority: .userInitiated) {
-                try index.search(question, limit: 10)
+                try index.searchVersions(question, limit: 10)
             }.value
             try Task.checkCancellation()
             guard !matches.isEmpty else {
@@ -495,14 +495,17 @@ final class BookAssistant: ObservableObject {
                                                             index: KnowledgeIndex,
                                                             guide: KnowledgeCardGuide?,
                                                             vectorSourceIDs: [String] = []) throws -> [BookPassageIndex.Match] {
-        let global = try index.search(queryText, limit: 8)
+        let versions = try index.versions()
+        let global = try index.searchVersions(queryText, limit: 8)
         let bm25Candidates = guide?.candidateSourceIDs(for: queryText, limit: 12) ?? []
         let candidateIDs = KnowledgeHybridFusion.fuse(bm25IDs: bm25Candidates, vectorIDs: vectorSourceIDs, limit: 12)
         guard !candidateIDs.isEmpty else { return global }
-        let scoped = try index.search(queryText, sourceIDs: candidateIDs, limit: 6)
+        let scoped = try index.searchVersions(queryText, sourceIDs: candidateIDs, limit: 6)
         var merged: [BookPassageIndex.Match] = []
         var seen = Set<Int>()
-        for item in scoped + global where seen.insert(item.passage.id).inserted {
+        // The two searches can settle on different languages of one text.
+        let both = versions.keepingOne(of: scoped + global, preferred: KnowledgeVersions.language(for: queryText)) { $0.passage.sourceID ?? "" }
+        for item in both where seen.insert(item.passage.id).inserted {
             merged.append(item)
             if merged.count == 8 { break }
         }
