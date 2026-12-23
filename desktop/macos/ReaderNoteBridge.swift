@@ -62,7 +62,7 @@ enum ReaderNoteBridge {
                 return {
                     position: { ...position, anchor: heading?.id ?? null,
                         sectionTitle: heading ? excerpt(textIn(heading).text) : position.sectionTitle,
-                        offset: heading ? Math.max(0, block.getBoundingClientRect().top - heading.getBoundingClientRect().top) : position.offset },
+                        offset: heading ? Math.max(0, window.__mdpressBounds(block).top - window.__mdpressBounds(heading).top) : position.offset },
                     source: page?.dataset.readerSource ?? null,
                     quote, start, paragraph,
                     before: text.slice(Math.max(0, start - 64), start),
@@ -172,6 +172,7 @@ enum ReaderNoteBridge {
                 const block = location.block;
                 if (!block.hasAttribute("tabindex")) block.tabIndex = -1;
                 block.focus({ preventScroll: true });
+                if (window.__mdpressShowBounds(window.__mdpressBounds(range))) return true;
                 const rect = range.getBoundingClientRect();
                 const root = document.documentElement;
                 const last = root.style.scrollBehavior;

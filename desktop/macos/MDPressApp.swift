@@ -5964,6 +5964,7 @@ private struct ReaderCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
     @AppStorage("readerZoom") private var readerZoom = ReadingZoom.normal
     @AppStorage("markdownEditorZoom") private var editorZoom = ReadingZoom.normal
     @AppStorage("markdownReadableWidth") private var limitsLineLength = true
@@ -6266,6 +6267,8 @@ private struct ReaderCommands: Commands {
                 .disabled(!canZoom || zoom == ReadingZoom.normal)
 
             Divider()
+
+            Toggle(words("Two Pages", "双页阅读"), isOn: $twoPages)
 
             Picker(words("Appearance", "外观"), selection: $appearance) {
                 ForEach(ReaderAppearance.allCases, id: \.self) { mode in

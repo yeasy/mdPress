@@ -24,7 +24,9 @@
 /* Prevent flash of wrong theme. Dark mode is data-theme="dark" on <html>;
    the "dark" class is a deprecated alias kept for custom CSS written
    against html.dark. */
-(function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}var d=document.documentElement;if(t==='warm')d.setAttribute('data-theme',t);else if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
+(function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}var d=document.documentElement;if(t==='warm')d.setAttribute('data-theme',t);else if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){d.setAttribute('data-theme','dark');d.classList.add('dark')}
+/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
+try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttribute('data-pages-wait','');setTimeout(function(){d.removeAttribute('data-pages-wait')},2000)}}catch(e){}})();
 </script>{{end}}
 {{with .StructuredData}}{{safeHTML .}}
 {{end}}{{with .HeadHTML}}{{safeHTML .}}
@@ -109,6 +111,7 @@
               <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
               <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
             </div>
+            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-pages" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.7v13.6c4-.2 7 .3 9 1.8 2-1.5 5-2 9-1.8V4.7c-4-.2-7 .3-9 1.8zm0 0v13.6"></path></svg><span>{{.UI.TwoPages}}</span></button>{{end}}
             <template id="mdpress-language-menu" hidden></template>
           </div>
         </div>
@@ -182,6 +185,7 @@
     keyScroll: "{{.UI.KeyScroll}}",
     keyHalfPage: "{{.UI.KeyHalfPage}}",
     keyTopBottom: "{{.UI.KeyTopBottom}}",
+    keyTurnPage: "{{.UI.KeyTurnPage}}",
     keyMatches: "{{.UI.KeyMatches}}",
     search: "{{.UI.Search}}",
     previous: "{{.UI.Previous}}",

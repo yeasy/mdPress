@@ -24,6 +24,11 @@ enum ReaderAppearance: String, CaseIterable {
     }
 }
 
+enum ReaderPageLayout {
+    /// Shows a chapter as two facing pages where the window is wide enough.
+    static let twoPagesPreference = "readerTwoPages"
+}
+
 struct ReaderTypography: Equatable {
     static let defaultSize = 17
     static let defaultLineHeight = 1.8
@@ -99,8 +104,8 @@ struct ReaderTypography: Equatable {
             const style = globalThis.__mdpressTypographySheet ??= document.createElement('style');
             if (style.textContent !== css) style.textContent = css;
             if (!style.isConnected) document.head.appendChild(style);
-            if (editor) document.dispatchEvent(new Event("mdpress-typography"));
-            """, arguments: ["css": css(for: page), "editor": page == .liveMarkdown],
+            document.dispatchEvent(new Event("mdpress-typography"));
+            """, arguments: ["css": css(for: page)],
             in: nil, in: world, completionHandler: nil)
     }
 }

@@ -84,7 +84,41 @@ enum ReaderPositionBridge {
             let pendingEdit;
             let manuscriptLinkHint;
             const readingInset = () => (document.querySelector(".page-header")?.offsetHeight ?? 0) + 12;
-            const maxScroll = () => document.scrollingElement.scrollHeight - window.innerHeight;
+            // Two facing pages (pages.js) are columns that move sideways. Here
+            // they are taken as if each stood below the one before, so a place
+            // means the same as on the scrolling page.
+            function paged() {
+                const root = document.documentElement;
+                const content = root.classList.contains("two-pages") && document.getElementById("main-content");
+                if (!content) return null;
+                const style = getComputedStyle(root);
+                const size = name => parseFloat(style.getPropertyValue(name));
+                const tall = size("--page-tall");
+                const wide = size("--page-column") + size("--page-gap");
+                return { content, box: content.getBoundingClientRect(), tall, wide, spread: Math.round(content.scrollLeft / wide / 2) };
+            }
+            function maxScroll() {
+                const pages = paged();
+                if (!pages) return document.scrollingElement.scrollHeight - window.innerHeight;
+                return (Math.ceil(pages.content.scrollWidth / pages.wide / 2 - .1) - 1) * 2 * pages.tall;
+            }
+            function scrolled() {
+                const pages = paged();
+                return pages ? pages.spread * 2 * pages.tall : window.scrollY;
+            }
+            // Where an element or a range is, from the top of the window.
+            function boundsOf(target) {
+                const pages = paged();
+                const boxes = pages && target.getClientRects();
+                if (!boxes?.length) return target.getBoundingClientRect();
+                const topOf = ({ left, top }) =>
+                    (Math.floor((left - pages.box.left + pages.content.scrollLeft) / pages.wide + .1) - pages.spread * 2) * pages.tall
+                    + top - pages.box.top + readingInset();
+                const last = boxes[boxes.length - 1];
+                const top = topOf(boxes[0]);
+                const bottom = topOf(last) + last.height;
+                return { top, bottom, height: bottom - top };
+            }
 
             function excerpt(text) {
                 const compact = text.trim().replace(/\s+/g, " ");
@@ -107,7 +141,7 @@ enum ReaderPositionBridge {
 
             function visiblePassage(inset) {
                 const blocks = Array.from(document.querySelectorAll(passages))
-                    .map(block => ({ bounds: block.getBoundingClientRect(), text: passageText(block) }))
+                    .map(block => ({ bounds: boundsOf(block), text: passageText(block) }))
                     .filter(({ bounds, text }) => bounds.height > 0 && text);
                 const counts = new Map();
                 for (const { text } of blocks) counts.set(text, (counts.get(text) ?? 0) + 1);
@@ -143,11 +177,11 @@ enum ReaderPositionBridge {
             function capture(includePassage = false) {
                 const chapter = document.querySelector("#main-content [data-reader-chapter]");
                 if (!session || !chapter) return null;
-                const scroll = Math.max(0, window.scrollY);
+                const scroll = Math.max(0, scrolled());
                 const inset = readingInset();
                 let anchor;
                 for (const heading of document.querySelectorAll(headings)) {
-                    const top = heading.getBoundingClientRect().top;
+                    const top = boundsOf(heading).top;
                     if (top > inset) break;
                     anchor = { heading, top };
                 }
@@ -510,22 +544,23 @@ enum ReaderPositionBridge {
             function restore(saved) {
                 const inset = readingInset();
                 const block = saved.passage && uniquePassage(saved.passage);
-                const bounds = block && block.getBoundingClientRect();
+                const bounds = block && boundsOf(block);
                 const anchor = saved.anchor && document.getElementById(saved.anchor);
                 let nearby;
                 if (!(bounds?.height > 0)) {
                     for (const { text, offset } of saved.nearby ?? []) {
-                        const place = uniquePassage(text)?.getBoundingClientRect();
+                        const passage = uniquePassage(text);
+                        const place = passage && boundsOf(passage);
                         if (place?.height > 0) { nearby = place.top + offset; break; }
                     }
                 }
                 let top = saved.offset;
                 if (bounds && bounds.height > 0 && saved.passageOffset !== undefined) {
-                    top = window.scrollY + bounds.top - inset + Math.min(saved.passageOffset, bounds.height - 1);
+                    top = scrolled() + bounds.top - inset + Math.min(saved.passageOffset, bounds.height - 1);
                 } else if (nearby !== undefined) {
-                    top = window.scrollY + nearby - inset;
+                    top = scrolled() + nearby - inset;
                 } else if (anchor?.matches(`${headings}, #main-content dt[id]`)) {
-                    top += window.scrollY + anchor.getBoundingClientRect().top - inset;
+                    top += scrolled() + boundsOf(anchor).top - inset;
                 } else if ((saved.anchor || saved.passage) && saved.fraction !== undefined) {
                     top = Math.max(0, maxScroll()) * saved.fraction;
                 }
@@ -533,6 +568,11 @@ enum ReaderPositionBridge {
             }
 
             function scrollTo(top) {
+                const pages = paged();
+                if (pages) {
+                    pages.content.scrollLeft = Math.floor(top / (2 * pages.tall) + .01) * 2 * pages.wide;
+                    return;
+                }
                 const style = document.documentElement.style;
                 const behavior = style.scrollBehavior;
                 style.scrollBehavior = "auto";
@@ -609,18 +649,24 @@ enum ReaderPositionBridge {
                     document.head.append(style);
                 }
                 const range = textRange(best.block, hit.text, best.occurrence);
-                const bounds = range?.getBoundingClientRect() ?? best.block.getBoundingClientRect();
+                const bounds = boundsOf(range ?? best.block);
                 if (range && CSS.highlights && typeof Highlight === "function") {
                     CSS.highlights.set("mdpress-folder-result", new Highlight(range));
                 } else {
                     searchBlock = best.block;
                     searchBlock.setAttribute("data-mdpress-search-target", "");
                 }
-                scrollTo(window.scrollY + bounds.top - readingInset() - 8);
+                scrollTo(scrolled() + bounds.top - readingInset() - (paged() ? 0 : 8));
                 return true;
             }
 
             window.__mdpressCapturePosition = capture;
+            window.__mdpressBounds = boundsOf;
+            window.__mdpressShowBounds = bounds => {
+                if (!paged()) return false;
+                scrollTo(scrolled() + bounds.top - readingInset());
+                return true;
+            };
             window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
                 window.__mdpressConfigureInline?.(inline);
                 manuscriptLinkHint = inline?.linkHint;

@@ -53,6 +53,14 @@ var siteLayoutOverridesCSS string
 //go:embed assets/min/site.js
 var siteScriptFile string
 
+// pagesJS and pagesCSS show a chapter as two facing pages on a wide screen.
+//
+//go:embed assets/min/pages.js
+var pagesJS string
+
+//go:embed assets/pages.css
+var pagesCSS string
+
 //go:embed assets/min/reader.js
 var readerShellJS string
 
@@ -87,7 +95,7 @@ var (
 // sources in assets.
 var siteShareScriptJS = webassets.CommonJS() + "\n" + siteScriptFile
 
-var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" +
+var siteScriptJS = webassets.CommonJS() + "\n" + pagesJS + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" +
 	strings.Replace(readerShellJS, "{{READER_ASK_FILE}}", readerAskFile, 1) + "\n" + readerNotesJS + "\n" + readerPreviewJS
 
 // readerAskFile is the question tool, which most readers never open. It is a
@@ -105,7 +113,7 @@ func hashedAssetName(prefix, body, suffix string) string {
 // of the colors and sizes, the styles shared with the other outputs, the site's own, the theme, and the
 // layout rules that must outrank the theme.
 func siteStylesheet(themeCSS string) string {
-	return webassets.LookCSS() + webassets.ContentCSS() + webassets.TallBlocksCSS() + webassets.ReadingCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS + "\n" + readerCSS + "\n" + readerLinksCSS
+	return webassets.LookCSS() + webassets.ContentCSS() + webassets.TallBlocksCSS() + webassets.ReadingCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS + "\n" + readerCSS + "\n" + readerLinksCSS + pagesCSS
 }
 
 // sharedSiteAssets holds the site-root-relative paths of the stylesheet and

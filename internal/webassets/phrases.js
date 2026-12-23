@@ -424,10 +424,11 @@
       var layout = layouts.get(block);
       if (!layout || layout.waits || !block.isConnected || block.querySelector(editing)) return;
       var style = getComputedStyle(block);
-      var width = block.getBoundingClientRect().width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce(function(sum, side) {
+      // A paragraph that goes on over the page (pages.js) has a box on each.
+      var width = (block.getClientRects()[0] || { width: 0 }).width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce(function(sum, side) {
         return sum + parseFloat(style[side]);
       }, 0);
-      var key = [style.textAlign, width.toFixed(2), style.fontSize, style.fontFamily, style.letterSpacing]
+      var key = [style.textAlign, width.toFixed(2), style.fontSize, style.fontFamily, style.letterSpacing, style.textIndent]
         .concat(Array.from(block.querySelectorAll('img, .katex'), function(held) { return held.getBoundingClientRect().width; })).join();
       if (!(width > 0) || layout.key === key) return;
       Object.assign(layout, { block: block, key: key, width: width, size: parseFloat(style.fontSize), indent: parseFloat(style.textIndent) || 0 });
@@ -603,6 +604,8 @@
   mdpress.wrapPhrases = wrapPhrases;
   mdpress.unwrapPhrases = unwrapPhrases;
   mdpress.phraseLines = phraseLines;
+  // For a caller that has changed the width and measures the page at once.
+  mdpress.setPhraseLines = function() { layoutBlocks(Array.from(layouts.keys())); };
   mdpress.textRuns = textRuns;
   mdpress.runRange = runRange;
 })();

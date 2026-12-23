@@ -12,7 +12,7 @@ const { transformSync } = createRequire(new URL("desktop/macos/live-preview/pack
 
 const sources = {
   "internal/webassets/": ["common", "phrases"],
-  "internal/output/assets/": ["site", "reader", "reader_notes", "reader_ask", "reader_preview"],
+  "internal/output/assets/": ["site", "pages", "reader", "reader_notes", "reader_ask", "reader_preview"],
 };
 
 for (const [dir, names] of Object.entries(sources)) {

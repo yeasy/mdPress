@@ -1,0 +1,615 @@
+/* ===== Two facing pages =====
+   On a wide screen a chapter can be read like an open book: two pages side by
+   side, turned one spread at a time. The chapter stays one document. .content
+   becomes a box as wide as a spread that the browser fills column by column,
+   and turning the page moves it sideways by one spread. */
+(function() {
+  var root = document.documentElement;
+  var main = document.querySelector('.main');
+  var body = document.querySelector('.main-body');
+  var content = document.getElementById('main-content');
+  var ui = {}, hooks = {};
+  var wanted = false, resting = false, active = false;
+  var spread = 0, count = 1, columns = 1;   // the spread shown, how many, and their pages
+  var column = 0, step = 0, tall = 0, line = 0;
+  var place = null;                         // the text at the top of the spread the reader turned to
+  var frame = null, sliding = 0, measured = '', waiting = 0, resumes = 0, slid = 0;
+  var followed = false, moved = 0, following = 0; // whether place is where the reader is
+
+  var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
+  var passages = 'p, li, pre, td, th, dt, dd, figcaption, h1, h2, h3, h4, h5, h6';
+  var isHeading = function(el) { return /^H[1-6]$/.test(el.tagName); };
+
+  // ---- Whether two pages fit ----
+
+  // A page narrower than this many characters breaks its lines too often, and
+  // one with fewer lines than this is turned before it is read.
+  var narrowest = 26, fewest = 12;
+
+  function room() {
+    var style = getComputedStyle(content), size = parseFloat(style.fontSize);
+    var panel = document.getElementById('reader-panel');
+    var beside = panel && panel.parentNode === body && !panel.hidden && getComputedStyle(panel).position !== 'fixed' ? panel.offsetWidth : 0;
+    var header = document.querySelector('.page-header');
+    var width = main.clientWidth - beside;
+    var height = root.clientHeight - (header ? header.offsetHeight : 0);
+    var margin = Math.round(Math.max(36, Math.min(64, width * .04)));
+    var ideographs = /^(zh|ja|ko)/i.test(root.lang);
+    // The line length the reader chose, in Chinese characters. Latin letters
+    // are narrower, and a line of them is comfortable at a smaller width.
+    var longest = (parseFloat(getComputedStyle(root).getPropertyValue('--reader-measure')) || 48) * (ideographs ? 1 : .78);
+    // A whole number of characters, so that full lines need no filling out.
+    var characters = Math.floor(Math.min(longest, (width / 2 - 2 * margin) / size));
+    var leading = Math.round(parseFloat(style.lineHeight) || size * 1.75);
+    var top = Math.round(Math.max(28, Math.min(56, height * .05))), bottom = 56;
+    var lines = Math.floor((height - top - bottom) / leading);
+    return {
+      fits: characters >= narrowest && lines >= fewest,
+      width: width, height: height, margin: margin, top: top,
+      column: Math.floor(characters * size), line: leading, tall: lines * leading
+    };
+  }
+
+  // ---- Dividing the chapter into pages ----
+
+  function blocksOf() {
+    return Array.from(content.children).filter(function(el) {
+      return !el.matches('.page-nav, script, style, template, [hidden]') && el.getClientRects().length;
+    });
+  }
+
+  // Where a box is, as a page and a distance from the top of it.
+  function pageAt(rect) {
+    var box = content.getBoundingClientRect();
+    return Math.floor((rect.left - box.left + content.scrollLeft + step / 4) / (step / 2));
+  }
+  function firstBox(el) { return el.getClientRects()[0] || el.getBoundingClientRect(); }
+  function lastBox(el) {
+    var boxes = el.getClientRects();
+    return boxes[boxes.length - 1] || el.getBoundingClientRect();
+  }
+
+  // Facing pages have their lines at the same heights when everything on them
+  // is a whole number of lines tall. Text is; what is not gets the difference
+  // as space below it. This is measured in one long column.
+  var running = 'p:not(:has(> img, > a > img, .katex-display)), ul, ol, dl, h2, h3, h4, h5, h6';
+  // Safari follows the rule for single lines only from three lines on.
+  var divisible = window.CSS && CSS.supports('font', '-apple-system-body') ? 5.5 : 3.5;
+  var short = 'li, dd, li > p, blockquote > p';
+  function settleHeights(blocks) {
+    var heights = blocks.map(function(el) { return el.getBoundingClientRect().height; });
+    // A table too wide for the page has smaller type, and only when that is
+    // not enough does it break its words.
+    var tables = Array.from(content.querySelectorAll('.table-scroll')), wide = tables;
+    tables.forEach(function(el) { el.classList.remove('page-narrow', 'page-narrowest'); });
+    ['page-narrow', 'page-narrowest'].forEach(function(narrow) {
+      wide = wide.filter(function(el) { return el.scrollWidth > el.clientWidth + 1; });
+      wide.forEach(function(el) { el.classList.add(narrow); });
+    });
+    if (tables.some(function(el) { return el.classList.contains('page-narrow'); })) {
+      blocks.forEach(function(el, i) { heights[i] = el.getBoundingClientRect().height; });
+    }
+    // What has fewer lines cannot be divided without leaving one alone.
+    var items = Array.from(content.querySelectorAll(short)), sizes = items.map(function(el) { return el.getBoundingClientRect().height; });
+    items.forEach(function(el, i) { el.classList.toggle('page-whole', sizes[i] < line * divisible); });
+    blocks.forEach(function(el, i) {
+      var text = el.matches(running), next = blocks[i + 1];
+      var full = Math.ceil((heights[i] + (text ? -1 : line * .4)) / line) * line;
+      // The larger of two margins that meet is the one that counts, so this
+      // one holds the line above the next block too (pages.css).
+      var pad = Math.max(0, full - heights[i]);
+      if (pad && next && !next.matches('p, ul, ol, dl') && !isHeading(el)) pad += line;
+      el.style.setProperty('--page-pad', pad.toFixed(2) + 'px');
+      el.classList.remove('page-start', 'page-split');
+      el.style.removeProperty('--page-shrink');
+      // Short blocks stay whole. A long one may go on over the page.
+      el.classList.toggle('page-whole', !text && heights[i] < tall * .5 || text && heights[i] < line * divisible && !el.matches('ul, ol, dl'));
+    });
+    return heights;
+  }
+
+  // The browser fills the pages and keeps to the rules for where one may end:
+  // never after a heading, and no single line of a paragraph alone. Two things
+  // are left to do. Not every browser keeps headings with their text. And a
+  // block that does not fit moves to the next page and can leave a hole: a
+  // picture is then drawn a little smaller, and a table or code goes on over
+  // the page instead.
+  function settleBreaks(blocks) {
+    for (var changes = 0, at = 0, most = Math.max(24, blocks.length); changes < most; changes++) {
+      var origin = content.getBoundingClientRect().top;
+      var next = -1;
+      for (var i = Math.max(1, at); i < blocks.length; i++) {
+        var before = lastBox(blocks[i - 1]);
+        // A block divided between pages does not fill the first of them to the
+        // last line, so what is left of it needs another space below.
+        var rest = blocks[i - 1].getClientRects().length > 1 ? (before.bottom - origin) % line : 0;
+        if (rest > .5 && rest < line - .5) {
+          blocks[i - 1].style.setProperty('--page-pad', (line - rest + (blocks[i].matches('p, ul, ol, dl') ? 0 : line)).toFixed(2) + 'px');
+        } else if (blocks[i - 1].getClientRects().length > 1 && !blocks[i - 1].matches(running)) {
+          blocks[i - 1].style.setProperty('--page-pad', line + 'px');
+        }
+        // Not every browser keeps two lines of a paragraph together.
+        var parts = blocks[i].getClientRects();
+        if (parts.length > 1 && blocks[i].matches('p:not(.page-start)') && parts[0].height < line * 5.5 &&
+            (parts[0].height < line * 1.5 || parts[parts.length - 1].height < line * 1.5)) {
+          blocks[i].classList.add('page-start');
+          next = i;
+          break;
+        }
+        if (parts.length > 1 && blocks[i].matches('ul, ol')) {
+          var torn = Array.from(blocks[i].querySelectorAll('li:not(.page-whole)')).filter(function(item) {
+            var boxes = item.getClientRects();
+            return boxes.length > 1 && Array.from(boxes).reduce(function(sum, box) { return sum + box.height; }, 0) < tall * .5 &&
+              (boxes[0].height < line * 1.5 || boxes[boxes.length - 1].height < line * 1.5);
+          })[0];
+          if (torn) { torn.classList.add('page-whole'); next = i; break; }
+        }
+        var box = firstBox(blocks[i]);
+        if (pageAt(box) <= pageAt(before)) continue;
+        if (isHeading(blocks[i - 1]) && !blocks[i - 1].classList.contains('page-start') && before.top - origin > line) {
+          var first = i - 1;
+          while (first > 0 && isHeading(blocks[first - 1]) && pageAt(firstBox(blocks[first - 1])) === pageAt(before)) first--;
+          if (firstBox(blocks[first]).top - origin > line) { blocks[first].classList.add('page-start'); next = first; break; }
+        }
+        // The headings that moved along with the block.
+        var moved = i, block = i;
+        while (block < blocks.length - 1 && isHeading(blocks[block])) block++;
+        var hole = origin + tall - before.bottom;
+        if (hole < tall * .3) continue;
+        var el = blocks[block], head = firstBox(el).top - firstBox(blocks[moved]).top + line;
+        var space = hole - head, height = el.getBoundingClientRect().height;
+        // A tall drawing is not marked as whole, but no browser divides it.
+        var drawing = el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
+        if (!drawing && !el.classList.contains('page-whole') || el.dataset.pageSettled) continue;
+        el.dataset.pageSettled = '';
+        if (drawing && space >= height * .6 && space >= line * 5) el.style.setProperty('--page-shrink', Math.floor((space - line * 1.5) / line) * line + 'px');
+        else if (!drawing && space >= line * 5) el.classList.replace('page-whole', 'page-split');
+        else continue;
+        blocks[moved].classList.remove('page-start');
+        next = moved;
+        break;
+      }
+      if (next < 0) break;
+      at = Math.max(0, next - 1);
+    }
+    blocks.forEach(function(el) { delete el.dataset.pageSettled; });
+  }
+
+  function clear() {
+    content.querySelectorAll('.page-start, .page-split, .page-whole, .page-narrow, [style*="--page-"]').forEach(function(el) {
+      el.classList.remove('page-start', 'page-split', 'page-whole', 'page-narrow', 'page-narrowest');
+      el.style.removeProperty('--page-pad');
+      el.style.removeProperty('--page-shrink');
+      if (!el.className) el.removeAttribute('class');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    });
+  }
+
+  function layout(replaced) {
+    if (!content || !main || !body) return;
+    if (!replaced) onScroll();
+    var fits = wanted && !resting && !content.querySelector(editing);
+    var space = fits ? room() : null;
+    if (hooks.fits) hooks.fits(wanted ? !!space && space.fits || resting : room().fits);
+    if (!fits || !space.fits) { leave(); return; }
+    var entering = !active;
+    if (entering) {
+      if (!followed) remember();
+      if (!place) spread = 0;
+      active = true;
+      root.classList.add('two-pages');
+      // The header may change its height with the layout.
+      space = room();
+    }
+    column = space.column;
+    line = space.line;
+    tall = space.tall;
+    step = 2 * (column + 2 * space.margin);
+    [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line], ['--page-top', space.top],
+      ['--page-room', space.height], ['--page-width', space.width]].forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
+    var spot = sliding ? null : place;
+    stopSliding();
+    content.classList.add('page-measure');
+    content.classList.remove('page-odd');
+    if (mdpress.setPhraseLines) mdpress.setPhraseLines();
+    var blocks = blocksOf(), heights = settleHeights(blocks);
+    measured = signature(heights);
+    content.classList.remove('page-measure');
+    settleBreaks(blocks);
+    var last = blocks.length ? pageAt(lastBox(blocks[blocks.length - 1])) : 0;
+    columns = last + 1;
+    count = Math.ceil(columns / 2);
+    // The last spread has two pages, though the second may be empty.
+    content.classList.toggle('page-odd', columns % 2 === 1);
+    watch(blocks);
+    var target = spot && find(spot);
+    show(target ? spreadAt(target) : Math.min(spread, count - 1));
+    if (entering) document.dispatchEvent(new Event('mdpress-pages'));
+  }
+
+  function leave() {
+    root.removeAttribute('data-pages-wait');
+    if (!active) return;
+    stopSliding();
+    active = false;
+    var spot = place && find(place);
+    root.classList.remove('two-pages');
+    content.classList.remove('page-odd', 'page-measure');
+    clear();
+    content.scrollLeft = 0;
+    if (mdpress.setPhraseLines) mdpress.setPhraseLines();
+    if (spot) {
+      // The line that was at the top of the page is at the top of the window.
+      var header = document.querySelector('.page-header');
+      var top = window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24;
+      window.scrollTo({ top: spread ? Math.max(0, top) : 0, behavior: 'instant' });
+    }
+    moved = Date.now();
+    document.dispatchEvent(new Event('mdpress-pages'));
+  }
+
+  function signature(heights) {
+    return [column, tall, line].concat(heights.map(Math.round)).join();
+  }
+
+  // Pictures, diagrams, fonts and folded code change a block's height later.
+  var watched = window.ResizeObserver && new ResizeObserver(function() { later(); });
+  function watch(blocks) {
+    if (!watched) return;
+    watched.disconnect();
+    watched.observe(main);
+    blocks.forEach(function(el) { if (el.matches(':not(p, ul, ol, h1, h2, h3, h4, h5, h6), :has(img, svg, details)')) watched.observe(el); });
+  }
+  function later() {
+    if (waiting) return;
+    waiting = setTimeout(function() {
+      if (!active || changed()) layout();
+      waiting = 0;
+    }, 16);
+  }
+  // The observer also answers to what layout itself did.
+  function changed() {
+    onScroll();
+    var space = room();
+    if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line || content.querySelector(editing)) return true;
+    content.classList.add('page-measure');
+    var now = signature(blocksOf().map(function(el) { return el.getBoundingClientRect().height; }));
+    content.classList.remove('page-measure');
+    content.scrollLeft = spread * step;
+    return now !== measured;
+  }
+
+  // ---- The place being read ----
+
+  // The first character on the spread, as a passage and an offset into it. It
+  // is kept when the reader turns a page, not when the pages are divided
+  // anew, so resizing back and forth returns to the same words.
+  function remember() {
+    var from = active ? spread * 2 : 0, header = document.querySelector('.page-header');
+    var top = active ? 0 : (header ? header.offsetHeight : 0) + 8;
+    place = null;
+    followed = wanted;
+    if (!active && window.scrollY < 8) return;
+    var blocks = content.querySelectorAll(passages);
+    for (var i = 0; i < blocks.length; i++) {
+      var boxes = blocks[i].getClientRects();
+      if (!boxes.length || blocks[i].closest('.page-nav')) continue;
+      var end = boxes[boxes.length - 1];
+      if (active ? pageAt(end) < from : end.bottom <= top) continue;
+      place = { block: blocks[i], index: i, offset: 0 };
+      // Part of the passage is on the page before.
+      if (active ? pageAt(boxes[0]) < from : boxes[0].top < top) {
+        place.offset = offsetWhere(blocks[i], function(box) { return active ? pageAt(box) >= from : box.bottom > top; });
+      }
+      return;
+    }
+  }
+  function eachText(block, visit) {
+    var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), seen = 0;
+    while (walker.nextNode()) {
+      if (visit(walker.currentNode, seen)) return;
+      seen += walker.currentNode.length;
+    }
+  }
+  function offsetWhere(block, reached) {
+    var range = document.createRange(), found = 0;
+    eachText(block, function(node, seen) {
+      if (!node.data.trim()) return false;
+      range.selectNodeContents(node);
+      var all = range.getClientRects();
+      if (!all.length || !reached(all[all.length - 1])) return false;
+      var low = 0, high = node.length - 1;
+      while (low < high) {
+        var middle = (low + high) >> 1;
+        range.setStart(node, middle);
+        range.setEnd(node, middle + 1);
+        var box = range.getBoundingClientRect();
+        if (box.width && reached(box)) high = middle; else low = middle + 1;
+      }
+      found = seen + low;
+      return true;
+    });
+    return found;
+  }
+  function find(spot) {
+    // Rebuilt content has new elements in the same order.
+    var block = spot.block.isConnected ? spot.block : content.querySelectorAll(passages)[spot.index];
+    if (!block || !block.getClientRects().length) return null;
+    if (!spot.offset) return block;
+    var range = null;
+    eachText(block, function(node, seen) {
+      if (spot.offset >= seen + node.length) return false;
+      range = document.createRange();
+      range.setStart(node, spot.offset - seen);
+      range.setEnd(node, spot.offset - seen + 1);
+      return true;
+    });
+    return range && range.getClientRects().length ? range : block;
+  }
+
+  // ---- Turning ----
+
+  function spreadAt(target) {
+    var box = target.getClientRects ? target.getClientRects()[0] : target;
+    return Math.max(0, Math.min(count - 1, Math.floor(pageAt(box || target.getBoundingClientRect()) / 2)));
+  }
+
+  function stopSliding() {
+    cancelAnimationFrame(sliding);
+    clearTimeout(slid);
+    sliding = 0;
+  }
+
+  function show(to, slide) {
+    stopSliding();
+    spread = Math.max(0, Math.min(count - 1, to));
+    var end = spread * step, start = content.scrollLeft;
+    if (!slide || Math.abs(end - start) < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      content.scrollLeft = end;
+    } else {
+      var began = 0, lasts = 220;
+      sliding = requestAnimationFrame(function move(now) {
+        began = began || now;
+        var t = Math.min(1, (now - began) / lasts);
+        content.scrollLeft = start + (end - start) * (1 - Math.pow(1 - t, 3));
+        sliding = t < 1 ? requestAnimationFrame(move) : 0;
+      });
+      // A window that is covered draws no frames.
+      slid = setTimeout(function() { stopSliding(); content.scrollLeft = end; }, lasts + 100);
+    }
+    number();
+    root.removeAttribute('data-pages-wait');
+  }
+
+  function number() {
+    if (!frame) {
+      frame = document.createElement('div');
+      frame.className = 'page-frame';
+      frame.innerHTML = '<span class="page-gutter"></span><span class="page-folio" aria-hidden="true"></span><span class="page-folio" aria-hidden="true"></span>' +
+        '<button type="button" class="page-turn" data-turn="-1"></button><button type="button" class="page-turn" data-turn="1"></button>';
+      frame.querySelectorAll('.page-turn').forEach(function(button) {
+        var forward = button.dataset.turn === '1';
+        button.setAttribute('aria-label', (forward ? ui.next : ui.previous) || '');
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + (forward ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7') + '"/></svg>';
+        button.addEventListener('click', function() { turn(forward ? 1 : -1); });
+      });
+      body.appendChild(frame);
+    }
+    var folios = frame.querySelectorAll('.page-folio'), left = spread * 2 + 1;
+    folios[0].textContent = left < columns ? left : left + ' / ' + columns;
+    folios[1].textContent = left < columns ? left + 1 + ' / ' + columns : '';
+    var turns = frame.querySelectorAll('.page-turn');
+    turns[0].hidden = spread === 0 && !link(-1);
+    turns[1].hidden = spread === count - 1 && !link(1);
+  }
+
+  function link(way) { return content.querySelector(way < 0 ? '.page-nav a.prev' : '.page-nav a.next'); }
+
+  // turn goes to the next or the previous spread, and past the last or the
+  // first one to the neighboring chapter, as the leaves of a book do.
+  var enterAtEnd = 0;
+  function turn(way) {
+    if (!active) return false;
+    if (spread + way >= 0 && spread + way < count) {
+      go(spread + way, true);
+      return true;
+    }
+    var chapter = link(way);
+    if (!chapter || content.classList.contains('is-navigating')) return false;
+    enterAtEnd = way < 0 ? Date.now() : 0;
+    chapter.click();
+    return true;
+  }
+  function go(to, slide) {
+    show(to, slide);
+    // The boxes are where they will be; only the scroll is under way.
+    remember();
+    turned();
+  }
+  function turned() {
+    document.dispatchEvent(new Event('mdpress-page-turn'));
+    // What follows the reader down a page follows here too.
+    window.dispatchEvent(new Event('scroll'));
+  }
+
+  // ---- What moves the pages ----
+
+  // One swipe or one notch of a wheel turns one page. The momentum that
+  // follows a swipe only ever slows down; a new swipe is faster again.
+  var pulled = 0, spent = false, quiet = 0, before = 0, spentAt = 0;
+  function onWheel(e) {
+    if (!active || e.ctrlKey || e.metaKey) return;
+    if (scrollsItself(e.target, e.deltaX, e.deltaY)) return;
+    e.preventDefault();
+    var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.deltaMode) delta *= 40;
+    clearTimeout(quiet);
+    quiet = setTimeout(function() { pulled = 0; spent = false; before = 0; }, 140);
+    var harder = Math.abs(delta) >= before && Math.abs(delta) > 20;
+    before = Math.abs(delta);
+    if (spent && !(harder && Date.now() - spentAt > 320)) return;
+    if (spent) { spent = false; pulled = 0; }
+    pulled += delta;
+    if (Math.abs(pulled) < 36) return;
+    spent = true;
+    spentAt = Date.now();
+    turn(pulled > 0 ? 1 : -1);
+  }
+  function scrollsItself(el, x, y) {
+    for (; el && el !== content && el !== body; el = el.parentElement) {
+      var style = getComputedStyle(el);
+      if (y && /auto|scroll/.test(style.overflowY) && (y > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0)) return true;
+      if (x && /auto|scroll/.test(style.overflowX) && (x > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0)) return true;
+    }
+    return el !== content && !(el === body);
+  }
+
+  // A finger carries the page along.
+  var touch = null;
+  function onTouchStart(e) {
+    touch = active && e.touches.length === 1 && !scrollsItself(e.target, 1, 0) && !scrollsItself(e.target, -1, 0)
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: 0 } : null;
+    if (touch) stopSliding();
+  }
+  function onTouchMove(e) {
+    if (!touch || !getSelection().isCollapsed) return;
+    touch.moved = e.touches[0].clientX - touch.x;
+    if (Math.abs(touch.moved) < 8) return;
+    e.preventDefault();
+    content.scrollLeft = spread * step - touch.moved;
+  }
+  function onTouchEnd() {
+    if (!touch) return;
+    var moved = touch.moved;
+    touch = null;
+    if (Math.abs(moved) > 48 && turn(moved < 0 ? 1 : -1)) return;
+    show(spread, true);
+  }
+
+  function onKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    // Space presses the button or opens the block that has the focus.
+    if (e.key === ' ' && e.target.closest && e.target.closest('button, summary, video, audio')) return false;
+    if (e.shiftKey && e.key !== ' ' && e.key !== 'G') return false;
+    // On an editable page a letter typed over a selection replaces it.
+    if (e.key.length === 1 && !getSelection().isCollapsed) return false;
+    switch (e.key) {
+    case 'ArrowRight': case 'ArrowDown': case 'PageDown': case 'j': case 'd': turn(1); return true;
+    case 'ArrowLeft': case 'ArrowUp': case 'PageUp': case 'k': case 'u': turn(-1); return true;
+    case ' ': turn(e.shiftKey ? -1 : 1); return true;
+    case 'Home': go(0, true); return true;
+    case 'End': case 'G': go(count - 1, true); return true;
+    }
+    return false;
+  }
+
+  // The browser scrolls by itself to a match of Find in Page or to a link that
+  // gets the focus, and may stop between two spreads.
+  // The desktop app moves them to where the reader was.
+  function onScroll() {
+    if (!active || sliding || touch) return;
+    if (content.scrollTop) content.scrollTop = 0;
+    var near = Math.round(content.scrollLeft / step);
+    if (Math.abs(content.scrollLeft - near * step) < 2 && near === spread) return;
+    go(near);
+  }
+  function onFocus(e) {
+    if (active && content.contains(e.target) && spreadAt(e.target) !== spread) go(spreadAt(e.target));
+  }
+
+  function start(options) {
+    ui = options.ui || {};
+    hooks = options;
+    root.removeAttribute('data-pages-wait');
+    if (!content || !main || !body) return;
+    main.addEventListener('wheel', onWheel, { passive: false });
+    content.addEventListener('touchstart', onTouchStart, { passive: true });
+    content.addEventListener('touchmove', onTouchMove, { passive: false });
+    content.addEventListener('touchend', onTouchEnd);
+    content.addEventListener('touchcancel', onTouchEnd);
+    content.addEventListener('scroll', onScroll);
+    content.addEventListener('focusin', onFocus);
+    content.addEventListener('load', later, true);
+    document.addEventListener('mdpress-typography', function() { if (wanted) layout(); });
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
+    if (window.ResizeObserver) new ResizeObserver(later).observe(main);
+    window.addEventListener('resize', later);
+    window.addEventListener('scroll', followScroll, { passive: true });
+    // Text is edited in one column: a page that is turned while someone types
+    // in it takes the words away from under the cursor.
+    new MutationObserver(function() {
+      var edited = content.querySelector(editing);
+      clearTimeout(resumes);
+      if (edited && !resting) keepInPlace(edited, function() { resting = true; layout(); });
+      // The next paragraph may be opened right after this one.
+      else if (!edited && resting) resumes = setTimeout(function() { resting = false; layout(); }, 700);
+    }).observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
+    set(options.wanted);
+  }
+  // What is being edited stays at its height on the screen.
+  function keepInPlace(el, change) {
+    var top = el.getBoundingClientRect().top;
+    change();
+    window.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
+    moved = Date.now();
+  }
+
+  // While one column is shown in place of two pages, the place changes only
+  // when the reader scrolls: not when the text flows into another width.
+  function followScroll() {
+    if (!wanted || active || Date.now() - moved < 150) return;
+    clearTimeout(following);
+    following = setTimeout(function() { if (wanted && !active) remember(); }, 120);
+  }
+
+  function set(on) {
+    if (wanted === !!on && (active || !on)) return;
+    wanted = !!on;
+    followed = false;
+    layout();
+    if (active) { remember(); turned(); }
+  }
+
+  mdpress.pages = {
+    start: start,
+    set: set,
+    get active() { return active; },
+    // The place in the chapter as if it were one long column.
+    get top() { return active ? spread * 2 * tall : window.scrollY; },
+    set top(y) {
+      if (active) go(Math.floor(y / (2 * tall) + .01));
+      else window.scrollTo({ top: y, behavior: 'instant' });
+    },
+    turn: turn,
+    key: onKey,
+    // show turns to an element or a range. It answers whether it did.
+    show: function(target, slide) {
+      if (!active) return false;
+      go(spreadAt(target), slide);
+      return true;
+    },
+    // Of these headings, the first on the spread, or the last one before it.
+    heading: function(list) {
+      var found = null;
+      for (var i = 0; i < list.length; i++) {
+        var at = spreadAt(list[i]);
+        if (at > spread) break;
+        found = list[i];
+        if (at === spread) break;
+      }
+      return found;
+    },
+    // The chapter has other text now.
+    changed: function(fresh) {
+      if (fresh) { spread = 0; place = null; }
+      resting = !!content.querySelector(editing);
+      layout(true);
+    },
+    // Coming back over the first page of a chapter leads to the last page of
+    // the one before.
+    arrived: function() {
+      if (active && Date.now() - enterAtEnd < 10000) go(count - 1);
+      enterAtEnd = 0;
+    }
+  };
+})();

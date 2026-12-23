@@ -20,6 +20,7 @@ var lookStylesheets = []string{
 	"../internal/output/assets/site_overrides.css",
 	"../internal/output/assets/reader.css",
 	"../internal/output/assets/reader_links.css",
+	"../internal/output/assets/pages.css",
 	"../internal/output/assets/site_404.html.tmpl",
 	"../internal/server/assets/editor.css",
 	"../internal/server/assets/livereload.css",

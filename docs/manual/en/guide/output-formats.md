@@ -144,6 +144,17 @@ The file can set anything under `book` and `output`. In a multi-language project
 }
 ```
 
+### Two facing pages
+
+On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.
+
+- Press ← / →, Space or Page Up / Page Down, turn the mouse wheel, swipe sideways, or click the outer margins to turn both pages. Past the last page comes the next chapter, and before the first page the last page of the previous one. Home and End go to the start and the end of the chapter.
+- The foot of the page shows its number and how many the chapter has. The page outline is in the menu under the chapter's name in the header.
+- A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. The lines of facing pages are level.
+- When the window or the type changes size, the pages are divided anew and you stay at the words you were reading.
+
+Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, the chapter scrolls as usual until the window is wider. Single-file HTML, PDF and EPUB do not have this option.
+
 ### Reading tools
 
 **On this page** lists the headings of the page down to level four. Click one to go to it, or click the words **On this page** to return to the start.

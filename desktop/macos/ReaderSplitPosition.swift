@@ -246,10 +246,14 @@ struct ReaderSplitPosition {
         if (!document.scrollingElement || document.querySelector('#editor > .cm-editor')) return null;
         const content = document.querySelector('#main-content') ?? document.body;
         if (!content) return null;
-        const inset = Math.min(innerHeight - 1, (document.querySelector('.page-header')?.offsetHeight ?? 0) + 12);
-        const extent = Math.max(1, document.scrollingElement.scrollHeight - innerHeight);
-        const snapshot = { fraction: Math.max(0, Math.min(1, scrollY / extent)) };
-        if (scrollY <= 1) return snapshot;
+        // Two facing pages move sideways, and the first of them has the place.
+        const paged = document.documentElement.classList.contains('two-pages');
+        const inset = paged ? content.getBoundingClientRect().top + 1
+            : Math.min(innerHeight - 1, (document.querySelector('.page-header')?.offsetHeight ?? 0) + 12);
+        const extent = Math.max(1, paged ? content.scrollWidth - content.clientWidth : document.scrollingElement.scrollHeight - innerHeight);
+        const scroll = paged ? content.scrollLeft : scrollY;
+        const snapshot = { fraction: Math.max(0, Math.min(1, scroll / extent)) };
+        if (scroll <= 1) return snapshot;
 
         function pathTo(node) {
             const path = [];
@@ -268,7 +272,7 @@ struct ReaderSplitPosition {
         let block = null;
         for (const height of [0, 16, 32, 64]) {
             const y = Math.min(innerHeight - 1, inset + height);
-            for (const fraction of [.5, .25, .75]) {
+            for (const fraction of paged ? [.25, .1, .4] : [.5, .25, .75]) {
                 const x = left + (right - left) * fraction;
                 const element = document.elementFromPoint(x, y);
                 if (!element || !content.contains(element)) continue;
@@ -299,10 +303,17 @@ struct ReaderSplitPosition {
                 const range = document.createRange();
                 range.setStart(node, position.offset);
                 range.setEnd(node, position.offset + 1);
-                rect = range.getBoundingClientRect();
+                rect = range.getClientRects()[0];
             } else if (node?.nodeType === Node.ELEMENT_NODE && position.offset == null) {
-                rect = node.getBoundingClientRect();
+                rect = node.getClientRects()[0];
             }
+        }
+        if (document.documentElement.classList.contains('two-pages')) {
+            const step = content.clientWidth + parseFloat(getComputedStyle(content).columnGap);
+            const left = rect?.height > 0 ? content.scrollLeft + rect.left - content.getBoundingClientRect().left
+                : position.fraction * (content.scrollWidth - content.clientWidth);
+            content.scrollLeft = Math.floor(left / step + .01) * step;
+            return true;
         }
         const inset = Math.min(innerHeight - 1, (document.querySelector('.page-header')?.offsetHeight ?? 0) + 12);
         const top = rect?.height > 0

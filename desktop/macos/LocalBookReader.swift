@@ -203,6 +203,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     private var typography = ReaderTypographyPreferences()
 
@@ -288,7 +289,7 @@ struct LocalBookReader: NSViewRepresentable {
         context.coordinator.update(self)
         if view.pageZoom != zoom { view.pageZoom = zoom }
         context.coordinator.updateTypography(typography.value, in: view)
-        context.coordinator.updateAppearance(appearance, accent: accent, in: view)
+        context.coordinator.updateAppearance(appearance, accent: accent, twoPages: twoPages, in: view)
         context.coordinator.updateSearch(searchRequest, in: view)
         context.coordinator.updateNotes(notes, in: view)
     }
@@ -299,6 +300,7 @@ struct LocalBookReader: NSViewRepresentable {
         private var directory: URL { pages.directory }
         private var appearance: ReaderAppearance
         private var accent: ReaderAccent
+        private var twoPages: Bool
         private var typography: ReaderTypography?
         private weak var actions: ReaderActions?
         private var onProjectLink: ((String, String?) -> Void)?
@@ -353,6 +355,7 @@ struct LocalBookReader: NSViewRepresentable {
             pages = ReaderPages(reader.directory)
             appearance = reader.appearance
             accent = reader.accent
+            twoPages = reader.twoPages
             actions = reader.actions
             searchRequest = reader.searchRequest
             notes = reader.notes
@@ -581,10 +584,11 @@ struct LocalBookReader: NSViewRepresentable {
             )
         }
 
-        func updateAppearance(_ appearance: ReaderAppearance, accent: ReaderAccent, in view: WKWebView) {
-            guard self.appearance != appearance || self.accent != accent else { return }
+        func updateAppearance(_ appearance: ReaderAppearance, accent: ReaderAccent, twoPages: Bool, in view: WKWebView) {
+            guard self.appearance != appearance || self.accent != accent || self.twoPages != twoPages else { return }
             self.appearance = appearance
             self.accent = accent
+            self.twoPages = twoPages
             applyAppearance(to: view)
         }
 
@@ -705,6 +709,7 @@ struct LocalBookReader: NSViewRepresentable {
                     const root = document.documentElement;
                     \(accent.pageStyles)
                     window.__setTheme?.('\(appearance.rawValue)');
+                    window.__setPages?.(\(twoPages));
                 })()
                 """
             view.evaluateJavaScript(script, completionHandler: nil)
@@ -1247,6 +1252,7 @@ struct ReaderSettings: View {
     @Environment(\.colorScheme) private var colorScheme
     @SceneStorage("readerSettingsPane") private var pane: Pane = .general
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     private var typography = ReaderTypographyPreferences()
@@ -1368,6 +1374,7 @@ struct ReaderSettings: View {
                     Text(words(length == 40 ? "Short" : length == 44 ? "Medium" : "Long", "\(length) 字")).tag(length)
                 }
             }
+            Toggle(words("Two Facing Pages in Wide Windows", "宽窗口中双页阅读"), isOn: $twoPages)
             typographyPreview
         }
         Section {

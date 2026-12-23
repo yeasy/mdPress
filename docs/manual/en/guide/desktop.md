@@ -13,7 +13,9 @@ The app opens new books and documents in tabs in the same window. To switch book
 
 Choose **File → New Markdown File** (⌘N), or double-click an empty part of the tab bar when it shows, to start typing in an untitled Markdown tab. It opens in Live Preview; ⌘E switches to the Markdown source and back. Press ⌘S to choose where to save it. The status bar also offers **Save…** and shows word and character counts. A level-one heading near the start of the draft suggests a filename. If the name is taken, mdPress tries adding a number. Closing a draft with unsaved text asks whether to save it. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
 
-Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. While reading a book, press ⌥⌘← or ⌥⌘→ for the previous or next chapter; a bare arrow key only moves the caret. Choose **Help → Keyboard Shortcuts** to see the list any time.
+Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. While reading a book, press ⌥⌘← or ⌥⌘→ for the previous or next chapter; a bare arrow key only moves the caret. In a wide window, choose **View → Two Pages** to read a book as two facing pages, and turn them with ← / →, Space or a swipe. Click the text to edit it and the chapter is one column until you finish. The option is also in **Settings → Reading**. [How two pages turn](output-formats.md#two-facing-pages)
+
+Choose **Help → Keyboard Shortcuts** to see the list any time.
 
 Click the red close button or press ⌘W to close the window or tab. mdPress keeps running after you close the last window. Click its Dock icon to open a new window, or press ⌘Q to quit.
 

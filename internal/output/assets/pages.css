@@ -1,0 +1,135 @@
+
+/* ===== Two facing pages (pages.js) =====
+   pages.js sets the sizes: a page is --page-column wide and --page-tall high,
+   a whole number of lines of --page-line. */
+@media screen {
+  /* Until the pages are laid out, the scrolling page would show for a moment. */
+  html[data-pages-wait] .main-body { visibility: hidden; }
+
+  html.two-pages .main {
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; overflow: clip;
+  }
+  html.two-pages .page-header { flex: none; }
+  html.two-pages .main-body { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; }
+  html.two-pages .main-body:not(:has(> #reader-panel:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+  html.two-pages :is(.main-body > .page-toc, .reader-page-outline, #main-content > .page-nav) { display: none; }
+
+  html.two-pages #main-content#main-content {
+    box-sizing: content-box;
+    width: calc(2 * var(--page-column) + var(--page-gap)); max-width: none; height: var(--page-tall);
+    margin: var(--page-top) auto 0; padding: 0;
+    columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
+    overflow: hidden; touch-action: pan-y pinch-zoom;
+  }
+  html.two-pages #main-content#main-content.page-measure { width: var(--page-column); height: auto; columns: auto; }
+  html.two-pages #main-content.page-odd::after { content: ""; display: block; break-before: column; height: 1px; }
+
+  /* Every height is a whole number of lines, so facing pages line up. */
+  html.two-pages #main-content > * { max-width: 100%; line-height: var(--page-line); margin-block: 0 var(--page-pad, 0px); }
+  html.two-pages #main-content > :not(p, ul, ol, dl, :first-child) { margin-top: var(--page-line); }
+  html.two-pages #main-content > :is(h1, h2, h3, h4, h5, h6) + :is(*, h2, h3, h4, h5, h6) { margin-top: 0; }
+  html.two-pages #main-content > .page-start { break-before: column; margin-top: 0; }
+  /* A chapter opens a little way down its first page. */
+  html.two-pages #main-content > h1 { margin-top: calc(2 * var(--page-line)); }
+  html.two-pages #main-content :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }
+
+  /* Where a page may end. */
+  html.two-pages #main-content :is(p, li, dd) { orphans: 2; widows: 2; }
+  /* Safari still leaves a single line at the foot of a page with two. */
+  @supports (font: -apple-system-body) { html.two-pages #main-content :is(p, li, dd) { orphans: 3; widows: 3; } }
+  html.two-pages #main-content :is(tr, img, svg, figure, .katex-display, .page-whole) { break-inside: avoid; }
+  html.two-pages #main-content > .page-foot { break-before: avoid; }
+
+  /* Paragraphs as in a book: told apart by the first line, not by space. */
+  html.two-pages #main-content :is(li, li > p, dd, dt) { margin-block: 0; }
+  html.two-pages #main-content > p { text-indent: 1.5em; }
+  html:is(:lang(zh), :lang(ja)).two-pages #main-content > p { text-indent: 2em; }
+  html.two-pages #main-content > p:is(.caption, :has(> :is(img, a > img):only-child)) { text-indent: 0; }
+  html:not(:lang(zh), :lang(ja)).two-pages #main-content > :not(p) + p { text-indent: 0; }
+
+  /* Nothing scrolls inside a page: long lines of code go on below, and what
+     is taller than the page can be divided between two. */
+  html.two-pages #main-content pre { margin-block: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; orphans: 3; widows: 3; }
+  html.two-pages #main-content :is(.table-scroll, table) { overflow: visible; }
+  html.two-pages #main-content .page-narrow table { width: 100%; }
+  /* Lines of the block itself, not blocks of one line, are kept together. */
+  html.two-pages #main-content pre .line:not(.hl, :has(.ln)) { display: inline !important; }
+  html.two-pages #main-content .page-narrow :is(td, th, td *, th *) { white-space: normal; }
+  html.two-pages #main-content .page-narrow :is(td, th) { padding-inline: 8px; font-size: var(--size-12); }
+  html.two-pages #main-content .page-narrowest :is(td, th, code) { overflow-wrap: anywhere; }
+  html.two-pages #main-content :is(img, figure img) {
+    max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: auto !important; max-width: 100%; object-fit: contain;
+  }
+  html.two-pages #main-content p > a:not(:only-child) > :is(img, svg) { max-height: 20px !important; }
+  html.two-pages #main-content :is(.mermaid, .mermaid-diagram, .plantuml-diagram) > svg {
+    max-height: var(--page-shrink, calc(var(--page-tall) * .8)); width: auto; max-width: 100% !important;
+  }
+  html.two-pages #main-content :not(pre) > :is(code, kbd, samp) { line-height: 1; }
+  html.two-pages #main-content :is(sup, sub) { line-height: 0; }
+  html.two-pages #main-content .header-anchor { display: none; }
+  /* A long block goes on over the page, so none is folded. */
+  html.two-pages #main-content .mdpress-folded:has(> .mdpress-unfold) { max-height: none; overflow: visible !important; }
+  html.two-pages #main-content .mdpress-folded:has(> .mdpress-unfold) > :is(pre, svg) { -webkit-mask-image: none; mask-image: none; }
+  html.two-pages #main-content .mdpress-unfold { display: none; }
+
+  /* The fold between the pages, their numbers, and the margins that turn them. */
+  .page-frame { display: none; }
+  html.two-pages .page-frame { display: block; position: absolute; inset: 0 auto 0 0; width: var(--page-width); pointer-events: none; }
+  .page-gutter {
+    position: absolute; inset-block: 0; left: calc(50% - var(--page-gap) * .3); width: calc(var(--page-gap) * .6); opacity: .32;
+    background: linear-gradient(to right, transparent, var(--reader-shade) 50%, transparent);
+  }
+  .page-folio {
+    position: absolute; top: calc(var(--page-top) + var(--page-tall) + 18px); left: calc(50% - var(--page-gap) / 2 - var(--page-column));
+    color: var(--reader-muted); font-size: var(--size-12); line-height: 1.5; font-variant-numeric: tabular-nums;
+  }
+  .page-folio + .page-folio { left: auto; right: calc(50% - var(--page-gap) / 2 - var(--page-column)); }
+  .page-turn {
+    position: absolute; inset-block: 0; left: 0; width: calc(50% - var(--page-gap) / 2 - var(--page-column) - 8px);
+    display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--reader-tool); cursor: pointer; pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .page-turn[hidden] { display: none; }
+  .page-turn[data-turn="1"] { left: auto; right: 0; }
+  .page-turn svg {
+    width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+    opacity: 0; transition: opacity var(--quick);
+  }
+  .page-turn:is(:hover, :focus-visible) svg { opacity: 1; }
+  .page-turn:focus-visible { outline: 2px solid var(--reader-link); outline-offset: -4px; }
+
+  /* The page outline is in the menu under the chapter's name, as in a narrow
+     window (site.css). */
+  html.two-pages .page-header { z-index: 60; }
+  html.two-pages .chapter-location {
+    display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 36px;
+    padding: 0; border: 0; background: transparent; cursor: pointer;
+    font: inherit; font-size: var(--size-14); font-weight: 600; color: var(--reader-ink);
+  }
+  html.two-pages .chapter-location span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.two-pages .chapter-location::after {
+    content: ""; width: 6px; height: 6px; flex: none; margin-right: 2px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  html.two-pages .chapter-location[aria-expanded=true]::after { transform: rotate(225deg); }
+  html.two-pages .chapter-menu {
+    display: none; position: absolute; top: 100%; left: 42px; width: 26rem;
+    max-height: 65dvh; overflow: auto; overscroll-behavior: contain;
+    padding: .8rem; border: 1px solid var(--reader-line); border-radius: var(--corner-l);
+    background: var(--reader-paper); box-shadow: 0 8px 24px var(--reader-shade);
+  }
+  html.two-pages .chapter-location[aria-expanded=true] + .chapter-menu { display: block; }
+  html.two-pages .chapter-menu .page-breadcrumb { flex-wrap: wrap; gap: 4px; }
+  html.two-pages .chapter-menu .page-toc:not(.toc-hidden) {
+    display: block; position: static; border: 0; padding: .6rem 0 0; overflow: visible; max-height: none;
+  }
+  html.two-pages .chapter-menu .page-toc-header { padding-left: 0; margin-bottom: .3rem; }
+  html.two-pages .chapter-menu .page-toc-nav a { padding-left: 0; border-left: 0; margin-left: 0; }
+  html.two-pages .chapter-menu .page-toc-nav a.toc-depth-2 { padding-left: 12px; }
+  html.two-pages .chapter-menu .page-toc-nav a.toc-depth-3 { padding-left: 24px; }
+}
+.page-header .header-more-menu > #mdpress-pages[aria-pressed=true]::after {
+  content: ""; width: 5px; height: 9px; margin-inline-start: auto; margin-inline-end: 3px;
+  border: solid var(--reader-link); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+@media print { .page-frame { display: none; } }

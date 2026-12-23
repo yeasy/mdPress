@@ -32,6 +32,7 @@ type UI struct {
 	SystemDefault string
 	Copy          string // code copy button
 	Copied        string
+	TwoPages      string // shows two facing pages
 	Print         string // prints the page
 	PrintFailed   string
 	NotFoundTitle string // 404 page
@@ -68,6 +69,7 @@ type UI struct {
 	KeyScroll         string // rows of that list, for the reading keys
 	KeyHalfPage       string
 	KeyTopBottom      string
+	KeyTurnPage       string
 	KeyMatches        string
 
 	// Single-file HTML.
@@ -106,6 +108,7 @@ var uiStrings = map[string]UI{
 		KeyScroll:               "Scroll",
 		KeyHalfPage:             "Half a page",
 		KeyTopBottom:            "Top and bottom",
+		KeyTurnPage:             "Turn the page",
 		KeyMatches:              "Next and previous match",
 		SearchResultsOne:        "1 result",
 		SearchResults:           "%d results",
@@ -122,6 +125,7 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "System default",
 		Copy:                    "Copy",
 		Copied:                  "Copied!",
+		TwoPages:                "Two pages",
 		Print:                   "Print this page",
 		PrintFailed:             "Some images could not be loaded. Try printing again.",
 		SearchPending:           "Searching the full text…",
@@ -182,6 +186,7 @@ var uiStrings = map[string]UI{
 		KeyScroll:               "滚动",
 		KeyHalfPage:             "翻半屏",
 		KeyTopBottom:            "页首与页尾",
+		KeyTurnPage:             "翻页",
 		KeyMatches:              "下一处、上一处匹配",
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
@@ -198,6 +203,7 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "跟随系统",
 		Copy:                    "复制",
 		Copied:                  "已复制！",
+		TwoPages:                "双页阅读",
 		Print:                   "打印本页",
 		PrintFailed:             "有图片加载失败，请重试打印。",
 		SearchPending:           "正在搜索全文…",
@@ -258,6 +264,7 @@ var uiStrings = map[string]UI{
 		KeyScroll:               "スクロール",
 		KeyHalfPage:             "半ページ移動",
 		KeyTopBottom:            "先頭と末尾",
+		KeyTurnPage:             "ページをめくる",
 		KeyMatches:              "次の一致、前の一致",
 		SearchResultsOne:        "1 件の結果",
 		SearchResults:           "%d 件の結果",
@@ -274,6 +281,7 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "システムデフォルト",
 		Copy:                    "コピー",
 		Copied:                  "コピー済み！",
+		TwoPages:                "見開き表示",
 		Print:                   "このページを印刷",
 		PrintFailed:             "読み込めない画像があります。もう一度印刷してください。",
 		SearchPending:           "全文を検索中…",
@@ -334,6 +342,7 @@ var uiStrings = map[string]UI{
 		KeyScroll:               "스크롤",
 		KeyHalfPage:             "반 페이지 이동",
 		KeyTopBottom:            "맨 위와 맨 아래",
+		KeyTurnPage:             "쪽 넘기기",
 		KeyMatches:              "다음 일치, 이전 일치",
 		SearchResultsOne:        "결과 1개",
 		SearchResults:           "결과 %d개",
@@ -350,6 +359,7 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "시스템 기본값",
 		Copy:                    "복사",
 		Copied:                  "복사됨!",
+		TwoPages:                "두 쪽 보기",
 		Print:                   "이 페이지 인쇄",
 		PrintFailed:             "불러오지 못한 이미지가 있습니다. 다시 인쇄해 주세요.",
 		SearchPending:           "전체 본문 검색 중…",
@@ -410,6 +420,7 @@ var uiStrings = map[string]UI{
 		KeyScroll:               "Défiler",
 		KeyHalfPage:             "Demi-page",
 		KeyTopBottom:            "Début et fin",
+		KeyTurnPage:             "Tourner la page",
 		KeyMatches:              "Occurrence suivante, précédente",
 		SearchResultsOne:        "1 résultat",
 		SearchResults:           "%d résultats",
@@ -426,6 +437,7 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "Réglage système",
 		Copy:                    "Copier",
 		Copied:                  "Copié !",
+		TwoPages:                "Deux pages",
 		Print:                   "Imprimer cette page",
 		PrintFailed:             "Certaines images n’ont pas pu être chargées. Réessayez l’impression.",
 		SearchPending:           "Recherche dans tout le texte…",

@@ -592,6 +592,8 @@ enum ReaderInlineEditBridge {
             };
             window.addEventListener("scroll", handleViewportChange, { passive: true });
             window.addEventListener("resize", handleViewportChange);
+            // Editing puts two facing pages back into one column.
+            document.addEventListener("mdpress-pages", handleViewportChange);
             document.addEventListener("click", finishAtBlankSpace);
             document.addEventListener("keydown", event => {
                 if (event.key === "Escape" && notice) dismissNotice();
