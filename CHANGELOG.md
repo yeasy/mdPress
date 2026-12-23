@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.35.1] - 2026-12-23
+
 ### Fixed
 
 - In the Mac app on macOS 26, clicking a list item to edit it no longer moves its text down a line, and the lines of a code block no longer drift by a pixel or two.
@@ -2330,7 +2334,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.35.1...HEAD
+[0.35.1]: https://github.com/yeasy/mdpress/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/yeasy/mdpress/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/yeasy/mdpress/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/yeasy/mdpress/compare/v0.32.0...v0.33.0

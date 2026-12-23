@@ -102,6 +102,7 @@ v0.32.0  ███████████████████████�
 v0.33.0  █████████████████████████████████████████ released (2026-12-22)
 v0.34.0  █████████████████████████████████████████ released (2026-12-23)
 v0.35.0  █████████████████████████████████████████ released (2026-12-23)
+v0.35.1  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1539,6 +1540,10 @@ Tables are edited where they stand, in the browser and in the Mac app: click a c
 ## v0.35.0 — One look
 
 Sites, the Mac app and the Markdown editor share one set of colors, text sizes and corners, with a navy gray dark mode. Changing chapters, views and panels no longer waits for an animation. The Mac app gets a setting for the length of a line, and uses less memory with a book open.
+
+## v0.35.1 — Text stays in place on macOS 26
+
+In the Mac app on macOS 26, a list item keeps its place when it opens for editing, and so do the lines of a code block. The first table opened on a page keeps its width.
 
 ## v1.0.0 - Stable Release
 
