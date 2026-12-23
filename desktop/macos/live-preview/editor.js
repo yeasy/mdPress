@@ -9,7 +9,8 @@ import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
 import { markFences, readPage } from "./page.js";
 import passageStyle from "./passage.css";
-import { markdownExtensions } from "./syntax.js";
+import { cellExtensions, markdownExtensions } from "./syntax.js";
+import { createTableEditor } from "./table.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { doubleClickWord, wordRange } from "./words.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
@@ -955,15 +956,17 @@ const listKeys = [
   { key: "Backspace", run: deleteMarkupBackward },
 ];
 
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
-  const inList = listItemSource.test(markdownSource);
+// kind is "cell" for the text of one table cell, and "source" for Markdown to
+// show as it is written. Their table keeps the history of both.
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, onChange, onKeyDown }) {
+  const inList = !kind && listItemSource.test(markdownSource);
   if (!document.getElementById("mdpress-passage-style")) {
     const style = document.createElement("style");
     style.id = "mdpress-passage-style";
     style.textContent = passageStyle;
     document.head.append(style);
   }
-  markFences(parent, markdownSource);
+  if (!kind) markFences(parent, markdownSource);
   const editable = new Compartment();
   let openingHit;
   const view = new EditorView({
@@ -973,8 +976,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
       extensions: [
         interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
         compositionHistory,
-        markdown({ extensions: markdownExtensions, addKeymap: false }),
-        passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page),
+        markdown({ extensions: kind === "cell" ? cellExtensions : markdownExtensions, addKeymap: false }),
+        kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
@@ -1012,8 +1015,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         EditorView.updateListener.of(update => {
           if (update.docChanged) {
             openingHit = null;
-            markFences(parent, update.state.doc.toString());
-            onChange();
+            if (!kind) markFences(parent, update.state.doc.toString());
+            onChange(update);
           }
         }),
         keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
@@ -1054,6 +1057,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   }, pointer.signal);
   return {
     element: view.contentDOM,
+    view,
     matched,
     value: () => view.state.doc.toString(),
     composing: () => composing(view),
@@ -1069,10 +1073,11 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     selectAll: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
     // Whether an arrow key would leave the passage: the caret is at its
     // start or end, or on its first or last line. Up and Down give the
-    // caret's distance from the left, to keep it in the next block.
-    atEdge: key => {
+    // caret's distance from the left, to keep it in the next block. For a
+    // table, a selection can leave a cell as well.
+    atEdge: (key, selecting = false) => {
       const range = view.state.selection.main;
-      if (!range.empty) return null;
+      if (!range.empty && !selecting) return null;
       const end = view.state.doc.length;
       if (key === "ArrowLeft") return range.head === 0 ? {} : null;
       if (key === "ArrowRight") return range.head === end ? {} : null;
@@ -1102,6 +1107,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
 
 window.__mdpressReadPage = readPage;
 window.__mdpressCreatePassageEditor = createPassageEditor;
+window.__mdpressCreateTableEditor = (table, markdown, options) => createTableEditor(createPassageEditor, table, markdown, options);
 window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
   beginImageInsertion, finishImageInsertion, captureViewport, restoreViewport };
 post({ type: "ready" });

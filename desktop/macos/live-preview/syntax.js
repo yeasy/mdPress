@@ -1,4 +1,4 @@
-import { GFM } from "@lezer/markdown";
+import { Autolink, GFM, Strikethrough } from "@lezer/markdown";
 
 const dollarMath = {
   defineNodes: ["MarkdownMath"],
@@ -31,3 +31,9 @@ const wikiLinks = {
 };
 
 export const markdownExtensions = [GFM, dollarMath, wikiLinks];
+
+// A table cell holds a single line of prose: "- " or "#" is just text there.
+export const cellExtensions = [Strikethrough, Autolink, dollarMath, wikiLinks, {
+  remove: ["LinkReference", "IndentedCode", "FencedCode", "Blockquote", "HorizontalRule", "BulletList", "OrderedList",
+    "ATXHeading", "HTMLBlock", "SetextHeading"],
+}];

@@ -23,7 +23,7 @@ struct ReaderInlineEditRequest {
         guard parts.count == 3, parts[0].utf8.count == 64,
               parts[0].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let start = Int(parts[1]), (0...8_388_608).contains(start),
-              let length = Int(parts[2]), (1...8192).contains(length) else { return nil }
+              let length = Int(parts[2]), (1...32_768).contains(length) else { return nil }
         self.token = token
         self.source = source
         self.marker = marker
@@ -147,7 +147,7 @@ final class ReaderInlineEditSession {
 
     func update(_ value: String, token: String) throws {
         guard var edit = active, edit.request.token == token else { throw Issue.unavailable }
-        guard value.utf8.count <= 8192,
+        guard value.utf8.count <= 65_536,
               !value.unicodeScalars.contains(where: {
                   $0.value < 32 && $0.value != 9 && $0.value != 10
               }) else { throw Issue.invalidText }
@@ -157,7 +157,7 @@ final class ReaderInlineEditSession {
     }
 
     func protectForSourceEditor(_ value: String, token: String) throws {
-        guard var edit = active, edit.request.token == token, value.utf8.count <= 8192 else { throw Issue.invalidText }
+        guard var edit = active, edit.request.token == token, value.utf8.count <= 65_536 else { throw Issue.invalidText }
         edit.draft.updateFromLivePreview(edit.prefix + value + edit.suffix)
         try recovery.write(edit.draft, for: edit.request.source)
         active = edit

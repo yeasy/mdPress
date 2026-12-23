@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
+import * as cells from "./cells.js";
 
 const target = new URL("./index.html", import.meta.url).href;
 const fence = "`".repeat(3);
@@ -979,4 +980,42 @@ async function testVim(browser) {
   console.log("WebKit Vim checks passed.");
 }
 
+// A table's rows are split into cells and joined again without a loss, and a
+// change to a cell, row or column leaves the rest of the source as it was.
+function testCells() {
+  const change = (markdown, edit) => {
+    const table = cells.parseTable(markdown);
+    edit(table);
+    return cells.writeTable(table);
+  };
+  const tables = [
+    "| a | b |\n| --- | --- |\n| 1 | 2 |",
+    "a | b\n--- | :-:\n1 | `x \\| y` \\| z",
+    "|a|b|\n|---|---|\n|1|",
+    "|  名称 | 说明   |\n|:----|----:|\n| 甲   | 乙 | 丙 |  ",
+  ];
+  for (const markdown of tables) assert.equal(change(markdown, () => {}), markdown);
+  assert.equal(cells.parseTable("no table"), null);
+
+  for (const text of ["a|b", "第一行\n第二行", "`a|b` c"]) assert.equal(cells.readCell(cells.writeCell(text)), text);
+  assert.equal(cells.writeCell("a|b\nc"), "a\\|b<br>c");
+
+  assert.equal(change(tables[0], table => cells.setCell(table, 1, 1, "长一点")), "| a | b |\n| --- | --- |\n| 1 | 长一点 |");
+  assert.equal(change(tables[2], table => cells.setCell(table, 1, 1, "2")), "|a|b|\n|---|---|\n|1|2|");
+  // A column that lines up keeps its width while there is room.
+  const aligned = "| name  | n   |\n| ----- | --- |\n| alpha | 1   |";
+  assert.equal(change(aligned, table => cells.setCell(table, 1, 1, "12")), aligned.replace("1   |", "12  |"));
+  assert.equal(change(tables[0], table => cells.moveColumn(table, 0, 1)), "| b | a |\n| --- | --- |\n| 2 | 1 |");
+  assert.equal(change(tables[0], table => cells.removeColumn(table, 0)), "| b |\n| --- |\n| 2 |");
+  assert.equal(change(tables[0], table => cells.insertRow(table, 1)), "| a | b |\n| --- | --- |\n|  |  |\n| 1 | 2 |");
+  assert.equal(change(tables[0], table => cells.alignColumn(table, 1, "right")), "| a | b |\n| --- | --: |\n| 1 | 2 |");
+
+  // A spreadsheet quotes a cell of several lines.
+  const clipboard = text => ({ getData: type => type === "text/plain" ? text : "", types: ["text/plain"] });
+  assert.equal(cells.readCells(clipboard("one line, no cells")), null);
+  assert.equal(cells.readCells(clipboard('a\t"b\nc"\n1\t2\n')).length, 2);
+  console.log("Table cell checks passed.");
+}
+
+testCells();
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

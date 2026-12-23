@@ -70,6 +70,52 @@ class PageWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+// linesIn finds where the lines of a table's cell end on the page, as
+// mdpress.phraseLines does for a paragraph. It gives up on what it cannot follow.
+export function linesIn(cell) {
+  const range = document.createRange(), parts = [[]];
+  let text = "", last = null, lost = false;
+  const place = (box, code, offset) => {
+    if (!box) return;
+    if (last && box.left < last.box.left && box.top > last.box.top + last.box.height / 2) {
+      parts.at(-1).push({ next: text.length, inside: code && last.code === code ? [last.offset + 1, offset] : null });
+    }
+    last = { box, code, offset };
+  };
+  const letters = (node, code) => {
+    for (let i = 0; i < node.length; i++) {
+      if (/\S/.test(node.data[i])) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        place(range.getClientRects()[0], code, i);
+      }
+      if (!code) text += node.data[i];
+    }
+  };
+  (function walk(parent) {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) letters(node);
+      else if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skipped)) continue;
+      else if (node.localName === "br") {
+        parts.at(-1).push({ next: null });
+        parts.push([]);
+        last = null;
+        text += "\n";
+      } else if (node.localName === "code" && node.childNodes.length === 1 && node.firstChild.nodeType === Node.TEXT_NODE) {
+        letters(node.firstChild, node);
+        text += atom;
+      } else if (node.localName === "sup" || node.matches(units)) {
+        const boxes = node.getClientRects();
+        if (boxes.length > 1) lost = true;
+        place(boxes[0]);
+        text += node.localName === "sup" ? note : atom;
+      } else walk(node);
+    }
+  })(cell);
+  parts.at(-1).push({ next: null });
+  return lost || parts.every(part => part.length === 1) ? null : { text, parts, plain: true, starts: [] };
+}
+
 // The words of a code block's highlighting, and the lines they are on.
 function codeColors(markdown, code) {
   const rows = [];
@@ -167,7 +213,8 @@ export function readPage(block, markdown, host) {
       return;
     }
     page.tags.add(node.localName);
-    const own = node.matches(formula) || node.matches(builtText);
+    // A picture in a table cell stays a picture beside the text being edited.
+    const own = node.matches(formula) || node.matches(builtText) || (node.localName === "img" && block.matches("th, td"));
     if (own || node.localName === "sup" || node.matches(units)) {
       if (own || node.querySelector(":scope > .footnote-ref")) drawn.push({ at: text.length, element: node });
       text += node.localName === "sup" ? note : atom;

@@ -68,7 +68,11 @@ func markReaderEditRanges(document ast.Node, original, processed []byte, prefix 
 		}
 		from, fromOK := originalOffset(start)
 		to, toOK := originalOffset(end)
-		if !fromOK || !toOK || from < prev || to > len(raw) || to <= from || to-from > 8192 {
+		limit := 8 << 10
+		if n.Kind() == table.KindTable {
+			limit = 32 << 10 // Only the cell being edited is laid out again.
+		}
+		if !fromOK || !toOK || from < prev || to > len(raw) || to <= from || to-from > limit {
 			return ast.WalkContinue, nil
 		}
 		offset += utf16Length(raw[prev:from])

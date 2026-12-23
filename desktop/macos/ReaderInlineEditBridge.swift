@@ -377,9 +377,9 @@ enum ReaderInlineEditBridge {
                 introduceStyle();
                 const { block, node, offset, replace, span, hit } = candidate;
                 const rendered = document.createDocumentFragment();
-                const wrapper = document.createElement("span");
+                const savedText = block.textContent;
+                let wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
-                wrapper.dataset.savedText = block.textContent;
                 const tools = document.createElement("div");
                 tools.className = "mdpress-inline-panel mdpress-inline-controls";
                 tools.id = "mdpress-inline-controls";
@@ -413,7 +413,7 @@ enum ReaderInlineEditBridge {
                 const prose = !!span || block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !pictured;
                 const code = !span && !diagram && !block.matches("table") && !!block.querySelector("pre > code");
                 const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
-                    && !wrapper.contains(focus) && !tools.contains(focus);
+                    && !wrapper.contains(focus) && !tools.contains(focus) && !field.owns?.(focus);
                 const keyDown = event => {
                     if (event.isComposing || event.keyCode === 229) return false;
                     // A key outside any composition proves an earlier one ended.
@@ -421,7 +421,8 @@ enum ReaderInlineEditBridge {
                     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") send("save", field);
                     else if (event.key === "Escape" && !field.needsReview) send("cancel", field);
                     else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") send("done", field);
-                    else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) {
+                    // Tab goes to the next cell of a table, unless its file changed elsewhere.
+                    else if (event.key === "Tab" && !event.shiftKey && !tools.hidden && (!table || field.needsReview)) {
                         (field.needsReview ? field.reload : field.done).focus({ preventScroll: true });
                     }
                     // An arrow key past the start or end of the passage moves
@@ -438,7 +439,12 @@ enum ReaderInlineEditBridge {
                     event.stopPropagation();
                     return true;
                 };
-                const live = (prose || diagram || code) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
+                // A table is edited where it stands, one cell at a time.
+                const table = !span && block.matches("table") && window.__mdpressCreateTableEditor?.(block, value, {
+                    caret, hit, select: replace, label: settings.label, chinese: !!settings.chinese,
+                    onChange: () => send("input", field), onKeyDown: keyDown,
+                });
+                const live = table || (prose || diagram || code) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
                     caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && !code && block.matches("p, span, li"),
                     page: span ? null : window.__mdpressReadPage?.(block, value, wrapper),
                     pageLines: span || diagram || code ? null : layout?.lines, pageBreaks: layout?.breaks,
@@ -452,6 +458,7 @@ enum ReaderInlineEditBridge {
                     field.settle = live.settle;
                     field.atEdge = live.atEdge;
                     field.destroy = live.destroy;
+                    field.owns = live.owns;
                 } else {
                     const text = document.createElement("textarea");
                     text.className = prose ? "mdpress-inline-text" : "mdpress-inline-text mdpress-inline-raw";
@@ -481,13 +488,14 @@ enum ReaderInlineEditBridge {
                 }
                 field.covered = span ? spanned(block, span.last) : [];
                 for (const element of field.covered) element.classList.add("mdpress-inline-hidden");
-                if (block.matches("table")) {
+                if (table) {
+                    field.wrapper = wrapper = table.element;
+                    block.classList.add("mdpress-inline-hidden");
+                } else if (block.matches("table")) {
                     // The source takes the table's place at no less than its
                     // height, one row to a line, so nothing below it moves.
-                    if (!live) {
-                        field.text.classList.add("mdpress-inline-table");
-                        field.text.style.minHeight = `${block.getBoundingClientRect().height}px`;
-                    }
+                    field.text.classList.add("mdpress-inline-table");
+                    field.text.style.minHeight = `${block.getBoundingClientRect().height}px`;
                     block.classList.add("mdpress-inline-hidden");
                     block.before(wrapper);
                 } else {
@@ -496,6 +504,7 @@ enum ReaderInlineEditBridge {
                         block.append(wrapper);
                     });
                 }
+                wrapper.dataset.savedText = savedText;
                 document.body.append(tools);
                 editor = field;
                 updateControls();
@@ -521,7 +530,7 @@ enum ReaderInlineEditBridge {
                         // Native controls can take focus without navigating away from the editor.
                         requestAnimationFrame(() => { if (shouldFinish(document.activeElement)) send("done", field); });
                     }
-                });
+                }, true); // The caret of a table is in one of its cells.
                 if (live) live.focus();
                 else text.focus({ preventScroll: true });
                 return true;
@@ -594,6 +603,7 @@ enum ReaderInlineEditBridge {
     static var labels: [String: Any] {
         [
             "label": words("Edit Markdown in this block", "编辑此处 Markdown"),
+            "chinese": words("", "zh"),
             "linkHint": words("Command-click to open link", "按住 ⌘ 点击打开链接"),
             "open": words("Open Markdown Editor", "打开 Markdown 编辑器"),
             "dismiss": words("Dismiss", "关闭提示"),

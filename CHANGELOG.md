@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Tables are edited where they stand, in the browser editor (`mdpress serve --edit`) and in a book in the Mac app. A click opens one cell and nothing moves. Tab and Return walk through the cells and add rows, and the arrow keys cross from cell to cell.
+- Handles at a table's current row and column insert, move, align and delete, and can be dragged. Select several cells to copy, cut or clear them, and paste cells from a spreadsheet or a web page. Undo covers the whole table, and a table can still be edited as Markdown.
+- Saving a table writes only the rows that changed and does not line up the rest of its Markdown again.
+
 ### Changed
 
 - A site's script is about half the size, so the first page of a book has less to load. It is minified, and **Ask this book** arrives when a reader first opens it. Published books no longer carry the cloud connection settings, which only work in a local preview.
@@ -21,6 +27,7 @@ All notable changes to this project will be documented in this file. The format 
 - In Chrome, a line of Chinese text that starts with an opening bracket is no longer indented by half a character.
 - In a Chinese paragraph, a Latin word at the start of a line keeps its gap from the Chinese character after it.
 - Clicking a justified Chinese paragraph in the browser editor (`mdpress serve --edit`) no longer shifts its characters by a few pixels, most visibly in Safari.
+- Clicking the letter just before a link in text you are editing no longer shows the link's address.
 
 ---
 

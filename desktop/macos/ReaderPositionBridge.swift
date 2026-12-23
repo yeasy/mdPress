@@ -201,7 +201,7 @@ enum ReaderPositionBridge {
                     else if (event.detail === 1) followLink(link.href);
                     event.preventDefault();
                 } else if (event.metaKey && event.detail === 1) {
-                    const active = event.target.closest?.(".mdpress-inline-edit [contenteditable='true'] [data-link-target]");
+                    const active = event.target.closest?.(":is(.mdpress-inline-edit [contenteditable='true'], .mdpress-table-open) [data-link-target]");
                     const position = active && capture();
                     if (position) {
                         event.preventDefault();
@@ -253,6 +253,17 @@ enum ReaderPositionBridge {
                 return heading;
             }
 
+            // An empty table cell, or the room beside its text, has no text to
+            // aim at either. The table opens with the caret in that cell.
+            function editCell(cell) {
+                const table = cell.closest("table[data-mdpress-inline]");
+                const article = table?.closest("#main-content");
+                const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
+                const text = table?.textContent.trim().split("\n")[0].trim().slice(0, 80);
+                const position = source && text && capture();
+                return position ? { edit: { source, heading: headingBefore(article, table), text, before: "", after: "", offset: 0 }, position } : null;
+            }
+
             // A Mermaid diagram has no text to aim at: a click anywhere on it
             // edits its whole fence, which the block's range covers.
             function editDiagram(diagram) {
@@ -277,6 +288,8 @@ enum ReaderPositionBridge {
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
+                // An open table takes the clicks in its cells itself.
+                if (target.closest?.(".mdpress-table-open")) return;
                 // A passage just saved shows its words read-only until the
                 // page is rendered again. A click there edits it once more.
                 const saved = target.closest?.(".mdpress-inline-edit .cm-content[contenteditable='false']");
@@ -292,10 +305,19 @@ enum ReaderPositionBridge {
                 }
                 const block = target.closest?.(editBlocks);
                 if (!block?.closest("#main-content")) return;
+                const cell = !link && target.closest("th, td");
+                const openCell = () => {
+                    const request = cell && editCell(cell);
+                    if (!request) return;
+                    const hit = { cell: [cell.parentElement.rowIndex, cell.cellIndex] };
+                    pendingEdit = setTimeout(() => {
+                        if (window.getSelection()?.isCollapsed !== false) openEdit(cell, cell, request, 0, hit);
+                    }, editDelay);
+                };
 
                 const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
                 const node = caret?.startContainer;
-                if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node)) return;
+                if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node)) return openCell();
                 const offset = caret.startOffset;
                 const textRange = caret.cloneRange();
                 const segments = graphemes.segment(node.data);
@@ -309,12 +331,12 @@ enum ReaderPositionBridge {
                         rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right &&
                         event.clientY >= rect.top && event.clientY <= rect.bottom);
                 });
-                if (!glyph) return;
+                if (!glyph) return openCell();
                 const request = editAt(block, node, offset);
                 if (!request) return;
                 let hit = null;
-                if (link) {
-                    textRange.selectNodeContents(link.closest("[data-mdpress-inline]"));
+                if (link || cell) {
+                    textRange.selectNodeContents((link || cell).closest("[data-mdpress-inline]") ?? block);
                     textRange.setEnd(node, glyph.index);
                     hit = { text: glyph.segment, near: textRange.toString().replace(/\s/g, "").length,
                             after: offset >= glyph.index + glyph.segment.length };

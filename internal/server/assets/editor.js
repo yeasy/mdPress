@@ -1205,6 +1205,12 @@
     return null;
   }
 
+  // Beside the text of a table cell, or in an empty one, is still in the cell.
+  function hitCell(block, target) {
+    const cell = block.matches('table') && !target.closest('a') && target.closest('td, th');
+    return cell ? {cell:[cell.parentElement.rowIndex, cell.cellIndex]} : null;
+  }
+
   function selectedPassage() {
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return null;
@@ -1633,13 +1639,16 @@
       const draft = readDraft(draftKey(s));
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
-      const host = s.host = element('span', 'mdpress-inline-edit');
-      const pageLines = mdpress.phraseLines(s.block);
-      const shown = s.span ? null : window.__mdpressReadPage(s.block, value, host);
+      const table = !s.span && s.block.matches('table');
+      const host = element('span', 'mdpress-inline-edit');
+      if (!table) s.host = host;
+      const pageLines = table ? null : mdpress.phraseLines(s.block);
+      const shown = s.span || table ? null : window.__mdpressReadPage(s.block, value, host);
       // Shorter for a moment, a page read to its end would scroll back.
       article.style.minHeight = `${article.getBoundingClientRect().height}px`;
-      if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
-        // Keep table semantics intact and use the space it already occupies.
+      if (table) {
+        // A copy of the table that can be edited stands in its place.
+      } else if (s.span && headingBlock(s.block)) {
         // A span opening on a heading stays out of the heading's styling.
         const bounds = s.block.getBoundingClientRect();
         host.style.minHeight = `${bounds.height}px`;
@@ -1655,8 +1664,8 @@
         s.span.hiddenElements = coveredElements(s.span.covered);
         for (const element of s.span.hiddenElements) element.hidden = true;
       }
-      s.startTop = host.getBoundingClientRect().top;
-      s.passage = window.__mdpressCreatePassageEditor(host, value, {
+      if (!table) s.startTop = host.getBoundingClientRect().top;
+      const options = {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
         page: shown, pageLines: s.span ? null : pageLines,
         hit, select: draft && s.span ? null : select, label:passageLabel,
@@ -1679,12 +1688,19 @@
           }
           return false;
         },
-      });
+      };
+      s.passage = table ? window.__mdpressCreateTableEditor(s.block, value, {...options, original:s.original, chinese})
+        : window.__mdpressCreatePassageEditor(host, value, options);
+      if (table) {
+        s.host = s.passage.element;
+        s.block.hidden = true;
+        s.startTop = s.host.getBoundingClientRect().top;
+      }
       article.style.minHeight = '';
       if (s.span && !draft && !s.passage.matched) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       if (select?.replacement && !s.passage.matched) keepUnsaved(select.replacement);
       s.value = () => s.closedText ?? s.passage.value();
-      host.addEventListener('compositionend', () => requestAnimationFrame(() => {
+      s.host.addEventListener('compositionend', () => requestAnimationFrame(() => {
         if (s !== current) return;
         if (s.exit) finishPassage(s, s.exit.next);
         else autosavePassage(s);
@@ -1941,7 +1957,7 @@
     const block = event.target.closest(blockSelector);
     // A paragraph saved a moment ago still shows its closed editor.
     if (!(block && release(block)) && excludedFromEdit(event.target)) return;
-    const hit = block && hitText(block, event.clientX, event.clientY, link);
+    const hit = block && (hitText(block, event.clientX, event.clientY, link) ?? hitCell(block, event.target));
     if (hit) openPassage(block, hit);
     // A drawn diagram has few glyphs to hit: a click anywhere on it opens its source.
     else if (block && diagramIn(block, event.target)) openPassage(block);

@@ -525,7 +525,7 @@ func parseEditorBlock(marker string) (editorBlockMarker, error) {
 	if _, err := hex.DecodeString(digest); err != nil {
 		return editorBlockMarker{}, errEditorBlock
 	}
-	if !continuation && (length == 0 || length > 8<<10) {
+	if !continuation && (length == 0 || length > 32<<10) { // The largest table with a marker.
 		return editorBlockMarker{}, errEditorBlock
 	}
 	return editorBlockMarker{digest, offset, length, continuation}, nil

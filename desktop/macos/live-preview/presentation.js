@@ -159,7 +159,8 @@ function pageLineEnds(markdown, lines) {
   }
   const starts = new Set(lines.parts.flat().map(line => line.next));
   const gaps = [];
-  for (let i = 1; i < lines.text.length; i++) {
+  // The browser sets the gaps itself where the page has none of its own.
+  for (let i = lines.plain ? lines.text.length : 1; i < lines.text.length; i++) {
     if (starts.has(i) || !gapOnPage.test(lines.text.slice(i - 1, i + 1))) continue;
     const after = /\p{Script=Han}/u.test(lines.text[i - 1]);
     gaps.push({ at: shown.get(after ? i - 1 : i).from, after });
@@ -887,12 +888,14 @@ function presentation(state, patch) {
         const link = linkParts(doc, node, references);
         if (link && link.from < link.to) {
           mark(link.from, link.to, "md-link", { "data-link-target": link.target }, inPassage ? "a" : undefined);
-          if (!atCaret(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
+          // A click on the letter before a link does not open the link.
+          const before = inPassage && state.field(clicked, false) && state.selection.ranges.every(range => range.to <= from);
+          if ((before || !atCaret(from, to)) && doc.lineAt(from).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
           } else {
             mark(from, link.from, "md-syntax");
-            mark(link.to, to, "md-syntax");
+            mark(link.to, to, "md-syntax md-target");
           }
         }
         return;
@@ -936,7 +939,7 @@ function presentation(state, patch) {
     }
     for (const { from, to, widget } of shows.drawn) {
       if (syntaxTree(state).resolveInner(from, 1).name === "MarkdownMath") continue;
-      if (atMark(from, to)) mark(from, to, "md-syntax");
+      if (atMark(from, to) && !state.field(clicked, false)) mark(from, to, "md-syntax");
       else inline(from, to, widget);
     }
     const definition = shows.back && noteDefinition.exec(doc.line(1).text)?.[0].length;
@@ -1023,7 +1026,7 @@ const pageLines = StateField.define({
     // Open syntax takes room the page's lines do not have.
     let open = false;
     state.field(liveDecorations).between(0, state.doc.length, (_from, _to, { spec }) => {
-      if (spec.class !== "md-syntax" && spec.class !== "md-open") return;
+      if (!/\bmd-(?:syntax|open)\b/.test(spec.class)) return;
       open = true;
       return false;
     });
