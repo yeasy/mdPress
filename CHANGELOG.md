@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- In the Mac app on macOS 26, clicking a list item to edit it no longer moves its text down a line, and the lines of a code block no longer drift by a pixel or two.
+- The first table opened for editing on a page no longer changes its width for a moment.
+
 ---
 
 ## [0.35.0] - 2026-12-23
