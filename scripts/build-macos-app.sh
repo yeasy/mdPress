@@ -86,7 +86,9 @@ build_arch() (
     go build -trimpath -ldflags='-s -w' -o "$stage/engine-$go_arch" .
   CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
     go build -trimpath -ldflags='-s -w' -o "$stage/share-$go_arch" ./cmd/mdpress-share-server
+  # Several files at a time: without this the compiler takes them one by one.
   xcrun --sdk "${SDKROOT:-macosx}" swiftc -parse-as-library -O \
+    -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
     -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
     -o "$stage/launcher-$go_arch"
   # Draws Mermaid diagrams and prints PDFs for the engine with WebKit, so

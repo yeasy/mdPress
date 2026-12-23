@@ -72,6 +72,8 @@ make example
 make build      # Build binary to bin/mdpress
 make test       # Run all tests (with race detection)
 make check      # Run fmt + lint + build + fast tests (pre-commit gate)
+make test-full  # Every Go test, browser tests included, in parallel
+make check-macos # The Mac app's workflow checks (needs a Mac with Xcode)
 make assets     # Minify the web scripts after changing one (needs Node; see scripts/minify-web-assets.mjs)
 make lint       # Static analysis (go vet + golangci-lint)
 make fmt        # Format code (gofmt)
@@ -79,6 +81,8 @@ make coverage   # Generate test coverage report (coverage.html)
 make clean      # Clean build artifacts
 make example    # Build example PDF using examples/
 ```
+
+`make check`, `make test-full` and `make check-macos` run only what your change can affect: a result is reused until the code or files behind it change. While you work on one part, run its tests alone, such as `go test ./internal/output -run TestSitePages` or `scripts/check-macos.sh ReaderTurn`, and run the full set once before you commit. To run everything again, for example after an update of Chrome, use `scripts/test-full.sh -count=1` and `scripts/check-macos.sh --force`.
 
 ## Code Conventions
 

@@ -8,9 +8,11 @@ preview build. Run it on a Mac from the repository root:
     python3 scripts/check-macos-test-sources.py
 """
 
+import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,18 +38,26 @@ def checks():
         yield (output.group(1) if output else line[:60]), files
 
 
+def typecheck(files):
+    if not all(file.exists() for file in files):
+        return None
+    return subprocess.run(
+        ["swiftc", "-parse-as-library", "-typecheck", *map(str, files)],
+        capture_output=True, text=True,
+    )
+
+
 def main():
     failed = 0
-    for name, files in checks():
+    listed = list(checks())
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
+        results = list(pool.map(lambda check: typecheck(check[1]), listed))
+    for (name, files), result in zip(listed, results):
         missing = [str(file.relative_to(ROOT)) for file in files if not file.exists()]
         if missing:
             print(f"::error::{name} names files that do not exist: {', '.join(missing)}")
             failed += 1
             continue
-        result = subprocess.run(
-            ["swiftc", "-parse-as-library", "-typecheck", *map(str, files)],
-            capture_output=True, text=True,
-        )
         if result.returncode == 0:
             print(f"ok    {name}")
             continue

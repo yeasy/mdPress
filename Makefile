@@ -120,7 +120,20 @@ _build:
 	@$(GO_RUN_ENV) $(GOBUILD) ./...
 _test:
 	@echo ">>> [check] go test -short"
-	@$(GO_RUN_ENV) $(GOTEST) -short -count=1 -timeout 120s ./...
+	@# Go reuses the result of a package that nothing changed for. ./tests starts
+	@# programs whose sources Go does not see; the key tells it when they change.
+	@key=$$($(GO_RUN_ENV) ./scripts/code-key.sh) && \
+		$(GO_RUN_ENV) MDPRESS_CODE_KEY=$$key $(GOTEST) -short -timeout 120s ./...
+
+# Every Go test, browser tests included, in parallel; unaffected results are reused.
+.PHONY: test-full
+test-full:
+	@$(GO_RUN_ENV) ./scripts/test-full.sh
+
+# The Mac app's workflow checks; only what changed is compiled and run again.
+.PHONY: check-macos
+check-macos:
+	@$(GO_RUN_ENV) ./scripts/check-macos.sh
 
 # ---------- Release ----------
 

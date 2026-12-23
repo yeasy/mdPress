@@ -72,6 +72,8 @@ make example
 make build      # 编译二进制到 bin/mdpress
 make test       # 运行所有测试（含竞态检测）
 make check      # 格式化 + 静态检查 + 编译 + 快速测试（提交前检查）
+make test-full  # 并行运行所有 Go 测试，含浏览器测试
+make check-macos # Mac 应用的流程检查（需要装有 Xcode 的 Mac）
 make assets     # 改动网页脚本后重新压缩（需要 Node，见 scripts/minify-web-assets.mjs）
 make lint       # 代码静态检查（go vet + golangci-lint）
 make fmt        # 格式化代码（gofmt）
@@ -79,6 +81,8 @@ make coverage   # 生成测试覆盖率报告（coverage.html）
 make clean      # 清理构建产物
 make example    # 使用 examples/ 构建示例 PDF
 ```
+
+`make check`、`make test-full` 和 `make check-macos` 只跑改动可能影响的部分：相关代码和文件没变，就沿用上次的结果。改某一处时，先单独跑它的测试，例如 `go test ./internal/output -run TestSitePages` 或 `scripts/check-macos.sh ReaderTurn`，提交前再完整跑一次。需要全部重跑时（例如 Chrome 升级后），用 `scripts/test-full.sh -count=1` 和 `scripts/check-macos.sh --force`。
 
 ## 代码规范
 

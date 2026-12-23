@@ -21,10 +21,10 @@ echo "=== Running go vet ==="
 go vet ./...
 
 echo ""
-echo "=== Running unit tests with race detection ==="
+echo "=== Running unit tests with race detection and coverage ==="
 # The cmd package alone takes about five minutes under -race on a CI runner
 # (browser-driven serve tests), so a 120s timeout could never pass.
-go test -race -count=1 -timeout 15m ./internal/... ./pkg/... ./cmd/...
+go test -race -count=1 -timeout 15m -coverprofile=coverage.out -covermode=atomic ./internal/... ./pkg/... ./cmd/...
 
 echo ""
 echo "=== Running integration tests ==="
@@ -32,7 +32,6 @@ go test -race -count=1 -timeout 300s -tags integration ./tests/...
 
 echo ""
 echo "=== Generating coverage report ==="
-go test -timeout 15m -coverprofile=coverage.out -covermode=atomic ./internal/... ./pkg/... ./cmd/...
 go tool cover -func=coverage.out | tail -1
 
 echo ""
