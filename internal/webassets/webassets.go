@@ -13,6 +13,9 @@ import (
 	"strings"
 )
 
+//go:embed look.css
+var lookCSS string
+
 //go:embed content.css
 var contentCSS string
 
@@ -38,6 +41,11 @@ var blockPatchJS string
 // chapter that changed. Only previews carry it; the reader calls it when it is
 // there.
 func BlockPatchJS() string { return blockPatchJS }
+
+// LookCSS returns the colors, text sizes, corners and durations that the site
+// and the editor refer to by name, light and dark. The Mac app repeats the ones
+// it needs in ReaderLook.swift; a test holds the two together.
+func LookCSS() string { return lookCSS }
 
 // ContentCSS returns the stylesheet of the components mdPress generates inside
 // chapters — GitHub-style callouts (> [!NOTE] …) and build-time PlantUML

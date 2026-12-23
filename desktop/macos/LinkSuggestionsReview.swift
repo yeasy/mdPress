@@ -118,10 +118,10 @@ struct LinkSuggestionsReview: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
-        .background(.primary.opacity(chosen.contains(suggestion.id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: 7))
+        .background(.primary.opacity(chosen.contains(suggestion.id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         .contentShape(Rectangle())
         .onTapGesture { isOn.wrappedValue.toggle() }
-        .animation(.easeOut(duration: 0.12), value: chosen.contains(suggestion.id))
+        .animation(ReaderLook.quick, value: chosen.contains(suggestion.id))
     }
 
     /// The line, with the name that would become a link marked.

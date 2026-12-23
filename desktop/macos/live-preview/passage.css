@@ -10,15 +10,12 @@
    measures, so the text after the block does not move either. */
 .mdpress-inline-edit:is(.mdpress-inline-code, .mdpress-fence-open) { margin: var(--code-above, 1.1rem) 0 var(--code-below, 1.1rem); }
 :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
-  box-sizing: border-box; border: 1px solid #e6e9ef; border-radius: 10px; overflow: hidden;
-  background: #f6f8fa; color: #24292e;
-}
-html[data-theme="dark"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
-  background: #262637; color: #cdd6f4; border-color: #363849;
+  box-sizing: border-box; border: 1px solid var(--reader-line); border-radius: var(--corner-l); overflow: hidden;
+  background: var(--reader-soft); color: var(--reader-ink);
 }
 :is(.mdpress-inline-code, .mdpress-fence-open) .cm-content:not(:has(> .md-block:first-child)) {
   box-sizing: border-box; padding: var(--code-head, 16px) 20px var(--code-foot, 16px);
-  font-family: var(--mdpress-code-font, ui-monospace, monospace); font-size: .88em; line-height: 1.6; tab-size: 8 !important;
+  font-family: var(--mdpress-code-font, ui-monospace, monospace); font-size: .875em; line-height: 1.6; tab-size: 8 !important;
 }
 .mdpress-fence-open .cm-content:has(> .md-code-line:first-child) { padding-top: max(0px, var(--code-head, 36px) - 1lh); }
 .mdpress-fence-open .md-code-line:first-child { line-height: min(1lh, var(--code-head, 36px)); }
@@ -40,9 +37,8 @@ html[data-theme="dark"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-edito
 .mdpress-inline-edit :is(.md-block-code, .md-code-line) > .md-block-label {
   font-family: var(--mdpress-text-font, inherit);
   position: absolute; top: 9px; left: 19px; pointer-events: none;
-  font-size: .68rem; line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #5f5f5f;
+  font-size: var(--size-12); line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--reader-muted);
 }
-html[data-theme="dark"] .mdpress-inline-edit :is(.md-block-code, .md-code-line) > .md-block-label { color: #9399b2; }
 /* A table is edited where it stands, one cell at a time. */
 .mdpress-cell-edit { display: block; min-width: 0; }
 :is(td, th):not(.phrase-wrapped) > .mdpress-cell-edit .cm-content { word-break: inherit; overflow-wrap: inherit; }
@@ -62,7 +58,7 @@ html[data-theme="dark"] .mdpress-inline-edit :is(.md-block-code, .md-code-line) 
 .mdpress-table-edit .mdpress-cell-edit .cm-scroller { overflow: visible; }
 .mdpress-cells-chosen .cm-cursorLayer, .mdpress-cells-chosen .cm-selectionLayer { display: none; }
 .mdpress-table-edit .mdpress-cell-chosen.mdpress-cell-chosen {
-  background-image: linear-gradient(0deg, color-mix(in srgb, var(--reader-link, var(--color-accent, Highlight)) 16%, transparent) 0 100%);
+  background-image: linear-gradient(0deg, color-mix(in srgb, var(--reader-link) 16%, transparent) 0 100%);
 }
 /* The Markdown takes the room of the table, and scrolls rather than widen it. */
 .mdpress-table-source { vertical-align: top; }
@@ -73,38 +69,37 @@ html[data-theme="dark"] .mdpress-inline-edit :is(.md-block-code, .md-code-line) 
   font-family: var(--mdpress-code-font, ui-monospace, monospace);
 }
 .mdpress-table-tools {
-  --table-paper: #fff; --table-ink: #24292e; --table-line: #d0d7de; --table-accent: var(--reader-link, var(--color-accent, #0969da));
   position: fixed; z-index: 1200; top: 0; left: 0; width: 0; height: 0;
-  font: 500 .8125rem/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 500 var(--size-13)/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-html[data-theme="dark"] .mdpress-table-tools { --table-paper: #262637; --table-ink: #cdd6f4; --table-line: #45475a; color-scheme: dark; }
+html[data-theme="dark"] .mdpress-table-tools { color-scheme: dark; }
 .mdpress-table-tools > * { position: fixed; box-sizing: border-box; }
 .mdpress-table-tools [hidden] { display: none; }
-.mdpress-table-tools button { margin: 0; font: inherit; color: var(--table-ink); cursor: pointer; }
+.mdpress-table-tools button { margin: 0; font: inherit; color: var(--reader-ink); cursor: pointer; }
 .mdpress-table-handle {
   width: 26px; height: 13px; padding: 0; translate: -50% -50%; touch-action: none;
-  border: 1px solid var(--table-line); border-radius: 7px;
-  background: radial-gradient(circle, currentColor 1.1px, transparent 1.6px) center / 6px 100% content-box, var(--table-paper);
-  padding-inline: 3px; opacity: .85; transition: opacity .12s;
+  border: 1px solid var(--reader-edge); border-radius: var(--corner-m);
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.6px) center / 6px 100% content-box, var(--reader-paper);
+  padding-inline: 3px; opacity: .85; transition: opacity var(--quick);
 }
 .mdpress-table-row { width: 13px; height: 26px; padding: 3px 0; background-size: 100% 6px, auto; }
 .mdpress-table-handle::before { content: ""; position: absolute; inset: -6px; }
-.mdpress-table-handle:is(:hover, [aria-expanded="true"]) { opacity: 1; color: var(--table-accent); border-color: var(--table-accent); }
+.mdpress-table-handle:is(:hover, [aria-expanded="true"]) { opacity: 1; color: var(--reader-link); border-color: var(--reader-link); }
 .mdpress-table-typing .mdpress-table-handle { opacity: 0; pointer-events: none; }
 .mdpress-table-back, .mdpress-table-menu {
-  border: 1px solid var(--table-line); border-radius: 8px; background: var(--table-paper); box-shadow: 0 4px 16px #0002;
+  border: 1px solid var(--reader-edge); border-radius: var(--corner-m); background: var(--reader-paper); box-shadow: 0 4px 16px var(--reader-shade);
 }
 .mdpress-table-back { padding: .2rem .55rem; }
 .mdpress-table-back:disabled, .mdpress-table-menu button:disabled { opacity: .4; cursor: default; }
 .mdpress-table-menu { min-width: 11rem; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px; z-index: 1; }
 .mdpress-table-menu button {
-  display: block; width: 100%; padding: .3rem .6rem .3rem 1.6rem; border: 0; border-radius: 5px;
+  display: block; width: 100%; padding: .3rem .6rem .3rem 1.6rem; border: 0; border-radius: var(--corner-s);
   background: transparent; text-align: start; position: relative;
 }
-.mdpress-table-menu button:enabled:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--table-accent) 14%, transparent); outline: none; }
+.mdpress-table-menu button:enabled:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--reader-link) 14%, transparent); outline: none; }
 .mdpress-table-menu button[aria-checked="true"]::before { content: "\2713"; position: absolute; left: .55rem; }
-.mdpress-table-rule { height: 1px; margin: 4px 6px; background: var(--table-line); }
-.mdpress-table-drop { background: var(--table-accent); pointer-events: none; }
+.mdpress-table-rule { height: 1px; margin: 4px 6px; background: var(--reader-edge); }
+.mdpress-table-drop { background: var(--reader-link); pointer-events: none; }
 @media (pointer: coarse) {
   .mdpress-table-handle::before { inset: -14px; }
   .mdpress-table-menu button { padding-block: .6rem; }

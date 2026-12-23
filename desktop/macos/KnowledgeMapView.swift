@@ -161,12 +161,8 @@ struct KnowledgeMapView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
             Divider()
-            ZStack {
-                content
-                    .id(shownMode)
-                    .transition(.opacity)
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: shownMode)
+            content
+                .id(shownMode)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -630,7 +626,7 @@ private struct KnowledgeMapExplorer: View {
                 }
             }
             .padding(8)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .padding(.bottom, 8)
             .padding([.horizontal, .top], 12)
 
@@ -662,7 +658,7 @@ private struct KnowledgeMapExplorer: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 7)
-                                    .background(active ? tint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                    .background(active ? tint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -920,7 +916,7 @@ private struct KnowledgeMapExplorer: View {
         }
         .padding(7)
         .background((selection.selectedEdge == id ? tint.opacity(0.10) : .primary.opacity(0.04)),
-                    in: RoundedRectangle(cornerRadius: 6))
+                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     private func connectionDisclosure(_ connection: KnowledgeGraphConnection, from node: String,
@@ -1109,7 +1105,7 @@ private struct KnowledgeNetwork: View {
                             let color: Color = node.kind == .concept ? look.topicColor[node.id] ?? tint : .secondary
                             // Rarely named terms are paler; topics stay solid.
                             let depth = node.isTopic || node.kind == .document ? 0.95 : 0.4 + 0.55 * (look.heat[node.id] ?? 1)
-                            RoundedRectangle(cornerRadius: node.kind == .document ? 3 : node.isTopic ? 5 : 10)
+                            RoundedRectangle(cornerRadius: node.kind == .document || node.isTopic ? ReaderLook.cornerSmall : ReaderLook.cornerLarge)
                                 .fill((hovered || active ? tint : color).opacity(highlighted || active ? depth : 0.2))
                                 .frame(width: diameter, height: diameter)
                                 .padding(3)
@@ -1141,7 +1137,7 @@ private struct KnowledgeNetwork: View {
                         .lineLimit(1)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerSmall))
                         .frame(maxWidth: min(160, size.width))
                         .position(label.point)
                         .allowsHitTesting(false)
@@ -1156,8 +1152,8 @@ private struct KnowledgeNetwork: View {
             }
             .allowsHitTesting(false)
         }
-        .background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 6))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+        .clipShape(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         .overlay(alignment: .bottomTrailing) { zoomControls.padding(9) }
         .padding(.horizontal, 10)
         .accessibilityElement(children: .contain)
@@ -1311,7 +1307,7 @@ private struct KnowledgeNetwork: View {
                 .disabled(viewport.scale == 1 && viewport.offset == .zero)
         }
         .padding(3)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     private func zoomButton(_ image: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -1589,7 +1585,7 @@ struct KnowledgeSourceRow: View {
                     .accessibilityHidden(true)
             }
             .padding(9)
-            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1625,7 +1621,7 @@ private struct ConceptMatrixHost: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: matrix == nil)
+        .animation(reduceMotion ? nil : ReaderLook.slow, value: matrix == nil)
         .task(id: map.revision) {
             guard let index = await passages?() else {
                 failed = true

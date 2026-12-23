@@ -74,7 +74,7 @@ struct FolderProjectView: View {
             }
         }
         .padding(7)
-        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     @ViewBuilder
@@ -165,7 +165,7 @@ struct FolderProjectView: View {
         return Button { state.toggle(item.relativePath) } label: {
             HStack(spacing: 6) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: ReaderLook.size9, weight: .semibold))
                     .frame(width: 9)
                     .accessibilityHidden(true)
                 fileIcon("folder")
@@ -207,7 +207,7 @@ struct FolderProjectView: View {
             .padding(.leading, 15)
             .modifier(FileRowLayout(depth: depth))
             .background {
-                if active { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.11)) }
+                if active { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).fill(.tint.opacity(0.11)) }
             }
             .foregroundStyle(.primary)
         }
@@ -274,7 +274,7 @@ struct FolderProjectView: View {
 
     private func fileIcon(_ icon: String) -> some View {
         Image(systemName: icon)
-            .font(.system(size: 13))
+            .font(.system(size: ReaderLook.size13))
             .frame(width: 15)
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
@@ -407,7 +407,7 @@ struct FolderProjectView: View {
                 .contentShape(Rectangle())
                 .background(alignment: .leading) { IndentGuides(depth: min(depth, 8), origin: 7 + 4.5) }
                 .background {
-                    if hovering { RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.045)) }
+                    if hovering { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).fill(.primary.opacity(0.045)) }
                 }
                 .onHover { hovering = $0 }
         }
@@ -479,7 +479,7 @@ struct FolderProjectActions: View {
                 .pickerStyle(.inline)
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 12))
+                    .font(.system(size: ReaderLook.size12))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -498,7 +498,7 @@ struct FolderProjectActions: View {
     private func actionButton(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12))
+                .font(.system(size: ReaderLook.size12))
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }

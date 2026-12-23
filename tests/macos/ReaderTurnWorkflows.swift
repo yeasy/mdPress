@@ -8,7 +8,7 @@ import WebKit
 @main
 struct ReaderTurnWorkflows {
     /// The page the engine makes of `part 二/second.md`.
-    private static let second = "part二/second.html"
+    private static let secondChapter = "part二/second.html"
 
     /// Runs the app's own event loop: closing a question stops a bare run
     /// loop, and with it the whole check.
@@ -109,7 +109,7 @@ struct ReaderTurnWorkflows {
         try await wait("the linked section") {
             guard let url = view.url, let last = reported.last else { return false }
             return url.lastPathComponent == "second.html" && url.fragment == "a-section"
-                && last.chapter == second && last.offset > 1000
+                && last.chapter == secondChapter && last.offset > 1000
         }
         try require(try await isMarked(view), "A link turns the page without loading a new one")
         try require(try await javascript(view, "return Math.abs(document.getElementById('a-section').getBoundingClientRect().top) < 200") as? Bool == true,
@@ -125,7 +125,7 @@ struct ReaderTurnWorkflows {
         let captured = await actions.captureBookmarkPosition()
         try require(captured?.chapter == "last.html" && (captured?.offset ?? 0) > 0, "The new page reports its place: \(String(describing: captured))")
         async let first = go(actions, ReadingPosition(chapter: "first.html"))
-        async let second = go(actions, ReadingPosition(chapter: second))
+        async let second = go(actions, ReadingPosition(chapter: secondChapter))
         let outcome = await [first, second]
         try require(outcome.filter { $0 }.count == 1 && view.url?.lastPathComponent == (outcome[1] ? "second.html" : "first.html"),
                     "Of two requests the later one wins: \(outcome), \(view.url?.lastPathComponent ?? "-")")
@@ -170,7 +170,16 @@ struct ReaderTurnWorkflows {
         // Back in the page's own menu.
         try await mark(view)
         try require(await go(actions, ReadingPosition(chapter: "first.html")), "Turn once more")
-        view.goBack()
+        // WebKit can skip entries created by a script without a user gesture.
+        // Select the preceding entry explicitly, as in the history menu.
+        try await wait("the first chapter in the reader and its history") {
+            view.backForwardList.currentItem?.url.lastPathComponent == "first.html" &&
+                reported.last?.chapter == "first.html"
+        }
+        guard let previous = view.backForwardList.backList.last, previous.url.lastPathComponent == "last.html" else {
+            throw Failure("Unexpected chapter history: \(view.backForwardList.backList.map { $0.url.lastPathComponent })")
+        }
+        try require(view.go(to: previous) != nil, "Open the preceding history entry")
         try await wait("the page before") {
             view.url?.lastPathComponent == "last.html" && reported.last?.chapter == "last.html"
         }
@@ -217,7 +226,7 @@ struct ReaderTurnWorkflows {
         try "# Summary\n\n- [Last](last.md)\n".write(to: summary, atomically: true, encoding: .utf8)
         built.append(try await engine.makePreview(book: book))
         try require(await actions.showRebuilt(built[2]) == nil, "The page being read is gone")
-        try require(await go(actions, ReadingPosition(chapter: second)), "The old book is still whole")
+        try require(await go(actions, ReadingPosition(chapter: secondChapter)), "The old book is still whole")
     }
 
     // MARK: - Helpers

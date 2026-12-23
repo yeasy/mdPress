@@ -217,8 +217,8 @@ struct ReaderShortcutStrip: View {
         .fixedSize()
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.12)) }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+        .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.primary.opacity(0.12)) }
         .shadow(color: .black.opacity(0.14), radius: 7, y: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -256,6 +256,6 @@ private struct ReaderShortcutKeycap: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
-            .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+            .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: ReaderLook.cornerSmall))
     }
 }

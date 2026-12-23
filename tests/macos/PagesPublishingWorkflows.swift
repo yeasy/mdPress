@@ -170,7 +170,7 @@ struct PagesPublishingWorkflows {
         defer { if stage { try? manager.removeItem(at: page) } }
         if stage {
             try manager.createDirectory(at: page, withIntermediateDirectories: false)
-            for name in ["index.html", "editor.css", "editor.bundle.js"] {
+            for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
                 try manager.copyItem(at: assets.appendingPathComponent(name), to: page.appendingPathComponent(name))
             }
         }

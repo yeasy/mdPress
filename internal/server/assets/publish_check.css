@@ -7,12 +7,12 @@
   gap: .4rem;
   min-height: 32px;
   padding: .35rem .65rem;
-  border: 1px solid var(--reader-line, #d8dfe6);
-  border-radius: 7px;
-  background: var(--reader-paper, #fff);
-  color: var(--reader-link, #2b5388);
+  border: 1px solid var(--reader-line);
+  border-radius: var(--corner-m);
+  background: var(--reader-paper);
+  color: var(--reader-link);
   cursor: pointer;
-  font: 600 .82rem/1.35 system-ui, sans-serif;
+  font: 600 var(--size-13)/1.35 system-ui, sans-serif;
 }
 
 #mdpress-publish-check-trigger {
@@ -24,29 +24,29 @@
 .header-author-tools #mdpress-publish-check-trigger {
   height: 32px;
   border-color: transparent;
-  border-radius: 8px;
+  border-radius: var(--corner-m);
   background: transparent;
-  color: var(--reader-muted, #566575);
+  color: var(--reader-muted);
   font-family: inherit;
   font-weight: 550;
 }
 .header-author-tools #mdpress-publish-check-trigger:hover,
 .header-author-tools #mdpress-publish-check-trigger[aria-expanded="true"] {
   border-color: transparent;
-  background: var(--reader-soft, #f5f7fa);
-  color: var(--reader-link, #2b5388);
+  background: var(--reader-soft);
+  color: var(--reader-link);
 }
 .header-author-tools #mdpress-publish-check-trigger svg { width: 18px; height: 18px; }
 
 #mdpress-publish-check-trigger:hover,
 #mdpress-publish-check-dialog button:not([aria-disabled="true"]):hover {
-  border-color: var(--reader-link, #2b5388);
-  background: var(--reader-soft, #f5f7fa);
+  border-color: var(--reader-link);
+  background: var(--reader-soft);
 }
 
 #mdpress-publish-check-trigger:focus-visible,
 #mdpress-publish-check-dialog :is(button, a, input, select):focus-visible {
-  outline: 2px solid var(--reader-link, #2b5388);
+  outline: 2px solid var(--reader-link);
   outline-offset: 2px;
 }
 
@@ -66,7 +66,7 @@
   right: 65px;
   bottom: 16px;
   z-index: 99995;
-  box-shadow: 0 3px 12px #12203326;
+  box-shadow: 0 3px 12px var(--reader-shade);
 }
 
 #mdpress-publish-check-dialog {
@@ -75,21 +75,12 @@
   margin: auto;
   max-height: calc(100dvh - 2rem);
   padding: 0;
-  border: 1px solid var(--reader-line, #d8dfe6);
-  border-radius: 12px;
-  background: var(--reader-paper, #fff);
-  color: var(--reader-ink, #263342);
-  box-shadow: 0 18px 55px #1220334d;
-  font: .92rem/1.55 system-ui, sans-serif;
-  --publish-check-error: #a72d38;
-  --publish-check-warning: #875708;
-  --publish-check-clean: #1d6b4a;
-}
-
-html[data-theme="dark"] #mdpress-publish-check-dialog {
-  --publish-check-error: #ffabb1;
-  --publish-check-warning: #f3cb84;
-  --publish-check-clean: #9addb9;
+  border: 1px solid var(--reader-line);
+  border-radius: var(--corner-l);
+  background: var(--reader-paper);
+  color: var(--reader-ink);
+  box-shadow: 0 18px 55px var(--reader-shade);
+  font: var(--size-14)/1.55 system-ui, sans-serif;
 }
 
 #mdpress-publish-check-dialog[open] {
@@ -97,7 +88,7 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
-#mdpress-publish-check-dialog::backdrop { background: #16233380; }
+#mdpress-publish-check-dialog::backdrop { background: var(--reader-shade); }
 
 #mdpress-publish-check-dialog header,
 #mdpress-publish-check-dialog footer {
@@ -108,60 +99,60 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
   padding: .85rem 1.1rem;
 }
 
-#mdpress-publish-check-dialog h2 { margin: 0; font-size: 1.2rem; }
-#mdpress-publish-check-dialog .publish-check-close { min-width: 32px; font-size: 1.2rem; line-height: 1; }
+#mdpress-publish-check-dialog h2 { margin: 0; font-size: var(--size-19); }
+#mdpress-publish-check-dialog .publish-check-close { min-width: 32px; font-size: var(--size-19); line-height: 1; }
 
 #mdpress-publish-check-scope {
   margin: -.25rem 1.1rem .85rem;
-  color: var(--reader-muted, #566575);
-  font-size: .85rem;
+  color: var(--reader-muted);
+  font-size: var(--size-14);
 }
 
 #mdpress-publish-check-dialog .publish-check-results {
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-block: 1px solid var(--reader-line, #d8dfe6);
+  border-block: 1px solid var(--reader-line);
 }
 
 #mdpress-publish-check-status {
   margin: 0;
   padding: .8rem 1.1rem;
-  background: var(--reader-soft, #f5f7fa);
+  background: var(--reader-soft);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-#mdpress-publish-check-status[data-state="clean"] { color: var(--publish-check-clean); }
+#mdpress-publish-check-status[data-state="clean"] { color: var(--reader-good); }
 #mdpress-publish-check-status[data-state="error"],
-#mdpress-publish-check-issues [data-severity="error"] .publish-check-severity { color: var(--publish-check-error); }
+#mdpress-publish-check-issues [data-severity="error"] .publish-check-severity { color: var(--reader-bad); }
 #mdpress-publish-check-status[data-state="warning"],
-#mdpress-publish-check-issues [data-severity="warning"] .publish-check-severity { color: var(--publish-check-warning); }
+#mdpress-publish-check-issues [data-severity="warning"] .publish-check-severity { color: var(--reader-warn); }
 
 #mdpress-publish-check-issues { list-style: none; margin: 0; padding: 0; }
 
 #mdpress-publish-check-issues li {
-  border-top: 1px solid var(--reader-line, #d8dfe6);
+  border-top: 1px solid var(--reader-line);
   padding: .7rem 1.1rem;
   overflow-wrap: anywhere;
 }
 
 #mdpress-publish-check-issues p { margin: .1rem 0; }
-#mdpress-publish-check-issues .publish-check-severity { font-size: .78rem; font-weight: 650; }
-#mdpress-publish-check-issues .publish-check-source { font: .78rem/1.55 ui-monospace, monospace; }
+#mdpress-publish-check-issues .publish-check-severity { font-size: var(--size-12); font-weight: 650; }
+#mdpress-publish-check-issues .publish-check-source { font: var(--size-12)/1.55 ui-monospace, monospace; }
 #mdpress-publish-check-feedback a,
-#mdpress-publish-check-issues a { color: var(--reader-link, #2b5388); text-decoration: underline; }
-#mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted, #566575); }
+#mdpress-publish-check-issues a { color: var(--reader-link); text-decoration: underline; }
+#mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted); }
 
-#mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--publish-check-clean); }
+#mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--reader-good); }
 #mdpress-publish-check-issues .publish-check-add { display: flex; margin-block-start: .45rem; }
-#mdpress-publish-check-feedback[data-state="error"] { color: var(--publish-check-error); }
+#mdpress-publish-check-feedback[data-state="error"] { color: var(--reader-bad); }
 .publish-check-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block-start: .45rem; }
-.publish-check-fixes > span { color: var(--reader-muted, #566575); font-size: .82rem; }
-.publish-check-fixes code { font: .78rem/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+.publish-check-fixes > span { color: var(--reader-muted); font-size: var(--size-13); }
+.publish-check-fixes code { font: var(--size-12)/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
 .publish-check-input { display: flex; flex-wrap: wrap; gap: .4rem; width: 100%; }
 .publish-check-input input {
   flex: 1 1 12rem; min-width: 0; box-sizing: border-box; padding: .35rem .5rem;
-  background: var(--reader-paper, #fff); color: inherit; border: 1px solid var(--reader-line, #d8dfe6); border-radius: 6px; font: inherit;
+  background: var(--reader-paper); color: inherit; border: 1px solid var(--reader-line); border-radius: var(--corner-m); font: inherit;
 }
 #mdpress-publish-check-dialog .publish-check-fixes button:disabled { opacity: .55; cursor: default; }
 .publish-outline-form { margin-block-start: .65rem; }
@@ -169,7 +160,7 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
 .publish-outline-form label { display: grid; gap: .18rem; }
 .publish-outline-form :is(input, select) {
   box-sizing: border-box; width: 100%; min-width: 0; padding: .4rem;
-  background: var(--reader-paper, #fff); color: inherit; border: 1px solid var(--reader-line, #d8dfe6); border-radius: 4px; font: inherit;
+  background: var(--reader-paper); color: inherit; border: 1px solid var(--reader-line); border-radius: var(--corner-s); font: inherit;
 }
 .publish-outline-form .outline-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-block-start: .4rem; }
 

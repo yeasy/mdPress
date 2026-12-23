@@ -113,8 +113,8 @@ enum ReaderNoteBridge {
                 if (!document.getElementById(notesStyle)) {
                     const style = document.createElement("style");
                     style.id = notesStyle;
-                    style.textContent = "::highlight(mdpress-native-notes) { color: #211608; background-color: #ffdf85; }"
-                        + "mark[data-mdpress-native-note] { color: #211608; background-color: #ffdf85; }"
+                    style.textContent = "::highlight(mdpress-native-notes) { \#(ReaderLook.markCSS) }"
+                        + "mark[data-mdpress-native-note] { \#(ReaderLook.markCSS) }"
                         // A paragraph clicked to read or select in shows no focus
                         // ring, even once a key is pressed; one reached from the
                         // keyboard still does.

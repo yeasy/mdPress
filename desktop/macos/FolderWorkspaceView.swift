@@ -226,7 +226,7 @@ struct FolderWorkspaceView: View {
                         HStack(spacing: 4) {
                             Button { folder.openFile(chapter, editing: true) } label: {
                                 HStack(spacing: 5) {
-                                    if dirty { Image(systemName: "circle.fill").font(.system(size: 5)) }
+                                    if dirty { Circle().frame(width: 5, height: 5) }
                                     Text(tabName(chapter)).lineLimit(1).truncationMode(.middle)
                                 }
                                 .font(.callout.weight(selected ? .semibold : .regular))
@@ -238,7 +238,7 @@ struct FolderWorkspaceView: View {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityValue(dirty ? words("Unsaved", "未保存") : "")
                             Button { Task { await folder.closeChapter(chapter) } } label: {
-                                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                Image(systemName: "xmark").font(.system(size: ReaderLook.size9, weight: .semibold))
                                     .padding(4).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -246,7 +246,7 @@ struct FolderWorkspaceView: View {
                             .accessibilityLabel(words("Close \(chapter.name)", "关闭 \(chapter.name)"))
                         }
                         .padding(.horizontal, 7)
-                        .background(selected ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .background(selected ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerSmall))
                         .help(chapter.relativePath)
                         .id(chapter.id)
                     }
@@ -333,7 +333,7 @@ struct FolderWorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -627,7 +627,7 @@ struct FolderWorkspaceView: View {
     private func message(_ title: String, icon: String, detail: String?) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 28, weight: .light))
+                .font(.system(size: ReaderLook.size32, weight: .light))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(title)
@@ -669,7 +669,7 @@ struct MarkdownSourceDiffView: View {
                             .padding(8)
                         }
                         .frame(maxHeight: 115)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                     }
                 } else {
                     Text(words("Compare the versions below for changes in this long file.",

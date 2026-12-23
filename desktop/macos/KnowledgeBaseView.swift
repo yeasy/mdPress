@@ -832,7 +832,7 @@ struct KnowledgeSidebarBanner: View {
         Button(action: controller.beginSetup) {
             HStack(spacing: 6) {
                 Image(systemName: "books.vertical")
-                    .font(.system(size: 12))
+                    .font(.system(size: ReaderLook.size12))
                     .foregroundStyle(.secondary)
                 Text(controller.hasExistingArtifacts
                      ? words("Use Existing Knowledge Base…", "使用已有知识库…")
@@ -841,12 +841,12 @@ struct KnowledgeSidebarBanner: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: ReaderLook.size9, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -859,7 +859,7 @@ struct KnowledgeSidebarBanner: View {
             HStack(spacing: 6) {
                 Image(systemName: (controller.progress.isIngesting || controller.compileProgress.isCompiling)
                       ? "arrow.triangle.2.circlepath" : "books.vertical.fill")
-                    .font(.system(size: 11))
+                    .font(.system(size: ReaderLook.size12))
                     .foregroundStyle((controller.showsAssistant || controller.showsKnowledgeHome) ? Color.accentColor : .secondary)
                 Text(statusText)
                     .font(.caption)
@@ -870,7 +870,7 @@ struct KnowledgeSidebarBanner: View {
                 Spacer(minLength: 2)
                 Button(action: controller.togglePause) {
                     Image(systemName: controller.progress.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 10))
+                        .font(.system(size: ReaderLook.size9))
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -906,7 +906,7 @@ struct KnowledgeSidebarBanner: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 11))
+                        .font(.system(size: ReaderLook.size12))
                         .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
@@ -922,7 +922,7 @@ struct KnowledgeSidebarBanner: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 5)
                         .background(controller.showsAssistant ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 6))
+                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -932,7 +932,7 @@ struct KnowledgeSidebarBanner: View {
                     Button(action: controller.toggleKnowledgeHome) {
                         HStack(spacing: 4) {
                             Image(systemName: "square.grid.2x2")
-                                .font(.system(size: 11))
+                                .font(.system(size: ReaderLook.size12))
                             Text(words("Project Knowledge", "项目知识"))
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
@@ -941,7 +941,7 @@ struct KnowledgeSidebarBanner: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 5)
                         .background(controller.showsKnowledgeHome ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 6))
+                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1080,7 +1080,7 @@ struct KnowledgeSetupSheet: View {
                         }
                         .padding(8)
                         .background(selectedMode == mode ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03),
-                                    in: RoundedRectangle(cornerRadius: 8))
+                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1304,7 +1304,7 @@ struct KnowledgeSettingsSheet: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
+                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         }
                     }
                 }

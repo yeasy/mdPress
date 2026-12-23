@@ -322,7 +322,7 @@ struct KnowledgeHomeView: View {
                                     }
                                     .padding(10)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -453,7 +453,7 @@ struct KnowledgeHomeView: View {
                                     }
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
-                                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -461,7 +461,7 @@ struct KnowledgeHomeView: View {
                     }
                 }
                 .padding(14)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
+                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
             }
         }
     }
@@ -533,7 +533,7 @@ struct KnowledgeHomeView: View {
                     }
                 }
                 .padding(14)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
+                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
             }
         }
     }
@@ -616,7 +616,7 @@ struct KnowledgeHomeView: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 } else if concept.sourceIDs.count >= 3 {
                     HStack {
                         Text(words("Appears in \(concept.sourceIDs.count) sources.", "出现在 \(concept.sourceIDs.count) 份资料中。"))
@@ -635,7 +635,7 @@ struct KnowledgeHomeView: View {
                         .disabled(controller.isGeneratingOverview)
                     }
                     .padding(10)
-                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
 
                 if !concept.conflicts.isEmpty {
@@ -663,7 +663,7 @@ struct KnowledgeHomeView: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         }
                     }
                 }
@@ -697,7 +697,7 @@ struct KnowledgeHomeView: View {
                     }
                     .padding(12)
                     .background(.quaternary.opacity(entry.reconciliationStatus == .superseded ? 0.12 : 0.22),
-                                in: RoundedRectangle(cornerRadius: 8))
+                                in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                     .opacity(entry.reconciliationStatus == .superseded ? 0.78 : 1.0)
                 }
             }
@@ -736,7 +736,7 @@ struct KnowledgeHomeView: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
             }
 
@@ -754,7 +754,7 @@ struct KnowledgeHomeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(10)
-                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
             }
 
@@ -772,7 +772,7 @@ struct KnowledgeHomeView: View {
                         Spacer()
                     }
                     .padding(10)
-                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
             }
 
@@ -786,7 +786,7 @@ struct KnowledgeHomeView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
             }
 
@@ -800,7 +800,7 @@ struct KnowledgeHomeView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                    .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 }
             }
         }
@@ -868,7 +868,7 @@ struct KnowledgeHomeView: View {
     private func emptyState(icon: String, title: String, detail: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 30, weight: .light))
+                .font(.system(size: ReaderLook.size32, weight: .light))
                 .foregroundStyle(.secondary)
             Text(title).font(.headline)
             Text(detail)
@@ -940,7 +940,7 @@ struct KnowledgeGraphView: View {
         if map.concepts.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 32, weight: .light))
+                    .font(.system(size: ReaderLook.size32, weight: .light))
                     .foregroundStyle(.secondary)
                 Text(words("No sources graph yet", "还没有可展示的资料图谱"))
                     .font(.headline)
@@ -1129,7 +1129,7 @@ struct KnowledgeGraphView: View {
                             y: 0.25 * a.y + 0.5 * control.y + 0.25 * b.y
                         )
                         let label = Text(predicate.label(incoming: false))
-                            .font(.system(size: 9, weight: touchesActive ? .semibold : .regular))
+                            .font(.system(size: ReaderLook.size9, weight: touchesActive ? .semibold : .regular))
                             .foregroundColor(dimmed ? Color.secondary.opacity(0.4) : baseColor)
                         context.draw(label, at: labelPt, anchor: .center)
                     }
@@ -1173,16 +1173,16 @@ struct KnowledgeGraphView: View {
 
         return HStack(spacing: 5) {
             Image(systemName: iconName)
-                .font(.system(size: isTopicHub ? 11 : 10, weight: .semibold))
+                .font(.system(size: ReaderLook.size12, weight: .semibold))
                 .foregroundStyle(iconColor)
             Text(node.title)
-                .font(.system(size: isTopicHub || isFocusedConcept ? 12 : 11,
+                .font(.system(size: ReaderLook.size12,
                               weight: (isTopicHub || isFocusedConcept) ? .semibold : .medium))
                 .lineLimit(1)
                 .frame(maxWidth: isTopicHub ? 160 : 135, alignment: .leading)
             if node.mentions > 0 && !isDocument {
                 Text("\(node.mentions)")
-                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .font(.system(size: ReaderLook.size9, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
@@ -1191,9 +1191,9 @@ struct KnowledgeGraphView: View {
         }
         .padding(.horizontal, isTopicHub ? 10 : 8)
         .padding(.vertical, isTopicHub ? 6 : 4)
-        .background(fill, in: RoundedRectangle(cornerRadius: isDocument ? 6 : 14))
+        .background(fill, in: RoundedRectangle(cornerRadius: isDocument ? ReaderLook.cornerMedium : ReaderLook.cornerLarge))
         .overlay(
-            RoundedRectangle(cornerRadius: isDocument ? 6 : 14)
+            RoundedRectangle(cornerRadius: isDocument ? ReaderLook.cornerMedium : ReaderLook.cornerLarge)
                 .stroke(border, lineWidth: isSelected ? 2 : 1)
         )
         .shadow(color: Color.black.opacity(isSelected ? 0.14 : 0.06), radius: isSelected ? 5 : 2, y: 1)

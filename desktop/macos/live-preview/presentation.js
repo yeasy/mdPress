@@ -471,9 +471,7 @@ let diagramCount = 0;
 
 function diagramTheme(view) {
   if (view.state.facet(passage)) return "default";
-  const appearance = document.documentElement.dataset.appearance;
-  const dark = appearance === "dark" || (appearance !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  return dark ? "dark" : "default";
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "default";
 }
 
 function showDiagram(root, result, live) {

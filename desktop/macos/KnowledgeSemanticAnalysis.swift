@@ -228,7 +228,7 @@ struct KnowledgeSemanticPreview: View {
                 }
             }
             .frame(height: 208)
-            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             HStack {
                 Spacer()
                 Button(words("Cancel", "取消")) { dismiss() }

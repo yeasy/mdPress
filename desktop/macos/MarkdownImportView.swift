@@ -440,8 +440,8 @@ struct MarkdownImportView: View {
                 .frame(height: 96)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.quaternary) }
                 .accessibilityLabel(words("Web addresses", "网页地址"))
                 .disabled(model.task != nil)
             if let issue = model.addressIssue {

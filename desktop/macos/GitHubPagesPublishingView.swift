@@ -232,7 +232,7 @@ struct GitHubPagesPublishingView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         }
     }
 

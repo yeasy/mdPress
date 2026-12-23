@@ -39,7 +39,7 @@ const searchPhrases = {
   "replaced match on line $": "已替换第 $ 行的匹配项", "replaced $ matches": "已替换 $ 处",
 };
 const palette = {
-  book: ["#295ca6", "#89b4fa"],
+  book: ["", ""], // look.css has its own
   indigo: ["#514382", "#c9bdf4"],
   pine: ["#236449", "#a4dbbc"],
   ochre: ["#82532d", "#ebc598"],
@@ -287,11 +287,15 @@ function revealHeading(offset, version) {
 
 function setAppearance(appearance, accent) {
   const root = document.documentElement;
-  root.dataset.appearance = ["dark", "light"].includes(appearance) ? appearance : "system";
   const explicit = /^#[\da-f]{6}$/i.test(accent);
   const [light, dark] = explicit ? [accent, accent] : palette[accent] ?? palette.book;
-  root.style.setProperty("--accent-light", light);
-  root.style.setProperty("--accent-dark", dark);
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  system.onchange = () => {
+    const isDark = appearance === "dark" || (appearance !== "light" && system.matches);
+    root.dataset.theme = isDark ? "dark" : "light";
+    root.style.setProperty("--color-link", isDark ? dark : light);
+  };
+  system.onchange();
 }
 
 // A press that reports no button held, as a synthesized click can, has no

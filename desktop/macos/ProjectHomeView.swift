@@ -82,10 +82,10 @@ struct ProjectHomeView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "book.closed")
-                .font(.system(size: 21, weight: .medium))
+                .font(.system(size: ReaderLook.size22, weight: .medium))
                 .foregroundStyle(Color(nsColor: .linkColor))
                 .frame(width: 44, height: 44)
-                .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
@@ -173,7 +173,7 @@ struct ProjectHomeView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
-            .background(hovered == id ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(hovered == id ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         }
         .buttonStyle(.plain)
         .onHover { inside in

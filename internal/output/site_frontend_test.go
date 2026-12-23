@@ -156,40 +156,6 @@ func TestSiteSearchIndexFailureJSKeepsErrorPath(t *testing.T) {
 	}
 }
 
-// TestSiteDarkModeCoversEveryHeadingLevel guards against a repeat of h5/h6
-// keeping the light theme's near-black heading color on the dark background,
-// which measured 1.27:1 — invisible, and never seen by an author working in
-// light mode. The theme CSS colors h1..h6, so the dark overrides must too.
-func TestSiteDarkModeCoversEveryHeadingLevel(t *testing.T) {
-	rules := parseCSSRules(siteCSSSource())
-	for _, level := range []string{"h1", "h2", "h3", "h4", "h5", "h6"} {
-		selector := `html[data-theme="dark"] .content ` + level
-		var found bool
-		for _, rule := range rules {
-			if strings.Contains(rule.AtRule, "print") || !ruleHasSelector(rule, selector) {
-				continue
-			}
-			if cssColorPattern.MatchString(rule.Body) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("no dark-mode color for %q; it would inherit the light theme's heading color", selector)
-		}
-	}
-}
-
-// ruleHasSelector reports whether a parsed rule applies to selector.
-func ruleHasSelector(rule cssRule, selector string) bool {
-	for _, s := range strings.Split(rule.Selector, ",") {
-		if strings.TrimSpace(s) == selector {
-			return true
-		}
-	}
-	return false
-}
-
 // TestSiteSharedAssetsAreFilesNotInlined covers the size blow-up: every page
 // used to carry its own copy of the ~105 KB stylesheet and script, so a
 // 30-chapter book shipped 3 MB of duplicated, uncacheable boilerplate.

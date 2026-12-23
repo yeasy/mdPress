@@ -72,7 +72,7 @@ struct EPUBReader: View {
                         if actions.loadFailed {
                             VStack(spacing: 12) {
                                 Image(systemName: "book.closed")
-                                    .font(.system(size: 28, weight: .light))
+                                    .font(.system(size: ReaderLook.size32, weight: .light))
                                     .foregroundStyle(.secondary)
                                 Text(words("This chapter could not be displayed.", "无法显示这一章。"))
                                 Button(words("Try Again", "重试")) { actions.navigation?.retry() }
@@ -124,7 +124,7 @@ struct EPUBReader: View {
                                         .padding(.vertical, 6)
                                         .background {
                                             if index == selection {
-                                                RoundedRectangle(cornerRadius: 6)
+                                                RoundedRectangle(cornerRadius: ReaderLook.cornerMedium)
                                                     .fill(Color.accentColor.opacity(0.14))
                                             }
                                         }

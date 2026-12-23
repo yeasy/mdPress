@@ -67,7 +67,7 @@ struct KnowledgeReviewView: View {
                         .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             HStack {
                 if let problem = analysis.problem {
                     Text(problem).foregroundStyle(.red).font(.callout)
@@ -132,7 +132,7 @@ struct KnowledgeReviewView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(8)
-                            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         }
                         if entry.current == nil && entry.status == .needsReview {
                             Text(words("Extract relationships again to find updated evidence.", "重新提取关系可查找更新后的原文依据。"))

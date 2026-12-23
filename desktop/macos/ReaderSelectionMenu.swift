@@ -57,7 +57,7 @@ struct ReaderSelectionMenu: View {
         .popover(item: $menu.question, attachmentAnchor: .rect(.rect(menu.anchor)), arrowEdge: .bottom) { question in
             PassageQuestionView(question: question, saveAnswer: saveAnswer)
         }
-        .animation(.easeOut(duration: 0.12), value: state.selection == nil)
+        .animation(ReaderLook.quick, value: state.selection == nil)
         .onChange(of: state.request) { request in
             guard let request else { return }
             state.request = nil
@@ -105,8 +105,8 @@ struct ReaderSelectionMenu: View {
         .font(.callout)
         .padding(.horizontal, 3)
         .padding(.vertical, 3)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.12)) }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous).strokeBorder(.primary.opacity(0.12)) }
         .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words("Selected text", "选中文字"))
@@ -168,7 +168,7 @@ private struct HoverHighlight<Label: View>: View {
     var body: some View {
         label
             .foregroundStyle(.primary)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous)
                 .fill(Color.primary.opacity(pressed ? 0.16 : hover.active ? 0.08 : 0)))
             .onHover { hover.active = $0 }
     }
@@ -333,8 +333,8 @@ struct PassageQuestionView: View {
                         .padding(10)
                 }
                 .frame(minHeight: 60, maxHeight: 260)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.quaternary) }
                 .accessibilityLabel(words("Answer", "回答"))
                 if !model.sources.isEmpty { sourceList }
                 if model.mode == .check(web: false) {

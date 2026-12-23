@@ -110,8 +110,8 @@ struct MarkdownPolishView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(10)
             }
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+            .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.quaternary) }
             .accessibilityLabel(title)
         }
         .frame(maxWidth: .infinity)

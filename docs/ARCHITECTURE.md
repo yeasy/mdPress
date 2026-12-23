@@ -293,6 +293,8 @@ Responsibility: produce static sites and ePub outputs. (The single-file HTML doc
 | `SiteGenerator` | GitBook-style multi-page static site |
 | `EpubGenerator` | ePub output |
 
+The site's colors, text sizes, corners and durations are named once, in `internal/webassets/look.css`, light and dark. The preview server's styles, the Markdown editor (`desktop/macos/live-preview`, which carries a copy that `npm run build` makes) and the Mac app (`desktop/macos/ReaderLook.swift`) take theirs from it. `tests/look_test.go` refuses any other value, checks that the copies agree, and measures the contrast of text. The single-file HTML, the PDF and the ePub have palettes of their own.
+
 ### 3.7 `internal/cover` - Cover Generation
 
 Responsibility: generate a cover page from book metadata, with either a cover image or a solid-color background.

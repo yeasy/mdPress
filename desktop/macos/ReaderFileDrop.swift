@@ -321,14 +321,14 @@ struct ReaderFileDropOverlay: View {
         ZStack {
             if state.isTargeted { highlight }
         }
-        .animation(.easeOut(duration: 0.12), value: state.isTargeted)
+        .animation(ReaderLook.quick, value: state.isTargeted)
     }
 
     private var highlight: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: ReaderLook.cornerLarge)
                 .fill(Color.accentColor.opacity(0.06))
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: ReaderLook.cornerLarge)
                 .strokeBorder(Color.accentColor.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
             VStack(spacing: 6) {
                 Label(words("Drop to Open", "松开以打开"), systemImage: "arrow.down.doc")
@@ -341,7 +341,7 @@ struct ReaderFileDropOverlay: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
         }
         .padding(8)
         .allowsHitTesting(false)

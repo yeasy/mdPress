@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -504,7 +505,7 @@ func TestSiteDarkModeHeadingContrast(t *testing.T) {
 	}
 }
 
-// parseRGB converts a computed "rgb(r, g, b)" color into the hex form the
+// parseRGB converts a computed color into the hex form the
 // contrast helpers in site_a11y_test.go expect.
 func parseRGB(t *testing.T, css string) string {
 	t.Helper()
@@ -512,6 +513,18 @@ func parseRGB(t *testing.T, css string) string {
 	closeIdx := strings.Index(css, ")")
 	if open < 0 || closeIdx < open {
 		t.Fatalf("unexpected computed color %q", css)
+	}
+	// A mixed color computes to "color(srgb r g b)", from 0 to 1.
+	if channels := strings.Fields(css[open+1 : closeIdx]); len(channels) == 4 && channels[0] == "srgb" {
+		hex := "#"
+		for _, c := range channels[1:] {
+			v, err := strconv.ParseFloat(c, 64)
+			if err != nil {
+				t.Fatalf("unexpected computed color %q: %v", css, err)
+			}
+			hex += fmt.Sprintf("%02x", int(math.Round(v*255)))
+		}
+		return hex
 	}
 	parts := strings.Split(css[open+1:closeIdx], ",")
 	if len(parts) < 3 {

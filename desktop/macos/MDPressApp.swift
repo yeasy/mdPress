@@ -5044,7 +5044,7 @@ private struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         }
         .frame(maxWidth: .infinity)
     }
@@ -5092,7 +5092,7 @@ private struct WorkspaceView: View {
         ZStack {
             projectContent
                 .overlay(alignment: .bottom) {
-                    bookmarkFeedbackView.animation(.easeOut(duration: 0.18), value: workspace.bookmarkFeedback?.message)
+                    bookmarkFeedbackView.animation(ReaderLook.slow, value: workspace.bookmarkFeedback?.message)
                 }
                 .workspaceTab(selected: !workspace.showsKnowledgeMap && !showsProjectHome)
             // The document stays mounted under the home page, so reopening it
@@ -5351,8 +5351,8 @@ private struct WorkspaceView: View {
             .font(.callout)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
+            .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerLarge).strokeBorder(.primary.opacity(0.12)) }
             .padding(14)
             .transition(.opacity)
             .allowsHitTesting(feedback.isError || feedback.action != nil)
@@ -5484,10 +5484,10 @@ private struct WorkspaceView: View {
                     isKB(book) ? "books.vertical" : (book.position != nil ? "book.closed" : "folder")
                 } ?? "book.closed"
                 Image(systemName: heroSymbol)
-                    .font(.system(size: 21, weight: .medium))
+                    .font(.system(size: ReaderLook.size22, weight: .medium))
                     .foregroundStyle(Color(nsColor: .linkColor))
                     .frame(width: 44, height: 44)
-                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -5541,7 +5541,7 @@ private struct WorkspaceView: View {
                             Button(showsAllRecentOnWelcome
                                    ? words("Show Less", "收起")
                                    : words("Show All (\(others.count))", "显示全部（\(others.count)）")) {
-                                withAnimation(.easeOut(duration: 0.16)) {
+                                withAnimation(ReaderLook.quick) {
                                     showsAllRecentOnWelcome.toggle()
                                 }
                             }
@@ -5602,7 +5602,7 @@ private struct WorkspaceView: View {
                 Button(action: open) {
                     HStack(spacing: 10) {
                         Image(systemName: iconName)
-                            .font(.system(size: 13, weight: .regular))
+                            .font(.system(size: ReaderLook.size13, weight: .regular))
                             .foregroundStyle(isMissing ? Color.orange : Color.secondary)
                             .frame(width: 20, alignment: .center)
                             .accessibilityHidden(true)
@@ -5647,7 +5647,7 @@ private struct WorkspaceView: View {
                 if hovering {
                     Button(action: remove) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: ReaderLook.size9, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 20, height: 20)
                             .contentShape(Rectangle())
@@ -5659,7 +5659,7 @@ private struct WorkspaceView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(hovering ? Color.primary.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(hovering ? Color.primary.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .onHover { hovering = $0 }
             .contextMenu {
                 Button(words("Open", "打开"), action: open)
@@ -5877,8 +5877,8 @@ private struct DesktopUpdateBanner: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .modifier(HuggingWidth(limit: 400))
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: ReaderLook.cornerLarge, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
             .padding(14)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -6940,7 +6940,7 @@ func verifyUntitledLivePreviewWorkflow() async throws {
     try? FileManager.default.removeItem(at: page)
     try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: page) }
-    for name in ["index.html", "editor.css", "editor.bundle.js"] {
+    for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
         try FileManager.default.copyItem(at: sources.appendingPathComponent(name), to: page.appendingPathComponent(name))
     }
 

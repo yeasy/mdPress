@@ -164,7 +164,7 @@ struct ConceptMatrixView: View {
                 let x = Self.titleWidth + 22 + CGFloat(column) * width + width / 2
                 let highlighted = hovered?.column == column
                 let text = Text("\(column + 1)")
-                    .font(.system(size: 9, weight: highlighted ? .bold : .regular).monospacedDigit())
+                    .font(.system(size: ReaderLook.size9, weight: highlighted ? .bold : .regular).monospacedDigit())
                     // foregroundStyle only keeps a Text a Text from macOS 14; Canvas draws Text.
                     .foregroundColor(highlighted ? tint : .secondary)
                 context.draw(text, at: CGPoint(x: x, y: size.height / 2))
@@ -188,7 +188,7 @@ struct ConceptMatrixView: View {
                 let gap: CGFloat = width >= 8 ? 1 : 0
                 for (column, count) in row.counts.enumerated() {
                     let rect = CGRect(x: CGFloat(column) * width, y: 2, width: max(1, width - gap), height: size.height - 4)
-                    let shape = Path(roundedRect: rect, cornerRadius: width >= 8 ? 2 : 0)
+                    let shape = Path(roundedRect: rect, cornerRadius: width >= 8 ? ReaderLook.cornerSmall : 0)
                     context.fill(shape, with: .color(color(for: count)))
                     if hovered?.column == column {
                         context.fill(shape, with: .color(.primary.opacity(count == 0 ? 0.08 : 0.12)))
@@ -276,7 +276,7 @@ struct ConceptMatrixView: View {
 
     private func swatch(_ count: Int, _ label: String) -> some View {
         HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 2).fill(color(for: count)).frame(width: 11, height: 11)
+            RoundedRectangle(cornerRadius: ReaderLook.cornerSmall).fill(color(for: count)).frame(width: 11, height: 11)
             Text(label)
         }
     }
@@ -320,6 +320,6 @@ struct ConceptMatrixView: View {
 private struct MatrixRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(.primary.opacity(configuration.isPressed ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 6))
+            .background(.primary.opacity(configuration.isPressed ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 }

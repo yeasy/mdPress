@@ -135,8 +135,8 @@ struct VersionHistoryView: View {
                     Divider()
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .overlay { RoundedRectangle(cornerRadius: 6).stroke(.separator) }
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).stroke(.separator) }
+                .clipShape(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             }
             if let issue { Label(issue, systemImage: "exclamationmark.circle").font(.callout) }
             HStack {
