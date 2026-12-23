@@ -790,11 +790,14 @@ func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
 	const lines = `(async () => {
 		document.body.style.letterSpacing = SPACING;
 		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-		return [...document.querySelectorAll('.content > p')].map(p => {
-			const range = document.createRange();
+		const paragraphs = [...document.querySelectorAll('.content > p')], range = document.createRange();
+		const lines = paragraphs.map(p => {
 			range.selectNodeContents(p);
 			return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
 		});
+		range.selectNodeContents(paragraphs[0]);
+		const width = range.getBoundingClientRect().width / 48 / parseFloat(getComputedStyle(paragraphs[0]).fontSize);
+		return [...lines, width > .99 ? 1 : 0];
 	})()`
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1920, 1000),
@@ -810,8 +813,13 @@ func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
 			func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) })); err != nil {
 			t.Fatalf("spacing %s: %v", spacing, err)
 		}
-		if len(got) != 2 || got[0] != 1 || got[1] != 2 {
-			t.Errorf("letter spacing %s: 48 and 49 characters take %v lines, want [1 2]", spacing, got)
+		// Without a Chinese font the box drawn for each character is narrower,
+		// and more of them fit.
+		if len(got) == 3 && got[0] == 1 && got[1] == 1 && got[2] == 0 {
+			t.Skip("no Chinese font on this machine")
+		}
+		if len(got) != 3 || got[0] != 1 || got[1] != 2 {
+			t.Errorf("letter spacing %s: 48 and 49 characters take %v lines, want [1 2 1]", spacing, got)
 		}
 	}
 }
