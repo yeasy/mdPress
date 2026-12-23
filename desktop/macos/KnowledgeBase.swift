@@ -30,8 +30,8 @@ enum KnowledgeBaseMode: String, Codable, CaseIterable, Identifiable, Sendable {
             words("Index locally and send only matched passages to AI when you ask a question.",
                   "本地建索引，只在提问时把命中的段落发给 AI。")
         case .autoOrganize:
-            words("Automatically summarize sources, extract concepts and topics in the background.",
-                  "在后台自动生成资料卡、归并概念和主题。")
+            words("Send the text of the sources to your AI provider in the background to summarize them and find concepts and topics.",
+                  "在后台把资料正文发给你选的 AI 服务商，自动生成摘要、概念和主题。")
         }
     }
 }

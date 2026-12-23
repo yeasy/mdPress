@@ -115,7 +115,7 @@ The CLI reads text PDFs directly. For scans, install Tesseract and the language 
 
 ### Find the passage you remember
 
-Remember a phrase but forget which paper it came from? In the Mac app, press ⌘O to open your folder. Click **Set Up Knowledge Base…**, keep **Passage search** selected, and click **Enable Knowledge Base**. Once indexing finishes, click **Find Passages** and type a few words you remember.
+Remember a phrase but forget which paper it came from? In the Mac app, press ⌘O to open your folder. Click **Set Up Knowledge Base…**, choose **Passage search**, and click **Enable Knowledge Base**. Once indexing finishes, click **Find Passages** and type a few words you remember.
 
 With [v0.29.0 or later](#start-with-a-pdf), open a terminal in your research folder and run one command.
 

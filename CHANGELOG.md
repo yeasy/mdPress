@@ -15,6 +15,9 @@ All notable changes to this project will be documented in this file. The format 
 - Project Knowledge in the Mac app opens beside the document and no longer in a tab that hides the project. In a narrow window it takes the place of the document, with **Back to Document** at the top. One search field finds concepts, sources and passages.
 - You can see a knowledge base being updated. A line shows what is being read or organized and how much is left, and new topics and summaries appear as each file is finished, without moving those already listed.
 - A text that exists in several languages counts as one source in a Mac knowledge base. Lists, search and answers show one version, in the language of the app when there is one, with a link to the others. Only one version is sent to the AI to be organized.
+- Organizing a knowledge base with AI in the Mac app is several times as fast. Up to six files are organized at once instead of one, fewer when the provider limits requests, and one at a time for a model on this Mac. If the provider can't be used, such as after a key stops working, organizing stops and says why, and does not run through every file.
+- Indexing a folder on a Mac takes well under half the time: 1,500 notes and 30 PDFs went from 9 seconds or more to 4. Scanned pages are read three at a time, and each batch is searchable and kept at once.
+- Setting up a knowledge base suggests **Auto-organize** when an AI provider is connected. Without one it still suggests **Passage search**, which sends nothing.
 - Turning to another chapter in the Mac app takes about half as long. In a book with long chapters full of formulas the new text now shows within about 20 ms, and the slowest chapter within about 40 ms where it took over 100 ms. Sites prepare a chapter in the same way when you point at its link.
 
 - Click the text of two facing pages to edit it right there, in a browser and in the Mac app. The chapter no longer goes back to one column. Nothing moves when a passage opens, text that grows runs on over the page, and the pages turn with the caret. Only the source of a whole chapter, and a code block much longer than a page, still take one column.
@@ -25,6 +28,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Long or dense files in a knowledge base are organized. The model's answer was cut off at a limit that was too low, the whole card was thrown away, and the same file was tried again each time the folder was opened. The limit is higher now, and a part that is still too much is done in two halves.
+- Quitting while a long scan is being read no longer loses the pages already read.
+- The daily token limit of a knowledge base counts everything that was spent. Work done side by side could overwrite the count.
 - A knowledge base switched back to **Passage search** sends nothing to the AI provider. Summaries organized earlier could still be sent to it to compare concepts.
 - Code in a dark code theme, such as `monokai`, `dracula` or `nord`, is readable in every color mode. Sites put its light colors on the light page, and in single-file HTML, PDF and EPUB plain words came out dark on dark. Code blocks now keep the theme's own background everywhere, also while you edit them.
 - In dark mode, a highlighted line of code no longer hides its text behind a bright gray bar.

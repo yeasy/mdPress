@@ -17,6 +17,39 @@ enum KnowledgePowerState {
     }
 }
 
+// MARK: - Several at a Time
+
+enum KnowledgeParallel {
+    /// Leaves at least half of the processor to the reader.
+    static var width: Int { max(2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2)) }
+
+    /// Works on up to `width` items at a time and hands over each result as it
+    /// comes, in no particular order. Once canceled it starts nothing new.
+    @MainActor
+    static func run<Item: Sendable, Output: Sendable>(
+        _ items: [Item], width: Int = width, priority: TaskPriority = .utility,
+        work: @escaping @Sendable (Item) async -> Output,
+        each: @MainActor (Item, Output) async -> Void
+    ) async {
+        await withTaskGroup(of: (Int, Output).self) { group in
+            var next = 0
+            var running = 0
+            while true {
+                while running < max(1, width), next < items.count, !Task.isCancelled {
+                    let position = next
+                    let item = items[position]
+                    group.addTask(priority: priority) { (position, await work(item)) }
+                    next += 1
+                    running += 1
+                }
+                guard let (position, output) = await group.next() else { return }
+                running -= 1
+                await each(items[position], output)
+            }
+        }
+    }
+}
+
 // MARK: - PDF Page-by-Page Extractor
 
 enum KnowledgePDFExtractor {
@@ -305,6 +338,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
     private var ocrTask: Task<Void, Never>?
     private var prioritizedOCRSources: [String] = []
     private var powerObserver: NSObjectProtocol?
+    private var lastCount = Date.distantPast
 
     var onSourcesChanged: (() -> Void)?
     var onSourcePathRenamed: ((_ sourceID: String, _ oldPath: String, _ newPath: String) -> Void)?
@@ -519,6 +553,9 @@ final class KnowledgeIngestCoordinator: ObservableObject {
         var renamedOldPaths = Set<String>()
 
         progress.totalCount = discoveredPaths.count
+        let hashes = await contentHashes(of: needsProcess.filter {
+            !$0.isPendingICloudDownload && $0.fileSize <= KnowledgeIgnoreRules.maxFileBytes
+        }.map(\.relativePath))
         for file in needsProcess {
             guard !Task.isCancelled else { return }
             if file.isPendingICloudDownload {
@@ -545,10 +582,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 continue
             }
 
-            let fileURL = root.appendingPathComponent(file.relativePath)
-            guard let hash = await Task.detached(priority: .utility, operation: { try? KnowledgeHash.sha256(of: fileURL) }).value else {
-                continue
-            }
+            guard let hash = hashes[file.relativePath] else { continue }
 
             // Detect rename/move in the same batch.
             if localState.pathToSourceID[file.relativePath] == nil,
@@ -599,6 +633,17 @@ final class KnowledgeIngestCoordinator: ObservableObject {
         onSourcesChanged?()
     }
 
+    private func contentHashes(of relativePaths: [String]) async -> [String: String] {
+        let root = root
+        var hashes: [String: String] = [:]
+        await KnowledgeParallel.run(relativePaths) { path in
+            Task.isCancelled ? nil : try? KnowledgeHash.sha256(of: root.appendingPathComponent(path))
+        } each: { path, hash in
+            hashes[path] = hash
+        }
+        return hashes
+    }
+
     private func ingestSpecificPaths(_ relativePaths: [String]) async {
         let fm = FileManager.default
         var toExtract: [(file: DiscoveredFile, sourceID: String, hash: String)] = []
@@ -639,6 +684,55 @@ final class KnowledgeIngestCoordinator: ObservableObject {
         try? localState.save(to: stateURL)
         refreshProgressCounts()
         onSourcesChanged?()
+    }
+
+    private typealias Extracted = (title: String, language: String?, status: KnowledgeLocalState.Entry.Status, ocrPages: [Int])
+
+    private nonisolated static func extractNatively(_ item: (file: DiscoveredFile, sourceID: String, hash: String),
+                                                    from url: URL, cache cacheURL: URL,
+                                                    into idx: KnowledgeIndex) -> Result<Extracted, Error> {
+        autoreleasepool {
+            do {
+                let markdown: String
+                let title: String
+                let language: String?
+                var ocrPages: [Int] = []
+
+                switch item.file.kind {
+                case .markdown, .text:
+                    markdown = try String(contentsOf: url, encoding: .utf8)
+                    title = KnowledgeTextMetadata.title(in: markdown, fallbackPath: item.file.relativePath)
+                    language = TextLanguage.dominant(in: String(markdown.prefix(20_000)))
+                case .pdf:
+                    let pdf = try KnowledgePDFExtractor.extractTextLayer(from: url)
+                    markdown = pdf.markdown
+                    title = pdf.title
+                    language = pdf.language
+                    ocrPages = pdf.pendingOCRPages
+                    try Data(markdown.utf8).write(to: cacheURL, options: .atomic)
+                case .epub, .html, .docx, .rtf, .unsupported:
+                    return .success(("", nil, .failed, []))
+                }
+
+                let status: KnowledgeLocalState.Entry.Status = ocrPages.isEmpty ? .ok : .partialOCR
+                let recordKind = (item.file.kind == .markdown && KnowledgeTextMetadata.isAIAnswerNote(markdown))
+                    ? "ai-answer"
+                    : item.file.kind.rawValue
+                let record = KnowledgeIndex.SourceRecord(
+                    id: item.sourceID,
+                    path: item.file.relativePath,
+                    title: title,
+                    contentHash: item.hash,
+                    kind: recordKind,
+                    status: status.rawValue,
+                    language: language
+                )
+                try idx.upsert(source: record, text: markdown)
+                return .success((title, language, status, ocrPages))
+            } catch {
+                return .failure(error)
+            }
+        }
     }
 
     private func extractAndIndex(_ items: [(file: DiscoveredFile, sourceID: String, hash: String)]) async {
@@ -683,57 +777,15 @@ final class KnowledgeIngestCoordinator: ObservableObject {
             }
         }
 
-        // 1. Native extraction for plain text and the PDF text layer.
-        for item in nativeItems {
-            guard !Task.isCancelled else { return }
-            let url = root.appendingPathComponent(item.file.relativePath)
+        // 1. Native extraction for plain text and the PDF text layer, several files at a time.
+        let folder = root
+        let cacheDir = extractedCacheDir
+        let idx = index
+        await KnowledgeParallel.run(nativeItems) { item in
+            Self.extractNatively(item, from: folder.appendingPathComponent(item.file.relativePath),
+                                 cache: Self.extractedMarkdownURL(for: item.sourceID, in: cacheDir), into: idx)
+        } each: { [self] item, outcome in
             let cacheURL = extractedMarkdownURL(for: item.sourceID)
-            let idx = index
-
-            let outcome: Result<(title: String, language: String?, status: KnowledgeLocalState.Entry.Status, ocrPages: [Int]), Error> =
-            await Task.detached(priority: .utility) {
-                do {
-                    let markdown: String
-                    let title: String
-                    let language: String?
-                    var ocrPages: [Int] = []
-
-                    switch item.file.kind {
-                    case .markdown, .text:
-                        markdown = try String(contentsOf: url, encoding: .utf8)
-                        title = KnowledgeTextMetadata.title(in: markdown, fallbackPath: item.file.relativePath)
-                        language = TextLanguage.dominant(in: String(markdown.prefix(20_000)))
-                    case .pdf:
-                        let pdf = try KnowledgePDFExtractor.extractTextLayer(from: url)
-                        markdown = pdf.markdown
-                        title = pdf.title
-                        language = pdf.language
-                        ocrPages = pdf.pendingOCRPages
-                        try Data(markdown.utf8).write(to: cacheURL, options: .atomic)
-                    case .epub, .html, .docx, .rtf, .unsupported:
-                        return .success(("", nil, .failed, []))
-                    }
-
-                    let status: KnowledgeLocalState.Entry.Status = ocrPages.isEmpty ? .ok : .partialOCR
-                    let recordKind = (item.file.kind == .markdown && KnowledgeTextMetadata.isAIAnswerNote(markdown))
-                        ? "ai-answer"
-                        : item.file.kind.rawValue
-                    let record = KnowledgeIndex.SourceRecord(
-                        id: item.sourceID,
-                        path: item.file.relativePath,
-                        title: title,
-                        contentHash: item.hash,
-                        kind: recordKind,
-                        status: status.rawValue,
-                        language: language
-                    )
-                    try idx.upsert(source: record, text: markdown)
-                    return .success((title, language, status, ocrPages))
-                } catch {
-                    return .failure(error)
-                }
-            }.value
-
             var paths = localState.entries[item.sourceID]?.paths ?? []
             if !paths.contains(item.file.relativePath) { paths = (paths + [item.file.relativePath]).sorted() }
             switch outcome {
@@ -747,6 +799,8 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 if item.file.kind.storesExtractedText, let mirrored = try? String(contentsOf: cacheURL, encoding: .utf8) {
                     onExtractedTextReady?(item.sourceID, mirrored)
                 }
+            case .failure(is CancellationError):
+                break
             case .failure(let error):
                 localState.record(.init(
                     sourceID: item.sourceID, paths: paths, contentHash: item.hash,
@@ -755,8 +809,9 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                     fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
                 ))
             }
-            refreshProgressCounts()
+            refreshProgressCountsSoon()
         }
+        guard !Task.isCancelled else { return }
 
         // 2. Extract the other documents in batches with the shared Go engine.
         let chunkSize = 24
@@ -880,50 +935,72 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 let pagesToRecognize = entry.pendingOCRPages
                 var markdown = (try? String(contentsOf: cacheURL, encoding: .utf8)) ?? ""
 
-                for pageIndex in pagesToRecognize {
+                // A few pages at a time, each batch kept and searchable at once:
+                // quitting in a long scan loses nothing that was read.
+                for start in stride(from: 0, to: pagesToRecognize.count, by: Self.scanBatch) {
                     guard !Task.isCancelled && !self.progress.isPaused else { return }
-                    let recognized = await Task.detached(priority: .background) {
-                        try? KnowledgePDFExtractor.recognizePage(in: pdfURL, pageIndex: pageIndex)
-                    }.value
-                    if let recognized, !recognized.isEmpty {
-                        markdown = KnowledgePDFExtractor.spliceOCRPage(into: markdown, pageNumber: pageIndex + 1, ocrMarkdown: recognized)
+                    var recognized: [Int: String] = [:]
+                    let batch = Array(pagesToRecognize[start..<min(start + Self.scanBatch, pagesToRecognize.count)])
+                    await KnowledgeParallel.run(batch, width: Self.scansAtOnce) { pageIndex in
+                        Task.isCancelled ? nil : (try? KnowledgePDFExtractor.recognizePage(in: pdfURL, pageIndex: pageIndex)) ?? ""
+                    } each: { pageIndex, text in
+                        guard let text else { return }
+                        recognized[pageIndex] = text
+                        entry.pendingOCRPages.removeAll { $0 == pageIndex }
+                        self.progress.pendingOCRPages = max(0, self.progress.pendingOCRPages - 1)
                     }
-                    entry.pendingOCRPages.removeAll { $0 == pageIndex }
+                    guard !recognized.isEmpty else { return }
+                    for (pageIndex, text) in recognized.sorted(by: { $0.key < $1.key }) where !text.isEmpty {
+                        markdown = KnowledgePDFExtractor.spliceOCRPage(into: markdown, pageNumber: pageIndex + 1, ocrMarkdown: text)
+                    }
                     if entry.pendingOCRPages.isEmpty {
                         entry.status = .ok
                         self.prioritizedOCRSources.removeAll { $0 == entry.sourceID }
                     }
+                    let idx = self.index
+                    let read = entry
+                    let text = markdown
+                    await Task.detached(priority: .utility) {
+                        try? Data(text.utf8).write(to: cacheURL, options: .atomic)
+                        let title = KnowledgeTextMetadata.title(in: text, fallbackPath: relativePath)
+                        let lang = TextLanguage.dominant(in: String(text.prefix(20_000)))
+                        let src = KnowledgeIndex.SourceRecord(
+                            id: read.sourceID, path: relativePath, title: title,
+                            contentHash: read.contentHash, kind: read.kind.rawValue,
+                            status: read.status.rawValue, language: lang
+                        )
+                        try? idx.upsert(source: src, text: text)
+                    }.value
                     self.localState.record(entry)
+                    try? self.localState.save(to: self.stateURL)
                     self.refreshProgressCounts()
                 }
-
-                // Persist merged Markdown and re-index this PDF source atomically.
-                let idx = self.index
-                let finalEntry = entry
-                let finalMarkdown = markdown
-                await Task.detached(priority: .utility) {
-                    try? Data(finalMarkdown.utf8).write(to: cacheURL, options: .atomic)
-                    let title = KnowledgeTextMetadata.title(in: finalMarkdown, fallbackPath: relativePath)
-                    let lang = TextLanguage.dominant(in: String(finalMarkdown.prefix(20_000)))
-                    let src = KnowledgeIndex.SourceRecord(
-                        id: finalEntry.sourceID, path: relativePath, title: title,
-                        contentHash: finalEntry.contentHash, kind: finalEntry.kind.rawValue,
-                        status: finalEntry.status.rawValue, language: lang
-                    )
-                    try? idx.upsert(source: src, text: finalMarkdown)
-                }.value
-                onExtractedTextReady?(finalEntry.sourceID, finalMarkdown)
-                try? self.localState.save(to: self.stateURL)
-                self.refreshProgressCounts()
+                guard entry.pendingOCRPages.isEmpty else { return }
+                onExtractedTextReady?(entry.sourceID, markdown)
             }
         }
     }
 
+    private static let scanBatch = 12
+    private static let scansAtOnce = 3
+
     private func extractedMarkdownURL(for sourceID: String) -> URL {
-        extractedCacheDir.appendingPathComponent("\(sourceID).md")
+        Self.extractedMarkdownURL(for: sourceID, in: extractedCacheDir)
+    }
+
+    private nonisolated static func extractedMarkdownURL(for sourceID: String, in directory: URL) -> URL {
+        directory.appendingPathComponent("\(sourceID).md")
+    }
+
+    /// Counting goes through every file, so while many finish at once it
+    /// happens a few times a second. The end of the run counts once more.
+    private func refreshProgressCountsSoon() {
+        guard Date().timeIntervalSince(lastCount) > 0.1 else { return }
+        refreshProgressCounts()
     }
 
     private func refreshProgressCounts() {
+        lastCount = Date()
         let entries = Array(localState.entries.values)
         progress.indexedCount = entries.filter { $0.status == .ok || $0.status == .partialOCR }.count
         progress.totalCount = max(progress.totalCount, entries.count)

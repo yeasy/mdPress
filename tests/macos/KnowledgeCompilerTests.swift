@@ -11,6 +11,8 @@ struct KnowledgeCompilerTests {
         try await testConceptReconciliationDateGuardrailAndHomonymSplit()
         try await testMapReduceCitationPenetrationAndFaultTolerance()
         try await testMultiMacDedupMergeLinkRewriteAndGraphProjection()
+        try await testCutOffAnswerIsAskedForInHalves()
+        try await testSeveralAtOnceAndBusyService()
         print("KnowledgeCompiler, KnowledgeArtifacts, and KnowledgeMerge M2 tests passed.")
     }
 
@@ -354,6 +356,102 @@ struct KnowledgeCompilerTests {
                      "Reduce summary must penetrate citations back to original PDF pages from both parts: \(citedPages)")
         precondition(card.relations.count == 1, "Invalid passage 999 relation should be dropped independently")
         precondition(card.concepts.count == 2, "Expected merged concepts from both parts")
+    }
+
+    private static let smallCard = #"{"type":"note","summary":[{"text":"One grounded point.","passages":[1]}],"concepts":[{"name":"Point","aliases":[],"note":"A point.","passages":[1]}],"entities":[],"tags":[],"relations":[]}"#
+
+    /// A long card used to be cut off at the limit and thrown away whole.
+    private static func testCutOffAnswerIsAskedForInHalves() async throws {
+        let passages = (1...6).map { n in
+            BookPassageIndex.Passage(id: n, chapter: "a.md", chapterTitle: "A", anchor: "s\(n)", heading: "Part \(n)",
+                                     text: "Text number \(n) of the source.", book: nil, page: nil, sourceID: "aaa")
+        }
+        let source = KnowledgeIndex.SourceSummary(id: "aaa", path: "a.md", title: "A", contentHash: "h", kind: "markdown",
+                                                  status: "ok", language: "en", indexedAt: Date())
+        let request = KnowledgeCompileRequest(source: source, paths: ["a.md"], passages: passages)
+        precondition(request.parts.count == 1)
+        actor Inputs { var all: [String] = []; func add(_ s: String) { all.append(s) } }
+        let inputs = Inputs()
+        let (card, spent) = try await request.compile(model: "m") { _, input, _ in
+            await inputs.add(input)
+            if input.contains("Text number 1"), input.contains("Text number 6") { throw KnowledgeAIFailure.noAnswer }
+            return smallCard
+        }
+        let asked = await inputs.all
+        precondition(asked.count == 3, "The whole, then two halves: \(asked.count)")
+        let anchors = Set(card.summary.flatMap(\.citations).compactMap(\.anchor))
+        precondition(anchors == ["s1", "s4"], "Each half cites its own passages: \(anchors)")
+        precondition(spent > 0)
+    }
+
+    @MainActor
+    private static func testSeveralAtOnceAndBusyService() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("kb-queue-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let index = try KnowledgeIndex(databaseURL: base.appendingPathComponent("index.sqlite"))
+        let artifacts = KnowledgeArtifactStore(folder: base.appendingPathComponent("folder"), deviceID: "mac-1")
+        for n in 0..<24 {
+            try index.upsert(source: .init(id: "src\(n)", path: "n\(n).md", title: "Note \(n)", contentHash: "h\(n)", kind: "markdown"),
+                             text: "# Note \(n)\n\nThis note says one thing worth keeping about subject \(n).\n")
+        }
+        actor Service {
+            var now = 0, most = 0, calls = 0, refusals = 0
+            func enter() -> Int { now += 1; calls += 1; most = max(most, now); return calls }
+            func leave() { now -= 1 }
+            func refuse() { refusals += 1 }
+        }
+        let compiler = KnowledgeCompiler(index: index, artifacts: artifacts, budgetURL: base.appendingPathComponent("budget.json"))
+        compiler.firstRest = .milliseconds(20)
+        func finish() async throws {
+            for _ in 0..<400 where compiler.progress.isCompiling { try await Task.sleep(for: .milliseconds(25)) }
+            precondition(!compiler.progress.isCompiling, "The queue never ended")
+        }
+
+        // A key that stopped working ends the run at once, and says so.
+        let blocked = Service()
+        compiler.compilePending(model: "m", dailyTokenLimit: nil, width: 3) { _, _, _ in
+            _ = await blocked.enter()
+            throw KnowledgeAIFailure.blocked("Check the key.")
+        }
+        try await finish()
+        let tried = await blocked.calls
+        precondition(tried <= 3, "Asked \(tried) times with a dead key")
+        precondition(compiler.progress.stoppedReason == "Check the key." && compiler.progress.pendingCount == 24
+                     && compiler.progress.failedCount == 0, "\(compiler.progress)")
+
+        // Refused now and then, everything is organized all the same.
+        let service = Service()
+        compiler.compilePending(model: "m", dailyTokenLimit: nil, width: 4) { _, _, _ in
+            let call = await service.enter()
+            try? await Task.sleep(for: .milliseconds(15))
+            await service.leave()
+            if call == 6 || call == 7 { await service.refuse(); throw KnowledgeAIFailure.busy("Slow down.") }
+            return smallCard
+        }
+        try await finish()
+        let (most, refusals) = (await service.most, await service.refusals)
+        precondition(most > 1 && most <= 4, "At most four at once, got \(most)")
+        precondition(refusals == 2)
+        precondition(compiler.progress.compiledCount == 24 && compiler.progress.pendingCount == 0
+                     && compiler.progress.failedCount == 0 && compiler.progress.stoppedReason == nil, "\(compiler.progress)")
+        precondition(artifacts.loadAllSourceCards().count == 24, "Every source has its card")
+
+        // Nothing is left to do, and stopping and starting again leaves one run.
+        compiler.compilePending(model: "m", dailyTokenLimit: nil, width: 4) { _, _, _ in preconditionFailure("Nothing to organize") }
+        compiler.stop()
+        compiler.compilePending(model: "m", dailyTokenLimit: nil, width: 4) { _, _, _ in preconditionFailure("Nothing to organize") }
+        try await finish()
+        precondition(compiler.progress.compiledCount == 24)
+
+        // A day's tokens end the run, with what is left still waiting.
+        for n in 24..<40 {
+            try index.upsert(source: .init(id: "src\(n)", path: "n\(n).md", title: "Note \(n)", contentHash: "h\(n)", kind: "markdown"),
+                             text: "# Note \(n)\n\nThis note says one thing worth keeping about subject \(n).\n")
+        }
+        let used = compiler.progress.tokensUsedToday
+        compiler.compilePending(model: "m", dailyTokenLimit: used + 1, width: 4) { _, _, _ in smallCard }
+        try await finish()
+        precondition(compiler.progress.pausedForBudget && compiler.progress.pendingCount >= 12, "\(compiler.progress)")
     }
 
     @MainActor

@@ -43,6 +43,8 @@ struct KnowledgeActivity: Equatable {
                                    "今日 token 已用完，\(compile.pendingCount) 份待整理"))
             } else if compile.pausedForLowPower {
                 parts.append(words("organizing waits for Low Power Mode to end", "低电量模式结束后继续整理"))
+            } else if let reason = compile.stoppedReason {
+                parts.append(words("\(compile.pendingCount) to organize", "\(compile.pendingCount) 份待整理") + " · " + reason)
             } else if compile.failedCount > 0 {
                 parts.append(words("\(compile.failedCount) couldn’t be organized", "\(compile.failedCount) 份未能整理"))
             }

@@ -11,7 +11,7 @@ The [native Mac app](../getting-started/installation.md#macos-desktop-app) index
 ### Get started in 60 seconds
 
 1. **Open your folder.** Press ⌘O in the macOS app or drag a folder from Finder onto the window.
-2. **Enable passage search.** Click **Set Up Knowledge Base…** in the sidebar. Keep **Passage search** selected and click **Enable Knowledge Base**. The first index can take a while, especially for scanned PDFs that need on-device text recognition.
+2. **Choose a mode.** Click **Set Up Knowledge Base…** in the sidebar, check the mode, and click **Enable Knowledge Base**. **Auto-organize** is selected when an AI provider is connected in Settings, and the sheet shows about how many tokens the first pass takes. Choose **Passage search** to keep everything on this Mac. Indexing takes seconds for most folders and longer for scanned PDFs, which need on-device text recognition.
 3. **Find a passage.** Click **Find Passages**, enter a few words you remember, and open a result to see it in context.
 
 > **Tip for Git repositories:** When you select **Auto-organize** in a Git repository, the setup sheet offers a one-click option to add `.mdpress/knowledge/` to `.gitignore`, keeping generated artifacts out of your commits unless you want to share them.
@@ -53,6 +53,8 @@ One search field covers concepts, sources, and the original text. Type a few wor
 ### See progress as it happens
 
 While files are being read or organized, a line in the sidebar and at the top of Project Knowledge shows what is happening and how much is left. New topics and summaries appear as each file is finished, and the ones already listed keep their places. Pause and resume from the **…** menu.
+
+Several files are indexed and organized at the same time. With an AI provider online, up to six requests run at once; a model on this Mac gets one at a time. When the provider limits requests, mdPress waits and goes on more slowly. If something needs your attention, such as an API key that no longer works, organizing stops, the line says why, and the remaining files wait.
 
 ### Texts in several languages
 

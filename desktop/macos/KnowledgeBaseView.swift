@@ -19,6 +19,7 @@ final class KnowledgeBaseController: ObservableObject {
     @Published private(set) var isGeneratingOverview = false
     @Published private(set) var isCheckingContradictions = false
     @Published private(set) var isReconcilingConcept = false
+    private(set) var suggestedMode = KnowledgeBaseMode.searchOnly
     @Published var showsSetupSheet = false
     @Published var showsSettingsSheet = false
     @Published var showsAssistant = false
@@ -135,6 +136,8 @@ final class KnowledgeBaseController: ObservableObject {
     func beginSetup() {
         guard let folder else { return }
         issue = nil
+        // Organizing, when there is a model to do it. Without one it would only index.
+        suggestedMode = resolveAIConfiguration() == nil ? .searchOnly : .autoOrganize
         showsSetupSheet = true
         preflight = nil
         isScanningPreflight = true
@@ -330,9 +333,10 @@ final class KnowledgeBaseController: ObservableObject {
         compiler.compilePending(
             model: configuration.model,
             dailyTokenLimit: record.dailyTokenLimit,
-            existingTags: snapshot.topTags
+            existingTags: snapshot.topTags,
+            width: configuration.requestsAtOnce
         ) { instructions, input, maxTokens in
-            try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
+            try await configuration.organizingText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
         }
     }
 
@@ -599,7 +603,8 @@ final class KnowledgeBaseController: ObservableObject {
     private func reconcilePendingConceptsIfEnabled(for snapshot: KnowledgeSnapshot) {
         guard let record, record.mode == .autoOrganize, record.reconcileConcepts,
               !progress.isPaused, !KnowledgePowerState.isLowPowerModeEnabled,
-              reconcileTask == nil, let artifacts,
+              // Sources still to come would change the concepts, and the work would be done twice.
+              reconcileTask == nil, compiler?.progress.isCompiling != true, let artifacts,
               let configuration = resolveAIConfiguration(background: true) else { return }
 
         let pending: [(concept: KnowledgeConceptPage, failKey: String)] = snapshot.concepts.compactMap { concept in
@@ -619,16 +624,17 @@ final class KnowledgeBaseController: ObservableObject {
         reconcileTask = Task { [weak self] in
             defer { self?.reconcileTask = nil }
             var changedAny = false
-            for item in pending.prefix(6) {
-                guard !Task.isCancelled else { return }
-                if KnowledgePowerState.isLowPowerModeEnabled { break }
-                let budget = KnowledgeTokenBudget.load(from: budgetURL)
-                guard budget.canSpend(limit: dailyLimit) else { break }
-
-                let result = try? await KnowledgeCompileRequest.reconcileConcept(item.concept, cards: cards) { instructions, input, maxTokens in
+            let width = configuration.requestsAtOnce
+            await KnowledgeParallel.run(Array(pending.prefix(6 * width)), width: width) { item -> KnowledgeCompileRequest.ConceptReconciliationResult?? in
+                guard !Task.isCancelled, !KnowledgePowerState.isLowPowerModeEnabled,
+                      KnowledgeTokenBudget.load(from: budgetURL).canSpend(limit: dailyLimit) else { return nil }
+                return .some(try? await KnowledgeCompileRequest.reconcileConcept(item.concept, cards: cards) { instructions, input, maxTokens in
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
-                }
-                if let result {
+                })
+            } each: { [weak self] item, outcome in
+                // Not asked: another day's tokens, or the reader stopped it.
+                guard let outcome, !Task.isCancelled else { return }
+                if let result = outcome {
                     try? await Task.detached(priority: .utility) {
                         if !result.homonymOverrides.isEmpty {
                             for ovr in result.homonymOverrides {
@@ -637,10 +643,8 @@ final class KnowledgeBaseController: ObservableObject {
                         } else {
                             try artifacts.saveConceptPage(result.updatedConcept)
                         }
-                        var b = KnowledgeTokenBudget.load(from: budgetURL)
-                        b.record(tokens: result.tokensUsed)
-                        try? b.save(to: budgetURL)
                     }.value
+                    KnowledgeTokenBudget.spend(result.tokensUsed, at: budgetURL)
                     changedAny = true
                 } else {
                     self?.failedReconcileKeys.insert(item.failKey)
@@ -655,7 +659,7 @@ final class KnowledgeBaseController: ObservableObject {
     /// Names newly created or substantially changed topics via AI in `.autoOrganize` mode (§5.6).
     private func nameUnnamedTopicsIfNeeded(for snapshot: KnowledgeSnapshot) {
         guard let record, record.mode == .autoOrganize, !progress.isPaused,
-              !KnowledgePowerState.isLowPowerModeEnabled,
+              !KnowledgePowerState.isLowPowerModeEnabled, compiler?.progress.isCompiling != true,
               let artifacts, let configuration = resolveAIConfiguration(background: true) else { return }
         let unnamed: [(topic: KnowledgeTopicPage, failKey: String)] = snapshot.topics.compactMap { topic in
             guard !topic.nameGeneratedByAI && topic.conceptSlugs.count >= 2 else { return nil }
@@ -672,19 +676,19 @@ final class KnowledgeBaseController: ObservableObject {
         topicNamingTask = Task { [weak self] in
             defer { self?.topicNamingTask = nil }
             var renamedAny = false
-            for item in unnamed.prefix(4) {
-                guard !Task.isCancelled else { return }
-                let budget = KnowledgeTokenBudget.load(from: budgetURL)
-                guard budget.canSpend(limit: dailyLimit) else { break }
-
+            let width = configuration.requestsAtOnce
+            await KnowledgeParallel.run(Array(unnamed.prefix(4 * width)), width: width) { item -> (name: String, summary: String, tokensUsed: Int)?? in
+                guard !Task.isCancelled, KnowledgeTokenBudget.load(from: budgetURL).canSpend(limit: dailyLimit) else { return nil }
                 let sampleNotes = item.topic.conceptSlugs.prefix(8).compactMap { conceptBySlug[$0]?.entries.first?.statement.text }
-                let result = try? await KnowledgeCompileRequest.nameTopic(
+                return .some(try? await KnowledgeCompileRequest.nameTopic(
                     conceptNames: item.topic.conceptNames,
                     sampleNotes: sampleNotes
                 ) { instructions, input, maxTokens in
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
-                }
-                if let result {
+                })
+            } each: { [weak self] item, outcome in
+                guard let outcome, !Task.isCancelled else { return }
+                if let result = outcome {
                     var updated = item.topic
                     updated.name = result.name
                     updated.summary = result.summary
@@ -692,10 +696,8 @@ final class KnowledgeBaseController: ObservableObject {
                     updated.updated = Date()
                     try? await Task.detached(priority: .utility) {
                         try artifacts.saveTopicPage(updated)
-                        var b = KnowledgeTokenBudget.load(from: budgetURL)
-                        b.record(tokens: result.tokensUsed)
-                        try? b.save(to: budgetURL)
                     }.value
+                    KnowledgeTokenBudget.spend(result.tokensUsed, at: budgetURL)
                     renamedAny = true
                 } else {
                     self?.failedTopicNamingKeys.insert(item.failKey)
@@ -1063,12 +1065,17 @@ func knowledgeBudgetOptions(including extra: [Int], recommended: Int = 0,
 /// Preflight confirmation sheet shown before enabling a folder knowledge base.
 struct KnowledgeSetupSheet: View {
     @ObservedObject var controller: KnowledgeBaseController
-    @State private var selectedMode: KnowledgeBaseMode = .searchOnly
+    @State private var selectedMode: KnowledgeBaseMode
     @State private var providerOverride: AIProvider? = nil
     @State private var dailyTokenLimit: Int = 0 // 0 = unlimited
     @State private var choseBudget = false
     @State private var reconcileConcepts = true
     @State private var addToGitIgnore = true
+
+    init(controller: KnowledgeBaseController) {
+        self.controller = controller
+        _selectedMode = State(initialValue: controller.suggestedMode)
+    }
 
     /// The configuration questions use, and the cheaper model background organizing uses.
     private var aiRoute: (chat: AIConfiguration, backgroundModel: String)? {
