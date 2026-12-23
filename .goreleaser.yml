@@ -93,6 +93,7 @@ checksum:
     - glob: _output/mdpress-user-manual.zip
     - glob: _output/mdPress-macOS-*.zip
     - glob: _output/mdPress-macOS.dmg
+    - glob: _output/mdPress-Preview-*
     - glob: scripts/install.sh
 
 # An unsigned checksums.txt was the only trust anchor for both the documented
@@ -170,6 +171,7 @@ release:
     - glob: _output/mdpress-user-manual.zip
     - glob: _output/mdPress-macOS-*.zip
     - glob: _output/mdPress-macOS.dmg
+    - glob: _output/mdPress-Preview-*
     - glob: scripts/install.sh
   draft: false
   prerelease: auto

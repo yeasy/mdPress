@@ -127,9 +127,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  desktop-preview:
+    name: Build the Windows and Linux desktop preview
+    needs: preflight
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release: true
+
   goreleaser:
     runs-on: ubuntu-latest
-    needs: [preflight, macos-desktop]
+    needs: [preflight, macos-desktop, desktop-preview]
     permissions:
       contents: write
       packages: write
@@ -170,6 +177,16 @@ jobs:
           name: macos-desktop
           path: _output
 
+      - name: Download the desktop preview installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: desktop-preview-*
+          merge-multiple: true
+          path: _output
+
+      - name: Every installer must be there
+        run: ls -l _output/mdPress-Preview-{Windows.exe,Linux.AppImage,Linux.deb}
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
@@ -202,6 +219,7 @@ jobs:
             dist/*.apk
             _output/mdPress-macOS-*.zip
             _output/mdPress-macOS.dmg
+            _output/mdPress-Preview-*
             scripts/install.sh
 
   # v0.7.15 and v0.8.0 both published binaries that reported "<tag>+dirty" while
@@ -229,6 +247,7 @@ jobs:
             --pattern 'mdpress-user-manual.zip' \
             --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}*.zip" \
             --pattern 'mdPress-macOS.dmg' \
+            --pattern 'mdPress-Preview-*' \
             --pattern 'install.sh' \
             --pattern 'checksums.txt'
           ls -la published
@@ -241,7 +260,7 @@ jobs:
           # covers every platform.
           grep -E ' +mdpress_.*_linux_amd64\.(tar\.gz|deb)$' checksums.txt > subset.txt
           grep -F '  mdpress-user-manual.zip' checksums.txt >> subset.txt
-          grep -E '  (mdPress-macOS\.dmg|install\.sh)$' checksums.txt >> subset.txt
+          grep -E '  (mdPress-macOS\.dmg|mdPress-Preview-.+|install\.sh)$' checksums.txt >> subset.txt
           for suffix in "" -arm64 -x86_64; do
             grep -F "  mdPress-macOS-${GITHUB_REF_NAME#v}$suffix.zip" checksums.txt >> subset.txt
           done

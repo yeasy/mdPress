@@ -4,6 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Build the Windows and Linux installers under names without a version
+        type: boolean
+        default: false
+  # The Release workflow publishes the Windows and Linux installers.
+  workflow_call:
+    inputs:
+      release:
+        description: Build the Windows and Linux installers under names without a version
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,24 +27,13 @@ concurrency:
 jobs:
   desktop:
     name: Desktop (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON('{"Windows-x64":"windows-latest","Linux-x64":"ubuntu-24.04","macOS-arm64":"macos-26","macOS-x64":"macos-26-intel"}')[matrix.platform] }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: Windows-x64
-            os: windows-latest
-            installer: exe
-          - platform: Linux-x64
-            os: ubuntu-24.04
-            installer: AppImage
-          - platform: macOS-arm64
-            os: macos-26
-            installer: dmg
-          - platform: macOS-x64
-            os: macos-26-intel
-            installer: dmg
+        # A release has the native Mac app instead of these two.
+        platform: ${{ fromJSON(inputs.release && '["Windows-x64","Linux-x64"]' || '["Windows-x64","Linux-x64","macOS-arm64","macOS-x64"]') }}
     defaults:
       run:
         working-directory: desktop/app
@@ -93,7 +94,10 @@ jobs:
         id: installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: bin/desktop/*.${{ matrix.installer }}
+          path: |
+            bin/desktop/*.exe
+            bin/desktop/*.AppImage
+            bin/desktop/*.dmg
           archive: false
           if-no-files-found: error
           retention-days: 30
@@ -106,6 +110,28 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+      # Names without a version, so that one link always downloads the latest.
+      - name: Name the installers for the release
+        if: inputs.release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir ../../bin/release
+          for ext in exe AppImage deb; do
+            for file in ../../bin/desktop/*."$ext"; do
+              [[ -e "$file" ]] || continue
+              cp "$file" "../../bin/release/mdPress-Preview-${{ runner.os }}.$ext"
+            done
+          done
+          ls -l ../../bin/release
+      - name: Hand the installers to the release
+        if: inputs.release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-preview-${{ runner.os }}
+          path: bin/release/*
+          if-no-files-found: error
+          compression-level: 0
       - name: Show downloads and SHA-256 checksums
         shell: bash
         env:

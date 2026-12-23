@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. The format 
 
 - Install or update mdPress with one command: the app on a Mac, the command-line tool on Linux. It picks the file for your computer, checks it, and on a Mac opens the app without a warning.
 - Download the Mac app as a disk image. One link always gives the latest version, for both kinds of Mac.
+- Download the experimental mdPress Desktop for Windows and Linux with every release, without signing in to GitHub.
 
 ### Fixed
 
