@@ -262,6 +262,11 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 		fmt.Fprintf(&quoted, `<p style="width: %dem">分布式系统需要在一致性与可用性之间权衡，数据库索引能够提升查询性能，这一章介绍了“容器”的概念。</p>`, width)
 	}
 	gen.AddChapter(SiteChapter{Title: "引号", Filename: "brackets.html", Content: `<h1>引号</h1>` + quoted.String()})
+	var menus strings.Builder
+	for width := 20; width < 48; width++ {
+		fmt.Fprintf(&menus, `<p style="width: %dem">要切换书，点侧栏顶部的书名；没有侧栏时点工具栏的「已打开的书」。同一菜单里还有「打开…」「新建标签页」「复制标签页」和「并排打开」。在菜单里选「显示标签栏」可以恢复窗口标签栏。</p>`, width)
+	}
+	gen.AddChapter(SiteChapter{Title: "菜单", Filename: "menus.html", Content: `<h1>菜单</h1>` + menus.String()})
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +321,25 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 	}
 	if brackets.Found == 0 || brackets.Worst > .05 {
 		t.Errorf("last lines that start with a bracket: %+v", brackets)
+	}
+	// Chrome closes up two brackets side by side, though not across a place a
+	// line may end: a line with such pairs ran over, and the word that did not
+	// fit was spread over a line of its own.
+	var menu struct{ Set, Broken int }
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/menus.html"),
+		chromedp.WaitReady(chromedp.CSS("p.phrase-set")),
+		evalInto(`(() => {
+			const measure = `+measure+`, out = {set: 0, broken: 0};
+			for (const block of document.querySelectorAll('p.phrase-set')) {
+				out.set++;
+				if (measure(block).length !== block.querySelectorAll('.phrase-line').length + 1) out.broken++;
+			}
+			return out;
+		})()`, &menu)); err != nil {
+		t.Fatal(err)
+	}
+	if menu.Set == 0 || menu.Broken > 0 {
+		t.Errorf("paragraphs with more lines than were chosen: %+v", menu)
 	}
 	check := func(name string, lines []line, ends int) {
 		t.Helper()

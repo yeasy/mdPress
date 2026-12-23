@@ -33,7 +33,11 @@ li > span[data-mdpress-inline].phrase-wrapped { display: block; }
   /* Not in the inline blocks it holds, such as a formula. */
   .phrase-set > * { text-align-last: auto; }
   .phrase-measure { white-space: nowrap !important; text-align: start !important; }
-  .phrase-measure wbr { display: none; }
+  /* The lines are chosen, so nothing may end one elsewhere. Chrome closes up
+     two marks of punctuation side by side, but not across a <wbr>: left in,
+     it makes a line wider than it was when measured. */
+  :is(.phrase-measure, .phrase-set) wbr { display: none; }
+  .phrase-set .phrase-wrapped:not(.phrase-set, .phrase-measure) wbr { display: revert; }
   .phrase-line::after { content: "\A"; white-space: pre; }
   .phrase-line-gap + .phrase-gap { margin-inline-start: 0; }
 }

@@ -401,12 +401,12 @@
     layout.block.classList.remove('phrase-set');
   }
 
-  // A line as wide as the column can still be too wide for it once the browser
-  // has rounded its pieces, which leaves a word on a line of its own.
+  // A line can still be too wide for the column once the browser has rounded or
+  // shaped its pieces anew, which leaves a word on a line of its own, spread
+  // over all of it.
   function overflows(layout) {
     return layout.parts.some(function(part) {
       return part.lines.some(function(line, i) {
-        if (line.rest >= .5) return false;
         var range = document.createRange();
         if (i) range.setStartAfter(part.lines[i - 1].end);
         else range.setStart(part.start.node, part.start.offset || 0);
@@ -472,7 +472,9 @@
     });
     changed = changed.filter(function(layout) { return layout.block.classList.contains('phrase-set'); });
     fillTrimmed(changed);
-    if (margin < .5) chooseBlocks(changed.filter(overflows), .5);
+    changed = changed.filter(overflows);
+    if (margin < .5) chooseBlocks(changed, .5);
+    else changed.forEach(removeEnds); // The browser's own lines spread nothing.
   }
 
   // phraseLines tells an editor opening on block where its lines start: the
