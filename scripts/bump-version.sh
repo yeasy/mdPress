@@ -167,10 +167,10 @@ cat <<EOF
 >>> Bumped to $new. Still to do by hand:
       1. Fill in the [$new] stanza in CHANGELOG.md (it currently says TODO).
       2. Add the release entry to docs/ROADMAP.md and docs/ROADMAP_zh.md.
-      3. make check
+      3. Run the checks locally: make check, go test -race ./..., and the
+         browser tests on Linux when page layout changed (see CONTRIBUTING.md).
       4. git commit -am "Release v$new" && git tag -a v$new -m "v$new" && git push --follow-tags
-         The Release workflow waits for CI on that commit and refuses to
-         publish unless every required check passed.
+         The last job of the Release workflow reports GitHub's CI results.
       If the release fails, do not move or re-push the tag: fix main and
       release the next patch version instead.
 EOF

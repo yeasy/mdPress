@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.36.3] - 2026-12-23
+
 ### Added
 
 - Install or update mdPress with one command: the app on a Mac, the command-line tool on Linux. It picks the file for your computer, checks it, and on a Mac opens the app without a warning.
@@ -2392,7 +2396,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.3...HEAD
+[0.36.3]: https://github.com/yeasy/mdpress/compare/v0.36.2...v0.36.3
 [0.36.2]: https://github.com/yeasy/mdpress/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/yeasy/mdpress/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/yeasy/mdpress/compare/v0.35.1...v0.36.0

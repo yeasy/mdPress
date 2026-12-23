@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-17
+> Updated: 2026-12-23
 > Maintainer: mdPress product team
 
 ---
@@ -105,6 +105,7 @@ v0.35.0  ███████████████████████�
 v0.35.1  █████████████████████████████████████████ released (2026-12-23)
 v0.36.1  █████████████████████████████████████████ released (2026-12-23)
 v0.36.2  █████████████████████████████████████████ released (2026-12-23)
+v0.36.3  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1554,6 +1555,10 @@ On a wide screen a chapter can be read as an open book, two pages at a time, on 
 ## v0.36.2 — Books and chapters at once
 
 The Mac app goes from book to book in one step, long chapters show their first screens before the rest, and a line holds 48 Chinese characters whatever the width of the system font.
+
+## v0.36.3 — One line to install
+
+One command installs or updates mdPress on a Mac or on Linux, one link downloads the latest Mac disk image, and each release carries the Windows and Linux desktop preview.
 
 ## v1.0.0 - Stable Release
 
