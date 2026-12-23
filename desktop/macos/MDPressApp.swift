@@ -3074,7 +3074,7 @@ private final class Workspace: ObservableObject {
     /// so an open inline edit is saved the way a click on that link saves it.
     func turnChapter(_ offset: Int) {
         readerActions.webView?.evaluateJavaScript(
-            "document.querySelector('.page-nav a.\(offset < 0 ? "prev" : "next")')?.click()", completionHandler: nil)
+            "document.querySelector('#main-content .page-nav a.\(offset < 0 ? "prev" : "next")')?.click()", completionHandler: nil)
     }
 
     func showAdjacentPage(_ offset: Int) {

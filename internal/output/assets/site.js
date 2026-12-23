@@ -111,7 +111,10 @@
 
   var sidebar = document.querySelector('.sidebar');
   var body = document.body;
+  // The section being read. In two facing pages the other sections of its
+  // chapter stand around it, and take its place as the reader moves on.
   var mainContent = document.querySelector('.content');
+  var leaves = document.getElementById('mdpress-leaves');
   var routeProgress = document.querySelector('.route-progress');
   var sidebarToggle = document.querySelector('.sidebar-toggle');
   var prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -119,7 +122,7 @@
   var lastActiveLink = null;
   var pageCache = new Map();
   var pageRequests = new Map();
-  var pageCacheLimit = 50;
+  var pageCacheLimit = 100;
   var pendingNavigation = null;
   var __page = window.__mdpressPage || (readingShare ? shareUI.dataset : {});
   var currentFile = __page.activeFile || '';
@@ -244,6 +247,7 @@
     });
   }
   recordBlocks(initialMarkup);
+  var shownPayload = pageCache.get(pageKey(location)); // of the section being read
   window.__addHeaderAnchors();
 
   /* The static sidebar and header links are emitted relative to this page.
@@ -325,7 +329,7 @@
     });
     navChapterLinks.forEach(function(link) { link.setAttribute('aria-current', 'page'); });
     navHeadingLinks = Array.from(document.querySelectorAll('.nav-heading[data-file="' + esc + '"]'));
-    headings = Array.from(document.querySelectorAll('.content h1[id], .content h2[id], .content h3[id], .content h4[id], .content h5[id], .content h6[id]'));
+    headings = mainContent ? Array.from(mainContent.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]')) : [];
   }
 
   function setNavigating(isNavigating) {
@@ -385,7 +389,9 @@
       try { sessionStorage.setItem(scrollStoreKey, JSON.stringify(positions)); } catch (e) {}
     });
     window.addEventListener('pageshow', function(event) {
-      if (!event.persisted && hasSavedScroll()) goTo(positions[visit]);
+      if (event.persisted || !hasSavedScroll()) return;
+      goTo(positions[visit]);
+      turnedAt = 0; // The reader has not turned a page yet.
     });
   }
 
@@ -396,12 +402,12 @@
     else window.scrollTo({ top: top, behavior: 'instant' });
   }
 
-  function pushVisit(href) {
+  function pushVisit(href, top) {
     if (!managesHistory) {
       history.pushState(null, '', href);
       return;
     }
-    positions[visit] = readingTop();
+    positions[visit] = top === undefined ? readingTop() : top;
     // Pushing a new link after Back discards the browser's forward entries.
     positions.length = visit + 1;
     history.pushState({mdpressVisit: ++visit}, '', href);
@@ -813,7 +819,7 @@
   var builtOutline = '';
   function buildPageTOC() {
     if (!pageTocNav || !pageToc) return;
-    var tocHeadings = Array.from(document.querySelectorAll('.content h2[id], .content h3[id], .content h4[id]'));
+    var tocHeadings = mainContent ? Array.from(mainContent.querySelectorAll('h2[id], h3[id], h4[id]')) : [];
     if (tocHeadings.length === 0) {
       // Collapse the TOC rail. The .toc-collapsed class on .main-body frees
       // the grid column in browsers without :has() support.
@@ -853,6 +859,7 @@
 
   var markPageToc = null;
   document.addEventListener('mdpress-page-turn', function() {
+    followTurn();
     updateActiveNavigation();
     if (markPageToc) markPageToc();
   });
@@ -1143,7 +1150,8 @@
   // Preview cards reuse the same chapter cache as navigation.
   window.__mdpressPreviewPage = fetchPagePayload;
 
-  function finalizeNavigation(targetURL) {
+  // The page around the text follows the section being read.
+  function followSection(targetURL) {
     currentFile = getFileFromPathname(targetURL.pathname);
     navFile = mainContent.querySelector('[data-reader-chapter]')?.dataset.readerChapter || currentFile;
     refreshPageContext();
@@ -1155,6 +1163,10 @@
     buildPageTOC();
     updateActiveNavigation();
     ensureMermaid();
+  }
+
+  function finalizeNavigation(targetURL) {
+    followSection(targetURL);
 
     if (usesSidebarDrawer()) {
       toggleSidebar(false);
@@ -1163,6 +1175,7 @@
     // The app takes a reader back to a place of its own.
     if (document.dispatchEvent(new Event('reader-page-change', { cancelable: !!askApp }))) restoreVisit(targetURL.hash);
     pages.arrived();
+    warmChapters();
 
     if (typeof window.__saveRecentPage === 'function') {
       window.__saveRecentPage();
@@ -1229,9 +1242,12 @@
   }
 
   // fromStart says that the new page is shown from its first line.
-  function replacePageContent(payload, patch, fromStart) {
+  // around holds the other sections of its chapter, by file.
+  function replacePageContent(payload, patch, fromStart, around) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
+    if (!patch) dropSections();
+    else restoreIds(mainContent);
     if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
     else {
       var prepared = fromStart && !pages.active && takePrepared(payload);
@@ -1240,6 +1256,23 @@
     }
     holdRest(fromStart && !pages.active && mainContent.children[8]);
     recordBlocks(payload.contentHTML);
+    showPayload(payload, patch);
+    // All of the page is changed before any of it is measured.
+    if (window.__addCopyButtons) window.__addCopyButtons(mainContent, true);
+    if (window.__wrapTables) window.__wrapTables(mainContent, true);
+    if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
+    // The number of pages depends on all of the text.
+    mdpress.wrapPhrases(mainContent, fromStart && !pages.active);
+    measureFirstScreens();
+    if (around) insertSections(around);
+    else if (patch && beside.size) keepIdsApart();
+    pages.changed(!patch);
+    return held;
+  }
+
+  // What the page around the text says about the section being read.
+  function showPayload(payload, patch) {
+    shownPayload = payload;
     document.title = payload.title;
     showMetadata(payload.metadata);
     closeChapterMenu();
@@ -1253,16 +1286,265 @@
       breadcrumbNav.innerHTML = payload.breadcrumbHTML;
     }
     setLanguageTargets(payload.languages);
-    // All of the page is changed before any of it is measured.
-    if (window.__addCopyButtons) window.__addCopyButtons(mainContent, true);
-    if (window.__wrapTables) window.__wrapTables(mainContent, true);
-    if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
-    // The number of pages depends on all of the text.
-    mdpress.wrapPhrases(mainContent, fromStart && !pages.active);
-    measureFirstScreens();
-    pages.changed(!patch);
-    return held;
   }
+
+  // --- The sections of a chapter in two facing pages ---
+  // A chapter is read on from section to section, as in a printed book, though
+  // each of them is a page of the site. The others are put before and after
+  // the one being read, in elements like its own. Only one of them is
+  // #main-content, and the address, the menus and the outline are about that
+  // one. No text moves when another takes its place.
+  var beside = new Map();     // the other sections: element -> { payload, built }
+  var readyChapter = null;    // sections that arrived too late to be put in unasked
+  var chapterRequest = 0, turnedAt = 0;
+
+  // The pages of the chapter a section belongs to, in reading order.
+  function chapterFiles(section) {
+    try { return JSON.parse(section.querySelector('[data-reader-sections]').dataset.readerSections); }
+    catch (e) { return []; }
+  }
+  function fileOf(section) { return section.querySelector('[data-reader-chapter]')?.dataset.readerChapter; }
+  function addressOf(file) { return new URL(file.split('/').map(encodeURIComponent).join('/'), siteRoot); }
+  function sectionList() { return leaves ? Array.from(leaves.querySelectorAll(':scope > .content')) : []; }
+
+  // Fetches the other sections: a map from file to payload, or null.
+  function loadChapter(files, except) {
+    if (!swapsPages || !leaves || files.length < 2) return Promise.resolve(null);
+    var others = files.filter(function(file) { return file !== except; });
+    return Promise.all(others.map(function(file) { return fetchPagePayload(addressOf(file)); })).then(function(payloads) {
+      return { files: files, payloads: new Map(others.map(function(file, i) { return [file, payloads[i]]; })) };
+    }).catch(function() { return null; });
+  }
+  function parseChapter(payload) {
+    var holder = document.createElement('template');
+    holder.innerHTML = payload.contentHTML;
+    return { files: chapterFiles(holder.content), file: fileOf(holder.content) };
+  }
+
+  // Ids are unique to a page of the site, not to a chapter. The section being
+  // read has all of its own; another's that is the same waits for its turn.
+  function restoreIds(section) {
+    section.querySelectorAll('[data-held-id]').forEach(function(el) {
+      el.id = el.dataset.heldId;
+      delete el.dataset.heldId;
+    });
+  }
+  function keepIdsApart() {
+    restoreIds(mainContent);
+    var taken = new Set(Array.from(mainContent.querySelectorAll('[id]'), function(el) { return el.id; }));
+    beside.forEach(function(state, section) {
+      section.querySelectorAll('[id]').forEach(function(el) {
+        // A drawing refers to its own parts.
+        if (!taken.has(el.id) || el.ownerSVGElement) return;
+        el.dataset.heldId = el.id;
+        el.removeAttribute('id');
+      });
+    });
+  }
+
+  // A relative address means something else once the page's own is that of
+  // another folder.
+  function settleAddresses(root, base, linksOnly) {
+    root.querySelectorAll(linksOnly ? 'a[href]' : '[href], [src], [poster], [srcset]').forEach(function(el) {
+      ['href', 'src', 'poster'].forEach(function(name) {
+        var value = el.getAttribute(name);
+        if (value && !/^(#|[a-z][a-z0-9+.-]*:)/i.test(value) && (el.tagName !== 'A' || name === 'href')) el.setAttribute(name, new URL(value, base).href);
+      });
+      if (el.srcset) el.srcset = el.srcset.split(/,\s+/).map(function(part) { return part.trim().replace(/^\S+/, function(url) { return new URL(url, base).href; }); }).join(', ');
+    });
+  }
+  function folderOf(file) { return file.slice(0, file.lastIndexOf('/') + 1); }
+
+  function dressSection(section) {
+    if (window.__addCopyButtons) window.__addCopyButtons(section, true);
+    if (window.__wrapTables) window.__wrapTables(section, true);
+    if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
+    mdpress.wrapPhrases(section);
+    if (window.__measureBlocks) window.__measureBlocks(section, function() { return true; });
+  }
+
+  // Puts the other sections around the one being read. The caller lays out.
+  function insertSections(chapter) {
+    var own = fileOf(mainContent), before = true;
+    var folders = new Set(chapter.files.map(folderOf));
+    if (folders.size > 1) settleAddresses(mainContent, addressOf(own), true);
+    chapter.files.forEach(function(file) {
+      if (file === own) { before = false; return; }
+      var payload = chapter.payloads.get(file), section = document.createElement('div');
+      section.className = 'content';
+      if (readingPreview) section.tabIndex = -1;
+      var holder = document.createElement('template');
+      holder.innerHTML = payload.contentHTML;
+      if (folders.size > 1 || folderOf(file) !== folderOf(getFileFromPathname(location.pathname))) settleAddresses(holder.content, addressOf(file));
+      section.append(holder.content);
+      beside.set(section, { payload: payload, built: { nodes: Array.from(section.childNodes), markup: payload.contentHTML } });
+      if (before) mainContent.before(section); else leaves.append(section);
+    });
+    keepIdsApart();
+    beside.forEach(function(state, section) { dressSection(section); });
+    ensureMermaid();
+    document.dispatchEvent(new Event('mdpress-chapter'));
+  }
+
+  function dropSections() {
+    chapterRequest++;
+    readyChapter = null;
+    if (!beside.size) return;
+    beside.forEach(function(state, section) { section.remove(); });
+    beside.clear();
+    restoreIds(mainContent);
+    document.dispatchEvent(new Event('mdpress-chapter'));
+  }
+
+  // Completes the chapter in two pages. What arrives at once is put in at
+  // once. Later the reader has begun, and the text would jump: it then waits
+  // until they turn past the section's end.
+  function completeChapter(patience) {
+    if (!pages.active || beside.size || !mainContent) return Promise.resolve(false);
+    var files = chapterFiles(mainContent), own = fileOf(mainContent), request = ++chapterRequest, asked = Date.now();
+    readyChapter = null;
+    return loadChapter(files, own).then(function(chapter) {
+      if (!chapter || request !== chapterRequest || beside.size || pendingNavigation || fileOf(mainContent) !== own) return false;
+      readyChapter = chapter;
+      return Date.now() - asked < patience && turnedAt < asked && joinChapter();
+    });
+  }
+  function joinChapter() {
+    if (!readyChapter || beside.size || !pages.active || mainContent.querySelector('.mdpress-inline-edit, [contenteditable="true"]')) return false;
+    var chapter = readyChapter;
+    readyChapter = null;
+    insertSections(chapter);
+    pages.changed(false);
+    return true;
+  }
+
+  // Makes another section the one being read.
+  function enterSection(section) {
+    var entered = beside.get(section);
+    if (!entered) return null;
+    beside.delete(section);
+    beside.set(mainContent, { payload: shownPayload, built: built });
+    mainContent.removeAttribute('id');
+    section.id = 'main-content';
+    mainContent = section;
+    built = entered.built;
+    keepIdsApart();
+    showPayload(entered.payload);
+    document.dispatchEvent(new Event('mdpress-section'));
+    return entered.payload;
+  }
+  // The reader is in another section now, without having asked for a page.
+  function moveTo(section, replace, top) {
+    if (section === mainContent || !beside.has(section) || pendingNavigation) return false;
+    var url = addressOf(fileOf(section));
+    var address = publishedAddress(beside.get(section).payload, url).href;
+    if (replace) history.replaceState(history.state, '', address);
+    else pushVisit(address, top);
+    enterSection(section);
+    followSection(url);
+    document.dispatchEvent(new CustomEvent('reader-page-change', { detail: { beside: true } }));
+    if (typeof window.__saveRecentPage === 'function') window.__saveRecentPage();
+    return true;
+  }
+
+  // A section stays the one being read while any of it is on the spread.
+  var lastTop = 0;
+  function followTurn() {
+    if (readingTop() !== lastTop) turnedAt = Date.now();
+    var editing = mainContent && mainContent.querySelector('.mdpress-inline-edit, [contenteditable="true"]');
+    if (pages.active && beside.size && !pendingNavigation && !editing && !pages.shows(mainContent)) {
+      var all = sectionList(), own = all.indexOf(mainContent);
+      var shown = all.filter(function(section) { return pages.shows(section); });
+      if (shown.length) moveTo(all.indexOf(shown[0]) > own ? shown[0] : shown[shown.length - 1], false, lastTop);
+    }
+    lastTop = readingTop();
+    warmChapters();
+  }
+  // What is pointed at or gets the focus is what the reader is in.
+  function followPointer(e) {
+    if (!pages.active || !beside.size || !(e.target instanceof Element)) return;
+    var section = e.target.closest('#mdpress-leaves > .content');
+    if (!section || section === mainContent) return;
+    if (mdpress.sections.leaving && mdpress.sections.leaving(section, e) === false) return;
+    moveTo(section, true);
+    lastTop = readingTop();
+  }
+  window.addEventListener('pointerdown', followPointer, true);
+  window.addEventListener('focusin', followPointer, true);
+
+  // The next chapter is fetched on the last pages of this one, all of it.
+  function warmChapters() {
+    if (!pages.active || !swapsPages) return;
+    [1, -1].forEach(function(way) {
+      var link = pages.nearEnd(way) && pages.link(way), url = link && getInternalPageURL(link.href);
+      if (!url) return;
+      fetchPagePayload(new URL(url)).then(function(payload) {
+        var next = parseChapter(payload);
+        return loadChapter(next.files, next.file);
+      }).catch(function() {});
+    });
+  }
+
+  // A rebuilt book: each section takes in what changed in it.
+  function refreshSections() {
+    if (!beside.size) return;
+    var files = chapterFiles(mainContent), own = fileOf(mainContent), request = ++chapterRequest;
+    var shown = sectionList().map(fileOf);
+    if (!pages.active) { dropSections(); return; }
+    loadChapter(files, own).then(function(chapter) {
+      if (request !== chapterRequest || pendingNavigation || fileOf(mainContent) !== own) return;
+      if (!chapter || JSON.stringify(shown) !== JSON.stringify(files) || !window.__mdpressPatchContent) {
+        dropSections();
+        if (chapter) insertSections(chapter);
+        pages.changed(false);
+        return;
+      }
+      var changed = false;
+      beside.forEach(function(state, section) {
+        var payload = chapter.payloads.get(fileOf(section));
+        // A passage opened since is saved first, which rebuilds the book again.
+        if (section.querySelector('.mdpress-inline-edit [contenteditable="true"]')) return;
+        if (payload.contentHTML === state.payload.contentHTML && !section.querySelector('[data-mdpress-touched], .mdpress-inline-edit')) { state.payload = payload; return; }
+        restoreIds(section);
+        window.__mdpressPatchContent(section, state.built, payload.contentHTML, '');
+        state.payload = payload;
+        state.built = { nodes: Array.from(section.childNodes), markup: payload.contentHTML };
+        if (new Set(files.map(folderOf)).size > 1) settleAddresses(section, addressOf(fileOf(section)));
+        dressSection(section);
+        changed = true;
+      });
+      if (!changed) return;
+      keepIdsApart();
+      ensureMermaid();
+      document.dispatchEvent(new Event('mdpress-chapter'));
+      pages.changed(false);
+    });
+  }
+
+  // For the modules that work on the text (see the events below).
+  //   mdpress-section  #main-content is another element now
+  //   mdpress-chapter  sections were added, removed or rebuilt
+  mdpress.sections = {
+    // Every section on the page, in order.
+    get all() { return sectionList(); },
+    of: function(node) {
+      var el = node && (node.nodeType === 1 ? node : node.parentElement);
+      return el ? el.closest('#mdpress-leaves > .content') : null;
+    },
+    file: fileOf,
+    // Makes the section of a node the one being read. Answers whether it is.
+    enter: function(node) {
+      var section = this.of(node);
+      if (section === mainContent) return true;
+      if (!section || !moveTo(section, true)) return false;
+      lastTop = readingTop();
+      return true;
+    },
+    // Follows a turn that an open edit held back.
+    follow: function() { followTurn(); },
+    // Set by the editor: answers false to keep the reader where they are.
+    leaving: null
+  };
 
   function cancelNavigation() {
     if (!pendingNavigation) return;
@@ -1302,12 +1584,23 @@
     setNavigating(true);
     beginRouteProgress();
 
-    var payload;
+    var payload, around = null;
+    var joined = function() {
+      return pages.active && Array.from(beside.keys()).find(function(section) { return fileOf(section) === target.file; });
+    };
     // An edit can begin while a chapter is fetched.
     if (!pageCache.has(pageKey(target.url)) || mainContent.querySelector('.mdpress-inline-edit, .mdpress-inline-hidden')) agreed = false;
     navigation.finished = fetchPagePayload(target.url, navigation.signal)
       .then(function(page) {
         payload = page;
+        if (!pages.active || joined()) return;
+        // The whole chapter is laid out at once. One that is slow to arrive is
+        // completed later.
+        var chapter = parseChapter(page);
+        return Promise.race([loadChapter(chapter.files, chapter.file), new Promise(function(done) { setTimeout(done, 600); })]);
+      })
+      .then(function(chapter) {
+        around = chapter;
         return !navigation.signal.aborted && (agreed || leaveFor(target.url, askedByApp));
       })
       .then(function(leaves) {
@@ -1322,8 +1615,11 @@
         if (fromHistory) visit = history.state.mdpressVisit;
         else pushVisit(publishedAddress(payload, target.url).href);
         // Resolve relative image and breadcrumb URLs against the new page.
-        replacePageContent(payload, null, !fromHistory && !target.hash && leaves !== 'place');
+        var section = joined();
+        if (section) enterSection(section);
+        else replacePageContent(payload, null, !fromHistory && !target.hash && leaves !== 'place', around);
         finalizeNavigation(target.url);
+        if (!section && !around) setTimeout(function() { completeChapter(0); });
         return true;
       })
       .catch(function(err) {
@@ -1378,7 +1674,7 @@
     var revision = ++rebuild;
     while (pendingNavigation) await pendingNavigation.finished;
     if (revision !== rebuild || editorDefersReload()) return;
-    var prior = pageCache.get(pageKey(location));
+    var prior = shownPayload;
     pageCache.clear();
     pageRequests.clear();
     var targetURL = new URL(window.location.href);
@@ -1396,7 +1692,10 @@
       var unchanged = prior && prior.contentHTML === payload.contentHTML;
       var media = 'img, video, audio, iframe, object, embed, [src]';
       if (unchanged && prior.title === payload.title && prior.breadcrumbHTML === payload.breadcrumbHTML &&
-          !mainContent.querySelector(media + ', [data-mdpress-touched], .mdpress-inline-edit')) return;
+          !mainContent.querySelector(media + ', [data-mdpress-touched], .mdpress-inline-edit')) {
+        refreshSections();
+        return;
+      }
       // Media keep their address when their file changes in place, so an
       // unchanged page still loads its media again.
       var held = replacePageContent(payload, { media: unchanged ? media : '', breadcrumbHTML: prior && prior.breadcrumbHTML });
@@ -1407,6 +1706,7 @@
       updateActiveNavigation();
       ensureMermaid();
       document.dispatchEvent(new Event('reader-page-change'));
+      refreshSections();
       if (pages.active) {
         // It has turned to the same words.
       } else if (held && held.block && held.block.isConnected) {
@@ -1543,7 +1843,7 @@
     window.__mdpressShowRebuilt = async function() {
       if (pendingNavigation) return false;
       var address = new URL(window.location.href);
-      var prior = pageCache.get(pageKey(address));
+      var prior = shownPayload;
       pageCache.clear();
       pageRequests.clear();
       var payload = await fetchPagePayload(address, undefined, true).catch(function() { return null; });
@@ -1556,6 +1856,7 @@
         replacePageContent(payload, { media: '' });
         finalizeNavigation(address);
       }
+      refreshSections();
       pageCache.set(pageKey(address), payload);
       document.dispatchEvent(new Event('reader-book-rebuild'));
       return true;
@@ -1610,7 +1911,7 @@
       var chord = e.altKey && !e.shiftKey && e.ctrlKey !== e.metaKey;
       if (chord ? e.isComposing || e.keyCode === 229
         : e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !arrowsTurnPages() || readerOwnsKey(e)) return;
-      var link = document.querySelector(e.key === 'ArrowLeft' ? '.page-nav a.prev' : '.page-nav a.next');
+      var link = mainContent?.querySelector(e.key === 'ArrowLeft' ? '.page-nav a.prev' : '.page-nav a.next');
       if (!link) return;
       e.preventDefault();
       link.click();
@@ -1690,7 +1991,7 @@
       var chord = mac ? '\u2303 \u2325 ' : 'Ctrl Alt ';
       var list = [[__ui.search, [mac ? '\u2318 K' : 'Ctrl K', '/']]];
       [['prev', __ui.previous, '\u2190'], ['next', __ui.next, '\u2192']].forEach(function(turn) {
-        if (!document.querySelector('.page-nav a.' + turn[0])) return;
+        if (!mainContent?.querySelector('.page-nav a.' + turn[0])) return;
         list.push([turn[1], arrowsTurnPages() ? [turn[2], chord + turn[2]] : [chord + turn[2]]]);
       });
       if (pages.active) list.push([__ui.keyTurnPage, ['\u2190', '\u2192', 'j', 'k']]);
@@ -2250,7 +2551,7 @@
     function saveRecentPage() {
       if (readingShare) return;
       try {
-        var titleNode = document.querySelector('.chapter-title, .content h1');
+        var titleNode = mainContent?.querySelector('.chapter-title, h1');
         var title = titleNode ? titleNode.textContent.trim() : (document.title || '').replace(/\s+-\s+.*$/, '');
         var href = getFileFromPathname(window.location.pathname);
         if (href === 'index.html') return;
@@ -2327,7 +2628,7 @@
         if (searchMatches === ranges) showSearchMatch(ranges.indexOf(first), true);
       }, 350);
     }
-    document.addEventListener('reader-page-change', clearSearchMatches);
+    document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });
     document.addEventListener('keydown', function(e) { if (e.key === 'Escape') clearSearchMatches(); });
 
     function showSearchJumpNotice() {
@@ -2338,7 +2639,7 @@
         sessionStorage.removeItem(searchJumpKey);
         var query = JSON.parse(raw);
         if (!query) return;
-        var content = document.querySelector('.content');
+        var content = mainContent;
         if (!content) return;
         var target = location.hash ? hashTarget(location.hash) : content;
         if (!target) return;
@@ -2789,7 +3090,7 @@
         btn.setAttribute('aria-label', __ui.copy);
         wrapper.appendChild(btn);
       }
-      if (!unmeasured) mdpress.fitTallBlocks(document.querySelector('.content') || document, __ui);
+      if (!unmeasured) mdpress.fitTallBlocks(mainContent || document, __ui);
     }
     document.addEventListener('click', function(e) {
       var btn = e.target.closest('.copy-btn');
@@ -2884,7 +3185,7 @@
     // are no-ops on the initial load — wrap what the server rendered here,
     // the same way addCopyButtons() above handles the first page.
     wrapTables(document);
-    mdpress.wrapPhrases(document.querySelector('.content'));
+    mdpress.wrapPhrases(mainContent);
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
     // Measures the blocks in root, or only those that includes accepts.
@@ -3035,11 +3336,16 @@
       });
     }
     window.__setPages = choose;
+    // The first page is shown with its chapter, unless that takes long.
+    pages.hold(wanted);
     pages.start({
       wanted: wanted, ui: __ui,
       // Offered only where two pages have room.
-      fits: function(fits) { if (button) button.hidden = !fits; }
+      fits: function(fits) { if (button) button.hidden = !fits; },
+      join: joinChapter
     });
+    // Entering two pages brings in the rest of the chapter.
+    document.addEventListener('mdpress-pages', function() { completeChapter(1200); });
     // The first time the window has room for two pages, the header says so,
     // once ever. It takes free space in the header: no text is covered, and
     // none moves. Left alone, it goes away by itself.
@@ -3099,7 +3405,14 @@
       document.addEventListener('reader-page-change', offerHint);
       document.addEventListener('visibilitychange', offerHint);
     }
-    if (!pages.active) return;
-    if (languagePlace) pages.show(languagePlace);
-    else if (location.hash && !hasSavedScroll()) scrollToHashTarget(location.hash);
+    if (!pages.active) { pages.hold(false); return; }
+    function goToPlace() {
+      if (languagePlace) pages.show(languagePlace);
+      else if (location.hash && !hasSavedScroll()) scrollToHashTarget(location.hash);
+    }
+    goToPlace();
+    turnedAt = 0;
+    var opened = completeChapter(1200);
+    opened.then(function(joined) { if (joined && hasSavedScroll()) goTo(positions[visit]); });
+    Promise.race([opened, new Promise(function(done) { setTimeout(done, 700); })]).then(function() { pages.hold(false); });
   })();

@@ -69,9 +69,12 @@ enum ReaderSelectionBridge {
             const element = node => node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
             const clean = text => text.replace(/\s+/g, " ").trim();
 
+            // Two facing pages show the other sections of a chapter too.
+            const pageOf = node => node.closest("#main-content, #mdpress-leaves > .content");
+
             function sectionOf(node) {
                 let heading = "";
-                for (const candidate of document.querySelectorAll("#main-content :is(h1,h2,h3,h4,h5,h6)")) {
+                for (const candidate of pageOf(node).querySelectorAll("h1, h2, h3, h4, h5, h6")) {
                     if (!(candidate.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
                     heading = clean(candidate.textContent);
                 }
@@ -89,8 +92,7 @@ enum ReaderSelectionBridge {
                 if (selection.isCollapsed) return none("collapsed to a caret");
                 const range = selection.getRangeAt(0);
                 const start = element(range.startContainer), end = element(range.endContainer);
-                const main = document.getElementById("main-content");
-                if (!start || !end || !main?.contains(start) || !main.contains(end)) return none("outside the page text");
+                if (!start || !end || !pageOf(start) || !pageOf(end)) return none("outside the page text");
                 if (start.closest(excluded) || end.closest(excluded)) return none("in an editor or control");
                 const text = clean(selection.toString());
                 if (!text) return none("no text");

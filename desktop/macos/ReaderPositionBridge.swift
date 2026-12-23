@@ -71,8 +71,48 @@ enum ReaderPositionBridge {
     static let world = WKContentWorld.world(name: "mdpress-reading-position")
     static let messageName = "mdpressReadingPosition"
 
+    /// Two facing pages (pages.js) show the sections of a chapter, a page of
+    /// the book each, one after another in the columns of one box. The one
+    /// being read is #main-content.
+    static let facingPages = #"""
+        const sectionsShown = "#main-content, #mdpress-leaves > .content";
+        const sectionOf = node => (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.(sectionsShown) ?? null;
+        function paged() {
+            const root = document.documentElement;
+            const article = root.classList.contains("two-pages") && document.getElementById("main-content");
+            if (!article) return null;
+            const content = document.getElementById("mdpress-leaves") ?? article;
+            const style = getComputedStyle(root);
+            const size = name => parseFloat(style.getPropertyValue(name));
+            const tall = size("--page-tall");
+            const wide = size("--page-column") + size("--page-gap");
+            return { content, box: content.getBoundingClientRect(), tall, wide, spread: Math.round(content.scrollLeft / wide / 2) };
+        }
+        function columnOf(pages, { left }) {
+            return Math.floor((left - pages.box.left + pages.content.scrollLeft) / pages.wide + .1);
+        }
+        // The first and the last pair of pages with text of a section on them.
+        function spreadsOf(pages, section) {
+            const blocks = Array.from(section.children).filter(block =>
+                !block.matches(".page-nav, .page-foot, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden]"));
+            const shown = block => block.getClientRects().length;
+            const first = blocks.find(shown);
+            const last = blocks.reverse().find(shown);
+            if (!first) return { first: 0, last: 0 };
+            return { first: Math.floor(columnOf(pages, first.getClientRects()[0]) / 2),
+                     last: Math.floor(columnOf(pages, Array.from(last.getClientRects()).at(-1)) / 2) };
+        }
+        // Shows a pair of pages, and lets the page know at once: it hears of
+        // a scroll only when the next frame is drawn.
+        function showSpread(pages, spread) {
+            pages.content.scrollLeft = spread * 2 * pages.wide;
+            pages.content.dispatchEvent(new Event("scroll"));
+        }
+        """#
+
     static let script = WKUserScript(source: #"""
         (() => {
+            \#(facingPages)
             const headings = "#main-content :is(h1, h2, h3, h4, h5, h6)[id]";
             const passages = "#main-content :is(p, pre, figcaption, li:not(:has(li, p, pre)))";
             const graphemes = new Intl.Segmenter();
@@ -84,36 +124,33 @@ enum ReaderPositionBridge {
             let pendingEdit;
             let manuscriptLinkHint;
             const readingInset = () => (document.querySelector(".page-header")?.offsetHeight ?? 0) + 12;
-            // Two facing pages (pages.js) are columns that move sideways. Here
-            // they are taken as if each stood below the one before, so a place
-            // means the same as on the scrolling page.
-            function paged() {
-                const root = document.documentElement;
-                const content = root.classList.contains("two-pages") && document.getElementById("main-content");
-                if (!content) return null;
-                const style = getComputedStyle(root);
-                const size = name => parseFloat(style.getPropertyValue(name));
-                const tall = size("--page-tall");
-                const wide = size("--page-column") + size("--page-gap");
-                return { content, box: content.getBoundingClientRect(), tall, wide, spread: Math.round(content.scrollLeft / wide / 2) };
-            }
-            function maxScroll() {
+            const main = () => document.getElementById("main-content");
+            // Two facing pages are columns that move sideways. Here they are
+            // taken as if each stood below the one before, from the first with
+            // text of the section, so a place means the same as on the
+            // scrolling page, which shows that section alone.
+            function maxScroll(section = main()) {
                 const pages = paged();
                 if (!pages) return document.scrollingElement.scrollHeight - window.innerHeight;
-                return (Math.ceil(pages.content.scrollWidth / pages.wide / 2 - .1) - 1) * 2 * pages.tall;
+                const { first, last } = spreadsOf(pages, section);
+                return (last - first) * 2 * pages.tall;
             }
-            function scrolled() {
+            function scrolled(section = main()) {
                 const pages = paged();
-                return pages ? pages.spread * 2 * pages.tall : window.scrollY;
+                return pages ? (pages.spread - spreadsOf(pages, section).first) * 2 * pages.tall : window.scrollY;
+            }
+            // The page makes the section with the focus the one being read.
+            function enterSection(node) {
+                const section = sectionOf(node);
+                if (section && section !== main()) node.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+                return !!section && section === main();
             }
             // Where an element or a range is, from the top of the window.
             function boundsOf(target) {
                 const pages = paged();
                 const boxes = pages && target.getClientRects();
                 if (!boxes?.length) return target.getBoundingClientRect();
-                const topOf = ({ left, top }) =>
-                    (Math.floor((left - pages.box.left + pages.content.scrollLeft) / pages.wide + .1) - pages.spread * 2) * pages.tall
-                    + top - pages.box.top + readingInset();
+                const topOf = box => (columnOf(pages, box) - pages.spread * 2) * pages.tall + box.top - pages.box.top + readingInset();
                 const last = boxes[boxes.length - 1];
                 const top = topOf(boxes[0]);
                 const bottom = topOf(last) + last.height;
@@ -174,24 +211,26 @@ enum ReaderPositionBridge {
                     .map(node => node.textContent).join(""));
             }
 
-            function capture(includePassage = false) {
-                const chapter = document.querySelector("#main-content [data-reader-chapter]");
+            // The place in the section being read, or in another one shown.
+            function capture(includePassage = false, section = main()) {
+                const chapter = section?.querySelector("[data-reader-chapter]");
                 if (!session || !chapter) return null;
-                const scroll = Math.max(0, scrolled());
+                const scroll = Math.max(0, scrolled(section));
                 const inset = readingInset();
                 let anchor;
-                for (const heading of document.querySelectorAll(headings)) {
+                // An id that two sections share is put aside in one of them.
+                for (const heading of section.querySelectorAll(":is(h1, h2, h3, h4, h5, h6):is([id], [data-held-id])")) {
                     const top = boundsOf(heading).top;
                     if (top > inset) break;
                     anchor = { heading, top };
                 }
-                const extent = maxScroll();
+                const extent = maxScroll(section);
                 return {
                     session,
                     url: location.href,
                     chapter: chapter.dataset.readerChapter,
                     chapterTitle: chapter.dataset.readerTitle,
-                    anchor: anchor?.heading.id ?? null,
+                    anchor: anchor ? anchor.heading.id || anchor.heading.dataset.heldId : null,
                     sectionTitle: sectionTitle(anchor?.heading) || null,
                     offset: anchor ? inset - anchor.top : scroll,
                     fraction: extent > 0 ? Math.min(scroll / extent, 1) : 0,
@@ -215,7 +254,7 @@ enum ReaderPositionBridge {
             function manuscriptLink(target) {
                 if (!manuscriptLinkHint || target.closest?.(notSelectable + ", aside")) return null;
                 const link = target.closest?.(renderedLink);
-                return link?.closest("#main-content [data-mdpress-inline]") && link.textContent.trim() ? link : null;
+                return sectionOf(link?.closest("[data-mdpress-inline]")) && link.textContent.trim() ? link : null;
             }
 
             function followLink(href) {
@@ -446,6 +485,8 @@ enum ReaderPositionBridge {
                 const { node, from: offset } = nodes[0];
                 const block = node.parentElement.closest(editBlocks);
                 const lastBlock = nodes.at(-1).node.parentElement.closest(editBlocks);
+                // The reader can have turned to another section since.
+                if (block && sectionOf(block) === sectionOf(lastBlock)) enterSection(block);
                 if (!block?.closest("#main-content") || !lastBlock || node.parentElement.closest(notSelectable)) return;
                 let span = null;
                 if (lastBlock !== block) {
@@ -472,9 +513,12 @@ enum ReaderPositionBridge {
             // it, the caret at its end or start, or for Up and Down as near
             // as its lines allow to where the caret was across the page.
             window.__mdpressEditAdjacent = (from, forward, x) => {
-                const article = from?.closest("#main-content");
+                const article = sectionOf(from);
                 if (!article) return false;
-                const blocks = Array.from(article.querySelectorAll("[data-mdpress-inline]")).filter(block =>
+                // Facing pages go on into the next section of the chapter.
+                const pages = paged();
+                const page = pages?.content ?? article;
+                const blocks = Array.from(page.querySelectorAll("[data-mdpress-inline]")).filter(block =>
                     !block.contains(from) && !from.contains(block) && !block.closest(".mdpress-inline-edit") &&
                     block.getClientRects().length &&
                     !!(from.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) === forward);
@@ -490,25 +534,23 @@ enum ReaderPositionBridge {
                     let node = forward ? texts[0] : texts.at(-1);
                     let offset = forward ? 0 : node.length;
                     // Where the page scrolls sideways, the caret goes with it.
-                    const scrolled = article.scrollLeft;
+                    const scrolled = page.scrollLeft;
                     block.scrollIntoView({ block: "nearest" });
-                    const startX = x === undefined ? undefined : x + scrolled - article.scrollLeft;
+                    const startX = x === undefined ? undefined : x + scrolled - page.scrollLeft;
                     if (x !== undefined) {
                         const lines = document.createRange();
                         lines.selectNodeContents(block);
                         const rects = Array.from(lines.getClientRects()).filter(rect => rect.width > 0);
                         const line = forward ? rects[0] : rects.at(-1);
                         // The next block may be on another page, beside this one.
-                        const pages = document.documentElement.classList.contains("two-pages") && getComputedStyle(article);
-                        const pitch = pages ? parseFloat(pages.columnWidth) + parseFloat(pages.columnGap) : 0;
-                        const left = article.getBoundingClientRect().left;
-                        const page = at => pitch ? Math.floor((at - left) / pitch) * pitch : 0;
-                        const caret = line && document.caretRangeFromPoint(startX - page(startX) + page(line.left + 1), line.top + line.height / 2);
+                        const column = at => pages ? Math.floor((at - pages.box.left) / pages.wide) * pages.wide : 0;
+                        const caret = line && document.caretRangeFromPoint(startX - column(startX) + column(line.left + 1), line.top + line.height / 2);
                         if (caret && texts.includes(caret.startContainer)) {
                             node = caret.startContainer;
                             offset = caret.startOffset;
                         }
                     }
+                    if (!enterSection(block)) return false;
                     const request = editAt(node.parentElement.closest(editBlocks) ?? block, node, offset);
                     if (!request) continue;
                     return !!window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position);
@@ -540,16 +582,30 @@ enum ReaderPositionBridge {
                 ]);
             }
 
+            // Facing pages opened with one section get the rest of its chapter
+            // a moment later, and the page keeps the reader's place in it only
+            // if they have not moved. Returns null when there is no more.
+            function chapterJoined() {
+                const pages = paged();
+                const files = pages && main().querySelector(":scope > [data-reader-sections]");
+                if (!files || pages.content.querySelectorAll(":scope > .content").length > 1) return null;
+                return Promise.race([
+                    // Laid out right after this.
+                    new Promise(resolve => document.addEventListener("mdpress-chapter", () => setTimeout(resolve), { once: true })),
+                    new Promise(resolve => setTimeout(resolve, 400))
+                ]);
+            }
+
             // Runs show once the page has its final layout, unless a later
             // call takes over first.
             let showing = 0;
-            function whenSettled(show) {
+            function whenSettled(show, first = false) {
                 // A new chapter is laid out no further than its first screens
                 // until those have been drawn.
                 document.querySelector(".page-rest")?.classList.remove("page-rest");
                 const turn = ++showing;
-                const loaded = picturesLoaded();
-                return loaded ? loaded.then(() => turn === showing && show()) : show();
+                const loaded = [first ? chapterJoined() : null, picturesLoaded()].filter(Boolean);
+                return loaded.length ? Promise.all(loaded).then(() => turn === showing && show()) : show();
             }
 
             function restore(saved) {
@@ -581,7 +637,8 @@ enum ReaderPositionBridge {
             function scrollTo(top) {
                 const pages = paged();
                 if (pages) {
-                    pages.content.scrollLeft = Math.floor(top / (2 * pages.tall) + .01) * 2 * pages.wide;
+                    const { first, last } = spreadsOf(pages, main());
+                    showSpread(pages, Math.max(first, Math.min(last, first + Math.floor(top / (2 * pages.tall) + .01))));
                     return;
                 }
                 const style = document.documentElement.style;
@@ -679,6 +736,7 @@ enum ReaderPositionBridge {
                 return true;
             };
             window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
+                const first = !session;
                 window.__mdpressConfigureInline?.(inline);
                 manuscriptLinkHint = inline?.linkHint;
                 const show = () => {
@@ -688,7 +746,7 @@ enum ReaderPositionBridge {
                     editDelay = clickDelay;
                     return report();
                 };
-                return saved || hit ? whenSettled(show) : show();
+                return saved || hit ? whenSettled(show, first) : show();
             };
             // The page can swap its text for another chapter's instead of
             // loading it. The app says beforehand what a page it loads is told
@@ -698,7 +756,9 @@ enum ReaderPositionBridge {
             window.__mdpressPrepareTurn = (address, ...start) => { turn = { path: new URL(address).pathname, start }; };
             window.__mdpressTurned = () => turned;
             document.addEventListener("reader-page-change", event => {
-                if (turn?.path !== location.pathname) return scheduleReport();
+                // A reader who turned into the next section of the chapter is
+                // on the same page still, with nothing to restore.
+                if (event.detail?.beside || turn?.path !== location.pathname) return scheduleReport();
                 const [id, saved, hit, ...settings] = turn.start;
                 turn = undefined;
                 clearTimeout(pendingEdit);
@@ -728,6 +788,10 @@ enum ReaderPositionBridge {
                 return whenSettled(() => revealSearch(hit) && report());
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
+            // Facing pages may still be on their way when they say they turned.
+            document.addEventListener("scroll", event => {
+                if (event.target === paged()?.content) scheduleReport();
+            }, { passive: true, capture: true });
             // While an editor has focus, WebKit offers a press to the input
             // method before the page. A quick tap's release can then arrive
             // first, and no click follows that pair: the late press is the click.

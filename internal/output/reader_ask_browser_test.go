@@ -384,7 +384,7 @@ const readerAskFixture = `<!doctype html><html><body><main><h2 id="delivery">Del
 const host=document.querySelector('aside'), page=location.pathname.includes('two')?'two':'one';
 document.body.dataset.page=page;
 window.mdpressReader={bookId:'book',version:'1',askKeys:{local:'mdpress:reader:ollama:book:'+location.origin+'/',cloud:'mdpress:reader:cloud:book:book:'+location.origin+'/'},root:location.origin+'/',chapterUrl:location.origin+'/'+page+'.html',
-  chapterId:page,chapterTitle:page,chapterNumber:page==='two'?2:1,article:document.querySelector('main'),t:(a,b)=>a,
+  chapterId:page,chapterTitle:page,chapterNumber:page==='two'?2:1,article:document.querySelector('main'),show:(el,how)=>el.scrollIntoView(how),t:(a,b)=>a,
   openPanel:()=>{document.dispatchEvent(new Event('reader-panel-close'));host.replaceChildren();return host},
   closePanel:()=>{document.dispatchEvent(new Event('reader-panel-close'));host.replaceChildren()},
   headingFor:()=>({id:'delivery',label:'Delivery',url:location.origin+'/two.html#delivery'})};

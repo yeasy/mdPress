@@ -1,7 +1,7 @@
 /* These controls are added only to the author's local editing preview. */
 a.mdpress-editable-link { cursor: text; }
 .mdpress-link-keys :is(a.mdpress-editable-link,.mdpress-inline-edit [data-link-target]) { cursor: pointer; text-decoration: underline; }
-#main-content:has([data-mdpress-editable]) [data-mdpress-inline] :is(.mermaid-diagram,.plantuml-diagram,.mermaid) { cursor: pointer; }
+#mdpress-leaves > .content:has([data-mdpress-editable]) [data-mdpress-inline] :is(.mermaid-diagram,.plantuml-diagram,.mermaid) { cursor: pointer; }
 :is(.mdpress-edit-trigger,.mdpress-title-trigger) {
   display: inline-flex; align-items: center; justify-content: center; gap: .28rem;
   vertical-align: middle; min-width: 28px; min-height: 28px; margin-inline-start: .5rem;
@@ -131,7 +131,7 @@ a.mdpress-editable-link { cursor: text; }
   .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-title-trigger, .mdpress-title-status, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
-#main-content.mdpress-selection-painted { isolation: isolate; }
+#mdpress-leaves.mdpress-selection-painted > .content { isolation: isolate; }
 .mdpress-selection-backdrop {
   /* Two facing pages give what stands in the chapter a margin of one line. */
   position: fixed; inset: 0; margin: 0 !important; z-index: -1; pointer-events: none;

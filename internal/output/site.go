@@ -424,6 +424,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// rendered and written in parallel: a 300-chapter book spent most of a
 	// rebuild here, one page at a time, and the desktop app rebuilds the book
 	// on every save.
+	sections := chapterSections(g.Chapters)
 	err = forEachPage(flatPages, func(i int) error {
 		page := flatPages[i]
 		if reused[i] != nil {
@@ -494,6 +495,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			KaTeXStylesheet:  relativeSiteHref(page.Filename, katexStylesheet),
 			ScriptLink:       relativeSiteHref(page.Filename, shared.script),
 			ActiveFile:       page.Filename,
+			ChapterFiles:     sections[page.Filename],
 			HeadTitle:        siteHeadTitle(headTitles[page.Filename], g.Meta.Title),
 			CanonicalURL:     canonical,
 			TotalPages:       len(flatPages),
@@ -579,6 +581,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ScriptLink:       shared.script,
 			ActiveFile:       "index.html",
 			NavFile:          firstPage.Filename,
+			ChapterFiles:     sections[firstPage.Filename],
 			// The site root is the book, not its first chapter: titling it
 			// "Preface - My Book" wastes the most valuable search result.
 			HeadTitle:    siteHeadTitle("", g.Meta.Title),
@@ -805,6 +808,9 @@ type pageData struct {
 	// NavFile is the chapter filename the sidebar should highlight. It differs
 	// from ActiveFile only on index.html, which re-serves the first chapter.
 	NavFile string
+	// ChapterFiles is a JSON list of the pages that make up this page's
+	// chapter, for reading them on in two facing pages (site_sections.go).
+	ChapterFiles string
 	// HeadTitle is the full <title>/og:title text.
 	HeadTitle string
 	// OGImageURL is the absolute image URL for social-share cards (og:image).

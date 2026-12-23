@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- With two facing pages, a chapter reads on from its introduction through all of its sections, as in a printed book. Each section used to start on a page of its own and could leave more than a page empty before it; now only a new chapter does. Page numbers count the whole chapter, and the address, the contents and the name in the header follow the section you are reading. Editing, notes and bookmarks work in every section on the page.
+
 ---
 
 ## [0.37.0] - 2026-12-23

@@ -213,7 +213,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
    the :has() selector is a progressive enhancement for the same state. */
 .main-body.toc-collapsed,
 .main-body:has(> .page-toc.toc-hidden),
-.main-body:not(:has(> .content :is(h2,h3,h4)[id])) {
+.main-body:not(:has(#main-content :is(h2,h3,h4)[id])) {
   grid-template-columns: minmax(0, 1fr);
 }
 .content {

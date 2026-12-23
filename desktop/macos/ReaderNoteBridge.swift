@@ -4,10 +4,17 @@ import WebKit
 enum ReaderNoteBridge {
     static let script = WKUserScript(source: #"""
         (() => {
-            const blocks = "#main-content :is(p, li:not(:has(p, li)), th:not(:has(p)), td:not(:has(p)))";
+            // Two facing pages show the other sections of a chapter around
+            // #main-content, each a page of the book with notes of its own.
+            const sections = "#main-content, #mdpress-leaves > .content";
+            const blocks = `:is(${sections}) :is(p, li:not(:has(p, li)), th:not(:has(p)), td:not(:has(p)))`;
             const excluded = "nav, aside, pre, form, .page-meta, .build-meta, [aria-hidden='true']";
             const notesStyle = "mdpress-native-note";
-            const noteBlocks = () => Array.from(document.querySelectorAll(blocks)).filter(block => !block.closest(excluded));
+            const noteBlocks = section => Array.from((section ?? document).querySelectorAll(blocks)).filter(block => !block.closest(excluded));
+            const textBlocks = section => noteBlocks(section).map((block, paragraph) => ({ block, paragraph, ...textIn(block) }));
+            const pageOf = section => section?.querySelector("[data-reader-chapter]");
+            const isIn = (note, page) => note.source && page.dataset.readerSource
+                ? note.source === page.dataset.readerSource : note.chapter === page.dataset.readerChapter;
             const nodeElement = node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
             const excerpt = value => value.trim().replace(/\s+/g, " ").slice(0, 160);
 
@@ -32,12 +39,14 @@ enum ReaderNoteBridge {
             }
 
             function capture() {
-                const position = window.__mdpressCapturePosition?.();
                 const selection = window.getSelection();
-                if (!position || !selection?.rangeCount || selection.isCollapsed) return null;
+                if (!selection?.rangeCount || selection.isCollapsed) return null;
                 const range = selection.getRangeAt(0);
                 const block = nodeElement(range.startContainer)?.closest(blocks);
-                const paragraph = noteBlocks().indexOf(block);
+                const section = block?.closest(sections);
+                const position = section && window.__mdpressCapturePosition?.(false, section);
+                if (!position) return null;
+                const paragraph = noteBlocks(section).indexOf(block);
                 if (paragraph < 0 || block !== nodeElement(range.endContainer)?.closest(blocks)) return null;
                 const raw = range.toString();
                 const quote = raw.trim();
@@ -54,13 +63,13 @@ enum ReaderNoteBridge {
                     start = first.value;
                 }
                 let heading;
-                for (const candidate of document.querySelectorAll("#main-content :is(h1,h2,h3,h4,h5,h6)[id]")) {
+                for (const candidate of section.querySelectorAll(":is(h1,h2,h3,h4,h5,h6):is([id],[data-held-id])")) {
                     if (!(candidate.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
                     heading = candidate;
                 }
-                const page = document.querySelector("#main-content [data-reader-chapter]");
+                const page = pageOf(section);
                 return {
-                    position: { ...position, anchor: heading?.id ?? null,
+                    position: { ...position, anchor: heading ? heading.id || heading.dataset.heldId : null,
                         sectionTitle: heading ? excerpt(textIn(heading).text) : position.sectionTitle,
                         offset: heading ? Math.max(0, window.__mdpressBounds(block).top - window.__mdpressBounds(heading).top) : position.offset },
                     source: page?.dataset.readerSource ?? null,
@@ -110,10 +119,9 @@ enum ReaderNoteBridge {
             }
 
             function render(notes) {
-                const article = document.getElementById("main-content");
-                const page = article?.querySelector("[data-reader-chapter]");
-                if (!page) return;
-                for (const mark of article.querySelectorAll("mark[data-mdpress-native-note]")) {
+                const articles = Array.from(document.querySelectorAll(sections)).filter(pageOf);
+                if (!articles.length) return;
+                for (const mark of document.querySelectorAll("mark[data-mdpress-native-note]")) {
                     const parent = mark.parentNode;
                     mark.replaceWith(...mark.childNodes);
                     parent.normalize();
@@ -129,11 +137,12 @@ enum ReaderNoteBridge {
                         + "[data-mdpress-note-block]:focus:not([data-mdpress-keyboard-focus]) { outline: none; }";
                     document.head.append(style);
                 }
-                const paragraphs = noteBlocks().map((block, paragraph) => ({ block, paragraph, ...textIn(block) }));
-                setupKeyboardSelection(paragraphs);
-                const current = notes.filter(note => note.source && page.dataset.readerSource
-                    ? note.source === page.dataset.readerSource : note.chapter === page.dataset.readerChapter);
-                const positions = current.map(note => resolve(note, paragraphs)).filter(Boolean);
+                setupKeyboardSelection();
+                const positions = articles.flatMap(section => {
+                    const current = notes.filter(note => isIn(note, pageOf(section)));
+                    const paragraphs = current.length ? textBlocks(section) : [];
+                    return current.map(note => resolve(note, paragraphs)).filter(Boolean);
+                });
                 if (CSS.highlights && typeof Highlight === "function") {
                     CSS.highlights.set("mdpress-native-notes", new Highlight(...positions.map(rangeFor).filter(Boolean)));
                     return;
@@ -172,8 +181,9 @@ enum ReaderNoteBridge {
             }
 
             function reveal(note) {
-                const paragraphs = noteBlocks().map((block, paragraph) => ({ block, paragraph, ...textIn(block) }));
-                const location = resolve(note, paragraphs);
+                const main = document.getElementById("main-content");
+                const section = [main, ...document.querySelectorAll(sections)].find(section => pageOf(section) && isIn(note, pageOf(section)));
+                const location = resolve(note, textBlocks(section ?? main));
                 if (!location) return false;
                 const range = rangeFor(location);
                 if (!range) return false;
@@ -190,20 +200,24 @@ enum ReaderNoteBridge {
                 return true;
             }
 
-            function setupKeyboardSelection(paragraphs) {
-                let first;
-                let hasTabStop = false;
-                for (const { block } of paragraphs) {
-                    if (!block.hasAttribute("tabindex")) {
-                        block.dataset.mdpressNoteBlock = "";
-                        block.tabIndex = -1;
-                        block.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight");
-                    }
-                    if (!block.hasAttribute("data-mdpress-note-block")) continue;
-                    first ??= block;
-                    hasTabStop ||= block.tabIndex === 0;
+            function setupKeyboardSelection() {
+                for (const block of noteBlocks()) {
+                    if (block.hasAttribute("tabindex")) continue;
+                    block.dataset.mdpressNoteBlock = "";
+                    block.tabIndex = -1;
+                    block.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight");
                 }
-                if (first && !hasTabStop) first.tabIndex = 0;
+                placeTabStop();
+            }
+
+            // The Tab key goes to one paragraph, in the section being read.
+            function placeTabStop() {
+                const all = Array.from(document.querySelectorAll("[data-mdpress-note-block]"));
+                const own = all.filter(block => block.closest("#main-content"));
+                const stop = own.find(block => block.tabIndex === 0) ?? own[0];
+                for (const block of all) {
+                    if (block.tabIndex !== (block === stop ? 0 : -1)) block.tabIndex = block === stop ? 0 : -1;
+                }
             }
 
             let keyboardFocus = false;
@@ -221,7 +235,7 @@ enum ReaderNoteBridge {
                 if (!active.matches?.("[data-mdpress-note-block]") || event.metaKey || event.ctrlKey || event.altKey) return;
                 const selection = window.getSelection();
                 if (!event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-                    const paragraphs = noteBlocks();
+                    const paragraphs = noteBlocks().filter(block => block.getClientRects().length);
                     const next = paragraphs[paragraphs.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1)];
                     if (next) {
                         event.preventDefault();
@@ -249,7 +263,10 @@ enum ReaderNoteBridge {
             window.__mdpressCaptureNoteTarget = capture;
             let shown;
             window.__mdpressRenderNotes = notes => { shown = notes; render(notes); };
-            document.addEventListener("reader-page-change", () => { if (shown) render(shown); });
+            const renderAgain = () => { if (shown) render(shown); };
+            document.addEventListener("reader-page-change", event => { if (!event.detail?.beside) renderAgain(); });
+            document.addEventListener("mdpress-chapter", renderAgain);
+            document.addEventListener("mdpress-section", placeTabStop);
             window.__mdpressRevealNote = reveal;
         })()
         """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: ReaderPositionBridge.world)

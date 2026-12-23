@@ -53,7 +53,7 @@ Click a cell to edit a table where it stands. The table keeps its look and its c
 
 While editing a paragraph, press Return to start a new one (mdPress adds the blank line Markdown needs) and Shift+Return to break the line inside it. In a list item, Return starts the next item with its marker or number, and Return on an empty item ends the list.
 
-Where the preview can be edited, a bare arrow key only moves the caret and never turns the page. To go to the previous or next chapter, press ⌃⌥← / ⌃⌥→ on Mac, or Ctrl+Alt+← / Ctrl+Alt+→ on Windows or Linux. Press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux), to see the shortcuts the page offers. A published site still changes chapters with ← / →. With [two facing pages](output-formats.md#two-facing-pages), ← / → turn the pages everywhere; the chapter is one column while you edit.
+Where the preview can be edited, a bare arrow key only moves the caret and never turns the page. To go to the previous or next chapter, press ⌃⌥← / ⌃⌥→ on Mac, or Ctrl+Alt+← / Ctrl+Alt+→ on Windows or Linux. Press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux), to see the shortcuts the page offers. A published site still changes chapters with ← / →. With [two facing pages](output-formats.md#two-facing-pages), ← / → turn the pages everywhere, and you edit in the pages.
 
 You can read without leaving the keyboard: `j` / `k` scroll, `d` / `u` move half a page, and `g g` / `G` go to the top and bottom. After you search with `/` or ⌘K and open a result, the words you searched for are marked on the page; `n` / `N` step to the next and previous match, and Escape clears the marks. These keys apply only when no field or editor has the focus.
 

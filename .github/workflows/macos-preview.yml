@@ -198,7 +198,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderDocumentDock,ReaderLook,ReaderPositionBridge,ReaderSplitPosition,ReaderTabContextMenu,ReaderToolbar,ReadingHistory}.swift \
             "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
             -o "$RUNNER_TEMP/reader-split-workflows"
           "$RUNNER_TEMP/reader-split-workflows"

@@ -51,6 +51,8 @@ func TestSiteLiveReloadKeepsScrollSpy(t *testing.T) {
 		})()`),
 		chromedp.Poll[chromedp.Void](`location.pathname === '/intro.html' && !!document.querySelector('.content h2#beta')`),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload()`, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		// The headings have no place until the whole chapter is laid out.
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.page-rest')`),
 		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, document.getElementById('beta').getBoundingClientRect().top + window.scrollY - 100)`),
 		chromedp.Poll[chromedp.Void](`document.querySelector('.nav-heading.active')?.dataset.target === 'beta'`),
 	); err != nil {

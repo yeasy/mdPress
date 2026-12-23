@@ -3,7 +3,8 @@ import SwiftUI
 import WebKit
 
 /// A chapter read as two facing pages keeps its place: across a turn, a change
-/// of width, a bookmark, and an edit, which is made in the pages.
+/// of width, a bookmark, and an edit, which is made in the pages. The sections
+/// of a chapter follow one another there, each still a page of the book.
 @main
 struct ReaderTwoPagesWorkflows {
     @MainActor
@@ -12,6 +13,7 @@ struct ReaderTwoPagesWorkflows {
         Task {
             do {
                 try await verify()
+                try await verifySections()
                 exit(EXIT_SUCCESS)
             } catch {
                 print(error)
@@ -72,10 +74,11 @@ struct ReaderTwoPagesWorkflows {
         try await require(first, view, "The mark leads to its pages")
 
         // Narrow, wide again: the same words, whichever way they are laid out.
+        // The end of the passage before may stand above this one.
         window.setContentSize(NSSize(width: 760, height: 800))
         try await wait("one column") { await !paged(view) }
         let narrow = try await javascript(view, "return Math.round([...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith('\(first)')).getBoundingClientRect().top);") as? Int ?? -9999
-        try require(abs(narrow) < 200, "In a narrow window the same passage is at the top: \(narrow)")
+        try require(abs(narrow) < 300, "In a narrow window the same passage is at the top: \(narrow)")
         window.setContentSize(NSSize(width: 1400, height: 800))
         try await wait("two pages again") { await paged(view) }
         try await require(first, view, "Wide again")
@@ -98,7 +101,7 @@ struct ReaderTwoPagesWorkflows {
             try await press(.rightArrow, in: window, view)
         }
         let start = try await firstPassage(view)
-        let passages = try await javascript(view, places + "return passages().map(p => p.textContent.match(/^第 \\d+ 段。/)[0]);") as? [String] ?? []
+        let passages = try await javascript(view, places + "return passages().map(p => p.textContent.match(/^.*?第 \\d+ 段。/)[0]);") as? [String] ?? []
         try require(passages.count > 3, "Passages on the pages: \(passages)")
         var divided = 0
         for passage in passages {
@@ -134,6 +137,189 @@ struct ReaderTwoPagesWorkflows {
         try await wait("the scrolling page") { await !paged(view) }
         try await hintOnce(actions, reader: window, view)
         print("Reader two pages workflows passed")
+    }
+
+    /// A chapter of an opening page and three sections, the second in a folder of its own.
+    @MainActor
+    private static func verifySections() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("mdpress-sections-\(UUID())", isDirectory: true)
+        let book = root.appendingPathComponent("Book", isDirectory: true)
+        try files.createDirectory(at: book.appendingPathComponent("more"), withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let write = { (name: String, title: String, count: Int) in
+            let text = (1...count).map { part in
+                (part == 2 ? "## 小结\n\n" : "") + "\(title)第 \(part) 段。" + (0...part % 3 + 1).map { "这是\(title)的第 \(part * 10 + $0) 句文字，读者翻过一页以后仍在同一章里。" }.joined()
+            }
+            try "# \(title)\n\n\(text.joined(separator: "\n\n"))\n".write(to: book.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try write("README.md", "开篇", 3)
+        try write("first.md", "甲节", 22)
+        try write("more/second.md", "乙节", 4)
+        try write("third.md", "丙节", 60)
+        try write("next.md", "下一章", 6)
+        try "# Summary\n\n- [开篇](README.md)\n  - [甲节](first.md)\n  - [乙节](more/second.md)\n  - [丙节](third.md)\n- [下一章](next.md)\n"
+            .write(to: book.appendingPathComponent("SUMMARY.md"), atomically: true, encoding: .utf8)
+        let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let site = try await engine.makePreview(book: book)
+        defer { try? files.removeItem(at: site.deletingLastPathComponent()) }
+
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: ReaderPageLayout.twoPagesPreference)
+        defer { defaults.removeObject(forKey: ReaderPageLayout.twoPagesPreference) }
+        let snapshot = try FolderProjectSnapshot.scan(in: book)
+        var saved: [String] = []
+        let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: true,
+                                           storage: root.appendingPathComponent("drafts")) { source, _ in saved.append(source) }
+        let actions = ReaderActions()
+        var reported: [ReadingPosition] = []
+        let note = { (chapter: String, source: String, title: String) in
+            ReaderNote(target: ReaderNoteTarget(position: ReadingPosition(chapter: chapter), source: source, quote: "\(title)第 1 段",
+                                                before: "", after: "", paragraph: 0, start: 0))
+        }
+        let notes = [note("first.html", "first.md", "甲节"), note("more/second.html", "more/second.md", "乙节"),
+                     // Not a passage of its section, though the chapter has one.
+                     note("third.html", "third.md", "甲节")]
+        let window = mount(LocalBookReader(directory: site, actions: actions, position: ReadingPosition(chapter: "index.html"),
+                                           notes: notes, inlineEdits: edits, onPositionChange: { reported.append($0) }))
+        defer { unmount(window) }
+        let view = try await loadedView(actions)
+        try await joined(view)
+        _ = try await javascript(view, "window.sameDocument = true; return null;")
+        try await wait("the notes of both sections") {
+            (try? await javascript(view, "return CSS.highlights ? CSS.highlights.get('mdpress-native-notes')?.size : 2;")) as? Int == 2
+        }
+
+        // Turning on goes from section to section, and the app follows.
+        try await wait("the opening page") { reported.last?.chapter == "index.html" }
+        var places: [String: ReadingPosition] = [:], starts: [String: String] = [:]
+        for _ in 0..<16 where places["third.html"] == nil || (places["third.html"]?.fraction ?? 0) == 0 {
+            try await press(.rightArrow, in: window, view)
+            guard let place = await actions.captureBookmarkPosition() else { throw Failure("No place after a turn") }
+            try await wait("word of the turn") { reported.last?.chapter == place.chapter && reported.last?.offset == place.offset }
+            try require(view.url?.path == "/" + place.chapter, "The address follows: \(view.url?.path ?? "")")
+            places[place.chapter] = place
+            starts[place.chapter] = try await firstPassage(view)
+        }
+        guard let first = places["first.html"], let third = places["third.html"] else { throw Failure("Sections passed: \(places.keys)") }
+        try require(first.chapterTitle == "甲节" && (first.fraction ?? 0) > 0, "A place in the first section: \(first)")
+        try require(third.chapterTitle == "丙节" && (0.01..<0.5).contains(third.fraction ?? 0) && third.passage?.hasPrefix("丙节") == true,
+                    "A place near the start of the third section: \(third)")
+        try require(third.anchor != nil && third.sectionTitle == "小结", "A heading that other sections have too: \(third)")
+
+        // The places lead back, within the page, on the scrolling page, and in a new reader.
+        for place in [first, third, first] {
+            try require(await go(actions, place), "To a place in \(place.chapter)")
+            try await require(starts[place.chapter] ?? "", view, "The place in \(place.chapter)")
+            try require(view.url?.path == "/" + place.chapter, "The address of \(place.chapter)")
+            guard let now = await actions.captureBookmarkPosition() else { throw Failure("No place") }
+            try require(now.isSameLocation(as: place) && now.fraction == place.fraction, "The same place: \(place), \(now)")
+        }
+        try require(await go(actions, third), "Back to the third section")
+        let split = await ReaderSplitPosition.capture(in: window.contentView!)
+        try require(await go(actions, ReadingPosition(chapter: "third.html")), "The start of the third section")
+        try require(await split.restore(in: window.contentView!), "Restore the place of a split")
+        try await require(starts["third.html"] ?? "", view, "The place of a split")
+        try require(try await javascript(view, "return window.sameDocument === true;") as? Bool == true, "All of it in one page")
+
+        window.setContentSize(NSSize(width: 760, height: 800))
+        try await wait("one column") { await !paged(view) }
+        let top = try await javascript(view, "return Math.round([...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith('\(starts["third.html"] ?? "")')).getBoundingClientRect().top);") as? Int ?? -9999
+        try require(abs(top) < 300, "The passage of the section on the scrolling page: \(top)")
+        window.setContentSize(NSSize(width: 1400, height: 800))
+        try await joined(view)
+        try await require(starts["third.html"] ?? "", view, "Wide again")
+        do {
+            let again = ReaderActions()
+            let second = mount(LocalBookReader(directory: site, actions: again, position: third, notes: []))
+            defer { unmount(second) }
+            let view = try await loadedView(again)
+            try await joined(view)
+            try await require(starts["third.html"] ?? "", view, "A new reader")
+            guard let place = await again.captureBookmarkPosition() else { throw Failure("No place in a new reader") }
+            try require(place.chapter == "third.html" && place.passage == third.passage, "The place in a new reader: \(place)")
+        }
+
+        // Two sections on facing pages: each edit goes to the file clicked in.
+        let script = try editorScript()
+        _ = try await javascript(view, script.source + "\nreturn null;")
+        try require(await go(actions, ReadingPosition(chapter: "more/second.html")), "The second section")
+        let shown = try await javascript(view, Self.places + "return passages().map(p => p.textContent.match(/^.*?第 \\d+ 段。/)[0]);") as? [String] ?? []
+        let sections = [("甲节", "first.md"), ("乙节", "more/second.md"), ("丙节", "third.md")].compactMap { title, source in
+            shown.last { $0.hasPrefix(title) }.map { (passage: $0, source: source, title: title) }
+        }
+        try require(sections.count > 1, "Sections on facing pages: \(shown)")
+
+        // A note is of the section it is in, whichever is being read.
+        for section in sections {
+            _ = try await javascript(view, Self.places + """
+                const range = document.createRange(), block = passages().find(p => p.textContent.startsWith("\(section.passage)"));
+                range.setStart(block.firstChild, 0); range.setEnd(block.firstChild, 5);
+                getSelection().removeAllRanges(); getSelection().addRange(range);
+                return null;
+                """)
+            guard let target = await actions.captureNoteTarget() else { throw Failure("No note in \(section.source)") }
+            try require(target.source == section.source && target.position.chapterTitle == section.title && target.quote.hasPrefix(section.title),
+                        "A note in \(section.source): \(target)")
+            try await wait("the selection") { actions.textSelection?.context.hasPrefix(section.passage) == true }
+        }
+        _ = try await javascript(view, "getSelection().removeAllRanges(); return null;")
+
+        // The arrow keys go on from the last lines of one into the next.
+        _ = try await click(sections[0].passage, atEnd: true, in: window, view)
+        try await wait("an editor at the end of a section") {
+            guard edits.activeSource == sections[0].source else { return false }
+            return (try? await javascript(view, "return !!document.activeElement?.closest('.cm-content');")) as? Bool == true
+        }
+        for _ in 0..<4 where edits.activeSource == sections[0].source {
+            send(.downArrow, code: 125, to: window)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        try require(edits.activeSource == sections[1].source, "The next section is open: \(edits.activeSource ?? "nothing")")
+        try require(await actions.finishInlineEditing() && saved.isEmpty, "Nothing was changed")
+
+        var written: [String] = []
+        for (index, section) in (sections + sections.prefix(1)).enumerated() {
+            let word = "改\(index)"
+            _ = try await click(section.passage, atEnd: true, in: window, view)
+            try await wait("an editor in \(section.source)") {
+                guard edits.activeSource == section.source else { return false }
+                return (try? await javascript(view, "return !!document.activeElement?.closest('.cm-content');")) as? Bool == true
+            }
+            try require(saved == written, "Before \(section.source) is changed: \(saved)")
+            try require(view.url?.path == "/" + section.source.replacingOccurrences(of: ".md", with: ".html"), "The section clicked is the one being read: \(view.url?.path ?? "")")
+            _ = try await javascript(view, "document.execCommand('insertText', false, '\(word)'); return null;")
+            try await wait("the change") { edits.hasPending }
+            written.append(section.source)
+        }
+        try require(await actions.finishInlineEditing(), "Close the last edit")
+        try require(saved == written, "Each edit was saved to its own file: \(saved), not \(written)")
+        for section in sections {
+            let text = try String(contentsOf: book.appendingPathComponent(section.source), encoding: .utf8)
+            for (index, other) in (sections + sections.prefix(1)).enumerated() {
+                try require(text.contains("改\(index)") == (other.source == section.source), "Change \(index) in \(section.source)")
+            }
+        }
+
+        // The rebuilt book has both, on the pages as they are.
+        let before = try await firstPassage(view)
+        let rebuilt = try await engine.makePreview(book: book)
+        defer { try? files.removeItem(at: rebuilt.deletingLastPathComponent()) }
+        try require(await actions.showRebuilt(rebuilt) != nil, "Show the rebuilt book")
+        try await wait("the edits as text") {
+            (try? await javascript(view, "return !document.querySelector('.mdpress-inline-edit') && \(sections.indices.map { "document.getElementById('mdpress-leaves').textContent.includes('改\($0)')" }.joined(separator: " && "));")) as? Bool == true
+        }
+        try await require(before, view, "After the rebuild")
+        try require(try await javascript(view, "return window.sameDocument === true;") as? Bool == true, "Still one page")
+        print("Reader section workflows passed")
+    }
+
+    @MainActor
+    private static func joined(_ view: WKWebView) async throws {
+        try await wait("the sections of the chapter") {
+            guard await paged(view) else { return false }
+            return (try? await javascript(view, "return document.querySelectorAll('#mdpress-leaves > .content').length;")) as? Int == 4
+        }
     }
 
     /// The status bar says that two pages have room when they do, once, and a click turns them on.
@@ -178,12 +364,12 @@ struct ReaderTwoPagesWorkflows {
     @MainActor
     private static func firstPassage(_ view: WKWebView) async throws -> String {
         try await javascript(view, """
-            const page = document.getElementById("main-content").getBoundingClientRect();
-            const at = [...document.querySelectorAll("#main-content > p")].find(p => {
+            const page = document.getElementById("mdpress-leaves").getBoundingClientRect();
+            const at = [...document.querySelectorAll("#mdpress-leaves > .content > p")].find(p => {
                 const box = p.getClientRects()[0];
                 return box.left > page.left - 5 && box.left < page.right;
             });
-            return at.textContent.match(/^第 \\d+ 段。/)[0];
+            return at.textContent.match(/^.*?第 \\d+ 段。/)[0];
             """) as? String ?? "nothing"
     }
 
@@ -196,13 +382,8 @@ struct ReaderTwoPagesWorkflows {
     @MainActor
     private static func press(_ key: NSEvent.SpecialKey, in window: NSWindow, _ view: WKWebView) async throws {
         let before = try await javascript(view, "return document.querySelector('.page-folio').textContent;") as? String
-        let code: UInt16 = key == .rightArrow ? 124 : 123
         window.makeFirstResponder(view)
-        for kind in [NSEvent.EventType.keyDown, .keyUp] {
-            window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
-                                              windowNumber: window.windowNumber, context: nil, characters: String(key.unicodeScalar),
-                                              charactersIgnoringModifiers: String(key.unicodeScalar), isARepeat: false, keyCode: code)!)
-        }
+        send(key, code: key == .rightArrow ? 124 : 123, to: window)
         try await wait("the page to turn") {
             (try? await javascript(view, "return document.querySelector('.page-folio').textContent;")) as? String != before
         }
@@ -210,9 +391,18 @@ struct ReaderTwoPagesWorkflows {
         try await Task.sleep(for: .milliseconds(350))
     }
 
+    @MainActor
+    private static func send(_ key: NSEvent.SpecialKey, code: UInt16, to window: NSWindow) {
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, characters: String(key.unicodeScalar),
+                                              charactersIgnoringModifiers: String(key.unicodeScalar), isARepeat: false, keyCode: code)!)
+        }
+    }
+
     /// Where the text of the chapter is, and whether it moved since the last click.
     private static let places = """
-        const article = document.getElementById("main-content"), page = article.getBoundingClientRect();
+        const article = document.getElementById("mdpress-leaves"), page = article.getBoundingClientRect();
         const shown = box => box.left > page.left - 5 && box.left < page.right;
         const letters = root => {
             const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
@@ -228,7 +418,7 @@ struct ReaderTwoPagesWorkflows {
             }
             return out;
         };
-        const passages = () => [...article.querySelectorAll(":scope > p")].filter(p => { const all = letters(p); return all.length && shown({ left: all[0][1] }) && shown({ left: all.at(-1)[1] }); });
+        const passages = () => [...article.querySelectorAll(":scope > .content > p")].filter(p => { const all = letters(p); return all.length && shown({ left: all[0][1] }) && shown({ left: all.at(-1)[1] }); });
         const moved = () => {
             const now = letters(article), before = window.lettersBefore, text = list => list.map(at => at[0]).join("");
             if (text(now) !== text(before)) return "other text";
@@ -252,12 +442,7 @@ struct ReaderTwoPagesWorkflows {
         let place = places + "const [x, y] = caret(); return (x > page.left + page.width / 2 ? 10000 : 0) + y;"
         var last = try await javascript(view, place) as? Double ?? 0
         for line in 1..<Int(lines.rounded()) {
-            for kind in [NSEvent.EventType.keyDown, .keyUp] {
-                let down = String(NSEvent.SpecialKey.downArrow.unicodeScalar)
-                window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: window.windowNumber, context: nil, characters: down, charactersIgnoringModifiers: down,
-                                                  isARepeat: false, keyCode: 125)!)
-            }
+            send(.downArrow, code: 125, to: window)
             try await Task.sleep(for: .milliseconds(60))
             let now = try await javascript(view, place) as? Double ?? 0
             try require(now > last + 10 && (now - last < 60 || last < 10000 && now > 10000), "Line \(line) of \(lines): from \(last) to \(now)")

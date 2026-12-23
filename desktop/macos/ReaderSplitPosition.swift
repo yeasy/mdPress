@@ -242,16 +242,18 @@ struct ReaderSplitPosition {
 
     // Serialize child indices and offsets instead of document text or DOM
     // references. A new WebKit view can restore them in the same loaded page.
-    private static let captureWebPosition = #"""
+    private static let captureWebPosition = ReaderPositionBridge.facingPages + #"""
         if (!document.scrollingElement || document.querySelector('#editor > .cm-editor')) return null;
         const content = document.querySelector('#main-content') ?? document.body;
         if (!content) return null;
         // Two facing pages move sideways, and the first of them has the place.
-        const paged = document.documentElement.classList.contains('two-pages');
-        const inset = paged ? content.getBoundingClientRect().top + 1
+        // It is counted from the first pages of the section being read.
+        const pages = paged();
+        const own = pages && spreadsOf(pages, content);
+        const inset = pages ? pages.box.top + 1
             : Math.min(innerHeight - 1, (document.querySelector('.page-header')?.offsetHeight ?? 0) + 12);
-        const extent = Math.max(1, paged ? content.scrollWidth - content.clientWidth : document.scrollingElement.scrollHeight - innerHeight);
-        const scroll = paged ? content.scrollLeft : scrollY;
+        const extent = Math.max(1, pages ? (own.last - own.first) * 2 * pages.wide : document.scrollingElement.scrollHeight - innerHeight);
+        const scroll = pages ? (pages.spread - own.first) * 2 * pages.wide : scrollY;
         const snapshot = { fraction: Math.max(0, Math.min(1, scroll / extent)) };
         if (scroll <= 1) return snapshot;
 
@@ -266,13 +268,13 @@ struct ReaderSplitPosition {
             return path.reverse();
         }
 
-        const bounds = content.getBoundingClientRect();
+        const bounds = pages ? pages.box : content.getBoundingClientRect();
         const left = Math.max(0, bounds.left);
         const right = Math.min(innerWidth, bounds.right);
         let block = null;
         for (const height of [0, 16, 32, 64]) {
             const y = Math.min(innerHeight - 1, inset + height);
-            for (const fraction of paged ? [.25, .1, .4] : [.5, .25, .75]) {
+            for (const fraction of pages ? [.25, .1, .4] : [.5, .25, .75]) {
                 const x = left + (right - left) * fraction;
                 const element = document.elementFromPoint(x, y);
                 if (!element || !content.contains(element)) continue;
@@ -293,7 +295,7 @@ struct ReaderSplitPosition {
         return path ? { ...snapshot, path, top: block.getBoundingClientRect().top - inset } : snapshot;
         """#
 
-    private static let restoreWebPosition = #"""
+    private static let restoreWebPosition = ReaderPositionBridge.facingPages + #"""
         const content = document.querySelector('#main-content') ?? document.body;
         if (!content || !document.scrollingElement || document.readyState !== 'complete' || Date.now() > deadline) return false;
         let rect;
@@ -308,11 +310,11 @@ struct ReaderSplitPosition {
                 rect = node.getClientRects()[0];
             }
         }
-        if (document.documentElement.classList.contains('two-pages')) {
-            const step = content.clientWidth + parseFloat(getComputedStyle(content).columnGap);
-            const left = rect?.height > 0 ? content.scrollLeft + rect.left - content.getBoundingClientRect().left
-                : position.fraction * (content.scrollWidth - content.clientWidth);
-            content.scrollLeft = Math.floor(left / step + .01) * step;
+        const pages = paged();
+        if (pages) {
+            const { first, last } = spreadsOf(pages, content);
+            showSpread(pages, rect?.height > 0 ? Math.floor(columnOf(pages, rect) / 2)
+                : first + Math.floor(position.fraction * (last - first) + .01));
             return true;
         }
         const inset = Math.min(innerHeight - 1, (document.querySelector('.page-header')?.offsetHeight ?? 0) + 12);

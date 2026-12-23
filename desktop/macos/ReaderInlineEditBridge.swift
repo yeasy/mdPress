@@ -28,7 +28,7 @@ enum ReaderInlineEditBridge {
                      completion: @escaping @MainActor (Bool) -> Void) {
         view.callAsyncJavaScript(#"""
             if (typeof mdpress === "undefined" || !mdpress.phraseLines) return null;
-            const block = [...document.querySelectorAll("[data-mdpress-inline]")].find(block => block.dataset.mdpressInline === marker);
+            const block = [...document.querySelectorAll("#main-content [data-mdpress-inline]")].find(block => block.dataset.mdpressInline === marker);
             return { lines: block ? mdpress.phraseLines(block) : null, breaks: mdpress.phraseBreaks(value) };
             """#, arguments: ["marker": marker, "value": value], in: nil, in: .page) { layout in
             view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret, layout)",
@@ -93,8 +93,15 @@ enum ReaderInlineEditBridge {
                 // Blank space beside a line of the edited text places the caret
                 // there, as in any editor; only the page margins finish.
                 if (editor.wrapper.contains(event.target)) return;
-                const page = editor.block.closest("#main-content");
-                if (!page || (event.target !== page && event.target !== page.parentElement)) return;
+                const article = editor.block.closest("#main-content, #mdpress-leaves > .content");
+                if (!article) return;
+                // The box around the sections of a chapter takes no room of its
+                // own on the scrolling page. Two facing pages are that box.
+                const leaves = article.closest("#mdpress-leaves");
+                const outer = leaves ?? article;
+                if (event.target !== outer && event.target !== outer.parentElement &&
+                    event.target !== article && !(leaves && event.target.parentElement === leaves)) return;
+                const page = document.documentElement.classList.contains("two-pages") ? outer : article;
                 const { left, right } = page.getBoundingClientRect();
                 const style = getComputedStyle(page);
                 const textLeft = left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
@@ -113,7 +120,7 @@ enum ReaderInlineEditBridge {
                 style.id = "mdpress-inline-style";
                 style.textContent = `
                     .mdpress-inline-edit { display: block; }
-                    #main-content .mdpress-inline-hidden { display: none; }
+                    :is(#main-content, #mdpress-leaves) .mdpress-inline-hidden { display: none; }
                     .mdpress-inline-text {
                         display: block;
                         width: 100%;

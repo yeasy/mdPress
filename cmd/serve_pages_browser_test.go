@@ -1,13 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -17,7 +20,7 @@ import (
 // pagesSetup finds the passages of a chapter shown as two facing pages, and
 // tells whether any text of the chapter moved since note was called.
 const pagesSetup = `(() => {
-	window.article = document.querySelector('#main-content');
+	window.article = document.querySelector('#mdpress-leaves');
 	window.blocks = [...article.querySelectorAll('[data-mdpress-inline]')].filter(el => el.getClientRects().length && !el.querySelector('img'));
 	window.places = () => {
 		const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
@@ -54,8 +57,14 @@ const pagesSetup = `(() => {
 func openTwoPages(t *testing.T, url string) chromedp.Action[chromedp.Void] {
 	t.Helper()
 	ready := `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && document.readyState === 'complete'`
-	return chromedp.Steps(chromedp.EmulateViewport(1440, 900), chromedp.Navigate(url),
-		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Reload(),
+	// Chosen before the page loads: a reload can leave the next step waiting for
+	// the page it replaced.
+	choose := func(ctx context.Context, target *chromedp.Target) (chromedp.Void, error) {
+		_, err := cdp.Call(ctx, target, page.AddScriptToEvaluateOnNewDocument,
+			page.AddScriptToEvaluateOnNewDocumentParams{Source: `try { localStorage.setItem('mdpress-pages', '2'); } catch {}`})
+		return chromedp.Void{}, err
+	}
+	return chromedp.Steps(chromedp.EmulateViewport(1440, 900), choose, chromedp.Navigate(url),
 		chromedp.Poll[chromedp.Void](ready+` && document.documentElement.classList.contains('two-pages')`, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Sleep(300*time.Millisecond))

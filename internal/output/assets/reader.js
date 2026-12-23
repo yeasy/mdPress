@@ -3,16 +3,25 @@
   'use strict';
   // The desktop uses disposable pages and native reading settings.
   if (document.body.hasAttribute('data-reading-preview')) return;
-  const article = document.getElementById('main-content');
-  if (!article || !article.querySelector('[data-reader-chapter]')) return;
+  if (!document.querySelector('#main-content [data-reader-chapter]')) return;
+  // The chapter being read. In two facing pages the other sections of its
+  // chapter, a page of the site each, stand around it.
+  const current = () => document.getElementById('main-content');
+  const sections = () => mdpress.sections.all;
   // Books on one host can share this script, so the page says whose it is.
   const root = siteRoot ? siteRoot.href : new URL('../', document.currentScript.src).href;
   const book = document.querySelector('meta[property="og:site_name"]').content;
   const chinese = /^zh\b/i.test(document.documentElement.lang);
   const t = (english, zh) => chinese ? zh : english;
   const narrow = matchMedia('(max-width: 900px)');
-  const meta = () => article.querySelector('[data-reader-chapter]').dataset;
-  const chapterUrl = () => new URL(meta().readerChapter.split('/').map(encodeURIComponent).join('/'), root).href;
+  // What the page of a node says about itself.
+  function chapterOf(node) {
+    const meta = (mdpress.sections.of(node) || current()).querySelector('[data-reader-chapter]').dataset;
+    return {
+      chapterId: meta.readerChapter, chapterTitle: meta.readerTitle, chapterNumber: Number(meta.readerNumber), version: meta.readerVersion,
+      chapterUrl: new URL(meta.readerChapter.split('/').map(encodeURIComponent).join('/'), root).href
+    };
+  }
   const icons = {
     notes: 'M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zM9 3v18m4-13h3m-3 4h3',
     ask: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
@@ -72,7 +81,7 @@
   panel.append(head,body);
   document.querySelector('.main-body').append(panel);
   document.body.append(scrim,status);
-  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('aside.page-toc')].filter(Boolean);
+  const inertOutside = [document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('aside.page-toc')].filter(Boolean);
   // owner is the toolbar button whose view the panel shows, if any.
   let opener, owner, timer;
   const tools = [];
@@ -92,7 +101,7 @@
     scrim.hidden = !modal;
     panel.setAttribute('role',modal ? 'dialog' : 'complementary');
     if (modal) panel.setAttribute('aria-modal','true'); else panel.removeAttribute('aria-modal');
-    inertOutside.forEach(el => { el.inert = modal; });
+    [...sections(), ...inertOutside].forEach(el => { el.inert = modal; });
     document.dispatchEvent(new Event('reader-modal-change'));
   }
   narrow.addEventListener('change',syncModal);
@@ -116,7 +125,9 @@
     syncModal();
     document.dispatchEvent(new Event('reader-panel-close'));
     if (restore) {
-      const target = opener && opener !== document.body && opener.getClientRects().length ? opener : article;
+      // The reader may have gone on to another section: they stay there.
+      const article = current(), left = mdpress.sections.of(opener);
+      const target = opener && opener !== document.body && (!left || left === article) && opener.getClientRects().length ? opener : article;
       if (target === article) article.tabIndex = -1;
       target.focus({preventScroll:true});
     }
@@ -130,18 +141,21 @@
     if (e.shiftKey && (document.activeElement === first || document.activeElement === title)) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
-  const headingSelector = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
+  // An id that another section has too waits in data-held-id (site.js).
+  const headingSelector = ':is(h1,h2,h3,h4,h5,h6):is([id],[data-held-id])';
+  const idOf = el => el?.id || el?.dataset.heldId || '';
   function headingFor(el) {
+    const chapter = chapterOf(el);
     let heading;
-    for (const h of article.querySelectorAll(headingSelector)) {
+    for (const h of (mdpress.sections.of(el) || current()).querySelectorAll(headingSelector)) {
       if (h === el || h.contains(el) || (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) heading = h;
       else break;
     }
-    const id = heading?.id || '';
+    const id = idOf(heading);
     const title = heading?.cloneNode(true);
     title?.querySelector('.header-anchor')?.remove();
-    const label = title?.textContent.trim() || meta().readerTitle;
-    return {id, label, url:chapterUrl() + (id ? '#' + encodeURIComponent(id) : '')};
+    const label = title?.textContent.trim() || chapter.chapterTitle;
+    return {id, label, chapter, url:chapter.chapterUrl + (id ? '#' + encodeURIComponent(id) : '')};
   }
   // The question tool is a file of its own. It loads when a reader first asks
   // for it, or with the page once a model is enabled for this book.
@@ -172,13 +186,17 @@
   }
   function loadChosenAsk() { if (askEnabled()) loadAsk().catch(() => {}); }
   window.mdpressReader = {
-    root, article, t, openPanel, closePanel, headingSelector, headingFor,
+    root, t, openPanel, closePanel, headingSelector, headingFor, idOf, chapterOf,
     bookId, askKeys,
-    get version() { return meta().readerVersion; },
-    get chapterId() { return meta().readerChapter; },
-    get chapterTitle() { return meta().readerTitle; },
-    get chapterNumber() { return Number(meta().readerNumber); },
-    get chapterUrl() { return chapterUrl(); },
+    get article() { return current(); },
+    get sections() { return sections(); },
+    get version() { return chapterOf().version; },
+    get chapterId() { return chapterOf().chapterId; },
+    get chapterTitle() { return chapterOf().chapterTitle; },
+    get chapterNumber() { return chapterOf().chapterNumber; },
+    get chapterUrl() { return chapterOf().chapterUrl; },
+    // Brings a passage into view, scrolling or turning pages.
+    show(el, how) { if (!mdpress.pages.show(el)) el.scrollIntoView(how); },
     aiEnabled: askEnabled,
     ask: (quote, el) => withAsk(ask => ask.open(quote,el)),
     notify(message) {
@@ -205,20 +223,30 @@
   function refreshButtons() {
     ask.hidden = !askEnabled();
     back.hidden = !window.mdpressAsk?.canReturn();
-    const saved = !!window.mdpressNotes?.isBookmarked();
-    let bookmark = article.querySelector('.reader-bookmark');
+    sections().forEach(refreshBookmark);
+  }
+  // Every section has a bookmark of its own. The id goes with the one being read.
+  function refreshBookmark(section) {
+    const saved = !!window.mdpressNotes?.isBookmarked(section);
+    let bookmark = section.querySelector('.reader-bookmark');
     if (!bookmark) {
-      bookmark = action('reader-bookmark','bookmark','',() => { window.mdpressNotes.bookmark(); refreshButtons(); },'reader-bookmark');
-      const slot = article.querySelector('.reader-bookmark-slot');
-      if (slot) slot.append(bookmark); else article.prepend(bookmark);
+      bookmark = action('','bookmark','',() => { window.mdpressNotes.bookmark(section); refreshButtons(); },'reader-bookmark');
+      const slot = section.querySelector('.reader-bookmark-slot');
+      if (slot) slot.append(bookmark); else section.prepend(bookmark);
     }
+    if (section === current()) bookmark.id = 'reader-bookmark'; else bookmark.removeAttribute('id');
     const label = saved ? t('Chapter bookmarked','已收藏本章') : t('Bookmark chapter','收藏本章');
     bookmark.title = label;
     bookmark.setAttribute('aria-label',label);
     bookmark.setAttribute('aria-pressed',String(saved));
     bookmark.querySelector('span').textContent = label;
   }
-  document.addEventListener('reader-page-change',() => { closePanel(false); refreshButtons(); });
+  document.addEventListener('reader-page-change',e => {
+    // Reading on into the next section leaves the panel as it is.
+    if (!e.detail?.beside) closePanel(false);
+    refreshButtons();
+  });
+  for (const event of ['mdpress-section','mdpress-chapter']) document.addEventListener(event,refreshButtons);
   // Both reader modules register their listeners before the initial render.
   document.addEventListener('DOMContentLoaded', () => { queueMicrotask(refreshButtons); loadChosenAsk(); });
   // Another tab of this book enabled a model.

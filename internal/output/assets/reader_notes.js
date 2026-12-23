@@ -7,13 +7,15 @@
     const reader = window.mdpressReader;
     if (!reader || !reader.article || window.mdpressNotes) return;
     const t = (en, zh) => reader.t(en, zh);
+    const leaves = document.getElementById('mdpress-leaves');
     let prefix;
     const items = new Map(), drafts = new Map();
-    const sections = new WeakMap();
+    const headings = new WeakMap();
     const excluded = '.page-meta,.page-nav,.build-meta,nav,aside,pre,form,[aria-hidden="true"]';
     const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
     const widgets = 'script,style,svg,math,.katex,button:not(.reader-preview-toggle),input,select,textarea,[contenteditable="true"]';
-    let paragraphs = [], selected = null, frame = 0, settling = 0, pressed = false, volatile = false, reading = null;
+    // Every section on the page: its chapter's id and its paragraphs.
+    let shown = [], selected = null, frame = 0, settling = 0, pressed = false, volatile = false, reading = null, resized = false;
 
     function el(tag, cls, text) {
       const node = document.createElement(tag);
@@ -68,10 +70,12 @@
       reader.notify(volatile ? t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。') : message);
       document.dispatchEvent(new CustomEvent('reader-notes-change'));
     }
-    function sourceInfo() {
-      return {chapter: reader.chapterId, title: reader.chapterTitle, order: Number(reader.chapterNumber) || 0,
-        url: new URL(reader.chapterUrl || location.href, location.href).href};
+    function sourceInfo(node) {
+      const from = reader.chapterOf(node);
+      return {chapter: from.chapterId, title: from.chapterTitle, order: from.chapterNumber || 0, url: from.chapterUrl};
     }
+    const paragraphsIn = chapter => shown.find(s => s.chapter === chapter)?.paragraphs || [];
+    const siblings = p => shown.find(s => s.paragraphs.includes(p))?.paragraphs || [];
     function marks() {
       return Array.from(items.values()).filter(i => i.type === 'mark').sort((a,b) =>
         a.order - b.order || a.chapter.localeCompare(b.chapter) || a.paragraph - b.paragraph || a.start - b.start);
@@ -93,12 +97,12 @@
       return pos >= 0 && text.indexOf(i.quote, pos + 1) === -1 ? pos : -1;
     }
     function locate(i) {
-      if (i.chapter !== reader.chapterId) return null;
+      const paragraphs = paragraphsIn(i.chapter);
       const section = safeURL(i.sectionUrl)?.hash;
       let p = paragraphs[i.paragraph];
-      if (!p || (section && sections.get(p) !== section) || offsetIn(p, i) < 0) {
+      if (!p || (section && headings.get(p) !== section) || offsetIn(p, i) < 0) {
         let matches = paragraphs.filter(n => n.textContent.includes(quoteIn(n.textContent, i.quote)));
-        if (section && matches.length > 1) matches = matches.filter(n => sections.get(n) === section);
+        if (section && matches.length > 1) matches = matches.filter(n => headings.get(n) === section);
         if (matches.length !== 1) return null;
         p = matches[0];
       }
@@ -106,7 +110,7 @@
       return start < 0 ? null : {p, start, end: start + quoteIn(p.textContent, i.quote).length};
     }
     function listFor(p) {
-      return Array.from(items.values()).filter(i => i.type === 'mark' && i.chapter === reader.chapterId)
+      return Array.from(items.values()).filter(i => i.type === 'mark')
         .map(item => ({item, span: locate(item)})).filter(x => x.span?.p === p)
         .sort((a,b) => a.span.start - b.span.start);
     }
@@ -118,9 +122,18 @@
       const wrapped = mdpress.unwrapPhrases(p);
       for (const mark of p.querySelectorAll('mark.reader-mark[data-reader-note]')) mark.replaceWith(...mark.childNodes);
       p.normalize();
-      if (p.nextElementSibling?.matches('button.reader-margin-note[data-reader-generated]')) p.nextElementSibling.remove();
+      const margin = p.nextElementSibling?.matches('button.reader-margin-note[data-reader-generated]');
+      if (margin) p.nextElementSibling.remove();
       if (entries.length) markPassages(p, entries);
       if (wrapped) mdpress.wrapPhrases(p);
+      if (!!margin !== entries.some(x => x.item.body)) resized = true;
+    }
+    // A margin entry takes a line: two facing pages are divided anew, once the
+    // panel no longer stands over them.
+    function settle() {
+      if (!resized || !document.getElementById('reader-panel').hidden) return;
+      resized = false;
+      if (mdpress.pages.active) mdpress.pages.changed(false);
     }
     function markPassages(p, entries) {
       const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
@@ -161,6 +174,7 @@
     function updateParagraph(item) {
       const target = locate(item);
       if (target) render(target.p, listFor(target.p));
+      settle();
     }
 
     // A selection is saved as text offsets before focus moves to the toolbar.
@@ -204,17 +218,18 @@
       const start = element(range.startContainer), finish = element(range.endContainer);
       const text = (sel.isCollapsed && window.__mdpressSelectionText?.() || sel.toString() || range.toString()).trim();
       // Code has a copy button of its own.
-      const elsewhere = n => !n || !reader.article.contains(n) || n.closest('[contenteditable="true"], pre, .page-nav');
+      const elsewhere = n => !n || !mdpress.sections.of(n) || n.closest('[contenteditable="true"], pre, .page-nav');
       if (!text || elsewhere(start) || elsewhere(finish)) { hide(); return; }
-      const rects = Array.from(range.getClientRects()).filter(r => r.width && r.height && r.right > 0 && r.left < innerWidth);
+      const view = mdpress.pages.active ? leaves.getBoundingClientRect() : {left: 0, right: innerWidth};
+      const rects = Array.from(range.getClientRects()).filter(r => r.width && r.height && r.right > view.left && r.left < view.right);
       if (!rects.length || rects.at(-1).bottom < 0 || rects[0].top > innerHeight) { hide(); return; }
-      const p = start.closest('p');
-      if (!p || p !== finish.closest('p') || !paragraphs.includes(p) || Array.from(p.querySelectorAll(widgets)).some(n => range.intersectsNode(n))) selected = {text};
+      const p = start.closest('p'), paragraphs = siblings(p);
+      if (!p || p !== finish.closest('p') || !paragraphs.length || Array.from(p.querySelectorAll(widgets)).some(n => range.intersectsNode(n))) selected = {text};
       else {
         const before = document.createRange(); before.selectNodeContents(p); before.setEnd(range.startContainer, range.startOffset);
         const raw = range.toString(), quote = raw.trim();
         const heading = reader.headingFor(p);
-        selected = {...sourceInfo(), text, paragraph: paragraphs.indexOf(p), start: before.toString().length + raw.indexOf(quote),
+        selected = {...sourceInfo(p), text, paragraph: paragraphs.indexOf(p), start: before.toString().length + raw.indexOf(quote),
           heading: heading?.label || '', sectionUrl: safeURL(heading?.url)?.href || '', quote};
       }
       if (tools.hidden) named(actions.copy, 'copy', t('Copy', '复制'));
@@ -224,13 +239,14 @@
     // Beside the last selected line, in the margin of its column, so that no
     // text is covered. Without a margin, and for a finger, below that line.
     function place(rects, finish) {
-      const last = rects.at(-1), article = reader.article, bounds = article.getBoundingClientRect(), style = getComputedStyle(article);
-      const pages = document.documentElement.classList.contains('two-pages');
+      // The columns are those of the box around the sections in two pages.
+      const last = rects.at(-1), article = mdpress.sections.of(finish), pages = mdpress.pages.active, box = pages ? leaves : article;
+      const bounds = box.getBoundingClientRect(), style = getComputedStyle(box);
       let block = finish;
       while (block.parentElement && block.parentElement !== article) block = block.parentElement;
       const column = Array.from(block.getClientRects()).find(r => last.left >= r.left - 1 && last.left < r.right) || bounds;
       const edge = pages ? column.right : bounds.right - parseFloat(style.paddingRight);
-      const page = article.parentElement.getBoundingClientRect().right;
+      const page = leaves.parentElement.getBoundingClientRect().right;
       const limit = !pages ? bounds.right : edge < bounds.right - 2 ? edge + parseFloat(style.columnGap) : page;
       tools.classList.add('beside');
       const beside = matchMedia('(hover: hover)').matches && edge + tools.offsetWidth + 8 <= Math.min(limit, innerWidth);
@@ -258,7 +274,8 @@
         return;
       }
       const target = selected; clear(); if (!target?.quote) return;
-      const p = paragraphs[target.paragraph];
+      const p = paragraphsIn(target.chapter)[target.paragraph];
+      if (!p) return;
       if (action === 'ask') { if (reader.aiEnabled()) reader.ask(target.quote, p); return; }
       const existing = listFor(p).find(x => x.span.start < target.start + target.quote.length && x.span.end > target.start);
       if (existing) {
@@ -305,15 +322,16 @@
         button(i.body ? t('Edit note', '编辑笔记') : t('Add note', '写笔记'), () => edit(i)),
         button(t('Delete mark', '删除标记'), () => {
           const place = locate(i); drafts.delete(i.id); persist(i, true, t('Mark deleted.', '标记已删除。'));
-          if (place) render(place.p, listFor(place.p)); if (reading === i.id) stopReading(); list();
+          if (place) { render(place.p, listFor(place.p)); settle(); } if (reading === i.id) stopReading(); list();
         }, 'reader-text-action'));
       panel.append(actions);
     }
-    function bookmarkID() { return 'b-' + reader.chapterId; }
-    function isBookmarked() { return items.has(bookmarkID()); }
-    function bookmark() {
-      const active = isBookmarked();
-      persist({...sourceInfo(), id:bookmarkID(), type:'bookmark'}, active,
+    // Of the section given, or of the one being read.
+    function bookmarkID(section) { return 'b-' + reader.chapterOf(section).chapterId; }
+    function isBookmarked(section) { return items.has(bookmarkID(section)); }
+    function bookmark(section) {
+      const active = isBookmarked(section);
+      persist({...sourceInfo(section), id:bookmarkID(section), type:'bookmark'}, active,
         active ? t('Bookmark removed.', '已取消本章收藏。') : t('Chapter bookmarked.', '已收藏本章。'));
       return !active;
     }
@@ -339,7 +357,7 @@
       const mark = Array.from(place.p.querySelectorAll('mark.reader-mark')).find(n => n.dataset.readerNote === i.id);
       const target = mark || place.p;
       if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
-      target.focus({preventScroll:true}); target.scrollIntoView({block:'center', behavior:'instant'});
+      target.focus({preventScroll:true}); reader.show(target, {block:'center', behavior:'instant'});
     }
     function land(i, reread, focus = true) {
       reading = reread ? i.id : null; bar.hidden = !reread;
@@ -428,15 +446,34 @@
         t('Select text in a paragraph to highlight or annotate it, or bookmark a chapter.', '选中段落中的文字即可高亮或写笔记，也可以收藏整章。')));
     }
     function refresh(restoreHash = true) {
-      loadEdition();
       hide();
-      paragraphs = [];
+      scan();
+      settle();
+      if (restoreHash) readHash();
+    }
+    // Finds the paragraphs of every section and shows what is marked in them.
+    function scan() {
+      loadEdition();
+      shown = reader.sections.map(section => ({chapter: reader.chapterOf(section).chapterId, paragraphs: paragraphsOf(section)}));
+      const groups = new Map();
+      for (const i of items.values()) {
+        const span = i.type === 'mark' && locate(i); if (!span) continue;
+        if (!groups.has(span.p)) groups.set(span.p, []);
+        groups.get(span.p).push({item:i, span});
+      }
+      for (const p of shown.flatMap(s => s.paragraphs)) {
+        const entries = groups.get(p);
+        if (entries || p.querySelector('mark.reader-mark')) render(p, (entries || []).sort((a,b) => a.span.start - b.span.start));
+      }
+    }
+    function paragraphsOf(article) {
+      const paragraphs = [];
       let section = '';
-      for (const p of reader.article.querySelectorAll('p,' + reader.headingSelector)) {
-        if (p.tagName !== 'P') { section = '#' + encodeURIComponent(p.id); continue; }
+      for (const p of article.querySelectorAll('p,' + reader.headingSelector)) {
+        if (p.tagName !== 'P') { section = '#' + encodeURIComponent(reader.idOf(p)); continue; }
         if (p.closest(excluded)) continue;
         paragraphs.push(p);
-        sections.set(p, section);
+        headings.set(p, section);
         if (!p.hasAttribute('tabindex')) {
           p.dataset.readerParagraph = ''; p.tabIndex = -1;
           p.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight');
@@ -446,18 +483,7 @@
       // the book's own links and other controls retain their normal tab order.
       const managed = paragraphs.filter(p => p.hasAttribute('data-reader-paragraph'));
       if (managed.length && !managed.some(p => p.tabIndex === 0)) managed[0].tabIndex = 0;
-      const groups = new Map();
-      for (const i of items.values()) {
-        if (i.type !== 'mark' || i.chapter !== reader.chapterId) continue;
-        const span = locate(i); if (!span) continue;
-        if (!groups.has(span.p)) groups.set(span.p, []);
-        groups.get(span.p).push({item:i, span});
-      }
-      for (const p of paragraphs) {
-        const entries = groups.get(p);
-        if (entries || p.querySelector('mark.reader-mark')) render(p, (entries || []).sort((a,b) => a.span.start - b.span.start));
-      }
-      if (restoreHash) readHash();
+      return paragraphs;
     }
 
     tools.addEventListener('pointerdown', e => { if (e.button === 0) e.preventDefault(); });
@@ -468,7 +494,11 @@
     window.addEventListener('resize', () => { if (!tools.hidden) schedule(); });
     document.addEventListener('scroll', () => { if (!tools.hidden) schedule(); }, {capture:true, passive:true});
     document.addEventListener('reader-ai-change', offer);
-    document.addEventListener('reader-page-change', refresh);
+    // Every section already shows its own marks when the reader goes on to it.
+    document.addEventListener('reader-page-change', e => { if (!e.detail?.beside) refresh(); });
+    // Sections came or went. The pages are divided after this.
+    document.addEventListener('mdpress-chapter', () => { scan(); resized = false; });
+    document.addEventListener('reader-panel-close', settle);
     document.addEventListener('mdpress-section-change', readHash);
     window.addEventListener('hashchange', readHash);
     window.addEventListener('storage', e => {
@@ -480,8 +510,8 @@
       refresh(false); document.dispatchEvent(new CustomEvent('reader-notes-change'));
     });
     document.addEventListener('focusin', e => {
-      if (!e.target.matches?.('p[data-reader-paragraph]') || !paragraphs.includes(e.target)) return;
-      for (const p of paragraphs) if (p.hasAttribute('data-reader-paragraph')) p.tabIndex = p === e.target ? 0 : -1;
+      if (!e.target.matches?.('p[data-reader-paragraph]') || !siblings(e.target).length) return;
+      for (const p of siblings(e.target)) if (p.hasAttribute('data-reader-paragraph')) p.tabIndex = p === e.target ? 0 : -1;
     });
     function markFor(target) { return target.closest?.('mark.reader-mark[data-reader-note][role="button"]'); }
     document.addEventListener('click', e => {
@@ -492,11 +522,12 @@
       if (e.isComposing || e.keyCode === 229) return;
       const p = e.target, sel = window.getSelection();
       if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
-        const index = paragraphs.indexOf(p), neighbor = paragraphs[index + (e.key === 'ArrowDown' ? 1 : -1)];
-        if (neighbor) { e.preventDefault(); clear(); neighbor.focus(); }
+        const paragraphs = shown.flatMap(s => s.paragraphs);
+        const neighbor = paragraphs[paragraphs.indexOf(p) + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (neighbor?.getClientRects().length) { e.preventDefault(); clear(); neighbor.focus(); }
         return;
       }
-      if (p.tagName === 'P' && paragraphs.includes(p) && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
+      if (p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
         // A focused paragraph owns caret movement. The site's document-level
         // left/right shortcuts should continue turning pages everywhere else.
         e.preventDefault(); e.stopPropagation();

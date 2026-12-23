@@ -377,8 +377,9 @@
       const selected = typeof quote === 'string' ? quote.trim().slice(0, 1200) : '';
       const heading = selected && reader().headingFor(element);
       const url = heading && bookURL(heading.url);
-      const chapter = t('Chapter ', '第 ') + reader().chapterNumber + t(' · ', ' 章 · ') + reader().chapterTitle;
-      const title = heading?.label && heading.label !== reader().chapterTitle ? chapter + ' › ' + heading.label : chapter;
+      const from = heading?.chapter || reader();
+      const chapter = t('Chapter ', '第 ') + from.chapterNumber + t(' · ', ' 章 · ') + from.chapterTitle;
+      const title = heading?.label && heading.label !== from.chapterTitle ? chapter + ' › ' + heading.label : chapter;
       s.quote = selected && url ? { text: selected, url: url.href, label: title } : null;
       s.scoped = !!s.quote;
     }
@@ -491,7 +492,7 @@
     const mark = unique.length === 1 ? unique[0] : heading;
     if (mark && article.contains(mark)) {
       window.mdpress?.showWholeChapter?.();
-      mark.scrollIntoView({ block: 'center' });
+      reader().show(mark, { block: 'center' });
       mark.classList.add('reader-ask-target');
       setTimeout(() => mark.classList.remove('reader-ask-target'), 2200);
     }
@@ -504,7 +505,13 @@
     canReturn: () => !!connection().model && !!session().returning && !!session().answer,
     returnToAnswer() { if (this.canReturn()) open(null, null, true); } };
   document.addEventListener('reader-panel-close', () => { cancel(); panel = null; });
-  document.addEventListener('reader-page-change', () => { cancel(); announce('reader-answer-change'); requestAnimationFrame(locateCitation); });
+  document.addEventListener('reader-page-change', event => {
+    // The panel stays open beside the next section, with its answer on the way.
+    if (event.detail?.beside) return;
+    cancel();
+    announce('reader-answer-change');
+    requestAnimationFrame(locateCitation);
+  });
   window.addEventListener('hashchange', () => requestAnimationFrame(locateCitation));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(locateCitation));
   else requestAnimationFrame(locateCitation);

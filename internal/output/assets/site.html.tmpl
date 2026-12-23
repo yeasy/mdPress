@@ -118,8 +118,8 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
       </div>
     </header>
     <div class="main-body">
-      <div class="content" id="main-content"{{if .ReadingPreview}} tabindex="-1"{{end}}>
-        <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}></span>
+      <div id="mdpress-leaves"><div class="content" id="main-content"{{if .ReadingPreview}} tabindex="-1"{{end}}>
+        <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}{{with .ChapterFiles}} data-reader-sections="{{.}}"{{end}}></span>
         {{if not (or .ReadingPreview .ReadingShare)}}<span class="reader-bookmark-slot"></span>{{end}}
         {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{if .PageNumber}}<span class="heading-number">{{.PageNumber}} </span>{{end}}{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
@@ -136,7 +136,7 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
             {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text build-meta-default">{{safeHTML (printf .UI.BuiltWith `<a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`)}}</span>{{end}}
           </div>{{end}}
         </footer>
-      </div>
+      </div></div>
       <aside class="page-toc">
         <button type="button" class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} title="{{.UI.BackToTop}}">{{.UI.OnThisPage}}</button>
         <nav class="page-toc-nav" aria-label="{{.UI.OnThisPage}}"></nav>

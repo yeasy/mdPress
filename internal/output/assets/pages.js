@@ -1,13 +1,16 @@
 /* ===== Two facing pages =====
    On a wide screen a chapter can be read like an open book: two pages side by
-   side, turned one spread at a time. The chapter stays one document. .content
-   becomes a box as wide as a spread that the browser fills column by column,
-   and turning the page moves it sideways by one spread. */
+   side, turned one spread at a time. The text stays one document. The box
+   around it (#mdpress-leaves) becomes as wide as a spread, the browser fills it
+   column by column, and turning the page moves it sideways by one spread.
+   The sections of a chapter, a page of the site each, follow one another in
+   that box (site.js puts them there). #main-content is the one being read. */
 (function() {
   var root = document.documentElement;
   var main = document.querySelector('.main');
   var body = document.querySelector('.main-body');
-  var content = document.getElementById('main-content');
+  var content = document.getElementById('mdpress-leaves');
+  var section = function() { return document.getElementById('main-content'); };
   var ui = {}, hooks = {};
   var wanted = false, resting = false, active = false;
   var spread = 0, count = 1, columns = 1;   // the spread shown, how many, and their pages
@@ -16,6 +19,8 @@
   var frame = null, sliding = 0, measured = '', waiting = 0, resumes = 0, slid = 0;
   var followed = false, moved = 0, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
+  var afresh = false;                       // whether the section is to be shown from its start
+  var held = false;                         // whether the first page waits for the rest of its chapter
   var opened = null;                        // the passage being edited that is kept whole, and its page
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
@@ -30,7 +35,7 @@
   var narrowest = 26, fewest = 12;
 
   function room() {
-    var style = getComputedStyle(content), size = parseFloat(style.fontSize);
+    var style = getComputedStyle(section()), size = parseFloat(style.fontSize);
     var panel = document.getElementById('reader-panel');
     var beside = panel && panel.parentNode === body && !panel.hidden && getComputedStyle(panel).position !== 'fixed' ? panel.offsetWidth : 0;
     var header = document.querySelector('.page-header');
@@ -56,10 +61,19 @@
   // ---- Dividing the chapter into pages ----
 
   function blocksOf() {
-    return Array.from(content.children).filter(function(el) {
-      return !el.matches('.page-nav, .mdpress-selection-backdrop, script, style, template, [hidden]') && el.getClientRects().length;
+    return Array.from(content.querySelectorAll(':scope > .content > *')).filter(function(el) {
+      return !el.matches('.page-nav, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden]') && el.getClientRects().length;
     });
   }
+  // Whether a block is the title of a section that follows another.
+  function opensSection(el) {
+    return el.tagName === 'H1' && !!el.parentNode.previousElementSibling && !!el.parentNode.parentNode && el.parentNode.parentNode === content;
+  }
+  // The lines a block's margin below has to hold for the one that follows: the
+  // larger of two margins that meet counts. A section's own do not meet it.
+  function linesAbove(el) { return el.matches('p, ul, ol, dl') || opensSection(el) ? 0 : 1; }
+  // A section goes to the next page with all that stands beside its title.
+  function pageStarter(el) { return opensSection(el) ? el.parentNode : el; }
 
   // Where a box is, as a page and a distance from the top of it.
   function pageAt(rect) {
@@ -77,8 +91,18 @@
   // as space below it. This is measured in one long column.
   var running = 'p:not(:has(> img, > a > img, .katex-display)), ul, ol, dl, h2, h3, h4, h5, h6';
   // Safari follows the rule for single lines only from three lines on.
-  var divisible = window.CSS && CSS.supports('font', '-apple-system-body') ? 5.5 : 3.5;
+  var safari = window.CSS && CSS.supports('font', '-apple-system-body'), divisible = safari ? 5.5 : 3.5;
   var short = 'li, dd, li > p, blockquote > p';
+  // Safari keeps the space it left at the foot of a page in a paragraph that
+  // went on over it, also in one long column, until the text is laid out anew.
+  // What has the focus would lose it.
+  function layAnew() {
+    if (!safari || content.contains(document.activeElement)) return;
+    content.style.display = 'none';
+    void content.offsetHeight;
+    content.style.removeProperty('display');
+    if (!content.getAttribute('style')) content.removeAttribute('style');
+  }
   function settleHeights(blocks) {
     var heights = blocks.map(function(el) { return el.getBoundingClientRect().height; });
     // A table too wide for the page has smaller type, and only when that is
@@ -95,13 +119,12 @@
     // What has fewer lines cannot be divided without leaving one alone.
     var items = Array.from(content.querySelectorAll(short)), sizes = items.map(function(el) { return el.getBoundingClientRect().height; });
     items.forEach(function(el, i) { el.classList.toggle('page-whole', sizes[i] < line * divisible); });
+    content.querySelectorAll(':scope > .page-start').forEach(function(el) { el.classList.remove('page-start'); });
     blocks.forEach(function(el, i) {
       var text = el.matches(running), next = blocks[i + 1];
       var full = Math.ceil((heights[i] + (text ? -1 : line * .4)) / line) * line;
-      // The larger of two margins that meet is the one that counts, so this
-      // one holds the line above the next block too (pages.css).
       var pad = Math.max(0, full - heights[i]);
-      if (pad && next && !next.matches('p, ul, ol, dl') && !isHeading(el)) pad += line;
+      if (pad && next && !isHeading(el)) pad += linesAbove(next) * line;
       el.style.setProperty('--page-pad', pad.toFixed(2) + 'px');
       el.classList.remove('page-start', 'page-split');
       el.style.removeProperty('--page-shrink');
@@ -127,9 +150,9 @@
         // last line, so what is left of it needs another space below.
         var rest = blocks[i - 1].getClientRects().length > 1 ? (before.bottom - origin) % line : 0;
         if (rest > .5 && rest < line - .5) {
-          blocks[i - 1].style.setProperty('--page-pad', (line - rest + (blocks[i].matches('p, ul, ol, dl') ? 0 : line)).toFixed(2) + 'px');
+          blocks[i - 1].style.setProperty('--page-pad', (line - rest + linesAbove(blocks[i]) * line).toFixed(2) + 'px');
         } else if (blocks[i - 1].getClientRects().length > 1 && !blocks[i - 1].matches(running)) {
-          blocks[i - 1].style.setProperty('--page-pad', line + 'px');
+          blocks[i - 1].style.setProperty('--page-pad', (opensSection(blocks[i]) ? 0 : line) + 'px');
         }
         // Not every browser keeps two lines of a paragraph together.
         var parts = blocks[i].getClientRects();
@@ -149,10 +172,15 @@
         }
         var box = firstBox(blocks[i]);
         if (pageAt(box) <= pageAt(before)) continue;
-        if (isHeading(blocks[i - 1]) && !blocks[i - 1].classList.contains('page-start') && before.top - origin > line) {
+        if (opensSection(blocks[i]) && !pageStarter(blocks[i]).classList.contains('page-start')) {
+          pageStarter(blocks[i]).classList.add('page-start');
+          next = i;
+          break;
+        }
+        if (isHeading(blocks[i - 1]) && !pageStarter(blocks[i - 1]).classList.contains('page-start') && before.top - origin > line) {
           var first = i - 1;
           while (first > 0 && isHeading(blocks[first - 1]) && pageAt(firstBox(blocks[first - 1])) === pageAt(before)) first--;
-          if (firstBox(blocks[first]).top - origin > line) { blocks[first].classList.add('page-start'); next = first; break; }
+          if (firstBox(blocks[first]).top - origin > line) { pageStarter(blocks[first]).classList.add('page-start'); next = first; break; }
         }
         // The headings that moved along with the block.
         var moved = i, block = i;
@@ -168,7 +196,7 @@
         if (drawing && space >= height * .6 && space >= line * 5) el.style.setProperty('--page-shrink', Math.floor((space - line * 1.5) / line) * line + 'px');
         else if (!drawing && space >= line * 5) el.classList.replace('page-whole', 'page-split');
         else continue;
-        blocks[moved].classList.remove('page-start');
+        pageStarter(blocks[moved]).classList.remove('page-start');
         next = moved;
         break;
       }
@@ -196,9 +224,11 @@
     if (hooks.fits) hooks.fits(wanted ? !!space && space.fits || resting : room().fits);
     if (!fits || !space.fits) { leave(); return; }
     var entering = !active;
+    var anew = afresh;
+    afresh = false;
     if (entering) {
       if (!followed) remember();
-      if (!place) spread = 0;
+      if (!place) anew = true;
       active = true;
       root.classList.add('two-pages');
       // The header may change its height with the layout.
@@ -215,6 +245,7 @@
     stopSliding();
     content.classList.add('page-measure');
     content.classList.remove('page-odd');
+    layAnew();
     root.classList.remove('one-page', 'page-next', 'page-full');
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
     var blocks = blocksOf(), heights = settleHeights(blocks);
@@ -231,7 +262,7 @@
     content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
     watch(blocks);
     var target = spot && find(spot);
-    show(target ? spreadAt(target) : Math.min(spread, count - 1));
+    show(target ? spreadAt(target) : anew ? startOf(section()) : Math.min(spread, count - 1));
     if (entering) document.dispatchEvent(new Event('mdpress-pages'));
   }
 
@@ -243,7 +274,7 @@
   // The way on to the next chapter and the footer follow the text where its
   // last page has room. Neither gets a page to itself.
   function settleEnd(blocks) {
-    var foot = content.querySelector('.page-foot'), next = link(1);
+    var foot = content.querySelector(':scope > .content:last-child > .page-foot'), next = link(1);
     [[true, true], [true, false], [false, true], [false, false]].some(function(shown) {
       root.classList.toggle('page-next', shown[0]);
       root.classList.toggle('page-full', !shown[1]);
@@ -258,17 +289,20 @@
     if (!active) return;
     stopSliding();
     active = false;
-    var spot = place && find(place);
+    var spot = place && find(place), from = spread - startOf(section());
+    // One column shows the section being read alone.
+    if (spot && !section().contains(spot.startContainer || spot)) spot = null;
     root.classList.remove('two-pages', 'one-page', 'page-next', 'page-full');
     content.classList.remove('page-odd', 'page-measure');
     clear();
     content.scrollLeft = 0;
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
-    if (spot) {
+    if (!spot) window.scrollTo({ top: 0, behavior: 'instant' });
+    else {
       // The line that was at the top of the page is at the top of the window.
       var header = document.querySelector('.page-header');
       var top = window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24;
-      window.scrollTo({ top: spread ? Math.max(0, top) : 0, behavior: 'instant' });
+      window.scrollTo({ top: from > 0 ? Math.max(0, top) : 0, behavior: 'instant' });
     }
     moved = Date.now();
     document.dispatchEvent(new Event('mdpress-pages'));
@@ -300,6 +334,7 @@
     if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line) return true;
     if (content.querySelector(editing)) { keepWriting(); return false; }
     content.classList.add('page-measure');
+    layAnew();
     var now = signature(blocksOf().map(function(el) { return el.getBoundingClientRect().height; }));
     content.classList.remove('page-measure');
     content.scrollLeft = spread * step;
@@ -451,7 +486,7 @@
       slid = setTimeout(function() { stopSliding(); content.scrollLeft = end; }, lasts + 100);
     }
     number();
-    root.removeAttribute('data-pages-wait');
+    if (!held) root.removeAttribute('data-pages-wait');
   }
 
   function number() {
@@ -476,7 +511,20 @@
     turns[1].hidden = spread === count - 1 && !link(1);
   }
 
-  function link(way) { return content.querySelector(way < 0 ? '.page-nav a.prev' : '.page-nav a.next'); }
+  // The way out of the chapter: back from its first section, on from its last.
+  function link(way) {
+    return content.querySelector(way < 0 ? ':scope > .content:first-child > .page-nav a.prev' : ':scope > .content:last-child > .page-nav a.next');
+  }
+
+  // The first and the last spread with something of a section on them.
+  function startOf(el) {
+    var first = blocksOf().find(function(block) { return el.contains(block); });
+    return first ? Math.floor(pageAt(firstBox(first)) / 2) : 0;
+  }
+  function endOf(el) {
+    var last = blocksOf().filter(function(block) { return el.contains(block) && !block.matches('.page-foot'); }).pop();
+    return last ? Math.floor(pageAt(lastBox(last)) / 2) : 0;
+  }
 
   // turn goes to the next or the previous spread, and past the last or the
   // first one to the neighboring chapter, as the leaves of a book do.
@@ -487,8 +535,10 @@
       go(spread + way, true);
       return true;
     }
+    // The rest of the chapter may have arrived since the page was shown.
+    if (hooks.join && hooks.join()) return turn(way);
     var chapter = link(way);
-    if (!chapter || content.classList.contains('is-navigating')) return false;
+    if (!chapter || content.querySelector('.is-navigating')) return false;
     enterAtEnd = way < 0 ? Date.now() : 0;
     chapter.click();
     return true;
@@ -597,7 +647,7 @@
   function start(options) {
     ui = options.ui || {};
     hooks = options;
-    root.removeAttribute('data-pages-wait');
+    if (!held) root.removeAttribute('data-pages-wait');
     if (!content || !main || !body) return;
     main.addEventListener('wheel', onWheel, { passive: false });
     content.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -611,6 +661,8 @@
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
     if (window.ResizeObserver) new ResizeObserver(later).observe(main);
     window.addEventListener('resize', later);
+    // A panel beside the text takes room from it.
+    document.addEventListener('reader-modal-change', later);
     window.addEventListener('scroll', followScroll, { passive: true });
     // Text is edited where it stands. Only a whole chapter of Markdown, or a
     // passage much longer than a page, takes one column.
@@ -657,12 +709,12 @@
     get active() { return active; },
     // Whether two pages have room, and the chapter is long enough to gain from them.
     get inviting() {
-      return !!content && !wanted && !content.querySelector(editing + ', ' + source) && content.scrollHeight > root.clientHeight * 1.5 && room().fits;
+      return !!content && !wanted && !content.querySelector(editing + ', ' + source) && section().scrollHeight > root.clientHeight * 1.5 && room().fits;
     },
-    // The place in the chapter as if it were one long column.
-    get top() { return active ? spread * 2 * tall : window.scrollY; },
+    // The place in the section being read as if it were one long column.
+    get top() { return active ? (spread - startOf(section())) * 2 * tall : window.scrollY; },
     set top(y) {
-      if (active) go(Math.floor(y / (2 * tall) + .01));
+      if (active) go(startOf(section()) + Math.floor(y / (2 * tall) + .01));
       else window.scrollTo({ top: y, behavior: 'instant' });
     },
     turn: turn,
@@ -684,9 +736,20 @@
       }
       return found;
     },
+    // Whether the spread has something of this section on it.
+    shows: function(el) { return active && startOf(el) <= spread && spread <= endOf(el); },
+    // Whether the chapter ends, or begins, on the next spread or this one.
+    nearEnd: function(way) { return active && (way < 0 ? spread < 2 : spread > count - 3); },
+    // The first page stays covered until it is let go.
+    hold: function(on) {
+      held = on;
+      if (!on && root.hasAttribute('data-pages-wait')) root.removeAttribute('data-pages-wait');
+    },
+    // The way out of the chapter.
+    link: link,
     // The chapter has other text now.
     changed: function(fresh) {
-      if (fresh) { spread = 0; place = null; }
+      if (fresh) { afresh = true; place = null; }
       resting = !!content.querySelector(source);
       layout(true);
     },

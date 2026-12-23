@@ -3,7 +3,7 @@
   'use strict';
   const reader = window.mdpressReader;
   if (!reader) return;
-  const {article,t} = reader;
+  const {t} = reader;
   const files = new Set([...document.querySelectorAll('.sidebar-nav a.nav-chapter')].map(a=>new URL(a.href).pathname));
   files.add(new URL('index.html',reader.root).pathname);
   document.addEventListener('reader-contents-ready',() => {
@@ -16,13 +16,18 @@
   card.setAttribute('aria-label',t('Link preview','链接预览'));
   document.body.append(card);
   let anchor, trigger, hoverTimer, hideTimer, generation = 0, pinned = false;
+  const pathOf = section => new URL(reader.chapterOf(section).chapterUrl).pathname;
+  // The section a link stands in, unless it is the one being read: the page's
+  // address is not that of such a section.
+  const besideOf = a => { const section = mdpress.sections.of(a); return section === reader.article ? null : section; };
   function target(a) {
-    if (!(a instanceof HTMLAnchorElement) || !a.matches('#main-content a[href],a.reader-ask-citation') || a.closest('.page-nav,.page-meta,.build-meta') ||
+    if (!(a instanceof HTMLAnchorElement) || !a.matches('#mdpress-leaves > .content a[href],a.reader-ask-citation') || a.closest('.page-nav,.page-meta,.build-meta') ||
         a.matches('[download],.header-anchor,[role="doc-backlink"],[role="doc-noteref"]')) return null;
+    const section = besideOf(a), raw = a.getAttribute('href');
     let u;
-    try { u = new URL(a.href,location.href); } catch { return null; }
+    try { u = new URL(section && raw.startsWith('#') ? reader.chapterOf(section).chapterUrl + raw : a.href,location.href); } catch { return null; }
     if (u.origin !== location.origin || u.protocol !== location.protocol || !files.has(sitePath(u.pathname)) && u.pathname !== location.pathname) return null;
-    if (u.pathname === location.pathname && !u.hash) return null;
+    if (u.pathname === (section ? pathOf(section) : location.pathname) && !u.hash) return null;
     return u;
   }
   function part(tag, cls, text) {
@@ -54,7 +59,7 @@
     trigger?.setAttribute('aria-expanded','true');
     const title = part('h3','title','');
     const label = document.createTextNode(a.textContent.trim());
-    const jump = part('a','open',''); jump.href = a.href;
+    const jump = part('a','open',''); jump.href = u.href;
     jump.setAttribute('aria-description',t('Jump to this passage','跳转到本节'));
     const arrow = part('span','arrow','→');
     arrow.setAttribute('aria-hidden','true');
@@ -69,14 +74,15 @@
     jump.addEventListener('click',e=>{
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       e.preventDefault(); close();
+      // A link to a passage of its own page needs that page's address.
+      mdpress.sections.enter(a);
       if (!window.__mdpressFollowEditableLink?.(a)) a.click();
     });
     card.replaceChildren(header,summary); card.hidden = false; position();
     if (button) jump.focus({preventScroll:true});
     try {
-      const same = u.pathname === location.pathname || u.pathname === new URL(reader.chapterUrl).pathname;
-      let content = article;
-      if (!same) {
+      let content = u.pathname === location.pathname ? reader.article : reader.sections.find(section => pathOf(section) === sitePath(u.pathname));
+      if (!content) {
         if (location.protocol === 'file:') throw Error();
         const page = await window.__mdpressPreviewPage(u);
         if (generation !== token) return;
@@ -84,7 +90,7 @@
         content = fragment.content;
       }
       const id = decodeURIComponent(u.hash.slice(1));
-      const item = id ? content.querySelector('#'+CSS.escape(id)) : content.querySelector('h1,h2');
+      const item = id ? content.querySelector('#'+CSS.escape(id)+',[data-held-id="'+CSS.escape(id)+'"]') : content.querySelector('h1,h2');
       if (id && !item) throw Error();
       const heading = item?.matches('h1,h2,h3,h4,h5,h6') ? item : null;
       if (heading) {
@@ -145,10 +151,11 @@
     position();
   }
   function decorate(root) {
+    const own = root === reader.article && new URL(reader.chapterUrl);
     for (const a of root.querySelectorAll('a[href]')) {
       // The landing page repeats chapter one, sometimes from a deeper directory.
       // Resolve its authored chapter links from the chapter's canonical location.
-      if (root === article && new URL(reader.chapterUrl).pathname !== location.pathname && !a.closest('aside,nav,.page-meta,.build-meta')) {
+      if (own && own.pathname !== location.pathname && !a.closest('aside,nav,.page-meta,.build-meta')) {
         const raw = a.getAttribute('href');
         if (raw && !/^[#/?]|^[a-z][a-z0-9+.-]*:/i.test(raw)) {
           try {
@@ -188,8 +195,15 @@
   card.addEventListener('focusout',e=>{if(pinned && e.relatedTarget && !card.contains(e.relatedTarget)) close();});
   window.addEventListener('resize',position);
   window.addEventListener('scroll',position,true);
-  function refresh() {close(); decorate(article);}
-  document.addEventListener('reader-page-change',refresh);
+  function refresh() {close(); reader.sections.forEach(decorate);}
+  document.addEventListener('reader-page-change',e=>{
+    if (!e.detail?.beside) refresh();
+    else if (anchor && besideOf(anchor)) close();
+  });
+  document.addEventListener('mdpress-chapter',()=>{
+    if (anchor && !anchor.isConnected) close();
+    reader.sections.forEach(decorate);
+  });
   document.addEventListener('reader-panel-close',()=>close());
   const panel = document.querySelector('#reader-panel-body');
   if (panel) new MutationObserver(()=>decorate(panel)).observe(panel,{childList:true,subtree:true});
