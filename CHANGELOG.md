@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- A knowledge base switched back to **Passage search** sends nothing to the AI provider. Summaries organized earlier could still be sent to it to compare concepts.
 - Code in a dark code theme, such as `monokai`, `dracula` or `nord`, is readable in every color mode. Sites put its light colors on the light page, and in single-file HTML, PDF and EPUB plain words came out dark on dark. Code blocks now keep the theme's own background everywhere, also while you edit them.
 - In dark mode, a highlighted line of code no longer hides its text behind a bright gray bar.
 - With two facing pages, text selected in an editable preview is marked where it stands. Once you let go, the blue moved one line down, though the right text was selected.

@@ -611,7 +611,8 @@ final class KnowledgeBaseController: ObservableObject {
     /// Lazily embeds compiled cards and concepts when the configured provider supports `/embeddings`,
     /// and asks AI to judge high-similarity concept pairs (>= 0.88) once per pair (§5.6).
     private func syncEmbeddingsAndConceptMerges(for snapshot: KnowledgeSnapshot) {
-        guard let record, let vectorStore, let artifacts,
+        // Search only promises that nothing leaves this Mac, organized cards included.
+        guard let record, record.mode != .searchOnly, let vectorStore, let artifacts,
               let configuration = resolveAIConfiguration(background: true),
               let route = KnowledgeEmbeddingRoute.resolve(for: configuration),
               !snapshot.cards.isEmpty else { return }
