@@ -39,7 +39,7 @@ func TestListenFrom_WarnsOnPortFallback(t *testing.T) {
 		t.Fatalf("expected a different port than the occupied %d", startPort)
 	}
 	out := logs.String()
-	if !strings.Contains(out, "already in use") {
+	if !strings.Contains(out, "not available") {
 		t.Errorf("expected a warning that the port was in use, got %q", out)
 	}
 	if !strings.Contains(out, strconv.Itoa(srv.Port)) {
@@ -61,7 +61,7 @@ func TestListenFrom_QuietWhenPortIsFree(t *testing.T) {
 	}
 	defer ln.Close() //nolint:errcheck
 
-	if strings.Contains(logs.String(), "already in use") {
+	if strings.Contains(logs.String(), "not available") {
 		t.Errorf("unexpected port fallback warning: %q", logs.String())
 	}
 }

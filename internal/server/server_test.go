@@ -1709,6 +1709,22 @@ func TestIsAddrInUseDetection(t *testing.T) {
 	}
 }
 
+// Windows reserves ranges of ports, and a preview must step over them. Other
+// refusals, such as a port below 1024 on Unix, still stop it.
+func TestIsPortReserved(t *testing.T) {
+	refused := func(errno syscall.Errno) error {
+		return fmt.Errorf("failed to listen: %w", &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", errno)})
+	}
+	if !isPortReserved(refused(10013)) {
+		t.Error("a port that Windows reserves is not recognized")
+	}
+	for _, err := range []error{nil, refused(syscall.EACCES), refused(syscall.EADDRINUSE)} {
+		if isPortReserved(err) {
+			t.Errorf("%v is not a reserved port", err)
+		}
+	}
+}
+
 func TestIsIgnoredDirName(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -253,17 +253,24 @@ func (s *Server) ListenFrom(startPort int) (net.Listener, error) {
 			// Say so out loud. Silently moving the preview to another port
 			// leaves the user staring at a stale tab on the port they expected.
 			if port != startPort {
-				s.logger.Warn("Port is already in use, serving on the next free port instead",
+				s.logger.Warn("Port is not available, serving on the next free port instead",
 					slog.Int("requested", startPort), slog.Int("port", port))
 			}
 			return ln, nil
 		}
-		if isAddrInUse(err) {
+		if isAddrInUse(err) || isPortReserved(err) {
 			continue
 		}
 		return nil, err
 	}
 	return nil, fmt.Errorf("no available port found from %d to 65535", startPort)
+}
+
+// isPortReserved reports whether Windows keeps the port for itself. Hyper-V, WSL
+// and Docker reserve ranges of ports there, and binding one fails with
+// WSAEACCES (10013), a number that no Unix error has.
+func isPortReserved(err error) bool {
+	return errors.Is(err, syscall.Errno(10013))
 }
 
 func isAddrInUse(err error) bool {

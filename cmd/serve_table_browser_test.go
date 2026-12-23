@@ -138,13 +138,7 @@ func TestServeEditsTableCells(t *testing.T) {
 		}
 		do(t, "wait", chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && document.querySelector('#main-content img')?.naturalWidth`,
 			chromedp.WithPollingTimeout(8*time.Second)),
-			// Where the font draws characters wider than 1em, the page widens its
-			// column right before it is first drawn, which a slow machine does late.
-			chromedp.Poll[chromedp.Void](`(() => {
-				const ruler = document.querySelector('.prose-ruler');
-				const wide = ruler.getBoundingClientRect().width > 48 * parseFloat(getComputedStyle(ruler).fontSize) + 0.5;
-				return wide === !!document.documentElement.style.getPropertyValue('--reader-character');
-			})()`, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 			chromedp.Evaluate[chromedp.Void](tableScript))
 	}
 	click := func(t *testing.T, table, row, column int) {

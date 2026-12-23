@@ -16,6 +16,15 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+// columnFitsFont tells whether a Chinese page has its final width. Where the
+// font draws characters wider than 1em, the page widens its column right before
+// it is first drawn, which a slow machine does late.
+const columnFitsFont = `(() => {
+	const ruler = document.querySelector('.prose-ruler');
+	const wide = ruler.getBoundingClientRect().width > 48 * parseFloat(getComputedStyle(ruler).fontSize) + 0.5;
+	return wide === !!document.documentElement.style.getPropertyValue('--reader-character');
+})()`
+
 // steadyWatch notes, on every frame, where the text after the edited block is
 // and whether the typed word is on screen.
 const steadyWatch = `(() => {
@@ -396,7 +405,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 				const picture = document.querySelector('#main-content img');
 				picture?.scrollIntoView({behavior:'instant'});
 				return picture?.naturalWidth && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected';
-			})()`, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+			})()`, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
 			t.Fatal(err)
 		}
 		count, err := chromedp.Run(ctx, chromedp.Evaluate[int](setup))
