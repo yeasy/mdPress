@@ -73,13 +73,28 @@ func TestTwoFacingPages(t *testing.T) {
 	poll := func(expression string) chromedp.Action[chromedp.Void] {
 		return chromedp.Poll[chromedp.Void](expression)
 	}
+	// Waits across a change of page, when for a moment there is no document to ask.
+	arrive := func(expression string) chromedp.Action[chromedp.Void] {
+		return func(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
+			var ready bool
+			var err error
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				if ready, err = chromedp.Evaluate[bool](expression)(ctx, t); err == nil && ready {
+					return chromedp.Void{}, nil
+				}
+			}
+			return chromedp.Void{}, fmt.Errorf("never true: %s (last error: %v)", expression, err)
+		}
+	}
 
 	var offered bool
 	var broken, opened, turned, before, narrow, after, sectionShown string
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1500, 900),
 		chromedp.Navigate(srv.URL+"/one.html"),
-		evalInto(`!document.getElementById('mdpress-pages').hidden && !`+paged, &offered),
+		// The script offers the pages once it has measured the window.
+		arrive(`!document.getElementById('mdpress-pages').hidden`),
+		evalInto(`!`+paged, &offered),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('mdpress-pages').click()`),
 		poll(paged),
 		evalInto(faults, &broken), evalInto(folio, &opened),
@@ -96,7 +111,7 @@ func TestTwoFacingPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !offered {
-		t.Error("two pages are not offered on a wide screen, or are on without being asked for")
+		t.Error("two pages are on without being asked for")
 	}
 	if broken != "" {
 		t.Errorf("page ends: %s", broken)
@@ -112,13 +127,13 @@ func TestTwoFacingPages(t *testing.T) {
 	// page the last page of this one.
 	var next, back string
 	if err := chromedp.Do(ctx,
-		press("End"), press("ArrowRight"), poll(`location.pathname === '/two.html' && !document.querySelector('.is-navigating')`),
+		press("End"), press("ArrowRight"), arrive(`location.pathname === '/two.html' && !document.querySelector('.is-navigating')`),
 		evalInto(folio, &next),
-		press("ArrowLeft"), poll(`location.pathname === '/one.html' && !document.querySelector('.is-navigating')`),
+		press("ArrowLeft"), arrive(`location.pathname === '/one.html' && !document.querySelector('.is-navigating')`),
 		evalInto(`String(document.querySelector('.page-turn[data-turn="1"]').hidden === false && (`+folio+`).split(' / ').length === 2 &&
 			(p => p.at(-2) === p.at(-1))((`+folio+`).split(/ - | \/ /)))`, &back),
 		// A section's address opens its page, and the choice is kept.
-		chromedp.Navigate("about:blank"), chromedp.Navigate(srv.URL+"/two.html#s45"), poll(paged),
+		chromedp.Navigate("about:blank"), chromedp.Navigate(srv.URL+"/two.html#s45"), arrive(paged),
 		evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('main-content').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &sectionShown),
 	); err != nil {
 		t.Fatal(err)
