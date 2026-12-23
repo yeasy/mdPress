@@ -45,6 +45,15 @@ jobs:
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 2
+
+    # A manual run on main must enforce the same coverage limits as a push.
+    - name: Identify the parent for a manual main run
+      if: matrix.os == 'ubuntu-latest' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      run: |
+        parent=$(git rev-parse HEAD^)
+        echo "COVERAGE_BASE=$parent" >> "$GITHUB_ENV"
 
     - name: Set up Go ${{ matrix.go-version }}
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -118,20 +127,9 @@ jobs:
         path: coverage.txt
         key: go-coverage-linux-v1-${{ env.COVERAGE_BASE }}
 
-    - name: Prepare the base revision
-      if: matrix.os == 'ubuntu-latest' && env.COVERAGE_BASE != ''
-      env:
-        CACHE_HIT: ${{ steps.base.outputs.cache-hit }}
-      run: |
-        set -euo pipefail
-        git fetch --no-tags --depth=1 origin "$COVERAGE_BASE"
-        if [[ "$CACHE_HIT" == true ]]; then
-          mv coverage.txt "$RUNNER_TEMP/base.txt"
-        else
-          git worktree add --detach "$RUNNER_TEMP/base" "$COVERAGE_BASE"
-          cd "$RUNNER_TEMP/base"
-          go test -race -timeout 20m -coverprofile="$RUNNER_TEMP/base.txt" -covermode=atomic ./...
-        fi
+    - name: Set aside the cached base profile
+      if: matrix.os == 'ubuntu-latest' && steps.base.outputs.cache-hit == 'true'
+      run: mv coverage.txt "$RUNNER_TEMP/base.txt"
 
     # The browser tests in cmd take eight minutes on the macOS runner, close
     # to Go's default limit of ten for one package.
@@ -152,6 +150,26 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
+    # Preserve this passing test run even when measuring its parent fails.
+    - name: Cache main coverage by commit
+      if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: coverage.txt
+        key: go-coverage-linux-v1-${{ github.sha }}
+
+    - name: Prepare the base revision
+      if: matrix.os == 'ubuntu-latest' && env.COVERAGE_BASE != ''
+      env:
+        CACHE_HIT: ${{ steps.base.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        git fetch --no-tags --depth=1 origin "$COVERAGE_BASE"
+        if [[ "$CACHE_HIT" != true ]]; then
+          git worktree add --detach "$RUNNER_TEMP/base" "$COVERAGE_BASE"
+          python3 scripts/check_coverage.py --measure-base "$RUNNER_TEMP/base" "$RUNNER_TEMP/base.txt"
+        fi
+
     - name: Check Go coverage
       if: matrix.os == 'ubuntu-latest'
       run: |
@@ -161,13 +179,6 @@ jobs:
           args=("$COVERAGE_BASE" "$RUNNER_TEMP/base.txt")
         fi
         python3 scripts/check_coverage.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-
-    - name: Cache main coverage by commit
-      if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/main'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: coverage.txt
-        key: go-coverage-linux-v1-${{ github.sha }}
 
   build:
     name: Build

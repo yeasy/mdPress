@@ -908,7 +908,6 @@ export function createTableEditor(createPassage, block, markdownSource, { origin
   }
 
   block.before(host);
-  document.body.append(tools);
   if (!table) openSource();
   else {
     render();
@@ -931,6 +930,9 @@ export function createTableEditor(createPassage, block, markdownSource, { origin
       open(row, column, { caret: offset });
     }
   }
+  // The first editor installs the fixed positioning for the tools. Appending
+  // them sooner would shrink the flex layout while holdWidths measures it.
+  document.body.append(tools);
   const sizes = new ResizeObserver(() => {
     if (Math.abs(host.parentElement.clientWidth - room) > 1) holdWidths();
     scheduleTools();

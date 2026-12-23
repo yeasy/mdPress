@@ -1,6 +1,10 @@
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
-from check_coverage import changed_lines, coverage, report
+from check_coverage import changed_lines, coverage, report, require_same_blocks
 
 
 def profile(hits):
@@ -35,3 +39,46 @@ class CoverageTest(unittest.TestCase):
         for invalid in ("", "mode: atomic\n", "mode: atomic\nbroken"):
             with self.assertRaises(ValueError):
                 report(profile(70), invalid)
+
+
+class BaseCoverageTest(unittest.TestCase):
+    def measure(self, root):
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("check_coverage.py")),
+             "--measure-base", str(root), str(root / "base.txt")],
+            capture_output=True, text=True,
+        )
+
+    def test_red_base_keeps_real_hits_and_thresholds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_text("module github.com/yeasy/mdpress\n\ngo 1.26\n")
+            (root / "main.go").write_text("package sample\nfunc Answer() int { return 42 }\n")
+            (root / "main_test.go").write_text(
+                'package sample\nimport "testing"\n'
+                'func TestOld(t *testing.T) { if Answer() != 41 { t.Error("old assertion") } }\n'
+            )
+            base = root / "base.txt"
+            result = self.measure(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("::warning::Base tests failed", result.stdout)
+            self.assertEqual(coverage(base.read_text())[0], 1)
+            self.assertTrue(report(profile(98), base.read_text())[1])
+
+    def test_broken_base_build_is_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_text("module github.com/yeasy/mdpress\n\ngo 1.26\n")
+            (root / "main.go").write_text("package sample\nfunc Answer() int { return missing }\n")
+            result = self.measure(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("undefined: missing", result.stdout + result.stderr)
+            self.assertNotIn("::warning::", result.stdout)
+
+    def test_only_hit_counts_and_order_may_differ(self):
+        mode, a, b = profile(80).splitlines()
+        inventory = "\n".join([mode, b, a[:-1] + "0"])
+        require_same_blocks(profile(80), inventory)
+        for bad in (a, a + "\n" + a, b + "\n" + a + "\n" + a, "bad data"):
+            with self.subTest(records=bad), self.assertRaises(ValueError):
+                require_same_blocks(mode + "\n" + bad, inventory)
