@@ -6952,7 +6952,8 @@ func verifyUntitledMarkdownWorkflow() async {
     ))
     draftWindow.orderBack(nil)
     draftWindow.displayIfNeeded()
-    for _ in 0..<20 {
+    // Up to five seconds: on a busy Mac half a second was sometimes too short.
+    for _ in 0..<200 {
         if draftWindow.firstResponder is NSTextView { break }
         try? await Task.sleep(for: .milliseconds(25))
     }
