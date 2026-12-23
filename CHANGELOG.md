@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- On a phone, a wide formula on a line of its own no longer makes the whole page scroll sideways. The formula scrolls by itself, in single-file HTML too.
+
 ---
 
 ## [0.36.2] - 2026-12-23

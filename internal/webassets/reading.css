@@ -43,6 +43,15 @@ li > span[data-mdpress-inline].phrase-wrapped { display: block; }
 }
 @media print { .phrase-line, .phrase-fill { padding: 0 !important; } }
 
+/* A formula on a line of its own never breaks, so one wider than the page
+   scrolls by itself instead of widening the page. The padding keeps what
+   reaches above or below the line, and the margin takes its height back. */
+@media screen {
+  :is(.content, .chapter-content) .katex-display > * {
+    position: relative; margin-block: -.35em; padding-block: .35em; overflow: auto hidden;
+  }
+}
+
 /* Korean separates its words with spaces. */
 html:lang(ko) :is(.content, .chapter-content) { word-break: keep-all; }
 /* Japanese body text breaks between characters by convention; headings read

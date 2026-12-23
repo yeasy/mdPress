@@ -724,6 +724,49 @@ func TestSiteBlocksShareTheEdgesOfTheText(t *testing.T) {
 	}
 }
 
+// On a phone, what is wider than the page scrolls inside its own block and
+// never makes the whole page move sideways.
+func TestSiteWideBlocksDoNotWidenAPhonePage(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en"})
+	long := strings.Repeat("0123456789", 8)
+	gen.AddChapter(SiteChapter{
+		Title: "One", Filename: "one.html",
+		// The formula as KaTeX lays it out; the button as for a link's preview.
+		Content: `<h1>One</h1>
+			<p><span class="katex-display" style="display:block"><span class="katex wide" style="display:block; white-space:nowrap">` + long + `</span></span></p>
+			<table><tbody><tr><td>` + long + `</td><td>` + long + `<button style="position:absolute">Preview</button></td></tr></tbody></table>
+			<pre><code>` + long + `</code></pre>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var page float64
+	var scrolls bool
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.WaitReady(chromedp.CSS(".table-scroll")),
+		evalInto(`document.documentElement.scrollWidth`, &page),
+		evalInto(`[...document.querySelectorAll('.katex.wide, .table-scroll, .content pre')].every(el => {
+			el.scrollLeft = 40;
+			return el.scrollLeft === 40;
+		})`, &scrolls),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if page > 390 {
+		t.Errorf("the page is %.0fpx wide on a 390px phone", page)
+	}
+	if !scrolls {
+		t.Error("a wide block does not scroll")
+	}
+}
+
 // Chinese lines stop at 48 characters, wider than the Latin measure and still
 // short enough to find the start of the next line.
 func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
