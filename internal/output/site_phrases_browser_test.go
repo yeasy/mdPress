@@ -257,6 +257,11 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 			`<p id="broken">读多写少的业务场景下，合理使用缓存能够降低数据库压力，也会带来风险。<br>第二行没有写满一行就结束。</p>` +
 			`<p id="noted">任何可能出错的事情最终都会出错` + note + `，因此可靠的软件必须假设网络` + note + `、磁盘以及依赖服务随时可能发生故障，并在设计之初准备好重试与降级的办法。` + note + `</p>`})
 	gen.AddChapter(SiteChapter{Title: "长章", Filename: "long.html", Content: `<h1>长章</h1>` + strings.Repeat(strings.Replace(long, ` id="plain"`, "", 1), 1300)})
+	var quoted strings.Builder
+	for width := 14; width < 34; width++ {
+		fmt.Fprintf(&quoted, `<p style="width: %dem">分布式系统需要在一致性与可用性之间权衡，数据库索引能够提升查询性能，这一章介绍了“容器”的概念。</p>`, width)
+	}
+	gen.AddChapter(SiteChapter{Title: "引号", Filename: "brackets.html", Content: `<h1>引号</h1>` + quoted.String()})
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -289,6 +294,29 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 		return lines;
 	})`
 	type line struct{ Spread, Short float64 }
+	// Chrome trims a bracket that starts a line, which left the last line half
+	// a character to spread.
+	var brackets struct {
+		Found int
+		Worst float64
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, 900), chromedp.Navigate(srv.URL+"/brackets.html"),
+		chromedp.WaitReady(chromedp.CSS("p.phrase-set")),
+		evalInto(`(() => {
+			const measure = `+measure+`, out = {found: 0, worst: 0};
+			for (const block of document.querySelectorAll('p.phrase-set')) {
+				const ends = block.querySelectorAll('.phrase-line'), next = ends[ends.length - 1].nextSibling;
+				if (!next || next.data?.[0] !== '“') continue;
+				out.found++;
+				out.worst = Math.max(out.worst, measure(block).at(-1).spread);
+			}
+			return out;
+		})()`, &brackets)); err != nil {
+		t.Fatal(err)
+	}
+	if brackets.Found == 0 || brackets.Worst > .05 {
+		t.Errorf("last lines that start with a bracket: %+v", brackets)
+	}
 	check := func(name string, lines []line, ends int) {
 		t.Helper()
 		if len(lines) < 2 {

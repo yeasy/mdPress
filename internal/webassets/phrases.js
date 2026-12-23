@@ -222,6 +222,7 @@
   var tight = .12;   // up to here no break of last resort is looked for;
   var loosest = .28; // a line that needs more
   var eased = .22;   // gets this much, and ends short of the edge.
+  var opening = /[\p{Ps}\p{Pi}]/u;
 
   // Where a line may end: at a mark, at a space, or inside a formula or code.
   function readBreaks(block) {
@@ -373,6 +374,23 @@
     });
   }
 
+  // Chrome trims a bracket that starts a line to half its width, with fonts
+  // that know how. The space it gives up goes to the end of a last line, not
+  // between its characters.
+  function fillTrimmed(changed) {
+    var trimmed = [];
+    changed.forEach(function(layout) {
+      layout.parts.forEach(function(part) {
+        var before = part.lines[part.lines.length - 2], point = before && before.point;
+        if (point && point.wide && point.wide - boxAt(point.after).width > layout.size / 4) trimmed.push([part.lines[part.lines.length - 1], point.wide / 2]);
+      });
+    });
+    trimmed.forEach(function(pair) {
+      pair[0].short += pair[1];
+      pair[0].end.style.paddingInlineStart = pair[0].short.toFixed(2) + 'px';
+    });
+  }
+
   function removeEnds(layout) {
     (layout.ends || []).forEach(function(end) {
       var before = end.previousSibling, after = end.nextSibling;
@@ -433,7 +451,9 @@
         part.left = boxAt(part.start).left;
         part.right = boxAt(part.end).right;
         part.breaks.forEach(function(point) {
-          point.left = boxAt(point.after).left;
+          var box = boxAt(point.after);
+          point.left = box.left;
+          point.wide = point.mark && opening.test(layout.text[point.at]) ? box.width : 0;
           point.right = point.spaced ? boxAt(point.before).right
             : point.left - (point.mark.localName === 'span' ? layout.size / 8 : 0);
         });
@@ -450,9 +470,9 @@
       endLines(layout);
       layout.block.classList.add('phrase-set');
     });
-    if (margin < .5) chooseBlocks(changed.filter(function(layout) {
-      return layout.block.classList.contains('phrase-set') && overflows(layout);
-    }), .5);
+    changed = changed.filter(function(layout) { return layout.block.classList.contains('phrase-set'); });
+    fillTrimmed(changed);
+    if (margin < .5) chooseBlocks(changed.filter(overflows), .5);
   }
 
   // phraseLines tells an editor opening on block where its lines start: the
