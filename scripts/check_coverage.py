@@ -3,6 +3,7 @@
 import re
 import subprocess
 import sys
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
@@ -58,6 +59,35 @@ def coverage(profile, changes=()):
     return Fraction(covered, total), patch
 
 
+def require_same_blocks(measured, expected):
+    """A failing test can write a full profile. A crashed package may leave a partial one."""
+    def blocks(profile):
+        coverage(profile)  # Validate the mode, records and nonzero statement count.
+        return Counter(row.rsplit(" ", 1)[0] for row in profile.splitlines()[1:])
+
+    if blocks(measured) != blocks(expected):
+        raise ValueError("Base coverage is incomplete or has different instrumented blocks")
+
+
+def measure_base(directory, destination):
+    """Measure the exact base without requiring its old assertions to pass."""
+    destination = destination.resolve()
+    flags = ["go", "test", "-race", "-timeout", "20m", "-covermode=atomic"]
+    result = subprocess.run([*flags, f"-coverprofile={destination}", "./..."], cwd=directory)
+    if result.returncode == 0:
+        return
+    if result.returncode != 1:
+        result.check_returncode()
+
+    # Build the same packages without running tests to inventory every block.
+    # Never use the zero-test hit counts for the coverage comparison.
+    inventory = destination.with_suffix(".inventory")
+    subprocess.run([*flags, "-run", "^$", f"-coverprofile={inventory}", "./..."],
+                   cwd=directory, check=True)
+    require_same_blocks(destination.read_text(), inventory.read_text())
+    print("::warning::Base tests failed. Verified all coverage blocks and retained the measured hit counts.")
+
+
 def report(current, base=None, diff=""):
     project, patch = coverage(current, changed_lines(diff))
     lines = ["### Go coverage", "", f"- Project: {float(project):.2%}"]
@@ -81,6 +111,10 @@ def report(current, base=None, diff=""):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--measure-base":
+        measure_base(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit(0)
+
     current = Path("coverage.txt").read_text()
     if len(sys.argv) == 3:
         diff = subprocess.check_output([
@@ -91,6 +125,6 @@ if __name__ == "__main__":
     elif len(sys.argv) == 1:
         summary, failed = report(current)
     else:
-        sys.exit("usage: check_coverage.py [BASE_SHA BASE_PROFILE]")
+        sys.exit("usage: check_coverage.py [BASE_SHA BASE_PROFILE | --measure-base DIRECTORY BASE_PROFILE]")
     print(summary)
     sys.exit(int(failed))

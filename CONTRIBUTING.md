@@ -162,7 +162,8 @@ Closes #42
 - Core packages (config, markdown, renderer, toc, crossref) target ≥ 80% coverage
 - New code should not lower existing coverage levels
 - Run `make coverage` to view the coverage report
-- Ubuntu CI reports Go coverage in the job summary and stores `coverage.txt` for seven days. For pull requests and pushes to main, statement coverage may drop by at most one percentage point against the base. Changed lines in instrumented Go blocks target 70% coverage with a five-point tolerance. A cache miss triggers a fresh run of the base tests.
+- Ubuntu CI reports Go coverage in the job summary and stores `coverage.txt` for seven days. For pull requests, pushes to main and manual runs on main, statement coverage may drop by at most one percentage point against the base. Changed lines in instrumented Go blocks target 70% coverage with a five-point tolerance. Manual runs on main compare against the first parent.
+- The candidate must pass its own tests. On a cache miss, CI measures the exact base after the candidate passes. If the base tests fail, CI warns and uses their measured counts only when a separate run without tests confirms that every instrumented block is present. An incomplete profile stops the comparison and fails CI.
 
 ### Integration Tests
 
