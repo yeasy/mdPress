@@ -6,15 +6,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Changed
-
-- Sections in a site's sidebar are indented less, so more titles fit on one line. A title that still wraps no longer leaves a single character on its second line, and its arrow stays level with the first.
-
-### Fixed
-
-- On a wide screen, the caption of a diagram, table or image is centered under it again instead of sitting to the left.
-- Chinese, Japanese and Korean captions are upright in sites, single-file HTML and PDF. Browsers have no italics for these scripts and only slanted them.
-
 ---
 
 ## [0.36.0] - 2026-12-23
@@ -24,8 +15,14 @@ All notable changes to this project will be documented in this file. The format 
 - Read a chapter as two facing pages on a wide screen. Choose **Two pages** in a site's **More** menu, or **View → Two Pages** in the Mac app. The arrow keys, Space, the wheel, a swipe and the outer margins turn both pages, and past the end of a chapter comes the next one. Headings stay with their text, a paragraph leaves no single line on another page, facing lines are level, and after resizing the window you stay at the words you were reading. Narrow windows and editing use one scrolling column.
 - Read on warm paper: dark brown text on a cream page, with less light and less contrast than a white one. Choose **Warm paper** in a site's **More** menu, with the theme button of single-file HTML, or under **Settings → Reading → Appearance** in the Mac app, where it also applies to the Markdown editor.
 
+### Changed
+
+- Sections in a site's sidebar are indented less, so more titles fit on one line. A title that still wraps no longer leaves a single character on its second line, and its arrow stays level with the first.
+
 ### Fixed
 
+- On a wide screen, the caption of a diagram, table or image is centered under it again instead of sitting to the left.
+- Chinese, Japanese and Korean captions are upright in sites, single-file HTML and PDF. Browsers have no italics for these scripts and only slanted them.
 - In Chrome, a line of Chinese with two brackets side by side, such as 「打开」「新建」, no longer runs over and leaves a word or two spread across a line of their own.
 
 ---
