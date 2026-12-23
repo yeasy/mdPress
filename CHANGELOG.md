@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Sections in a site's sidebar are indented less, so more titles fit on one line. A title that still wraps no longer leaves a single character on its second line, and its arrow stays level with the first.
+
+### Fixed
+
+- On a wide screen, the caption of a diagram, table or image is centered under it again instead of sitting to the left.
+- Chinese, Japanese and Korean captions are upright in sites, single-file HTML and PDF. Browsers have no italics for these scripts and only slanted them.
+
 ---
 
 ## [0.36.0] - 2026-12-23

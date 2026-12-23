@@ -430,6 +430,8 @@
       margin-top: 0.45em;
       break-inside: avoid;
     }
+     
+    .chapter-content p.caption > em:only-child:is(:lang(zh), :lang(ja), :lang(ko)) { font-style: normal; }
 
     .chapter-content :is(.mermaid-diagram, .plantuml-diagram):has(+ p.caption) {
       margin-bottom: 0;
