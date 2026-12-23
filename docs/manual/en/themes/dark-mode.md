@@ -10,6 +10,8 @@ On the site or in `mdpress serve`, open **More** (⋯) in the header and choose 
 
 In both web formats, `html[data-theme="dark"]` matches the root element whenever the reader sees the dark palette. Write the light style first, then use that selector for the dark override. A reader can select Dark even when the operating system is using light mode.
 
+On the multi-page site, the theme’s color variables, such as `--color-text`, `--color-code-bg` and `--color-border`, switch to dark colors by themselves. A rule that uses them needs no dark override.
+
 For example, add these rules to the file referenced by `style.custom_css` to change the border of a Markdown block quote (a paragraph starting with `>`). [Set up a custom stylesheet](custom-css.md)
 
 ```css

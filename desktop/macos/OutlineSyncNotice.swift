@@ -31,7 +31,7 @@ struct OutlineSyncNoticeView: View {
         Button { showsReview = true } label: {
             HStack(spacing: 7) {
                 Image(systemName: "text.badge.plus")
-                    .font(.system(size: 12))
+                    .font(.system(size: ReaderLook.size12))
                     .foregroundStyle(Color.accentColor)
                 Text(headline)
                     .font(.callout)

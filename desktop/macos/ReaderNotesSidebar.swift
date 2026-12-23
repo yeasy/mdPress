@@ -107,7 +107,7 @@ struct ReaderNotesSidebar: View {
             .accessibilityLabel(words("Annotation Options", "标记选项"))
         }
         .padding(9)
-        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 }
 
@@ -149,7 +149,7 @@ struct ReaderNoteEditor: View {
                 .accessibilityLabel(words("Note text", "旁注内容"))
                 .padding(6)
                 .frame(minHeight: 126)
-                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary.opacity(0.35)) }
+                .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerSmall).strokeBorder(.secondary.opacity(0.35)) }
             if bodyText.utf8.count > 32_768 {
                 Text(words("Shorten the note to save it.", "请缩短旁注后再保存。")).font(.caption).foregroundStyle(.secondary)
             }

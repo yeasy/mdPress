@@ -162,8 +162,8 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-edit .md-mermaid-live { margin-top: .35rem; border-top: 1px dashed color-mix(in srgb, currentColor 25%, transparent); }
                     .mdpress-inline-edit .md-mermaid-pending > svg { opacity: .55; }
                     .mdpress-inline-edit .md-mermaid-error {
-                        color: #c0392b;
-                        font: .8rem/1.45 ui-monospace, monospace;
+                        \#(ReaderLook.badCSS)
+                        font: .8125rem/1.45 ui-monospace, monospace;
                         white-space: pre-wrap;
                         text-align: left;
                     }
@@ -177,12 +177,11 @@ enum ReaderInlineEditBridge {
                         gap: .25rem;
                         flex-wrap: wrap;
                         padding: .3rem;
-                        background: Canvas;
-                        color: CanvasText;
-                        border: 1px solid GrayText;
-                        border-color: color-mix(in srgb, CanvasText 18%, Canvas);
-                        border-radius: .6rem;
-                        box-shadow: 0 4px 16px #0002;
+                        background: var(--reader-paper, Canvas);
+                        color: var(--reader-ink, CanvasText);
+                        border: 1px solid var(--reader-line, GrayText);
+                        border-radius: var(--corner-m, 8px);
+                        box-shadow: 0 4px 16px var(--reader-shade, #0002);
                         color-scheme: light;
                         font: normal .8125rem/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
                     }
@@ -196,7 +195,7 @@ enum ReaderInlineEditBridge {
                         min-height: 28px;
                         padding: .25rem .48rem;
                         border: 0;
-                        border-radius: .3rem;
+                        border-radius: var(--corner-s, 4px);
                         background: transparent;
                         color: inherit;
                         font: inherit;
@@ -207,7 +206,7 @@ enum ReaderInlineEditBridge {
                         font-weight: 600;
                     }
                     .mdpress-inline-panel button:hover {
-                        background: color-mix(in srgb, CanvasText 8%, Canvas);
+                        background: var(--reader-hover, color-mix(in srgb, CanvasText 8%, Canvas));
                     }
                     .mdpress-inline-panel button:disabled { opacity: .5; cursor: default; }
                     .mdpress-inline-panel button:focus-visible {

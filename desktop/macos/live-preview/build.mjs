@@ -1,8 +1,11 @@
 import { build } from "esbuild";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+
+// The Mac app opens this folder on its own, so it carries the site's look along.
+copyFileSync("../../../internal/webassets/look.css", "look.css");
 
 const { metafile } = await build({
   entryPoints: ["editor.js"],

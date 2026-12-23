@@ -1017,11 +1017,11 @@ struct BookAssistantPanel: View {
                     conversation.transition(.appearing)
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: assistant.turns.isEmpty)
+            .animation(ReaderLook.slow, value: assistant.turns.isEmpty)
             Divider()
             composer
-                .animation(.easeOut(duration: 0.18), value: assistant.otherBooks.isEmpty)
-                .animation(.easeOut(duration: 0.18), value: assistant.setupIssue)
+                .animation(ReaderLook.slow, value: assistant.otherBooks.isEmpty)
+                .animation(ReaderLook.slow, value: assistant.setupIssue)
         }
         // The panel takes its place at once, so the page doesn't reflow
         // frame by frame, and its contents fade in.
@@ -1035,7 +1035,7 @@ struct BookAssistantPanel: View {
             assistant.refreshConfiguration()
             assistant.refreshOpenBooks()
             inputFocused = true
-            withAnimation(.easeOut(duration: 0.16)) { appeared = true }
+            withAnimation(ReaderLook.quick) { appeared = true }
         }
         .onChange(of: directory) { assistant.attach(directory: $0, title: bookTitle) }
         .onChange(of: bookTitle) { assistant.attach(directory: directory, title: $0) }
@@ -1236,7 +1236,7 @@ struct BookAssistantPanel: View {
             .onChange(of: assistant.turns.last?.id) { id in
                 guard let id else { return }
                 // The new question goes to the top, so its answer reads downward.
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(ReaderLook.slow) { proxy.scrollTo(id, anchor: .top) }
             }
         }
     }
@@ -1285,8 +1285,8 @@ struct BookAssistantPanel: View {
                     .onSubmit(send)
                     .padding(.vertical, 7)
                     .padding(.horizontal, 9)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.quaternary) }
                     .accessibilityLabel(assistant.isLocalSearchOnly ? words("Search terms", "搜索关键词")
                                                                    : words("Question", "问题"))
                 if assistant.isBusy {
@@ -1433,7 +1433,7 @@ private struct BookAssistantTurnView: View {
                 .transition(.appearing)
             }
         }
-        .animation(.easeOut(duration: 0.22), value: turn.state)
+        .animation(ReaderLook.slow, value: turn.state)
     }
 
     private var progressText: String {
@@ -1526,10 +1526,10 @@ private struct BookAssistantTurnView: View {
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(BookAssistant.plainText(of: turn), forType: .string)
-                withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                withAnimation(ReaderLook.quick) { copied = true }
                 Task {
                     try? await Task.sleep(nanoseconds: 1_600_000_000)
-                    withAnimation(.easeOut(duration: 0.2)) { copied = false }
+                    withAnimation(ReaderLook.slow) { copied = false }
                 }
             } label: {
                 Label(copied ? words("Copied", "已拷贝") : words("Copy", "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -1541,7 +1541,7 @@ private struct BookAssistantTurnView: View {
             if let saveAsNote, turn.state == .answered, !turn.answer.isEmpty {
                 Button {
                     if let path = saveAsNote(turn) {
-                        withAnimation(.easeOut(duration: 0.15)) { savedNotePath = path }
+                        withAnimation(ReaderLook.quick) { savedNotePath = path }
                     }
                 } label: {
                     Label(savedNotePath != nil ? words("Saved as Note", "已存为笔记")
@@ -1645,8 +1645,8 @@ private struct BookAssistantConversationRow: View {
             }
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering || isCurrent ? 0.06 : 0)))
-        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .background(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).fill(Color.primary.opacity(hovering || isCurrent ? 0.06 : 0)))
+        .onHover { inside in withAnimation(ReaderLook.quick) { hovering = inside } }
         .accessibilityElement(children: .contain)
     }
 
@@ -1686,10 +1686,10 @@ private struct BookAssistantSourceRow: View {
             }
             .padding(6)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
+            .background(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
         }
         .buttonStyle(.plain)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .onHover { inside in withAnimation(ReaderLook.quick) { hovering = inside } }
         .help(words("Open this passage", "打开这段原文"))
         .accessibilityLabel(words("Source \(source.number): \(source.match.passage.location)",
                                   "出处 \(source.number)：\(source.match.passage.location)"))

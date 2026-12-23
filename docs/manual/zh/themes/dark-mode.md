@@ -10,6 +10,8 @@
 
 两种网页格式启用深色模式时，mdPress 都会在 `<html>` 上设置 `data-theme="dark"`。先写浅色样式，再用 `html[data-theme="dark"]` 指定深色配色。即使操作系统使用浅色，读者在页面内选择深色后，这条规则也会生效。
 
+在多页网站上，`--color-text`、`--color-code-bg`、`--color-border` 等主题颜色变量会自动换成深色。使用这些变量的规则不用再写深色版本。
+
 例如，在 `style.custom_css` 指向的文件里加入下面两条规则，可以改变 Markdown 引用段落（以 `>` 开头）的边线颜色。[添加自定义样式表](custom-css.md)
 
 ```css

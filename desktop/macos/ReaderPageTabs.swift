@@ -292,7 +292,7 @@ struct ReaderPageTabBar: View {
     private func tab(_ page: ReaderPage) -> some View {
         let active = page.id == tabs.activeID && graph?.isActive != true
         let showsClose = (tabs.pages.count > 1 || closeLast != nil) && (active || hovered == page.id)
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous)
         return HStack(spacing: 4) {
             Text(page.title)
                 .font(.callout.weight(active ? .medium : .regular))
@@ -305,7 +305,7 @@ struct ReaderPageTabBar: View {
                 close(page)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: ReaderLook.size9, weight: .bold))
                     .frame(width: 16, height: 16)
                     .background(Circle().fill(Color.primary.opacity(hoveredClose == page.id ? 0.1 : 0)))
                     .contentShape(Circle())
@@ -338,7 +338,7 @@ struct ReaderPageTabBar: View {
         .onHover { inside in
             if inside { hovered = page.id } else if hovered == page.id { hovered = nil }
         }
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(ReaderLook.quick, value: hovered)
         // The double click must not hold back the single click that switches tabs.
         .simultaneousGesture(TapGesture(count: 2).onEnded { tabs.keep(page.id) })
         .onTapGesture { select(page) }
@@ -364,7 +364,7 @@ struct ReaderPageTabBar: View {
         let active = graph.isActive
         let id = Self.graphID
         let title = words("Project Graph", "项目图谱")
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous)
         return HStack(spacing: 4) {
             Label(title, systemImage: "point.3.connected.trianglepath.dotted")
                 .labelStyle(.titleAndIcon)
@@ -373,7 +373,7 @@ struct ReaderPageTabBar: View {
                 .lineLimit(1)
             Button(action: graph.close) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: ReaderLook.size9, weight: .bold))
                     .frame(width: 16, height: 16)
                     .background(Circle().fill(Color.primary.opacity(hoveredClose == id ? 0.1 : 0)))
                     .contentShape(Circle())
@@ -403,7 +403,7 @@ struct ReaderPageTabBar: View {
         .onHover { inside in
             if inside { hovered = id } else if hovered == id { hovered = nil }
         }
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(ReaderLook.quick, value: hovered)
         .onTapGesture { if !active { graph.select() } }
         .help(words("The project’s key terms and how they relate", "项目的关键术语及其关系"))
         .contextMenu { Button(words("Close Graph", "关闭图谱"), action: graph.close) }
@@ -446,7 +446,7 @@ struct ReaderPageTabBar: View {
             guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
             _ = provider.loadObject(ofClass: NSString.self) { object, _ in
                 guard let id = object as? String else { return }
-                Task { @MainActor in withAnimation(.easeOut(duration: 0.15)) { tabs.move(id, before: target) } }
+                Task { @MainActor in withAnimation(ReaderLook.quick) { tabs.move(id, before: target) } }
             }
             return true
         }

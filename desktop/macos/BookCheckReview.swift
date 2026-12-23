@@ -72,7 +72,7 @@ struct BookCheckReview: View {
             Divider()
             if report.isEmpty {
                 Image(systemName: "checkmark.seal")
-                    .font(.system(size: 40))
+                    .font(.system(size: ReaderLook.size32))
                     .foregroundStyle(tint)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
@@ -167,8 +167,8 @@ struct BookCheckReview: View {
                 }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 8)
-                .background(.primary.opacity(chosen.contains(id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: 7))
-                .animation(.easeOut(duration: 0.15), value: open)
+                .background(.primary.opacity(chosen.contains(id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                .animation(ReaderLook.quick, value: open)
             }
         }
     }
@@ -198,7 +198,7 @@ struct BookCheckReview: View {
                 .onTapGesture { toggle(id) }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 8)
-                .background(.primary.opacity(chosen.contains(id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: 7))
+                .background(.primary.opacity(chosen.contains(id) ? 0.04 : 0.015), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             }
         }
     }
@@ -218,7 +218,7 @@ struct BookCheckReview: View {
                 }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 8)
-                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7))
+                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             }
         }
     }

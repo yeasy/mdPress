@@ -250,10 +250,8 @@ struct SectionRelationsPanel: View {
                 }
                 .padding(14)
                 .id(found.section.id)
-                .transition(.opacity)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: found.section.id)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: wiki.wiki)
+            .animation(reduceMotion ? nil : ReaderLook.slow, value: wiki.wiki)
         }
     }
 
@@ -419,7 +417,7 @@ private struct RelationGroup<Item: Identifiable, Row: View>: View {
 private struct RelationRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(.primary.opacity(configuration.isPressed ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 7))
+            .background(.primary.opacity(configuration.isPressed ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 }
 

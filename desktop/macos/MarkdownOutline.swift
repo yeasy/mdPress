@@ -177,7 +177,7 @@ struct MarkdownOutlineView: View {
             let resting = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter,
                                                    headingCount: outline.headings.count, preferredSize: savedFrame.size,
                                                    editorLayout: editorLayout)
-            let shape = RoundedRectangle(cornerRadius: 10)
+            let shape = RoundedRectangle(cornerRadius: ReaderLook.cornerLarge)
             VStack(alignment: .leading, spacing: 0) {
                 header.gesture(dragGesture { origin, translation in
                     var moved = origin
@@ -218,7 +218,7 @@ struct MarkdownOutlineView: View {
 
     private func resizeHandle(_ placement: MarkdownOutlinePlacement) -> some View {
         Image(systemName: "arrow.up.right.and.arrow.down.left")
-            .font(.system(size: 9, weight: .semibold))
+            .font(.system(size: ReaderLook.size9, weight: .semibold))
             .foregroundStyle(.secondary)
             .frame(width: 28, height: 16)
             .contentShape(Rectangle())
@@ -264,7 +264,7 @@ struct MarkdownOutlineView: View {
                                 .padding(.trailing, 6)
                                 .padding(.vertical, 5)
                                 .background(current ? Color.secondary.opacity(0.12) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 5))
+                                            in: RoundedRectangle(cornerRadius: ReaderLook.cornerSmall))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

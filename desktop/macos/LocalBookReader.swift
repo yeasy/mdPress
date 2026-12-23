@@ -1363,6 +1363,11 @@ struct ReaderSettings: View {
                     Text(height.formatted(.number.precision(.fractionLength(1))) + "×").tag(height)
                 }
             }
+            Picker(words("Line Length", "行长"), selection: typography.$lineLength) {
+                ForEach(ReaderTypography.lineLengths, id: \.self) { length in
+                    Text(words(length == 40 ? "Short" : length == 44 ? "Medium" : "Long", "\(length) 字")).tag(length)
+                }
+            }
             typographyPreview
         }
         Section {
@@ -1411,7 +1416,7 @@ struct ReaderSettings: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(.background, in: RoundedRectangle(cornerRadius: 6))
+            .background(.background, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .accessibilityLabel(words("Reading appearance preview", "阅读排版预览"))
     }
 

@@ -28,10 +28,15 @@ struct ReaderTypography: Equatable {
     static let defaultLineHeight = 1.8
     static let sizes = [12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32]
     static let lineHeights = [1.4, 1.6, 1.8, 2.0, 2.2]
+    /// Chinese characters in a full line. Latin text, whose letters are
+    /// narrower, is given lines in proportion: 58, 64 and 70 zeros wide.
+    static let lineLengths = [40, 44, 48]
+    static let defaultLineLength = 48
 
     let family: String
     let size: Int
     let lineHeight: Double
+    var lineLength = defaultLineLength
     var editorScale = 1.0
     var limitsLineLength = true
 
@@ -58,12 +63,13 @@ struct ReaderTypography: Equatable {
         switch page {
         case .manuscript:
             return """
+            html:has(> body[data-reading-preview]) { --reader-measure: \(lineLength); --reader-text: \(size)px; }
             body[data-reading-preview] .content { \(prose) }
             body[data-reading-preview] .content > h1 { font-size: 2em; }
-            body[data-reading-preview] .content > h2 { font-size: 1.28em; }
+            body[data-reading-preview] .content > h2 { font-size: 1.4em; }
             """
         case .liveMarkdown:
-            let column = limitsLineLength ? "max-width: calc(44em + 6rem);" : ""
+            let column = limitsLineLength ? "max-width: calc(\(lineLength)em + 6rem);" : ""
             return """
             .cm-editor:not(.md-source) .cm-content {
               font-family: \(cssFamily); font-size: \(Double(size) * editorScale)px;
@@ -102,10 +108,12 @@ struct ReaderTypographyPreferences: DynamicProperty {
     @AppStorage("readerFontFamily") var family = ""
     @AppStorage("readerFontSize") var size = ReaderTypography.defaultSize
     @AppStorage("readerLineHeight") var lineHeight = ReaderTypography.defaultLineHeight
+    @AppStorage("readerLineLength") var lineLength = ReaderTypography.defaultLineLength
 
     var value: ReaderTypography {
         ReaderTypography(family: family, size: ReaderTypography.sizes.contains(size) ? size : ReaderTypography.defaultSize,
-                         lineHeight: ReaderTypography.lineHeights.contains(lineHeight) ? lineHeight : ReaderTypography.defaultLineHeight)
+                         lineHeight: ReaderTypography.lineHeights.contains(lineHeight) ? lineHeight : ReaderTypography.defaultLineHeight,
+                         lineLength: ReaderTypography.lineLengths.contains(lineLength) ? lineLength : ReaderTypography.defaultLineLength)
     }
 }
 
@@ -132,7 +140,7 @@ enum ReaderAccent: String, CaseIterable {
     }
 
     func tint(in scheme: ColorScheme) -> Color {
-        let rgb = scheme == .dark ? (palette?.dark ?? 0x89B4FA) : (palette?.light ?? 0x295CA6)
+        let rgb = scheme == .dark ? (palette?.dark ?? ReaderLook.link.dark) : (palette?.light ?? ReaderLook.link.light)
         return Color(red: Double((rgb >> 16) & 0xff) / 255,
                      green: Double((rgb >> 8) & 0xff) / 255,
                      blue: Double(rgb & 0xff) / 255)

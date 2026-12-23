@@ -22,6 +22,7 @@ import (
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/webassets"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -1366,6 +1367,7 @@ func (g *SiteGenerator) generate404(assets *assetExtractor) error {
 		Title     string
 		HomeLink  string
 		HomeLabel string
+		Look      string
 		ThemeVars string
 	}{
 		Language:  uiLanguage,
@@ -1373,6 +1375,7 @@ func (g *SiteGenerator) generate404(assets *assetExtractor) error {
 		Title:     ui.NotFoundTitle,
 		HomeLink:  homeLink,
 		HomeLabel: ui.NotFoundHome,
+		Look:      webassets.LookCSS(),
 		ThemeVars: themeRootVars(g.CSS),
 	}
 	var buf strings.Builder

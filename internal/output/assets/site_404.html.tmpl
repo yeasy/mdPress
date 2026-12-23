@@ -8,27 +8,25 @@
 <meta name="generator" content="mdPress">
 <title>{{.Title}} - {{.SiteTitle}}</title>
 <style>
+{{safeCSS .Look}}
 :root {
 {{safeCSS .ThemeVars}}
 }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "Helvetica Neue", Arial, sans-serif;
   margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  background: #fff; color: #333;
+  background: var(--reader-paper); color: var(--reader-ink);
 }
 .notfound { text-align: center; padding: 40px 24px; }
-.notfound-code { font-size: 5rem; font-weight: 700; color: var(--color-accent, #4285f4); margin: 0; line-height: 1.1; }
-.notfound-title { font-size: 1.3rem; font-weight: 600; margin: 12px 0 4px; }
-.notfound-site { font-size: 0.9rem; color: #6a6a6a; margin: 0 0 28px; }
+.notfound-code { font-size: var(--size-32); font-weight: 700; color: var(--reader-link); margin: 0; line-height: 1.1; }
+.notfound-title { font-size: var(--size-22); font-weight: 600; margin: 12px 0 4px; }
+.notfound-site { font-size: var(--size-14); color: var(--reader-muted); margin: 0 0 28px; }
 .notfound-home {
-  display: inline-block; padding: 10px 22px; border-radius: 6px;
-  background: var(--color-accent, #4285f4); color: #fff; text-decoration: none; font-weight: 500;
+  display: inline-block; padding: 10px 22px; border-radius: var(--corner-m);
+  background: var(--reader-link); color: var(--reader-on-link); text-decoration: none; font-weight: 500;
 }
 .notfound-home:hover { opacity: 0.9; }
 .notfound-language { display: block; margin-top: 1rem; color: inherit; opacity: .7; }
-html[data-theme="dark"] body { background: #1e1e2e; color: #cdd6f4; }
-html[data-theme="dark"] .notfound-site { color: #9399b2; }
-html[data-theme="dark"] .notfound-code { color: #89b4fa; }
 </style>
 <script>
 /* Same theme bootstrap as the content pages, so a reader who picked dark mode

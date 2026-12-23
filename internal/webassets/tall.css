@@ -14,16 +14,14 @@
 }
 .mdpress-unfold {
   display: block; position: relative; margin: .6rem auto; z-index: 1;
-  padding: .4rem .9rem; border: 1px solid #d0d7de; border-radius: 999px;
-  background: #fff; color: #444; font: inherit; font-size: .8rem; line-height: 1.4; white-space: nowrap; cursor: pointer;
+  padding: .4rem .9rem; border: 1px solid var(--reader-line, var(--color-border)); border-radius: 8px;
+  background: var(--reader-paper, var(--color-bg)); color: var(--reader-ink, var(--color-text)); font: inherit; font-size: .8125rem; line-height: 1.4; white-space: nowrap; cursor: pointer;
 }
 .mdpress-folded > .mdpress-unfold { position: absolute; bottom: .75rem; left: 50%; margin: 0; transform: translateX(-50%); }
 /* All of the faded strip opens the block, not only the words on the button. */
 .mdpress-folded > .mdpress-unfold::before { content: ""; position: absolute; inset: -1.2rem -100vw -.8rem; }
-.mdpress-unfold:hover { border-color: #8c959f; color: #111; }
-.mdpress-unfold:focus-visible { outline: 2px solid var(--color-link, #4285f4); outline-offset: 2px; }
-html[data-theme="dark"] .mdpress-unfold { background: #1e1e2e; border-color: #45475a; color: #cdd6f4; }
-html[data-theme="dark"] .mdpress-unfold:hover { border-color: #7f849c; color: #fff; }
+.mdpress-unfold:hover { border-color: currentColor; }
+.mdpress-unfold:focus-visible { outline: 2px solid var(--color-link); outline-offset: 2px; }
 @media print {
   .mdpress-folded:has(> .mdpress-unfold) { max-height: none; overflow: visible !important; }
   .mdpress-folded:has(> .mdpress-unfold) > :is(pre, svg) { -webkit-mask-image: none; mask-image: none; }

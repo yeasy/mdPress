@@ -1,0 +1,77 @@
+/* The one definition of how mdPress looks, shared by the site, the Mac app's
+   editor and (through ReaderLook.swift) the app itself: the colors, the seven
+   text sizes, three corners and two durations. A style test refuses any other
+   value in their stylesheets. A book's own theme comes in as --color-*. */
+:root {
+  --reader-paper: #ffffff;       /* the page, panels, menus */
+  --reader-soft: #f5f7fa;        /* code blocks, table stripes, quiet areas */
+  --reader-hover: #e9eef3;       /* what the pointer is on, inline code, keys */
+  --reader-tint: color-mix(in srgb, var(--reader-link) 12%, transparent); /* the current chapter */
+  --reader-line: #d8dfe6;        /* rules and borders */
+  --reader-edge: #b8c3ce;        /* a border that has to stand out */
+  --reader-ink: #263342;
+  --reader-muted: #566575;
+  --reader-tool: #6f7c89;        /* icons; too light for text */
+  --reader-link: var(--color-link, #2b5388);
+  --reader-on-link: #ffffff;     /* text on a filled button */
+  --reader-mark: #ffedac;        /* the reader's highlights */
+  --reader-mark-ink: #493b12;
+  --reader-mark-line: #a67f23;
+  --reader-find: #ffd65c;        /* search hits, and the one being shown */
+  --reader-find-now: #ff9f1a;
+  --reader-on-find: #263342;
+  --reader-good: #1f7a4d;
+  --reader-warn: #8a5200;
+  --reader-warn-soft: #fff5df;
+  --reader-bad: #a72d38;
+  --reader-shade: #17283a33;     /* shadows, and the page behind a panel */
+
+  --size-12: .75rem;             /* badges, keys */
+  --size-13: .8125rem;           /* captions, footers, lower outline levels */
+  --size-14: .875rem;            /* sidebar, page outline, buttons */
+  --size-16: 1rem;               /* text */
+  --size-19: 1.2rem;
+  --size-22: 1.4rem;
+  --size-32: 2rem;
+
+  --corner-s: 4px;               /* code, tags, keys */
+  --corner-m: 8px;               /* buttons, list items */
+  --corner-l: 12px;              /* panels, menus, code blocks */
+
+  --quick: .12s;                 /* an answer to the pointer */
+  --slow: .2s;                   /* something opening or closing */
+}
+html[data-theme="dark"] {
+  --reader-paper: #17202b;
+  --reader-soft: #1f2a37;
+  --reader-hover: #2a3746;
+  --reader-tint: color-mix(in srgb, var(--reader-link) 16%, transparent);
+  --reader-line: #324152;
+  --reader-edge: #50637a;
+  --reader-ink: #d9e1ea;
+  --reader-muted: #a5b3c2;
+  --reader-tool: #8595a6;
+  --reader-on-link: #14202d;
+  --reader-mark: #584817;
+  --reader-mark-ink: #ffedba;
+  --reader-mark-line: #d9ae49;
+  --reader-find: #e3b341;
+  --reader-find-now: #ff9f1a;
+  --reader-on-find: #14202d;
+  --reader-good: #7fd1a4;
+  --reader-warn: #e6b566;
+  --reader-warn-soft: #2f2818;
+  --reader-bad: #ffabb1;
+  --reader-shade: #00000073;
+
+  /* A book's theme is made for a light page. In the dark its colors give way
+     to these, so rules written for the light page need no dark twin. */
+  --color-text: var(--reader-ink);
+  --color-heading: var(--reader-ink);
+  --color-background: var(--reader-paper);
+  --color-link: #9dc4f7;
+  --color-accent: #9dc4f7;
+  --color-code-bg: var(--reader-soft);
+  --color-code-text: var(--reader-ink);
+  --color-border: var(--reader-line);
+}

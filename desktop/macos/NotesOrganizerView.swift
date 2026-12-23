@@ -182,10 +182,10 @@ struct NotesOrganizerView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "folder.badge.gearshape")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: ReaderLook.size19, weight: .medium))
                 .foregroundStyle(.tint)
                 .frame(width: 42, height: 42)
-                .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(words("Organize Notes", "整理笔记"))
@@ -256,7 +256,7 @@ struct NotesOrganizerView: View {
                             .textFieldStyle(.plain)
                     }
                     .padding(7)
-                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
 
@@ -538,7 +538,7 @@ struct NotesOrganizerView: View {
                         }
                         .padding(7)
                         .background(active ? Color.accentColor.opacity(0.13) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                     }
                     if ungroupedCount > 0 {
                         Button {
@@ -552,7 +552,7 @@ struct NotesOrganizerView: View {
                         }
                         .buttonStyle(.plain)
                         .background(state.showsUngrouped ? Color.accentColor.opacity(0.13) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                         .accessibilityAddTraits(state.showsUngrouped ? .isSelected : [])
                     }
                 }

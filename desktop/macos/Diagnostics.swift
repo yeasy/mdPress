@@ -239,8 +239,8 @@ struct DiagnosticsReportView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+            .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.quaternary) }
             .accessibilityLabel(words("Diagnostics report", "诊断报告"))
             HStack {
                 Button(words("Refresh", "刷新"), action: model.refresh)

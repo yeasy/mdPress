@@ -366,11 +366,14 @@ struct ReadingWorkflows {
         return style.fontFamily.includes("Georgia") && style.fontSize === "24px" && style.lineHeight === "48px";
         """)
         precondition(typography as? Bool == true)
-        ReaderTypography(family: "", size: 17, lineHeight: 1.8)
+        let measure = try await page.evaluate("return getComputedStyle(document.documentElement).getPropertyValue('--reader-measure').trim();")
+        precondition(measure as? String == "48")
+        ReaderTypography(family: "", size: 17, lineHeight: 1.8, lineLength: 40)
             .apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
         let reset = try await page.evaluate("""
         const style = getComputedStyle(document.querySelector("#a"));
-        return !style.fontFamily.includes("Georgia") && style.fontSize === "17px" && document.head.querySelectorAll("style").length === 1;
+        return !style.fontFamily.includes("Georgia") && style.fontSize === "17px" && document.head.querySelectorAll("style").length === 1
+            && getComputedStyle(document.documentElement).getPropertyValue("--reader-measure").trim() === "40";
         """)
         precondition(reset as? Bool == true)
         let captured = try await page.evaluate("""

@@ -6,8 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Choose how long a line is in the Mac app, under **Settings → Reading → Line Length**: 40, 44 or 48 Chinese characters, with Latin text in proportion. It applies to books and to the Markdown editor, and starts at 48.
+
 ### Changed
 
+- Sites, the Mac app and the Markdown editor now share one look, with one set of colors, seven text sizes, three corner sizes and two animation speeds. Dark mode is a navy gray from the same family as light mode instead of a purple one, and no text on a site is smaller than 12 pixels. A book's own theme colors, its code highlighting and the colors of its callouts are unchanged.
+- The current chapter in a site's sidebar is marked by its background and text color alone, without bold type or a bar. To make it bold, see the custom CSS guide.
+- Opening a chapter group, hiding the sidebar and switching views in the Mac app are immediate, without an animation.
+- In dark mode, `--color-text`, `--color-heading`, `--color-background`, `--color-code-bg`, `--color-code-text`, `--color-border` and `--color-accent` hold dark colors, so custom CSS that uses them for its light style also works in the dark.
+- Lines in a book in the Mac app hold 48 Chinese characters, up from about 44, as on a site.
 - The Mac app uses less memory with a book open. What it prepares for the Book Assistant and Section Relations is kept with the book's saved preview instead of in memory, so a book opened again has it ready at once, and a save goes over only the sections that changed.
 
 ---

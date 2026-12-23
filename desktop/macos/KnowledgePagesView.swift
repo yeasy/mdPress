@@ -86,14 +86,10 @@ struct KnowledgePagesView: View {
             sidebar(contents)
                 .frame(width: 236)
             Divider()
-            ZStack {
-                detail
-                    .id(selection)
-                    .transition(.opacity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+            detail
+                .id(selection)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
         }
         .onAppear { settle(contents) }
         .onChange(of: wiki.chapters.map(\.chapter) + wiki.concepts.map(\.id) + wiki.currentPages.keys.sorted()) { _ in
@@ -128,7 +124,7 @@ struct KnowledgePagesView: View {
                 }
             }
             .padding(8)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .padding(12)
 
             if contents.isEmpty {
@@ -159,7 +155,7 @@ struct KnowledgePagesView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 10)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: wiki.currentPages.count)
+                    .animation(reduceMotion ? nil : ReaderLook.slow, value: wiki.currentPages.count)
                 }
             }
             if model != nil {
@@ -201,7 +197,7 @@ struct KnowledgePagesView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
-            .background(active ? tint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(active ? tint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -446,9 +442,9 @@ struct KnowledgeStatementStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .background(.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.05 : 0),
-                            in: RoundedRectangle(cornerRadius: 6))
+                            in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(ReaderLook.quick, value: hovering)
         }
     }
 }
@@ -460,7 +456,7 @@ struct KnowledgeAIBadge: View {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.orange)
             .padding(.horizontal, 4)
-            .overlay(RoundedRectangle(cornerRadius: 3)
+            .overlay(RoundedRectangle(cornerRadius: ReaderLook.cornerSmall)
                 .strokeBorder(.orange.opacity(0.6), style: StrokeStyle(lineWidth: 0.5, dash: [2, 1.5])))
             .help(words("Generated summary, not a verbatim quote. Open its source to verify it.", "这是生成的摘要，不是原文引述。可打开出处核对。"))
             .accessibilityLabel(words("Generated summary, not a quote", "整理摘要，非原文引述"))

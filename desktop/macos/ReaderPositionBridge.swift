@@ -604,8 +604,8 @@ enum ReaderPositionBridge {
                 if (!document.getElementById("mdpress-folder-result-style")) {
                     const style = document.createElement("style");
                     style.id = "mdpress-folder-result-style";
-                    style.textContent = "[data-mdpress-search-target] { outline: 2px solid #bb801c; outline-offset: 3px; }"
-                        + " ::highlight(mdpress-folder-result) { color: #211608; background: #ffdf85; }";
+                    style.textContent = "[data-mdpress-search-target] { outline: 2px solid var(--reader-mark-line, #a67f23); outline-offset: 3px; }"
+                        + " ::highlight(mdpress-folder-result) { \#(ReaderLook.findCSS) }";
                     document.head.append(style);
                 }
                 const range = textRange(best.block, hit.text, best.occurrence);

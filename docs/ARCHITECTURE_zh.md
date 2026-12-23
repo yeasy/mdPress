@@ -269,6 +269,8 @@ type GeneratorOption func(*Generator)
 | `SiteGenerator` | Gitbook 风格多页静态站点 |
 | `EpubGenerator` | ePub 3 电子书 |
 
+网站的颜色、字号、圆角和动画时长只在 `internal/webassets/look.css` 中定义一次，深浅各一套。预览服务器的样式、Markdown 编辑器（`desktop/macos/live-preview`，其中的副本由 `npm run build` 生成）和 Mac 应用（`desktop/macos/ReaderLook.swift`）都取自这里。`tests/look_test.go` 不允许出现其他数值，并核对各处副本是否一致、文字对比度是否足够。单文件 HTML、PDF 和 ePub 使用各自的配色。
+
 ### 3.7 internal/cover — 封面生成
 
 **职责：** 根据书籍元数据生成 HTML 封面页，支持封面图片或纯色背景。

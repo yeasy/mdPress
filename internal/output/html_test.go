@@ -116,8 +116,8 @@ func TestSiteGeneratorInteractiveSidebar(t *testing.T) {
 	if !strings.Contains(html, "function setGroupExpanded(group, shouldExpand)") {
 		t.Error("generated page should include multi-expand sidebar helper")
 	}
-	if !strings.Contains(html, "grid-template-rows 0.28s cubic-bezier") {
-		t.Error("generated page should include expand/collapse transition styles")
+	if !strings.Contains(html, ".nav-group.expanded > .nav-children {\n  grid-template-rows: 1fr;") {
+		t.Error("generated page should open an expanded group")
 	}
 	if !strings.Contains(html, "window.requestAnimationFrame") {
 		t.Error("generated page should schedule scroll spy updates with requestAnimationFrame")

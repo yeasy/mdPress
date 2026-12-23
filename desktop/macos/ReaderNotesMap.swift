@@ -227,7 +227,7 @@ struct ReaderNotesMapTree: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(level == 0 ? tint.opacity(0.18) : level == 1 ? tint.opacity(0.1) : Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous))
         .help(title)
     }
 
@@ -252,9 +252,9 @@ struct ReaderNotesMapTree: View {
             .frame(width: 260, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(9)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.quaternary) }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous).strokeBorder(.quaternary) }
+            .contentShape(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(words("Read this passage in the book", "在书中阅读这段原文"))

@@ -249,10 +249,10 @@ struct PublishCheckView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
         .overlay {
             if let selectedIssue, issue.location == selectedIssue {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.6))
+                RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(Color.accentColor.opacity(0.6))
                     .allowsHitTesting(false)
             }
         }
@@ -288,7 +288,7 @@ struct PublishCheckView: View {
                     Button(words("Review Addition…", "预览加入目录…")) { session.choose(chapter) }
                 }
                 .padding(12)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             }
         } else if report.outline != nil {
             emptyState(words("Every eligible chapter is in the outline", "可加入目录的章节均已收录"), symbol: "checkmark.circle")
@@ -422,7 +422,7 @@ struct PublishCheckView: View {
         .textSelection(.enabled)
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     private func draftBody(_ chapter: PublishReport.Outline.Chapter, report: PublishReport, outline: PublishReport.Outline) -> some View {
@@ -518,7 +518,7 @@ struct PublishCheckView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 
     private func sourceLocation(_ file: String, line: Int? = nil) -> some View {

@@ -93,6 +93,6 @@ private struct BookmarkRow: View {
             .accessibilityLabel(words("Bookmark Options", "书签选项"))
         }
         .padding(9)
-        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
     }
 }

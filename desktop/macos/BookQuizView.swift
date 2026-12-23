@@ -238,14 +238,14 @@ private struct QuestionCard: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 5)
-                                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.tertiary.opacity(0.6)))
+                                .overlay(RoundedRectangle(cornerRadius: ReaderLook.cornerSmall).strokeBorder(.tertiary.opacity(0.6)))
                                 .accessibilityHidden(true)
                         }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background((state.color ?? .clear).opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(answer == nil ? 0.12 : 0)))
+                    .background((state.color ?? .clear).opacity(0.1), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    .overlay(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.primary.opacity(answer == nil ? 0.12 : 0)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(KnowledgeStatementStyle())
@@ -290,8 +290,8 @@ private struct QuestionCard: View {
                     .frame(minHeight: 64)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.15)))
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
+                    .overlay(RoundedRectangle(cornerRadius: ReaderLook.cornerMedium).strokeBorder(.primary.opacity(0.15)))
                     .disabled(checking)
                     .focused(editing, equals: question.id)
                     .accessibilityLabel(words("Your answer", "你的回答"))
@@ -319,7 +319,7 @@ private struct QuestionCard: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
                 .accessibilityLabel(words("Your answer: \(text)", "你的回答：\(text)"))
         }
     }

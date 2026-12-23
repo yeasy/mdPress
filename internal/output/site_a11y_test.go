@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/webassets"
 )
 
 // cssRule is one declaration block from a generated stylesheet.
@@ -86,7 +88,7 @@ func normalizeSelector(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-var cssColorPattern = regexp.MustCompile(`(?:^|[;{\s])color:\s*(#[0-9a-fA-F]{3,8})`)
+var cssColorPattern = regexp.MustCompile(`(?:^|[;{\s])color:\s*(#[0-9a-fA-F]{3,8}|var\(--reader-[a-z-]+\))`)
 
 // ruleColor returns the `color` value declared by the rule with the given
 // selector. The second result is false when no such rule (or no such
@@ -152,51 +154,70 @@ func TestSiteMutedTextMeetsAA(t *testing.T) {
 	// The stylesheet is no longer inlined in sitePageTemplate; siteCSSSource
 	// returns the shared assets/*.css body the pages link to.
 	rules := parseCSSRules(siteCSSSource())
+	light, dark := look(t, ":root"), look(t, `html[data-theme="dark"]`)
 
-	const (
-		lightPage       = "#ffffff"
-		lightNavigation = "#f5f0e6" // Darkest built-in light background for the sidebar and chapter links.
-		darkPage        = "#1e1e2e"
-	)
+	const lightNavigation = "#f5f0e6" // Darkest built-in light background for the sidebar and chapter links.
+	page := []string{light["paper"], dark["paper"]}
+	navigation := []string{lightNavigation, dark["soft"]}
+	keys := []string{light["hover"], dark["hover"]}
 
 	cases := []struct {
-		selector   string
-		background string
+		selector    string
+		backgrounds []string
 	}{
-		{".sidebar-subtitle", lightNavigation},
-		{".sidebar-author", lightNavigation},
-		{".sidebar-description", lightNavigation},
-		{".bc-sep", lightPage},
-		{".page-breadcrumb", lightPage},
-		{".page-toc-nav a", lightPage},
-		{".page-meta, .build-meta", lightPage},
-		{".page-count", lightPage},
-		{".page-nav .nav-label", lightNavigation},
-		{".search-result-path", lightPage},
-		{".search-status", lightPage},
-		{".search-input::placeholder", lightPage},
-		{".header-search-btn", "#f5f5f5"},
-		{".search-empty", lightPage},
-		{".search-footer", lightPage},
-		{"html[data-theme=\"dark\"] .bc-sep", darkPage},
-		{"html[data-theme=\"dark\"] .page-meta, html[data-theme=\"dark\"] .build-meta", darkPage},
-		{"html[data-theme=\"dark\"] .page-toc-nav a", darkPage},
-		{"html[data-theme=\"dark\"] .search-result-path", darkPage},
-		{"html[data-theme=\"dark\"] .search-empty", darkPage},
-		{"html[data-theme=\"dark\"] .search-status", darkPage},
+		{".sidebar-subtitle", navigation},
+		{".sidebar-author", navigation},
+		{".sidebar-description", navigation},
+		{".nav-item", navigation},
+		{".nav-section", navigation},
+		{".bc-sep", page},
+		{".page-breadcrumb", page},
+		{".page-toc-nav a", page},
+		{".page-meta, .build-meta", page},
+		{".page-count", page},
+		{".page-nav .nav-label", navigation},
+		{".search-result-path", keys},
+		{".search-result-snippet", keys},
+		{".search-status", page},
+		{".search-input::placeholder", page},
+		{".header-search-btn", keys},
+		{".search-empty", page},
+		{".search-footer", keys},
 	}
 
 	for _, tc := range cases {
-		fg, ok := ruleColor(rules, tc.selector)
+		color, ok := ruleColor(rules, tc.selector)
 		if !ok {
 			t.Errorf("no color declaration found for %q; update the selector list if it was renamed", tc.selector)
 			continue
 		}
-		if ratio := contrastRatio(fg, tc.background); ratio < 4.5 {
-			t.Errorf("%s: %s on %s is %.2f:1, below the WCAG AA minimum of 4.5:1",
-				tc.selector, fg, tc.background, ratio)
+		name := strings.TrimSuffix(strings.TrimPrefix(color, "var(--reader-"), ")")
+		for i, names := range []map[string]string{light, dark} {
+			if ratio := contrastRatio(names[name], tc.backgrounds[i]); ratio < 4.5 {
+				t.Errorf("%s: %s %s on %s is %.2f:1, below the WCAG AA minimum of 4.5:1",
+					tc.selector, name, names[name], tc.backgrounds[i], ratio)
+			}
 		}
 	}
+}
+
+// look returns the colors that the given rule of webassets/look.css names.
+func look(t *testing.T, selector string) map[string]string {
+	t.Helper()
+	colors := make(map[string]string)
+	comments := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	for _, rule := range parseCSSRules(comments.ReplaceAllString(webassets.LookCSS(), "")) {
+		if rule.Selector != selector {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`--(?:reader|color)-([a-z-]+): (?:var\(--color-link, )?(#[0-9a-f]{6,8})`).FindAllStringSubmatch(rule.Body, -1) {
+			colors[m[1]] = m[2]
+		}
+	}
+	if colors["paper"] == "" || colors["link"] == "" {
+		t.Fatalf("look.css has no colors for %q", selector)
+	}
+	return colors
 }
 
 func TestSitePrintStylesKeepSyntaxHighlighting(t *testing.T) {

@@ -101,11 +101,11 @@ func hashedAssetName(prefix, body, suffix string) string {
 	return prefix + hex.EncodeToString(sum[:8]) + suffix
 }
 
-// siteStylesheet assembles the single stylesheet every page links to: the
-// styles shared with the other outputs, the site's own, the theme, and the
+// siteStylesheet assembles the single stylesheet every page links to: the names
+// of the colors and sizes, the styles shared with the other outputs, the site's own, the theme, and the
 // layout rules that must outrank the theme.
 func siteStylesheet(themeCSS string) string {
-	return webassets.ContentCSS() + webassets.TallBlocksCSS() + webassets.ReadingCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS + "\n" + readerCSS + "\n" + readerLinksCSS
+	return webassets.LookCSS() + webassets.ContentCSS() + webassets.TallBlocksCSS() + webassets.ReadingCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS + "\n" + readerCSS + "\n" + readerLinksCSS
 }
 
 // sharedSiteAssets holds the site-root-relative paths of the stylesheet and

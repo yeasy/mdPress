@@ -96,7 +96,7 @@ struct ReaderPathBar: View {
                                   action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: ReaderLook.size12, weight: .medium))
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
@@ -122,7 +122,7 @@ struct ReaderPathBar: View {
                     .padding(.horizontal, 3)
                     .padding(.vertical, 1)
                     .background(.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.055 : 0),
-                                in: RoundedRectangle(cornerRadius: 4))
+                                in: RoundedRectangle(cornerRadius: ReaderLook.cornerSmall))
                     .onHover { hovering = $0 }
             }
         }
