@@ -75,31 +75,32 @@ html[data-theme="dark"] {
   --color-code-text: var(--reader-ink);
   --color-border: var(--reader-line);
 }
-/* Warm paper, for long reading: less light and less contrast than a white page,
-   and brown ink. The reader chooses it; the system never does. */
+/* Soft green, for long reading: less light and less contrast than a white page.
+   The reader chooses it; the system never does. Readers' browsers and books
+   know it as "warm", from the cream paper it once was. */
 html[data-theme="warm"] {
-  --reader-paper: #f8f2e5;
-  --reader-soft: #f3ebda;
-  --reader-hover: #e9dfc9;
-  --reader-line: #ddd0b6;
-  --reader-edge: #c0af8e;
-  --reader-ink: #3b3226;
-  --reader-muted: #62553f;
-  --reader-tool: #85765e;
-  --reader-on-link: #fdf9f0;
+  --reader-paper: #eaf0df;
+  --reader-soft: #e2e9d4;
+  --reader-hover: #d5dfc4;
+  --reader-line: #c5d1b2;
+  --reader-edge: #9fb088;
+  --reader-ink: #2d352a;
+  --reader-muted: #4d5945;
+  --reader-tool: #6a775f;
+  --reader-on-link: #f6faf0;
   --reader-mark: #fbdf8a;
-  --reader-on-find: #3b3226;
+  --reader-on-find: #2d352a;
   --reader-good: #1d6b43;
   --reader-warn: #7d4a00;
   --reader-warn-soft: #fbe8c4;
   --reader-bad: #a0242f;
-  --reader-shade: #46301433;
+  --reader-shade: #1f331833;
 
   --color-text: var(--reader-ink);
   --color-heading: var(--reader-ink);
   --color-background: var(--reader-paper);
-  --color-link: #7a4a1f;
-  --color-accent: #7a4a1f;
+  --color-link: #2b5e3f;
+  --color-accent: #2b5e3f;
   --color-code-bg: var(--reader-soft);
   --color-code-text: var(--reader-ink);
   --color-border: var(--reader-line);

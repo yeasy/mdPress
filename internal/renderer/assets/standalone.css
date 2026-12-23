@@ -113,26 +113,26 @@
     }
 
     /* ============================================================
-       Warm Paper: the colors of webassets/look.css, under the names used here
+       Soft green: the colors of webassets/look.css, under the names used here
        ============================================================ */
     html[data-theme="warm"] {
-      --color-bg:           #f8f2e5;
-      --color-background:   #f8f2e5;
-      --color-bg-alt:       #f3ebda;
-      --color-bg-sidebar:   #f3ebda;
-      --color-text:         #3b3226;
-      --color-text-muted:   #62553f;
-      --color-heading:      #3b3226;
-      --color-link:         #7a4a1f;
-      --color-border:       #ddd0b6;
-      --color-accent:       #7a4a1f;
-      --color-code-bg:      #f3ebda;
-      --color-code-border:  #ddd0b6;
-      --color-code-text:    #3b3226;
-      --color-code-lang:    #62553f;
-      --color-table-header: #e9dfc9;
-      --color-table-stripe: #f8f2e5;
-      --color-table-stripe-alt: #f3ebda;
+      --color-bg:           #eaf0df;
+      --color-background:   #eaf0df;
+      --color-bg-alt:       #e2e9d4;
+      --color-bg-sidebar:   #e2e9d4;
+      --color-text:         #2d352a;
+      --color-text-muted:   #4d5945;
+      --color-heading:      #2d352a;
+      --color-link:         #2b5e3f;
+      --color-border:       #c5d1b2;
+      --color-accent:       #2b5e3f;
+      --color-code-bg:      #e2e9d4;
+      --color-code-border:  #c5d1b2;
+      --color-code-text:    #2d352a;
+      --color-code-lang:    #4d5945;
+      --color-table-header: #d5dfc4;
+      --color-table-stripe: #eaf0df;
+      --color-table-stripe-alt: #e2e9d4;
       --color-cover-bg:     #102a43;
     }
 

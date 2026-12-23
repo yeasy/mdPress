@@ -10,7 +10,7 @@ enum ReaderAppearance: String, CaseIterable {
         switch self {
         case .system: words("Follow System", "跟随系统")
         case .light: words("Light", "浅色")
-        case .warm: words("Warm Paper", "护眼")
+        case .warm: words("Soft Green", "护眼")
         case .dark: words("Dark", "深色")
         }
     }

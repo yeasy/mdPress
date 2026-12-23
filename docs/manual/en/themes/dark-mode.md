@@ -1,16 +1,16 @@
-# Dark Mode and Warm Paper
+# Dark Mode and Soft Green
 
-The multi-page site, the live preview, and single-file HTML follow the reader’s system appearance by default. Readers can also choose light, warm paper, or dark mode. This preference applies to the web reader. The PDF keeps its print colors, and an EPUB reader controls its own appearance.
+The multi-page site, the live preview, and single-file HTML follow the reader’s system appearance by default. Readers can also choose light, soft green, or dark mode. This preference applies to the web reader. The PDF keeps its print colors, and an EPUB reader controls its own appearance.
 
 ## Choose an appearance
 
-On the site or in `mdpress serve`, open **More** (⋯) in the header and choose **Light mode**, **Warm paper**, **System default**, or **Dark mode**. On narrow phones, open the sidebar to find these buttons. Single-file HTML has one theme button in the toolbar. Click it to cycle through the four choices. The browser remembers the choice when storage is available. In System mode the page also responds when the operating system changes appearance.
+On the site or in `mdpress serve`, open **More** (⋯) in the header and choose **Light mode**, **Soft green**, **System default**, or **Dark mode**. On narrow phones, open the sidebar to find these buttons. Single-file HTML has one theme button in the toolbar. Click it to cycle through the four choices. The browser remembers the choice when storage is available. In System mode the page also responds when the operating system changes appearance.
 
-Warm paper sets dark brown text on a cream page. It is dimmer than a white page and has less contrast, for long reading. Code, tables and links change with it, and text keeps a contrast of at least 4.5:1 with what is behind it. The system setting never turns it on: the reader has to choose it.
+Soft green sets dark text on a pale green page. It is dimmer than a white page and has less contrast, for long reading. It is a matter of comfort and does not protect eyesight: a screen about as bright as its surroundings and regular breaks matter more than any color. Code, tables and links change with it, and text keeps a contrast of at least 4.5:1 with what is behind it. The system setting never turns it on: the reader has to choose it.
 
 ## Use the reader’s choice in your stylesheet
 
-In both web formats, `html[data-theme="dark"]` matches the root element whenever the reader sees the dark palette. Write the light style first, then use that selector for the dark override. A reader can select Dark even when the operating system is using light mode. Warm paper is `html[data-theme="warm"]`.
+In both web formats, `html[data-theme="dark"]` matches the root element whenever the reader sees the dark palette. Write the light style first, then use that selector for the dark override. A reader can select Dark even when the operating system is using light mode. Soft green is `html[data-theme="warm"]`; the name is from the cream page it had before.
 
 On the multi-page site, the theme’s color variables, such as `--color-text`, `--color-code-bg` and `--color-border`, switch to dark or warm colors by themselves. A rule that uses them needs no override for either.
 

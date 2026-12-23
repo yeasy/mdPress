@@ -130,3 +130,13 @@ func TestScopeChromaRules(t *testing.T) {
 		t.Errorf("prefixed rule missing, got %q", scoped)
 	}
 }
+
+// TestHighlightCSSGreen: code goes on the green page, except under a dark code
+// theme, whose light tokens need their own background.
+func TestHighlightCSSGreen(t *testing.T) {
+	for name, want := range map[string]bool{"github": true, "": true, "monokai": false, "dracula": false} {
+		if got := HighlightCSSGreen(name) != ""; got != want {
+			t.Errorf("HighlightCSSGreen(%q) sets a background: %v, want %v", name, got, want)
+		}
+	}
+}

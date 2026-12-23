@@ -1588,9 +1588,9 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	}
 }
 
-// TestWarmPaper: the reader's choice holds from page to page, reaches what a
+// TestSoftGreen: the reader's choice holds from page to page, reaches what a
 // book's theme colors, and is left again for the system's.
-func TestWarmPaper(t *testing.T) {
+func TestSoftGreen(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en"})
@@ -1616,10 +1616,10 @@ func TestWarmPaper(t *testing.T) {
 		evalInto(`document.documentElement.getAttribute('data-theme') || 'none'`, &left)); err != nil {
 		t.Fatal(err)
 	}
-	if want := "rgb(248, 242, 229) | rgb(243, 235, 218) | rgb(233, 223, 201)"; chosen != want || kept != want {
-		t.Errorf("warm paper: %s, on the next page: %s, want %s", chosen, kept, want)
+	if want := "rgb(234, 240, 223) | rgb(234, 240, 223) | rgb(213, 223, 196)"; chosen != want || kept != want {
+		t.Errorf("soft green: %s, on the next page: %s, want %s", chosen, kept, want)
 	}
 	if left != "none" {
-		t.Errorf("light mode after warm paper leaves data-theme %q", left)
+		t.Errorf("light mode after soft green leaves data-theme %q", left)
 	}
 }

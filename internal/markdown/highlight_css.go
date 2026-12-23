@@ -57,6 +57,16 @@ func HighlightCSSLight(codeTheme string) string {
 	return scopeChromaRules(chromaCSS(resolveCodeTheme(codeTheme)), nil)
 }
 
+// HighlightCSSGreen puts code on the page's own color in the soft green scheme,
+// where its tokens keep their contrast. A dark code theme keeps its own
+// background: its light tokens are unreadable on a light one.
+func HighlightCSSGreen(codeTheme string) string {
+	if styles.Get(resolveCodeTheme(codeTheme)).Mode() == chroma.Dark {
+		return ""
+	}
+	return "html[data-theme=\"warm\"] .chroma { background-color: var(--color-background) }\n"
+}
+
 // HighlightCSSDark returns the dark-mode syntax-highlighting stylesheet for
 // the given chroma style name, generated from its dark counterpart style with
 // every rule prefixed by DarkModeSelectors so it only applies in dark mode.

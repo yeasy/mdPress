@@ -1014,7 +1014,7 @@ select:focus-visible {
 }
 @media print { .shortcut-list { display: none; } }
 
-/* ===== Dark Mode and Warm Paper ===== */
+/* ===== Dark Mode and Soft Green ===== */
 /* JS sets data-theme="dark" on <html> from the reader's choice or the system
    preference, and data-theme="warm" from the reader's choice alone. Always qualify the attribute with html: the theme toggle
    buttons carry data-theme too. The colors themselves change by name, in
@@ -1024,6 +1024,8 @@ html:is([data-theme="dark"], [data-theme="warm"]) .content th { background: var(
 html:is([data-theme="dark"], [data-theme="warm"]) :is(body, .main) { background: var(--reader-paper); color: var(--reader-ink); }
 /* The syntax colors bring a ground of their own. */
 html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var(--reader-soft); color: var(--reader-ink); }
+/* Colored code keeps its contrast on the page's own green; its frame sets it apart. */
+html[data-theme="warm"] .content pre { background: var(--reader-paper); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content :not(pre) > code { color: var(--reader-ink); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
 html[data-theme="dark"] .content .mermaid text,

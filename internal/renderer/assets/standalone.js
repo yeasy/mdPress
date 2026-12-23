@@ -1,7 +1,7 @@
   'use strict';
 
   // ============================================================
-  // Theme Management: toggle (light / warm paper / dark / system)
+  // Theme Management: toggle (light / soft green / dark / system)
   // with smooth icon rotation animation
   // ============================================================
   var THEME_KEY = 'mdpress-theme';

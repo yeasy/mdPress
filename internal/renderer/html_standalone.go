@@ -191,6 +191,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		cssBuilder.WriteString("\n")
 		cssBuilder.WriteString(markdown.HighlightCSSDark(r.theme.CodeTheme))
 		cssBuilder.WriteString("\n")
+		cssBuilder.WriteString(markdown.HighlightCSSGreen(r.theme.CodeTheme))
+		cssBuilder.WriteString("\n")
 	}
 	cssBuilder.WriteString("\n")
 	cssBuilder.WriteString(standaloneWebReset)
