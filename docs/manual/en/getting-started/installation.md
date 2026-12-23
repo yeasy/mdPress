@@ -14,7 +14,7 @@ mdPress needs macOS 13 or later. Under **Assets** on the [latest release](https:
 
 To see which chip your Mac has, choose **Apple menu → About This Mac**. Unzip the file, drag **mdPress** to **Applications**, and open it. No Homebrew or Xcode installation is needed.
 
-The Mac app has an ad hoc signature and is distributed without Apple notarization. If macOS cannot verify the developer after installation or an upgrade, check the source and integrity of your download. If you trust it, go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+The Mac app has an ad hoc signature and is distributed without Apple notarization. Homebrew clears the download quarantine when it installs the app, so macOS opens it without a warning. With the ZIP, if macOS cannot verify the developer when you first open the app, check the source and integrity of your download. If you trust it, go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
 
 ### Read a book on macOS
 
@@ -99,7 +99,7 @@ Choose **mdPress → Check for Updates…** to check for a new version at any ti
 
 If you installed from the ZIP, click **Update and Restart** too. mdPress downloads the new release for your Mac’s chip from GitHub, checks it against the SHA-256 published in both the release and the Homebrew tap, puts it in place of the running app, and reopens. You don’t need Homebrew, and macOS doesn’t ask you to approve the new version. If mdPress can’t replace itself, for example because your account can’t write to the folder it is in, or because you opened it straight from **Downloads**, the notice offers **Download…** instead, which opens the release page: quit mdPress and replace the app in **Applications** with the new one.
 
-If you installed with Homebrew, click **Update and Restart** when you see a new version. Homebrew installs the update in the background. mdPress then checks for unsaved changes and opens the new version automatically. If macOS blocks the new version, follow the first-launch steps above. If you cancel quitting, you can click **Restart** later.
+If you installed with Homebrew, click **Update and Restart** when you see a new version. Homebrew installs the update in the background. mdPress then checks for unsaved changes and opens the new version automatically. If you cancel quitting, you can click **Restart** later.
 
 You can also quit mdPress and update from Terminal.
 

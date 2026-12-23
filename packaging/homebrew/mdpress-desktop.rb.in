@@ -27,9 +27,14 @@ cask "mdpress-desktop" do
   app "mdPress.app"
   binary "mdPress.app/Contents/Resources/mdpress-desktop"
 
+  # The app is not notarized yet. Homebrew has checked the download against the
+  # checksum above, so clear its quarantine flag: macOS then opens the app
+  # instead of reporting that it cannot be verified.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/mdPress.app"], must_succeed: false
+  end
+
   caveats <<~EOS
     Open mdPress from #{appdir}, or run mdpress-desktop.
-    If macOS blocks the app, verify its source and use Open Anyway in Privacy & Security.
-    https://support.apple.com/102445
   EOS
 end

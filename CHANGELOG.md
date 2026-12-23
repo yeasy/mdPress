@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- The Mac app installed or updated with Homebrew opens without a warning that macOS cannot verify it. The app from the ZIP still needs **Open Anyway** once.
 - The Mac app goes from one book to another without passing through an empty window. A book opened before shows its text in about 0.13 seconds instead of 0.5.
 - A book reopened when the Mac app starts shows its text about 0.15 seconds sooner, because a page that is ready no longer fades in.
 - Turning to a long chapter, on a site and in the Mac app, lays out its first screens before the rest. The slowest chapters of a large book appear up to nine times faster.
