@@ -328,7 +328,7 @@ func TestServeOnePageGrowsIntoTwo(t *testing.T) {
 	if err != nil || moved != "" {
 		t.Errorf("opening a passage moved %q, %v", moved, err)
 	}
-	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("接着写下去的文字，", 90)),
+	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("接着写下去的文字，", 130)),
 		chromedp.Poll[chromedp.Void](`!`+alone+` && document.documentElement.classList.contains('two-pages') && (() => { const [x] = caret(); return x > innerWidth / 2 && x < innerWidth; })()`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 		pollSavedMarkdown("index.html", "接着写下去的文字，接着", false, 8*time.Second), browsertest.Keys(kb.Escape),

@@ -30,9 +30,9 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 		return SiteChapter{Title: title, Filename: file, Content: b.String() + extra, Children: children}
 	}
 	gen.AddChapter(page("one/index.html", "甲章", 3, "",
-		page("one/a.html", "甲一", 14, `<p id="way"><a href="#more">本节</a> <a href="deep/b.html#more">下一节</a></p>`),
+		page("one/a.html", "甲一", 44, `<p id="way"><a href="#more">本节</a> <a href="deep/b.html#more">下一节</a></p>`),
 		page("one/deep/b.html", "甲二", 5, `<p><a href="../a.html">上一节</a></p>`),
-		page("one/c.html", "甲三", 22, "")))
+		page("one/c.html", "甲三", 48, "")))
 	gen.AddChapter(page("two/index.html", "乙章", 3, "", page("two/a.html", "乙一", 9, "")))
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 	// Turning on: the section changes when the one before has gone, and Back
 	// returns to where the reader was in it.
 	var paths []string
-	for range 6 {
+	for range 16 {
 		got = see("turn", press("ArrowRight"))
 		if len(paths) == 0 || paths[len(paths)-1] != got.Path {
 			paths = append(paths, got.Path)
