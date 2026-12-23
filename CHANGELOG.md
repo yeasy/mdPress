@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file. The format 
 - Code in a dark code theme, such as `monokai`, `dracula` or `nord`, is readable in every color mode. Sites put its light colors on the light page, and in single-file HTML, PDF and EPUB plain words came out dark on dark. Code blocks now keep the theme's own background everywhere, also while you edit them.
 - In dark mode, a highlighted line of code no longer hides its text behind a bright gray bar.
 - With two facing pages, text selected in an editable preview is marked where it stands. Once you let go, the blue moved one line down, though the right text was selected.
+- Clicking right beside bold, italic, struck-through or code text in a passage shows its Markdown marks, such as `**`, in a browser and in the Mac app. Until now only the arrow keys brought them up. A click further inside the words still moves nothing, and a double click still selects the word you clicked. Table cells keep their marks folded when clicked, so that rows do not move.
 - With two facing pages, a short paragraph that grows long while you write goes on over the page. It moved to the next page as a whole and left a hole.
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.
 - A longer Chinese caption under a table or figure is centered again on sites and in single-file HTML. It started at the left edge of the column, on wide screens well outside the text.

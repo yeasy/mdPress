@@ -993,6 +993,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   if (!kind) markFences(parent, markdownSource);
   const editable = new Compartment();
   let openingHit;
+  let marksOpen = false;
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
@@ -1001,7 +1002,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
         compositionHistory,
         markdown({ extensions: kind === "cell" ? cellExtensions : markdownExtensions, addKeymap: false }),
-        kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page),
+        kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page, kind),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
@@ -1027,13 +1028,18 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         EditorView.domEventHandlers({
           keydown: onKeyDown,
           mousedown(event, view) {
-            // Revealing Markdown between clicks can move the word under the
-            // pointer. Only the second click of the opening gesture needs it.
+            // Marks that the first click opened or folded have moved the word
+            // under the pointer. The caret still stands at the word clicked.
             const first = openingHit;
             openingHit = null;
-            if (!first || event.detail !== 2 || event.button !== 0 ||
+            const wereOpen = marksOpen;
+            marksOpen = !!view.contentDOM.querySelector(".md-syntax");
+            if (event.detail !== 2 || event.button !== 0 ||
                 event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
-            view.dispatch({ selection: wordRange(view.state, first.anchor), userEvent: "select.pointer" });
+            const { main } = view.state.selection;
+            if (!first && !(main.empty && (wereOpen || marksOpen))) return false;
+            const word = first ? wordRange(view.state, first.anchor) : wordRange(view.state, main.head, main.assoc);
+            view.dispatch({ selection: word, userEvent: "select.pointer" });
             return true;
           },
         }),

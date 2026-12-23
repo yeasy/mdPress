@@ -723,9 +723,11 @@ function presentation(state, patch) {
   // past the closing mark still shows which side of it the next letter lands.
   const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
   // On the page, a mark that opens pushes the text aside. There it opens only
-  // once the caret is beside the mark itself, not anywhere in the words.
-  // Nor for a click on the first or last of the words, which would move them.
-  const besideMark = node => atMark(node.from, node.to) && (!inPassage || !state.field(clicked, false) &&
+  // once the caret is beside the mark itself, by a click or by the keys, not
+  // anywhere in the words. In a table cell, where a longer line can make the
+  // whole row taller, a click never opens one.
+  const besideMark = node => atMark(node.from, node.to) && (!inPassage ||
+    !(inPassage === "cell" && state.field(clicked, false)) &&
     state.selection.ranges.some(range => range.from <= node.firstChild?.to || range.to >= node.lastChild?.from));
   // Links keep their long targets folded while the caret only follows them.
   const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
@@ -1093,7 +1095,7 @@ const passageMarkers = EditorView.baseTheme({
 });
 
 // page has what the page shows beside the Markdown, from readPage.
-export const passagePresentation = (compactSoftBreaks, lines, breaks, page) =>
-  [pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
+export const passagePresentation = (compactSoftBreaks, lines, breaks, page, kind) =>
+  [pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(kind ?? true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
     Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines, compactSoftBreaks))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

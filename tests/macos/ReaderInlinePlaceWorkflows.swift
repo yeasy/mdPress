@@ -169,12 +169,7 @@ struct ReaderInlinePlaceWorkflows {
                 return [box.left + 4, box.top + box.height / 2];
                 """) as? [Double]
             guard let point else { throw Failure("Missing passage \(index)") }
-            let place = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
-            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                                                    pressure: kind == .leftMouseDown ? 1 : 0)!)
-            }
+            click(point, in: view, window: window)
             try await wait("passage \(index) to open") {
                 guard actions.hasInlineEdit else { return false }
                 return (try? await javascript(view, "return !!block.querySelector('.cm-content');")) as? Bool == true
@@ -190,7 +185,36 @@ struct ReaderInlinePlaceWorkflows {
                 moves.append("width \(Int(width)), \(passages[index].prefix(12)): opened \(opened ?? "nil"); left \(left ?? "nil")")
             }
         }
+
+        // A click beside a mark opens it: on the first letter of bold words.
+        let first = try await javascript(view, """
+            window.block = blocks[1];
+            block.scrollIntoView({ block: "center", behavior: "instant" });
+            const range = document.createRange(), walker = document.createTreeWalker(block.querySelector("strong"), NodeFilter.SHOW_TEXT);
+            while (walker.nextNode() && !/\\p{Script=Han}/u.test(walker.currentNode.data));
+            const words = walker.currentNode;
+            range.setStart(words, 0);
+            range.setEnd(words, 1);
+            const box = range.getBoundingClientRect();
+            return [box.left + 3, box.top + box.height / 2];
+            """) as? [Double]
+        guard let first else { throw Failure("Missing bold words") }
+        click(first, in: view, window: window)
+        try await wait("a click on the first bold letter to show its marks") {
+            (try? await javascript(view, "return !!block.querySelector('.cm-content')?.innerText.includes('**无须新建发布分支**');")) as? Bool == true
+        }
+        try require(await actions.finishInlineEditing(), "Close the passage with open marks")
         return moves
+    }
+
+    @MainActor
+    private static func click(_ point: [Double], in view: WKWebView, window: NSWindow) {
+        let place = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                                                pressure: kind == .leftMouseDown ? 1 : 0)!)
+        }
     }
 
     @MainActor

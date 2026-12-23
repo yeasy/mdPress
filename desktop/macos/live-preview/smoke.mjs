@@ -661,6 +661,47 @@ async function testPassageClicks(browser) {
   assert.doesNotMatch(await line(), /\*\*/);
   await page.keyboard.press("ArrowLeft");
   assert.match(await line(), /\*\*发布工程师交付的产品是流程与工具\*\*/);
+  // A click beside a mark opens it, as the arrow keys do.
+  const firstBold = () => page.evaluate(() => {
+    const range = document.createRange();
+    range.setStart(document.createTreeWalker(document.querySelector(".md-strong"), NodeFilter.SHOW_TEXT).nextNode(), 0);
+    range.setEnd(range.startContainer, 1);
+    const box = range.getBoundingClientRect();
+    return { x: box.left + box.width / 4, y: box.top + box.height / 2 };
+  });
+  await pressAt("交付");
+  assert.doesNotMatch(await line(), /\*\*/);
+  let first = await firstBold();
+  await page.mouse.click(first.x, first.y);
+  assert.match(await line(), /\*\*发布工程师交付的产品是流程与工具\*\*/);
+  // The marks that open under a double click do not change the word it takes.
+  await pressAt("交付");
+  first = await firstBold();
+  await page.mouse.dblclick(first.x, first.y);
+  assert.equal(await page.evaluate(() => {
+    const { state } = window.passage.view, { from, to } = state.selection.main;
+    return state.sliceDoc(from, to);
+  }), "发布");
+  // Nor do the marks that fold under one.
+  await page.mouse.click(first.x, first.y);
+  first = await firstBold();
+  await page.mouse.click(first.x, first.y);
+  assert.match(await line(), /\*\*发布/);
+  const later = await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.querySelector(".cm-line"), NodeFilter.SHOW_TEXT);
+    while (!walker.nextNode().data.includes("交付"));
+    const at = walker.currentNode.data.indexOf("交付"), range = document.createRange();
+    range.setStart(walker.currentNode, at);
+    range.setEnd(walker.currentNode, at + 1);
+    const box = range.getBoundingClientRect();
+    return { x: box.left + box.width / 4, y: box.top + box.height / 2 };
+  });
+  await page.mouse.dblclick(later.x, later.y);
+  assert.doesNotMatch(await line(), /\*\*/);
+  assert.equal(await page.evaluate(() => {
+    const { state } = window.passage.view, { from, to } = state.selection.main;
+    return state.sliceDoc(from, to);
+  }), "交付");
   await page.close();
   console.log("WebKit passage click checks passed.");
 }
