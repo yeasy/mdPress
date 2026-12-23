@@ -153,8 +153,8 @@ func TestVersionJSONFlagIsRegistered(t *testing.T) {
 
 // TestDefaultVersionConstant guards against stale hardcoded versions.
 func TestDefaultVersionConstant(t *testing.T) {
-	if defaultVersion != "0.35.1" {
-		t.Errorf("defaultVersion = %q, want 0.35.1", defaultVersion)
+	if defaultVersion != "0.36.0" {
+		t.Errorf("defaultVersion = %q, want 0.36.0", defaultVersion)
 	}
 }
 

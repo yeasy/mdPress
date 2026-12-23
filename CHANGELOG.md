@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.36.0] - 2026-12-23
+
 ### Added
 
 - Read a chapter as two facing pages on a wide screen. Choose **Two pages** in a site's **More** menu, or **View → Two Pages** in the Mac app. The arrow keys, Space, the wheel, a swipe and the outer margins turn both pages, and past the end of a chapter comes the next one. Headings stay with their text, a paragraph leaves no single line on another page, facing lines are level, and after resizing the window you stay at the words you were reading. Narrow windows and editing use one scrolling column.
@@ -2343,7 +2347,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/yeasy/mdpress/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/yeasy/mdpress/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/yeasy/mdpress/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/yeasy/mdpress/compare/v0.33.0...v0.34.0
