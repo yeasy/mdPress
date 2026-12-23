@@ -101,6 +101,7 @@ v0.31.0  ███████████████████████�
 v0.32.0  █████████████████████████████████████████ released (2026-12-22)
 v0.33.0  █████████████████████████████████████████ released (2026-12-22)
 v0.34.0  █████████████████████████████████████████ released (2026-12-23)
+v0.35.0  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1534,6 +1535,10 @@ The Mac app turns to another chapter without loading a new page. After a save it
 ## v0.34.0 — Tables edited in place
 
 Tables are edited where they stand, in the browser and in the Mac app: click a cell to type, move with Tab, Return and the arrow keys, and use the handles to change rows and columns. Cells can be pasted from a spreadsheet, and only the rows that changed are written. Any text opened for editing keeps the look of its page and stays in place. A site's script is about half the size.
+
+## v0.35.0 — One look
+
+Sites, the Mac app and the Markdown editor share one set of colors, text sizes and corners, with a navy gray dark mode. Changing chapters, views and panels no longer waits for an animation. The Mac app gets a setting for the length of a line, and uses less memory with a book open.
 
 ## v1.0.0 - Stable Release
 
