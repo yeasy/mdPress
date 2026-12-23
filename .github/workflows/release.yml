@@ -354,6 +354,8 @@ jobs:
 
       - name: Extract version and build time
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           # The commit time, as in .goreleaser.yml, so the image's binary
@@ -361,10 +363,11 @@ jobs:
           echo "BUILD_TIME=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)" >> "$GITHUB_OUTPUT"
           REPO="${{ github.repository }}"
           echo "REPO_LC=${REPO,,}" >> "$GITHUB_OUTPUT"
-          # Only stable releases (vMAJOR.MINOR.PATCH) move the :latest/:full
-          # tags; prereleases (e.g. v0.8.0-rc1) and out-of-order backport
-          # tags must not repoint them.
-          if [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          # Only the latest stable release moves the :latest/:full tags.
+          # Prereleases (e.g. v0.8.0-rc1), backports and a run that finishes
+          # after a newer release must not repoint them.
+          latest="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
+          if [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$latest" == "$GITHUB_REF_NAME" ]]; then
             echo "IS_STABLE=true" >> "$GITHUB_OUTPUT"
           else
             echo "IS_STABLE=false" >> "$GITHUB_OUTPUT"
