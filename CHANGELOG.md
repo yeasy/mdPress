@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auto-organize** in the Mac app names more topics and compares more concepts across sources. Longer answers were cut off, thrown away and asked for again each time the app opened.
+
 ---
 
 ## [0.37.1] - 2026-12-23

@@ -10,6 +10,9 @@ struct KnowledgeCompileRequest: Sendable {
     /// Only what is written costs anything, so there is room to spare: a card
     /// cut off at the limit is lost, along with the time and tokens it took.
     static let maxOutputTokens = 6_000
+    /// Room for a name or a few sentences. An answer that reaches its limit is lost
+    /// whole and asked for again, so the prompts keep answers short, not the limit.
+    static let shortAnswerTokens = 2_000
     static let maxExistingTags = 50
     static let maxConceptsPerCard = 12
 
@@ -343,7 +346,7 @@ struct KnowledgeCompileRequest: Sendable {
                                generate: Generate) async -> ([KnowledgeStatement], Int) {
         let numbered = statements.enumerated().map { "[\($0.offset + 1)] \($0.element.text)" }.joined(separator: "\n")
         let input = "Document: \(source.title)\n\nGrounded statements:\n\(numbered)"
-        guard let reply = try? await generate(Self.reduceInstructions, input, 800) else {
+        guard let reply = try? await generate(Self.reduceInstructions, input, Self.shortAnswerTokens) else {
             return ([], 0)
         }
         let tokens = BookWiki.Request.tokens(in: Self.reduceInstructions)
@@ -374,7 +377,7 @@ struct KnowledgeCompileRequest: Sendable {
             "[\(idx + 1)] (\(entry.sourceTitle)) \(entry.statement.text)"
         }.joined(separator: "\n")
         let input = "Concept: \(concept.name)\n\nSource notes:\n\(notes)"
-        let reply = try await generate(conceptOverviewInstructions, input, 500)
+        let reply = try await generate(conceptOverviewInstructions, input, shortAnswerTokens)
         let tokens = BookWiki.Request.tokens(in: conceptOverviewInstructions)
             + BookWiki.Request.tokens(in: input)
             + BookWiki.Request.tokens(in: reply)
@@ -390,7 +393,7 @@ struct KnowledgeCompileRequest: Sendable {
         let conceptsLine = "Core concepts: " + conceptNames.prefix(15).joined(separator: ", ")
         let notesBlock = sampleNotes.prefix(8).enumerated().map { "[\($0.offset + 1)] \($0.element)" }.joined(separator: "\n")
         let input = notesBlock.isEmpty ? conceptsLine : "\(conceptsLine)\n\nSample notes:\n\(notesBlock)"
-        let reply = try await generate(topicNamingInstructions, input, 300)
+        let reply = try await generate(topicNamingInstructions, input, shortAnswerTokens)
         let tokens = BookWiki.Request.tokens(in: topicNamingInstructions)
             + BookWiki.Request.tokens(in: input)
             + BookWiki.Request.tokens(in: reply)
@@ -418,7 +421,7 @@ struct KnowledgeCompileRequest: Sendable {
         Concept B: \(second.name) (aliases: \(second.aliases.joined(separator: ", ")))
         Notes B: \(String(secondSample.prefix(400)))
         """
-        let reply = try await generate(conceptMergeJudgeInstructions, input, 200)
+        let reply = try await generate(conceptMergeJudgeInstructions, input, shortAnswerTokens)
         let tokens = BookWiki.Request.tokens(in: conceptMergeJudgeInstructions)
             + BookWiki.Request.tokens(in: input)
             + BookWiki.Request.tokens(in: reply)
@@ -455,7 +458,7 @@ struct KnowledgeCompileRequest: Sendable {
             return "[\(idx + 1)] (\(entry.sourceTitle)\(dateTag)) \(entry.statement.text)"
         }.joined(separator: "\n")
         let input = "Concept: \(concept.name)\n\nStatements:\n\(numbered)"
-        let reply = try await generate(conceptReconcileInstructions, input, 1_100)
+        let reply = try await generate(conceptReconcileInstructions, input, maxOutputTokens)
         let tokens = BookWiki.Request.tokens(in: conceptReconcileInstructions)
             + BookWiki.Request.tokens(in: input)
             + BookWiki.Request.tokens(in: reply)
