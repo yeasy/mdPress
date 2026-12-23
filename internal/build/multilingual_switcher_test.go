@@ -242,7 +242,9 @@ func TestLanguageSwitchInTheBrowser(t *testing.T) {
 	run("switch keeps the page and the section",
 		chromedp.Navigate(server.URL+"/en/index.html"),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.sidebar-nav a[data-file="guide/setup.html"]').click()`),
-		chromedp.Poll[chromedp.Void](`location.pathname === '/en/guide/setup.html' && !!document.querySelector('#second-step')`),
+		// The rest of a chapter just opened is laid out a frame later. A script
+		// that scrolls before that is stopped short of the section.
+		chromedp.Poll[chromedp.Void](`location.pathname === '/en/guide/setup.html' && !!document.querySelector('#second-step') && !document.querySelector('.page-rest')`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#second-step').scrollIntoView({behavior: 'instant'})`),
 		chromedp.Click(chromedp.CSS(".header-language")),
 		opened("/zh/guide/setup.html"),
