@@ -36,7 +36,9 @@ mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹�
 
 ### Windows
 
-在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `windows_amd64.zip` 结尾的文件（ARM 电脑选 `windows_arm64.zip`）。右键选「全部解压缩」。打开含有 `mdpress.exe` 的文件夹，在地址栏输入 `powershell`，按回车，然后粘贴下面两行。
+想在独立窗口里写作，可以试试实验中的桌面版：[下载安装包](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Windows.exe)，双击安装。[安装时可能看到的提示](docs/manual/zh/getting-started/installation.md#mdpress-desktop-预览版)
+
+想在浏览器里写作，用命令行版。在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `windows_amd64.zip` 结尾的文件（ARM 电脑选 `windows_arm64.zip`）。右键选「全部解压缩」。打开含有 `mdpress.exe` 的文件夹，在地址栏输入 `powershell`，按回车，然后粘贴下面两行。
 
 ```powershell
 .\mdpress.exe quickstart my-book --lang zh-CN
@@ -57,7 +59,9 @@ mdpress serve --edit --open my-book
 
 ### Linux
 
-安装或更新 `mdpress` 命令，然后在浏览器里打开样书。
+实验中的桌面版有两种安装包：Debian 和 Ubuntu 用 [DEB 包](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.deb)，其他系统用 [AppImage](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.AppImage)。[打开方法](docs/manual/zh/getting-started/installation.md#mdpress-desktop-预览版)
+
+想在浏览器里写作，先安装或更新 `mdpress` 命令，再打开样书。
 
 ```sh
 curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh

@@ -36,7 +36,9 @@ You can also edit a sample book in your browser. [See the editor](docs/assets/sc
 
 ### Windows
 
-Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the file ending in `windows_amd64.zip` (`windows_arm64.zip` for ARM). Right-click it and choose **Extract All**. Open the folder containing `mdpress.exe`, type `powershell` in the address bar, press Enter, and paste these two lines.
+To write in a window of its own, try the experimental desktop app: [download the installer](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Windows.exe) and double-click it. [What to expect](docs/manual/en/getting-started/installation.md#mdpress-desktop-preview)
+
+To work in your browser instead, use the command-line tool. Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the file ending in `windows_amd64.zip` (`windows_arm64.zip` for ARM). Right-click it and choose **Extract All**. Open the folder containing `mdpress.exe`, type `powershell` in the address bar, press Enter, and paste these two lines.
 
 ```powershell
 .\mdpress.exe quickstart my-book
@@ -57,7 +59,9 @@ mdpress serve --edit --open my-book
 
 ### Linux
 
-Install the `mdpress` command, or update it, then open the sample in your browser.
+The experimental desktop app comes as a [DEB package](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.deb) for Debian and Ubuntu and as an [AppImage](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.AppImage) for other systems. [How to open it](docs/manual/en/getting-started/installation.md#mdpress-desktop-preview)
+
+To work in your browser instead, install the `mdpress` command, or update it, then open the sample.
 
 ```sh
 curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh

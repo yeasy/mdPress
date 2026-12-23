@@ -131,19 +131,19 @@ brew install --cask yeasy/tap/mdpress-desktop
 
 这是面向 Windows、macOS 和 Linux 的跨平台实验版。Mac 用户日常写作推荐使用[原生 Mac 版](#macos-桌面版)。
 
-1. 登录 GitHub，打开[桌面版构建列表](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)。如有最近 30 天内的成功构建，点进去查看可用的安装包。
-2. 在 **Artifacts** 中下载对应安装包。需要校验文件时，在该系统的构建摘要里查看 SHA-256。
-3. 安装后打开 **mdPress Desktop**，点「试读一篇示例」，改一句话并保存。[打开第一篇笔记](../guide/cross-platform-desktop.md)
+1. 下载适合你电脑的安装包，链接始终指向最新版。
+2. 按下表安装，然后打开 **mdPress Desktop**。
+3. 点「试读一篇示例」，改一句话并保存。[打开第一篇笔记](../guide/cross-platform-desktop.md)
 
-| 系统 | 文件名结尾 | 安装方法 |
+| 系统 | 下载 | 安装方法 |
 | --- | --- | --- |
-| Windows x64 | `.exe` | 双击，为当前用户安装 |
-| Apple 芯片的 Mac | `mac-arm64.dmg` | 打开镜像，把应用拖进「应用程序」 |
-| Intel Mac | `mac-x64.dmg` | 打开镜像，把应用拖进「应用程序」 |
-| Debian、Ubuntu x64 | `.deb` | 用系统的软件安装工具打开 |
-| 其他 Linux x64 | `.AppImage` | 在文件属性的「权限」中允许执行，然后双击 |
+| Windows x64 | [`mdPress-Preview-Windows.exe`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Windows.exe) | 双击，为当前用户安装 |
+| Debian、Ubuntu x64 | [`mdPress-Preview-Linux.deb`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.deb) | 用系统的软件安装工具打开 |
+| 其他 Linux x64 | [`mdPress-Preview-Linux.AppImage`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.AppImage) | 在文件属性的「权限」中允许执行，然后双击 |
 
-预览版的 Windows 安装包尚未签名，Mac 版使用临时签名，未经 Apple 公证。系统可能提醒或阻止运行。请核对下载来源和校验值，遵守设备的安全策略。Linux 运行 AppImage 时如提示缺少 FUSE，在 Debian 或 Ubuntu 上可以直接改用上面的 DEB 包。
+校验值在发布页的 `checksums.txt` 里。Mac 的预览构建只在[构建列表](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)中提供，需要登录 GitHub。
+
+预览版的 Windows 安装包尚未签名。如果 Windows 提示已保护你的电脑，核对来源后点「更多信息 → 仍要运行」。Mac 版使用临时签名，未经 Apple 公证。系统可能提醒或阻止运行。请核对下载来源和校验值，遵守设备的安全策略。Linux 运行 AppImage 时如提示缺少 FUSE，在 Debian 或 Ubuntu 上可以直接改用上面的 DEB 包。
 
 ## macOS 桌面预览版
 

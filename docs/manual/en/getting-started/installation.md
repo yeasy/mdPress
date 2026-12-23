@@ -131,19 +131,19 @@ Once the new app opens, you can remove the old desktop Formula with `brew uninst
 
 This experimental app runs on Windows, macOS, and Linux. On Mac, we recommend the [native Mac app](#macos-desktop-app) for everyday writing.
 
-1. Sign in to GitHub and check [Desktop installers](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess). If there is a successful build from the last 30 days, open it to check for available installers.
-2. Under **Artifacts**, choose your installer. The build summary for your platform includes its SHA-256 checksum.
-3. Launch **mdPress Desktop**, choose **Open a sample**, change a sentence and save. [Write your first note](../guide/cross-platform-desktop.md)
+1. Download the installer for your computer. The links always give the latest release.
+2. Install it as the table shows, then launch **mdPress Desktop**.
+3. Choose **Open a sample**, change a sentence and save. [Write your first note](../guide/cross-platform-desktop.md)
 
-| System | File ending | Installation |
+| System | Download | Installation |
 | --- | --- | --- |
-| Windows x64 | `.exe` | Double-click to install for your user account |
-| Apple silicon Mac | `mac-arm64.dmg` | Open the disk image and drag the app into Applications |
-| Intel Mac | `mac-x64.dmg` | Open the disk image and drag the app into Applications |
-| Debian or Ubuntu x64 | `.deb` | Open with the system package installer |
-| Other Linux x64 | `.AppImage` | Allow execution in file properties, then double-click |
+| Windows x64 | [`mdPress-Preview-Windows.exe`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Windows.exe) | Double-click to install for your user account |
+| Debian or Ubuntu x64 | [`mdPress-Preview-Linux.deb`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.deb) | Open with the system package installer |
+| Other Linux x64 | [`mdPress-Preview-Linux.AppImage`](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-Preview-Linux.AppImage) | Allow execution in file properties, then double-click |
 
-The Windows installer is unsigned. The Mac preview has an ad hoc signature and is not notarized. Your system may warn or block launch. Check the source and checksum and follow your device's security policy. If AppImage reports missing FUSE support on Debian or Ubuntu, use the DEB package above.
+Checksums are in `checksums.txt` on the release page. Builds for Mac are only on the [Actions page](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess), which needs a GitHub account.
+
+The Windows installer is unsigned. If Windows says it protected your PC, choose **More info → Run anyway** once you have checked where the file came from. The Mac preview has an ad hoc signature and is not notarized. Your system may warn or block launch. Check the source and checksum and follow your device's security policy. If AppImage reports missing FUSE support on Debian or Ubuntu, use the DEB package above.
 
 ## macOS desktop preview
 
