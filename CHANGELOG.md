@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Turning to another chapter in the Mac app takes about half as long. In a book with long chapters full of formulas the new text now shows within about 20 ms, and the slowest chapter within about 40 ms where it took over 100 ms. Sites prepare a chapter in the same way when you point at its link.
+
 ### Fixed
 
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.

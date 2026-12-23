@@ -221,7 +221,7 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   overflow-wrap: anywhere; min-width: 0;
 }
 /* What follows the first screens of a new chapter, until those are drawn. */
-.content > .page-rest, .content > .page-rest ~ * { content-visibility: hidden; }
+.content > .page-rest, .content > .page-rest ~ * { display: none !important; }
 /* The text keeps a readable measure on wide screens. The Latin zero used by
    ch is narrower than an ideograph. Use one CJK measure for prose and headings:
    past about 48 characters the eye loses the start of the next line. */
@@ -314,7 +314,6 @@ body[data-reading-preview] .page-toc-nav a {
 .page-toc-nav a.toc-depth-2 { padding-left: 28px; font-size: var(--size-13); }
 .page-toc-nav a.toc-depth-3 { padding-left: 40px; font-size: var(--size-13); }
 .page-toc.toc-hidden { display: none; }
-.content.is-navigating { pointer-events: none; }
 .route-progress {
   position: fixed;
   top: 0;

@@ -524,9 +524,15 @@ struct LocalBookReader: NSViewRepresentable {
         /// Asks the page to swap its text for another chapter's. Returns false
         /// when it cannot, so that the chapter has to load as a new document.
         private func turn(_ turn: RequestedTurn, in view: WKWebView, rebuilt: Bool = false) async -> Bool {
+            var agreed: Any = false
+            if !rebuilt, inlineEdits?.token == nil, pages.file(at: turn.address) != nil {
+                // Nothing on the page has to be saved first, so it need not ask.
+                startTurn(to: turn.address, requested: turn, in: view)
+                agreed = answer(to: turn)
+            }
             let turned = try? await view.callAsyncJavaScript(
-                rebuilt ? "return await window.__mdpressShowRebuilt?.()" : "return await window.__mdpressTurnPage?.(address)",
-                arguments: ["address": turn.address.absoluteString], in: nil, contentWorld: .page)
+                rebuilt ? "return await window.__mdpressShowRebuilt?.()" : "return await window.__mdpressTurnPage?.(address, agreed)",
+                arguments: ["address": turn.address.absoluteString, "agreed": agreed], in: nil, contentWorld: .page)
             guard turned as? Bool == true else { return false }
             if requestedTurn === turn { requestedTurn = nil }
             let shown = try? await view.callAsyncJavaScript("return await window.__mdpressTurned?.()", arguments: [:],
@@ -547,6 +553,16 @@ struct LocalBookReader: NSViewRepresentable {
                 // A reader who chose another chapter meanwhile goes there.
                 cancelRequestedTurn()
             }
+            startTurn(to: address, requested: requested, in: view)
+            return true
+        }
+
+        /// "place" when the reader goes to a place of their own on the next page.
+        private func answer(to turn: RequestedTurn?) -> Any {
+            turn?.position?.isChapterStart == false || searchRequest != nil ? "place" : true
+        }
+
+        private func startTurn(to address: URL, requested: RequestedTurn?, in view: WKWebView) {
             let session = UUID().uuidString
             var arguments = startArguments(session: session, position: requested?.position)
             arguments["address"] = address.absoluteString
@@ -564,7 +580,6 @@ struct LocalBookReader: NSViewRepresentable {
                 }
             )
             nextSession = session
-            return true
         }
 
         func showRebuilt(_ directory: URL, in view: WKWebView) async -> ReadingPosition? {
@@ -850,10 +865,9 @@ struct LocalBookReader: NSViewRepresentable {
                       let request = message.body as? [String: Any], let asked = request["asked"] as? Bool,
                       let address = (request["address"] as? String).flatMap(URL.init(string:)) else { return replyHandler(false, nil) }
                 Task {
-                    let position = asked ? requestedTurn?.position : nil
+                    let requested = asked ? requestedTurn : nil
                     let agreed = await prepareTurn(to: address, asked: asked, in: view)
-                    let leadsAway = position?.isChapterStart == false || searchRequest != nil
-                    replyHandler(agreed && leadsAway ? "place" : agreed, nil)
+                    replyHandler(agreed ? answer(to: requested) : false, nil)
                 }
                 return
             }

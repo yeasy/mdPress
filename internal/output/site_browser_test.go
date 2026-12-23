@@ -925,6 +925,75 @@ func TestSiteLongChapterComesInWhole(t *testing.T) {
 	}
 }
 
+// A chapter whose link the reader points at is parsed, and its words marked,
+// before the click. It must end up the same page as one that was not.
+func TestSitePreparedChapterIsTheSamePage(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "预备", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "首章", Filename: "one.html", Content: "<h1>首章</h1><p>开头。</p>"})
+	line := "这是第一屏里需要分词的一段正文，使用 mdPress 与上下文。"
+	gen.AddChapter(SiteChapter{Title: "长章", Filename: "two.html", Content: `<h1 id="top">预备好的章节标题文字</h1>` +
+		`<p lang="ja">この文章は日本語で書かれているので、ここでは区切らない。</p>` +
+		"<ul><li><p>" + line + "</p></li><li>" + line + "<code>a b</code></li></ul>" +
+		"<table><tr><td>" + strings.Repeat("没有标点的很长一格", 5) + "</td><td><p>" + line + "</p></td></tr></table>" +
+		"<pre><code>x</code></pre>" + strings.Repeat("<p>"+strings.Repeat(line, 6)+"</p>", 40) +
+		`<h2 id="late">后面的一节标题文字</h2><p>` + line + "</p>"})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	const turn = `(async () => {
+		const main = document.querySelector('.content'), wait = ms => new Promise(done => setTimeout(done, ms));
+		const result = { prepared: 0, clicked: 0 }, swap = main.replaceChildren;
+		main.replaceChildren = function(page) { result.prepared = page.querySelectorAll('.phrase-wrapped').length; return swap.apply(this, arguments); };
+		main.addEventListener('click', () => result.clicked++);
+		const link = document.querySelector('.page-nav a.next');
+		if (POINT) {
+			link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+			await wait(400);
+		}
+		link.click();
+		main.click(); // The old chapter takes no clicks any more.
+		result.away = result.clicked;
+		while (!main.querySelector('#late') || main.querySelector('.page-rest')) await wait(10);
+		await wait(500);
+		result.active = document.querySelector('.toc-link.toc-active')?.textContent || '';
+		result.page = main.innerHTML;
+		return result;
+	})()`
+	type page struct {
+		Prepared, Away int
+		Active, Page   string
+	}
+	var fresh, ready page
+	await := func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }
+	for point, to := range map[string]*page{"false": &fresh, "true": &ready} {
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(1200, 800),
+			chromedp.Navigate(srv.URL+"/one.html?"+point),
+			chromedp.WaitReady(chromedp.CSS(".page-nav a.next")),
+			evalInto(strings.Replace(turn, "POINT", point, 1), to, await),
+		); err != nil {
+			t.Fatalf("turn: %v", err)
+		}
+	}
+	if fresh.Prepared != 0 || ready.Prepared == 0 {
+		t.Errorf("only the chapter pointed at should be prepared: %d and %d blocks", fresh.Prepared, ready.Prepared)
+	}
+	if fresh.Page != ready.Page || !strings.Contains(ready.Page, "phrase-wrapped") {
+		t.Errorf("a prepared chapter differs:\n%s\n--- from\n%s", ready.Page, fresh.Page)
+	}
+	if ready.Away != 1 || fresh.Away != 1 { // The link's own click is one.
+		t.Errorf("the chapter being left took a click: %d and %d", fresh.Away, ready.Away)
+	}
+	if ready.Active != "" || fresh.Active != "" {
+		t.Errorf("no section has been reached yet, but %q and %q are marked", fresh.Active, ready.Active)
+	}
+}
+
 // TestSiteSidebarScrollsToActiveOnLoad reproduces the fresh-load race: the
 // nav-activation pass runs from the bottom-of-body script, which can execute
 // before the external stylesheet has applied, so scrollIntoView computed the

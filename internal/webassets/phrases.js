@@ -506,6 +506,24 @@
     return { text: layout.text, starts: starts, parts: whole ? parts : null };
   }
 
+  // How many of the blocks found fill the first screens. Told by their length,
+  // as measuring them would lay out the page once more: a screen of Chinese
+  // text holds fewer characters than it is pixels high.
+  function firstScreens(found) {
+    var count = 0;
+    for (var room = window.innerHeight * 1.5; count < found.length && room > 0; count++) room -= found[count].textContent.length + 30;
+    return count;
+  }
+
+  // preparePhrases marks the words in the first screens of a page that is not
+  // shown yet, which needs no layout. wrapPhrases goes on from there.
+  function preparePhrases(root, language) {
+    if (!segmenter || /^ja\b/i.test(language || '')) return;
+    var found = Array.from(root.querySelectorAll(blocks));
+    // Cells are told apart once the page is shown.
+    found.slice(0, firstScreens(found)).forEach(function(block) { if (!block.closest('table')) wrapBlock(block); });
+  }
+
   // wrapPhrases prepares the Chinese blocks in root, root itself included.
   // Blocks done before are done again, so it can follow any change. A page
   // about to be shown fromStart needs only its first screens at once: the rest
@@ -514,8 +532,11 @@
     if (!segmenter || !root) return;
     var found = Array.from(root.querySelectorAll(blocks));
     if (root.nodeType === 1 && root.matches(blocks)) found.unshift(root);
-    if (root.querySelector('.phrase-break')) found.forEach(unwrapBlock);
-    if (!fromStart) { wrapBlocks(found); return; }
+    if (!fromStart) {
+      if (root.querySelector('.phrase-break')) found.forEach(unwrapBlock);
+      wrapBlocks(found);
+      return;
+    }
     // The page before is gone, with its blocks.
     layouts.forEach(function(layout, block) {
       if (block.isConnected) return;
@@ -523,10 +544,7 @@
       if (resized) resized.unobserve(block);
       if (approached) approached.unobserve(block);
     });
-    var waits = found.length > many, at = 0, page = ++wrapping, resting = false;
-    // Told by its length, as measuring it would lay out the page once more:
-    // a screen of Chinese text holds fewer characters than it is pixels high.
-    for (var room = window.innerHeight * 1.5; at < found.length && room > 0; at++) room -= found[at].textContent.length + 30;
+    var waits = found.length > many, at = firstScreens(found), page = ++wrapping, resting = false;
     wrapBlocks(found.slice(0, at), waits);
     // Not before the page is on screen. One that is hidden draws no frames.
     if (at < found.length) {
@@ -541,7 +559,7 @@
         var from = at, until = performance.now() + 8;
         for (; at < found.length && performance.now() < until; at++) {
           // An editor may have come to it first.
-          if (found[at].isConnected && !found[at].classList.contains('phrase-wrapped')) wrapBlock(found[at]);
+          if (found[at].isConnected) wrapOnce(found[at]);
         }
         setLines(found.slice(from, at), waits);
         if (at < found.length) setTimeout(next);
@@ -550,8 +568,10 @@
   }
   var wrapping = 0;
 
+  function wrapOnce(block) { if (!block.classList.contains('phrase-wrapped')) wrapBlock(block); }
+
   function wrapBlocks(found, waits) {
-    found.forEach(wrapBlock);
+    found.forEach(wrapOnce);
     setLines(found, waits);
   }
 
@@ -602,6 +622,7 @@
 
   mdpress.phraseBreaks = phraseBreaks;
   mdpress.wrapPhrases = wrapPhrases;
+  mdpress.preparePhrases = preparePhrases;
   mdpress.unwrapPhrases = unwrapPhrases;
   mdpress.phraseLines = phraseLines;
   // For a caller that has changed the width and measures the page at once.

@@ -275,7 +275,32 @@
     var pageURL = getInternalPageURL(href);
     if (!pageURL) return;
     var targetURL = new URL(pageURL, window.location.href);
-    fetchPagePayload(targetURL).catch(function() {});
+    fetchPagePayload(targetURL).then(function(payload) {
+      setTimeout(function() { preparePage(payload); });
+    }).catch(function() {});
+  }
+
+  // The chapters a reader is likely to open next are parsed, and the words of
+  // their first screens found, while the present one is read. Only the last
+  // few are kept this way, as they take far more memory than their markup.
+  var preparedPages = [];
+  function preparePage(payload) {
+    // <noscript> is parsed differently where no scripts run.
+    if (payload.prepared || pendingNavigation || pages.active || /<noscript/i.test(payload.contentHTML)) return;
+    // In a template nothing loads yet, and no style applies.
+    var holder = document.createElement('template');
+    holder.innerHTML = payload.contentHTML;
+    mdpress.preparePhrases(holder.content, payload.metadata.language);
+    payload.prepared = holder.content;
+    preparedPages.push(payload);
+    if (preparedPages.length > 3) preparedPages.shift().prepared = null;
+  }
+
+  function takePrepared(payload) {
+    var prepared = payload.prepared;
+    payload.prepared = null;
+    preparedPages = preparedPages.filter(function(other) { return other !== payload; });
+    return prepared;
   }
 
   function getFileFromPathname(pathname) {
@@ -307,6 +332,16 @@
     if (!mainContent) return;
     mainContent.classList.toggle('is-navigating', isNavigating);
   }
+
+  // A chapter about to be replaced takes no clicks. As a style, that would have
+  // to be worked out for every element of the old chapter and of the new one.
+  ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'mouseover'].forEach(function(type) {
+    window.addEventListener(type, function(e) {
+      if (!pendingNavigation || !mainContent || !mainContent.contains(e.target)) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  });
 
   // Most pages swap in a few milliseconds, from the cache or a local
   // server. Show the bar only when a page keeps the reader waiting.
@@ -613,7 +648,12 @@
   // is not laid out to its end for it.
   function passedHeading(list) {
     var passed = null;
-    for (var k = 0; k < list.length && list[k].getBoundingClientRect().top <= 140; k++) passed = list[k].id;
+    for (var k = 0; k < list.length; k++) {
+      var box = list[k].getBoundingClientRect();
+      // A heading that waits for the first screens to be drawn has no place.
+      if (box.top > 140 || (rest && !box.height)) break;
+      passed = list[k].id;
+    }
     return passed;
   }
 
@@ -1133,7 +1173,7 @@
   }
 
   // A chapter shown from its first line needs only its first screens laid out
-  // at once. What follows waits outside the layout until those are drawn: the
+  // at once. What follows waits without a style until those are drawn: the
   // whole text is on the page, but a long chapter takes no longer to appear
   // than a short one.
   var rest = null;
@@ -1168,7 +1208,7 @@
   // long one can make room for more.
   function measureFirstScreens() {
     function short() {
-      return rest && rest.getBoundingClientRect().top + window.scrollY <= window.innerHeight * 1.25;
+      return rest && rest.previousElementSibling.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight * 1.25;
     }
     var from = null;
     do {
@@ -1193,7 +1233,11 @@
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
     if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
-    else mainContent.innerHTML = payload.contentHTML;
+    else {
+      var prepared = fromStart && !pages.active && takePrepared(payload);
+      if (prepared) mainContent.replaceChildren(prepared);
+      else mainContent.innerHTML = payload.contentHTML;
+    }
     holdRest(fromStart && !pages.active && mainContent.children[8]);
     recordBlocks(payload.contentHTML);
     document.title = payload.title;
@@ -1246,7 +1290,8 @@
     return askApp ? askApp.postMessage({ address: target.href, asked: askedByApp }) : true;
   }
 
-  function navigateClientSide(target, fromHistory = false, askedByApp = false) {
+  // agreed is what the app would answer if it were asked.
+  function navigateClientSide(target, fromHistory = false, askedByApp = false, agreed = false) {
     if (!mainContent) {
       window.location.href = target.url.toString();
       return Promise.resolve();
@@ -1258,10 +1303,12 @@
     beginRouteProgress();
 
     var payload;
+    // An edit can begin while a chapter is fetched.
+    if (!pageCache.has(pageKey(target.url)) || mainContent.querySelector('.mdpress-inline-edit, .mdpress-inline-hidden')) agreed = false;
     navigation.finished = fetchPagePayload(target.url, navigation.signal)
       .then(function(page) {
         payload = page;
-        return !navigation.signal.aborted && leaveFor(target.url, askedByApp);
+        return !navigation.signal.aborted && (agreed || leaveFor(target.url, askedByApp));
       })
       .then(function(leaves) {
         if (navigation.signal.aborted) return false;
@@ -1476,10 +1523,10 @@
 
   if (askApp) {
     // The app turns to a chapter itself when this answers false.
-    window.__mdpressTurnPage = function(href) {
+    window.__mdpressTurnPage = function(href, agreed) {
       var target = getClientNavigation({href: href});
       if (!target || target.file === currentFile) return false;
-      return navigateClientSide(target, false, true);
+      return navigateClientSide(target, false, true, agreed);
     };
     // Its pages are at hand, so the chapters on either side can be ready.
     var readAhead;
