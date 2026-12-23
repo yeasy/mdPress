@@ -120,13 +120,13 @@
   // The page can style a block by what it holds, such as a paragraph that is
   // nothing but a caption, or as wide as its longest line of code. It looks
   // the same with the editor inside.
-  const look = ['textAlign', 'fontSize', 'lineHeight', 'color', 'marginTop', 'marginBottom', 'width', 'maxWidth'];
+  const look = ['textAlign', 'fontSize', 'lineHeight', 'color', 'marginTop', 'marginBottom', 'maxWidth', 'width'];
   function keepLook(block, change) {
     const style = getComputedStyle(block);
     const before = look.map(name => style[name]);
     change();
-    const changed = look.filter((name, i) => style[name] !== before[i]);
-    for (const name of changed) block.style[name] = before[look.indexOf(name)];
+    // One by one, for each can change the next: a block free to be wider is.
+    look.forEach((name, i) => { if (style[name] !== before[i]) block.style[name] = before[i]; });
   }
   function dropLook(block) {
     if (!block.hasAttribute('style')) return;

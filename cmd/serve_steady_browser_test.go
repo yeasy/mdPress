@@ -350,6 +350,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		"按 <kbd>Ctrl</kbd> 与 <kbd>C</kbd> 停止运行，此时质量与能量满足 $E = mc^2$，这个公式与文字混排，前后的文字也应当留在原位不动。",
 		"- [x] 已经完成的任务，见图 2-5",
 		"```go\npackage main\n\nfunc main() {\n\tprintln(\"hello\", 42)\n}\n```",
+		// Wider than the text, so it takes more of the column.
+		"```text\n" + strings.Repeat("0123456789", 10) + "\n```",
 	}
 	writeTestFile(t, filepath.Join(root, "GLOSSARY.md"), "# 术语表\n\n## 灰度发布\n\n先让一小部分用户使用新版本。\n")
 	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Join(passages, "\n\n")+"\n\n结尾。\n\n[^1]: 脚注里的文字，见图 2-5。\n")
