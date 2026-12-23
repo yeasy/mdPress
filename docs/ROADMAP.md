@@ -104,6 +104,7 @@ v0.34.0  ███████████████████████�
 v0.35.0  █████████████████████████████████████████ released (2026-12-23)
 v0.35.1  █████████████████████████████████████████ released (2026-12-23)
 v0.36.1  █████████████████████████████████████████ released (2026-12-23)
+v0.36.2  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1549,6 +1550,10 @@ In the Mac app on macOS 26, a list item keeps its place when it opens for editin
 ## v0.36.1 — Facing pages and warm paper
 
 On a wide screen a chapter can be read as an open book, two pages at a time, on sites and in the Mac app. The pages turn on into the next chapter, headings stay with their text and facing lines are level. A warm paper theme joins light and dark for long reading.
+
+## v0.36.2 — Books and chapters at once
+
+The Mac app goes from book to book in one step, long chapters show their first screens before the rest, and a line holds 48 Chinese characters whatever the width of the system font.
 
 ## v1.0.0 - Stable Release
 
