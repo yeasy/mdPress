@@ -92,6 +92,9 @@ func newBrowser(t *testing.T) context.Context {
 		opts = append(opts, chromedp.ExecPath(executable))
 	}
 	opts = append(opts, chromedp.Flag("disable-component-update", true))
+	// A reader with a mouse, also on a Linux machine that has none.
+	opts = append(opts, chromedp.Flag("blink-settings",
+		"primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"))
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(opts, chromedp.Flag("allow-file-access-from-files", false))...)
 	t.Cleanup(cancelAlloc)
