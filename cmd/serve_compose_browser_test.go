@@ -215,19 +215,15 @@ func TestServeComposeOverSelectionBesideOpenEditor(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.run(t, ctx)
-			var got []byte
-			for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-				var err error
-				if got, err = os.ReadFile(source); err == nil && string(got) == test.want {
-					// Later saves must leave it alone.
-					time.Sleep(autosave)
-					got, _ = os.ReadFile(source)
-					break
-				}
+			err := chromedp.Do(ctx, pollSavedMarkdown("index.html", test.want, true, 6*time.Second))
+			if err == nil {
+				// Later saves must leave it alone.
+				time.Sleep(autosave)
 			}
-			if string(got) != test.want {
+			got, readErr := os.ReadFile(source)
+			if err != nil || readErr != nil || string(got) != test.want {
 				state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.outerHTML.slice(0, 200) + ' unsaved: ' + document.querySelector('.mdpress-unsaved textarea')?.value`))
-				t.Fatalf("source is\n%s\nwant\n%s\n(%s)", got, test.want, state)
+				t.Fatalf("source is\n%s\nwant\n%s\n(%s, poll: %v, read: %v)", got, test.want, state, err, readErr)
 			}
 		})
 	}

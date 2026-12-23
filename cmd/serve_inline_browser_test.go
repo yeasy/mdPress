@@ -50,6 +50,20 @@ func newServeBrowser(t *testing.T) context.Context {
 	return browser
 }
 
+// The preview reads the file under the same lock as autosave. Opening the
+// file directly during replacement can prevent the rename on Windows.
+func pollSavedMarkdown(page, want string, exact bool, timeout time.Duration) chromedp.Action[chromedp.Void] {
+	return chromedp.PollFunction[chromedp.Void](`async (page, want, exact) => {
+		const response = await fetch('/__mdpress_edit?page=' + encodeURIComponent(page), {
+			headers: {'X-Mdpress-Editor': '1'}, cache: 'no-store',
+		});
+		if (!response.ok) throw new Error('Could not read the chapter: HTTP ' + response.status);
+		const {text} = await response.json();
+		return exact ? text === want : text.includes(want);
+	}`, chromedp.WithPollingArgs(page, want, exact), chromedp.WithPollingInterval(25*time.Millisecond),
+		chromedp.WithPollingTimeout(timeout))
+}
+
 func TestTypingAcrossFocusChange(t *testing.T) {
 	ctx := newServeBrowser(t)
 	// The preview consumes the opening key before the editor takes focus.
@@ -128,16 +142,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 
 	waitForSource := func(t *testing.T, ctx context.Context, want string) {
 		t.Helper()
-		// The source endpoint reads the file under the same lock as autosave.
-		// Polling the file directly can race its replacement on Windows.
-		if err := chromedp.Do(ctx, chromedp.PollFunction[chromedp.Void](`async (want) => {
-			const response = await fetch('/__mdpress_edit?page=chapter.html', {
-				headers: {'X-Mdpress-Editor': '1'}, cache: 'no-store',
-			});
-			if (!response.ok) throw new Error('Could not read the chapter: HTTP ' + response.status);
-			return (await response.json()).text === want;
-		}`, chromedp.WithPollingArgs(want), chromedp.WithPollingInterval(25*time.Millisecond),
-			chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+		if err := chromedp.Do(ctx, pollSavedMarkdown("chapter.html", want, true, 6*time.Second)); err != nil {
 			// Say what was saved and what the editor holds, from where they part.
 			saved, _ := os.ReadFile(source)
 			from := 0
