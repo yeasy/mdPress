@@ -54,7 +54,10 @@ jobs:
 
   macos-desktop:
     name: Build the macOS desktop app
-    runs-on: macos-26
+    # Both kinds of Mac are cross-compiled, so either runner builds the same app.
+    # On 2026-12-23 the Apple silicon runners were short all day and jobs were
+    # cancelled after 20 minutes in the queue; Intel ones started in minutes.
+    runs-on: macos-26-intel
     needs: preflight
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,8 +91,8 @@ jobs:
             done
             test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
             test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "${version%%-*}"
-            # The runner is an Apple silicon Mac and may lack Rosetta.
-            [[ "$architectures" != x86_64 ]] || return 0
+            # An Intel runner cannot run the app for Apple silicon.
+            [[ " $architectures " == *" $(uname -m) "* ]] || return 0
             "$engine" version --json | jq -e --arg version "$version" '.version == $version'
             python3 tests/macos/reading_share_package.py "$app"
           }

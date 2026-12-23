@@ -31,8 +31,9 @@ concurrency:
 
 jobs:
   # Build, package and verify the universal app that people download.
+  # It runs where the Release workflow builds the app.
   preview:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - name: Check out the preview revision
@@ -136,7 +137,12 @@ jobs:
               test "$(lipo -archs "$thin/Contents/$executable")" = "$arch"
             done
           done
-          python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$verified/arm64/mdPress.app"
+          python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$verified/$(uname -m)/mdPress.app"
+          image="$RUNNER_TEMP/mdPress-macOS.dmg"
+          "$GITHUB_WORKSPACE/scripts/package-macos-dmg.sh" "$app" "$image"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$RUNNER_TEMP/image" "$image"
+          codesign --verify --deep --strict "$RUNNER_TEMP/image/mdPress.app"
+          hdiutil detach -quiet "$RUNNER_TEMP/image"
 
       - name: Upload the WebKit PDF for diagnosis
         if: failure()
