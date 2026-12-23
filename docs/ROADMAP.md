@@ -103,7 +103,7 @@ v0.33.0  ███████████████████████�
 v0.34.0  █████████████████████████████████████████ released (2026-12-23)
 v0.35.0  █████████████████████████████████████████ released (2026-12-23)
 v0.35.1  █████████████████████████████████████████ released (2026-12-23)
-v0.36.0  █████████████████████████████████████████ released (2026-12-23)
+v0.36.1  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1546,7 +1546,7 @@ Sites, the Mac app and the Markdown editor share one set of colors, text sizes a
 
 In the Mac app on macOS 26, a list item keeps its place when it opens for editing, and so do the lines of a code block. The first table opened on a page keeps its width.
 
-## v0.36.0 — Facing pages and warm paper
+## v0.36.1 — Facing pages and warm paper
 
 On a wide screen a chapter can be read as an open book, two pages at a time, on sites and in the Mac app. The pages turn on into the next chapter, headings stay with their text and facing lines are level. A warm paper theme joins light and dark for long reading.
 

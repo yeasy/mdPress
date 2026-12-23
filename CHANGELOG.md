@@ -6,18 +6,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Changed
-
-- On a wide screen, tables, code blocks, images and the links at the end of a chapter are as wide as the text, so both edges of the page are straight. A table or a code block that does not fit grows to both sides, and scrolls only when that is not enough.
-
-### Fixed
-
-- In two facing pages, the lines of a long chapter title no longer overlap.
-- On a phone, a table with previews in its cells no longer makes the whole page scroll sideways.
-
 ---
 
-## [0.36.0] - 2026-12-23
+## [0.36.1] - 2026-12-23
+
+This release also contains 0.36.0, which was prepared but never published.
 
 ### Added
 
@@ -26,13 +19,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- On a wide screen, tables, code blocks, images and the links at the end of a chapter are as wide as the text, so both edges of the page are straight. A table or a code block that does not fit grows to both sides, and scrolls only when that is not enough.
 - Sections in a site's sidebar are indented less, so more titles fit on one line. A title that still wraps no longer leaves a single character on its second line, and its arrow stays level with the first.
 
 ### Fixed
 
+- On a phone, a table with previews in its cells no longer makes the whole page scroll sideways.
 - On a wide screen, the caption of a diagram, table or image is centered under it again instead of sitting to the left.
 - Chinese, Japanese and Korean captions are upright in sites, single-file HTML and PDF. Browsers have no italics for these scripts and only slanted them.
 - In Chrome, a line of Chinese with two brackets side by side, such as 「打开」「新建」, no longer runs over and leaves a word or two spread across a line of their own.
+
+---
+
+## [0.36.0] - 2026-12-23
+
+Not published on its own; included in 0.36.1.
 
 ---
 
@@ -2362,7 +2363,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/yeasy/mdpress/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/yeasy/mdpress/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/yeasy/mdpress/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/yeasy/mdpress/compare/v0.34.0...v0.35.0

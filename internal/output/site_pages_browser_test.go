@@ -57,6 +57,17 @@ func TestTwoFacingPages(t *testing.T) {
 				const off = (parts[0].top - box.top) % line;
 				if (Math.min(off, line - off) > 1) found.push('not level by ' + off + ': ' + el.textContent.slice(0, 7));
 			}
+			// Every line but the last is as long as the column.
+			if (el.tagName === 'P') {
+				const text = document.createRange(), ends = new Map();
+				text.selectNodeContents(el);
+				for (const rect of text.getClientRects()) {
+					const own = parts.findIndex(part => rect.left >= part.left - 1 && rect.left < part.right + 1), row = own + ':' + Math.round((rect.top + rect.bottom) / 2 / line);
+					ends.set(row, Math.max(ends.get(row) ?? -Infinity, rect.right - parts[own]?.right));
+				}
+				const short = [...ends.values()].slice(0, -1).filter(end => end < -32);
+				if (short.length) found.push('a short line by ' + short + ': ' + el.textContent.slice(0, 7));
+			}
 			if (parts.some(part => part.bottom - box.top > tall + 1)) found.push('cut off: ' + el.tagName);
 		});
 		return found.join('; ');

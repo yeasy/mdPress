@@ -5,6 +5,8 @@
 li .mdpress-inline-edit:has(> .md-list-passage) { display: inline-block; width: 100%; vertical-align: top; }
 .mdpress-inline-edit .md-strong { font-weight: bolder; }
 .mdpress-inline-edit .md-emphasis { font-style: italic; }
+/* A caption in these scripts reads upright (.caption in site.css). */
+p.caption .mdpress-inline-edit .md-emphasis:is(:lang(zh), :lang(ja), :lang(ko)) { font-style: normal; }
 .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
 .mdpress-inline-edit .md-code { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
 .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 58%, transparent); text-decoration: none; }
