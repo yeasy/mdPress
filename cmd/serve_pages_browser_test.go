@@ -247,6 +247,42 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 	}
 }
 
+// A chapter of one page is edited where it stands in the middle, and gets a
+// page beside it once the text needs one.
+func TestServeOnePageGrowsIntoTwo(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n第一段文字。\n\n第二段文字，在这里继续写。\n\n第三段文字。\n")
+	url := startBrowserPreview(t, root, true)
+	const alone = `document.documentElement.classList.contains('one-page')`
+	if err := chromedp.Do(ctx, openTwoPages(t, url), chromedp.Evaluate[chromedp.Void](pagesSetup)); err != nil {
+		t.Fatal(err)
+	}
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](`(() => { note(); const box = blocks.find(el => el.textContent.startsWith('第二')).getBoundingClientRect(); return [box.left + 60, box.top + 12, +`+alone+`]; })()`))
+	if err != nil || at[2] != 1 {
+		t.Fatalf("the chapter is on one page: %v, %v", at, err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1]),
+		chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)), chromedp.Sleep(150*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved() + (`+alone+` ? '' : ' not one page')`))
+	if err != nil || moved != "" {
+		t.Errorf("opening a passage moved %q, %v", moved, err)
+	}
+	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("接着写下去的文字，", 90)),
+		chromedp.Poll[chromedp.Void](`!`+alone+` && document.documentElement.classList.contains('two-pages') && (() => { const [x] = caret(); return x > innerWidth / 2 && x < innerWidth; })()`,
+			chromedp.WithPollingTimeout(5*time.Second)),
+		pollSavedMarkdown("index.html", "接着写下去的文字，接着", false, 8*time.Second), browsertest.Keys(kb.Escape),
+		chromedp.Poll[chromedp.Void](passageClosed+` && !`+alone+` && document.querySelectorAll('.page-folio')[1].textContent.startsWith('2 / ')`,
+			chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify([document.documentElement.className, article.scrollLeft, caret(), article.textContent.length, getComputedStyle(article).height, getComputedStyle(article).columnWidth])`))
+		t.Fatalf("a second page for longer text: %v %s", err, state)
+	}
+}
+
 // The editor counts a passage divided between pages as no taller than one, and
 // would leave out the last lines of a much longer one: it takes one column.
 func TestServeEditLongCodeInOneColumn(t *testing.T) {

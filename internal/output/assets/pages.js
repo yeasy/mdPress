@@ -16,6 +16,7 @@
   var frame = null, sliding = 0, measured = '', waiting = 0, resumes = 0, slid = 0;
   var followed = false, moved = 0, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
+  var opened = null;                        // the passage being edited that is kept whole, and its page
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
   var source = '.mdpress-chapter-source';   // the whole chapter as Markdown
@@ -210,23 +211,46 @@
     [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line], ['--page-top', space.top],
       ['--page-room', space.height], ['--page-width', space.width]].forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = sliding ? null : place;
+    opened = null;
     stopSliding();
     content.classList.add('page-measure');
     content.classList.remove('page-odd');
+    root.classList.remove('one-page', 'page-next', 'page-full');
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
     var blocks = blocksOf(), heights = settleHeights(blocks);
     measured = signature(heights);
     content.classList.remove('page-measure');
     settleBreaks(blocks);
-    var last = blocks.length ? pageAt(lastBox(blocks[blocks.length - 1])) : 0;
-    columns = last + 1;
+    settleEnd(blocks);
+    // Safari may divide the text otherwise once something follows it.
+    columns = lastPage(blocks) + 1;
     count = Math.ceil(columns / 2);
-    // The last spread has two pages, though the second may be empty.
-    content.classList.toggle('page-odd', columns % 2 === 1);
+    // A chapter of one page stands in the middle. The last spread of a longer
+    // one has two pages, though the second may be empty.
+    root.classList.toggle('one-page', columns === 1);
+    content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
     watch(blocks);
     var target = spot && find(spot);
     show(target ? spreadAt(target) : Math.min(spread, count - 1));
     if (entering) document.dispatchEvent(new Event('mdpress-pages'));
+  }
+
+  // The last page with text of the chapter on it.
+  function lastPage(blocks) {
+    var text = blocks.filter(function(el) { return !el.matches('.page-foot'); }).pop();
+    return text ? pageAt(lastBox(text)) : 0;
+  }
+  // The way on to the next chapter and the footer follow the text where its
+  // last page has room. Neither gets a page to itself.
+  function settleEnd(blocks) {
+    var foot = content.querySelector('.page-foot'), next = link(1);
+    [[true, true], [true, false], [false, true], [false, false]].some(function(shown) {
+      root.classList.toggle('page-next', shown[0]);
+      root.classList.toggle('page-full', !shown[1]);
+      return [shown[0] && next, shown[1] && foot].every(function(el) {
+        return !el || !el.getClientRects().length || pageAt(lastBox(el)) <= lastPage(blocks);
+      });
+    });
   }
 
   function leave() {
@@ -235,7 +259,7 @@
     stopSliding();
     active = false;
     var spot = place && find(place);
-    root.classList.remove('two-pages');
+    root.classList.remove('two-pages', 'one-page', 'page-next', 'page-full');
     content.classList.remove('page-odd', 'page-measure');
     clear();
     content.scrollLeft = 0;
@@ -288,11 +312,19 @@
   // and nothing else moves: the pages are divided anew once it is closed.
   function keepWriting() {
     written = true;
-    var blocks = blocksOf(), last = blocks.length ? pageAt(lastBox(blocks[blocks.length - 1])) : 0;
+    // A short passage is kept whole. Once it is too long for the rest of its
+    // page it goes on over the page, and does not leave for the next one.
+    var whole = content.querySelector(editing);
+    whole = whole && whole.closest('.page-whole');
+    if (!whole) opened = null;
+    else if (!opened || opened.block !== whole) opened = { block: whole, page: pageAt(firstBox(whole)) };
+    else if (pageAt(firstBox(whole)) > opened.page) whole.classList.remove('page-whole');
+    var last = lastPage(blocksOf());
     if (last + 1 !== columns) {
       columns = last + 1;
       count = Math.ceil(columns / 2);
-      content.classList.toggle('page-odd', columns % 2 === 1);
+      if (columns > 1) root.classList.remove('one-page');
+      content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
       number();
     }
     var caret = caretBox();
@@ -437,7 +469,7 @@
       body.appendChild(frame);
     }
     var folios = frame.querySelectorAll('.page-folio'), left = spread * 2 + 1;
-    folios[0].textContent = left < columns ? left : left + ' / ' + columns;
+    folios[0].textContent = columns === 1 ? '' : left < columns ? left : left + ' / ' + columns;
     folios[1].textContent = left < columns ? left + 1 + ' / ' + columns : '';
     var turns = frame.querySelectorAll('.page-turn');
     turns[0].hidden = spread === 0 && !link(-1);

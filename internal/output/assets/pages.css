@@ -12,7 +12,8 @@
   html.two-pages .page-header { flex: none; }
   html.two-pages .main-body { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; }
   html.two-pages .main-body:not(:has(> #reader-panel:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
-  html.two-pages :is(.main-body > .page-toc, .reader-page-outline, #main-content > .page-nav) { display: none; }
+  html.two-pages :is(.main-body > .page-toc, .reader-page-outline) { display: none; }
+  html.two-pages:not(.page-next) #main-content > .page-nav, html.page-full #main-content > .page-foot { display: none; }
 
   html.two-pages #main-content#main-content {
     box-sizing: content-box;
@@ -21,6 +22,9 @@
     columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
     overflow: hidden; touch-action: pan-y pinch-zoom;
   }
+  /* A chapter that fits on one page has no empty page beside it. */
+  html.one-page #main-content#main-content { width: var(--page-column); columns: var(--page-column) 1; }
+  html.one-page .page-gutter { display: none; }
   html.two-pages #main-content#main-content.page-measure { width: var(--page-column); height: auto; columns: auto; }
   html.two-pages #main-content.page-odd::after { content: ""; display: block; break-before: column; height: 1px; }
 
@@ -42,7 +46,19 @@
   /* Safari still leaves a single line at the foot of a page with two. */
   @supports (font: -apple-system-body) { html.two-pages #main-content :is(p, li, dd) { orphans: 3; widows: 3; } }
   html.two-pages #main-content :is(tr, img, svg, figure, .katex-display, .page-whole) { break-inside: avoid; }
-  html.two-pages #main-content > .page-foot { break-before: avoid; }
+
+  /* At the end of a chapter one quiet line leads on to the next. */
+  html.two-pages #main-content > .page-nav {
+    display: block; margin: var(--page-line) 0 0; border-top: 1px solid var(--reader-line); break-inside: avoid; line-height: 1.5;
+  }
+  html.two-pages #main-content > .page-nav > :not(.next) { display: none; }
+  html.two-pages #main-content > .page-nav > .next {
+    display: flex; align-items: baseline; gap: 12px; padding: 14px 0 4px; border-radius: 0; background: none;
+  }
+  html.two-pages .page-nav > .next .nav-label { flex: none; }
+  html.two-pages .page-nav > .next .nav-title { font-size: var(--size-14); }
+  html.two-pages .page-nav > .next::after { margin-inline-start: auto; font-size: var(--size-14); transition: translate var(--quick); }
+  html.two-pages .page-nav > .next:hover::after { translate: 3px 0; }
 
   /* Paragraphs as in a book: told apart by the first line, not by space. */
   html.two-pages #main-content :is(li, li > p, dd, dt) { margin-block: 0; }
@@ -93,8 +109,10 @@
   .page-frame { display: none; }
   html.two-pages .page-frame { display: block; position: absolute; inset: 0 auto 0 0; width: var(--page-width); pointer-events: none; }
   .page-gutter {
-    position: absolute; inset-block: 0; left: calc(50% - var(--page-gap) * .3); width: calc(var(--page-gap) * .6); opacity: .32;
-    background: linear-gradient(to right, transparent, var(--reader-shade) 50%, transparent);
+    position: absolute; inset-block: 0; left: calc(50% - 22px); width: 44px; opacity: .5;
+    --half: color-mix(in srgb, var(--reader-shade) 45%, transparent);
+    background: linear-gradient(to right, transparent, var(--half) 48%, var(--reader-shade) 50%, var(--half) 52%, transparent);
+    -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
   }
   .page-folio {
     position: absolute; top: calc(var(--page-top) + var(--page-tall) + 18px); left: calc(50% - var(--page-gap) / 2 - var(--page-column));

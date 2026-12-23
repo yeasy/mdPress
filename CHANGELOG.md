@@ -16,8 +16,11 @@ All notable changes to this project will be documented in this file. The format 
 
 - Click the text of two facing pages to edit it right there, in a browser and in the Mac app. The chapter no longer goes back to one column. Nothing moves when a passage opens, text that grows runs on over the page, and the pages turn with the caret. Only the source of a whole chapter, and a code block much longer than a page, still take one column.
 
+- With two facing pages, a chapter that fits on one page stands in the middle of the window, without an empty page beside it. A quiet link to the next page follows the end of each chapter where there is room, the footer no longer takes a page to itself, and the fold between the pages is slimmer and lighter.
+
 ### Fixed
 
+- With two facing pages, a short paragraph that grows long while you write goes on over the page. It moved to the next page as a whole and left a hole.
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.
 - A longer Chinese caption under a table or figure is centered again on sites and in single-file HTML. It started at the left edge of the column, on wide screens well outside the text.
 

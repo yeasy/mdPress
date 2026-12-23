@@ -185,3 +185,73 @@ func TestTwoFacingPages(t *testing.T) {
 		t.Errorf("on paper: %s", printed)
 	}
 }
+
+// A chapter of one page stands in the middle, with no empty page beside it,
+// and what follows its text never takes a page of its own.
+func TestChapterOfOnePage(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN"})
+	const chapters = 32
+	for i := 1; i <= chapters; i++ {
+		gen.AddChapter(SiteChapter{Title: fmt.Sprintf("第 %d 节", i), Filename: fmt.Sprintf("c%d.html", i),
+			Content: fmt.Sprintf(`<h1 id="c%d">第 %d 节</h1>`, i, i) + strings.Repeat("<p>一行文字。</p>", i)})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	type shape struct {
+		Pages, Folios                int
+		Alone, Gutter, Next, Foot    bool
+		Left, Right, Bottom, Tallest float64
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/c1.html"),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`)); err != nil {
+		t.Fatal(err)
+	}
+	var alone, beside, full int
+	for i := 1; i <= chapters; i++ {
+		if err := chromedp.Do(ctx, chromedp.Navigate(fmt.Sprintf("%s/c%d.html", srv.URL, i)),
+			chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[shape](`(() => {
+				const content = document.getElementById('main-content'), box = content.getBoundingClientRect(), main = document.querySelector('.main').getBoundingClientRect();
+				const seen = el => !!el && el.getClientRects().length > 0, end = el => el.getBoundingClientRect();
+				const text = [...content.querySelectorAll(':scope > p')], after = [...content.querySelectorAll('.page-nav, .page-foot')].filter(seen);
+				return {
+					pages: new Set(text.map(p => Math.round(end(p).left))).size,
+					folios: [...document.querySelectorAll('.page-folio')].filter(el => el.textContent).length,
+					alone: document.documentElement.classList.contains('one-page'), gutter: seen(document.querySelector('.page-gutter')),
+					next: seen(content.querySelector('.page-nav .next')), foot: seen(content.querySelector('.page-foot')),
+					left: end(text[0]).left - main.left, right: main.right - end(text[0]).right,
+					bottom: Math.max(...after.map(el => end(el).left > end(text.at(-1)).right ? 99999 : end(el).bottom), 0) - box.top, tallest: box.height,
+				};
+			})()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Alone != (got.Pages == 1) || got.Gutter == got.Alone || (got.Folios == 0) != got.Alone {
+			t.Errorf("%d lines: %+v", i, got)
+		}
+		if got.Alone && (got.Left-got.Right > 1 || got.Right-got.Left > 1) {
+			t.Errorf("%d lines are not in the middle: %+v", i, got)
+		}
+		if got.Bottom > got.Tallest+1 {
+			t.Errorf("%d lines: what follows the text is cut off or on another page: %+v", i, got)
+		}
+		switch {
+		case !got.Alone:
+			beside++
+		case got.Next && got.Foot || i == chapters:
+			alone++
+		default:
+			full++
+		}
+	}
+	if alone < 10 || full == 0 || beside == 0 {
+		t.Errorf("chapters with room to spare %d, that fill the page %d, longer %d", alone, full, beside)
+	}
+}
