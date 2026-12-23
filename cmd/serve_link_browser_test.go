@@ -522,12 +522,7 @@ func (p browserLinkPoint) click(count int64, modifier chromedp.Modifier) chromed
 
 func waitForLinkTestSource(t *testing.T, ctx context.Context, want string) {
 	t.Helper()
-	if err := chromedp.Do(ctx, chromedp.PollFunction[chromedp.Void](`async (want) => {
-		const response = await fetch('/__mdpress_edit?page=chapter.html', {
-			headers: {'X-Mdpress-Editor':'1'}, cache:'no-store',
-		});
-		return response.ok && (await response.json()).text === want;
-	}`, chromedp.WithPollingArgs(want), chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, pollSavedMarkdown("chapter.html", want, true, 6*time.Second)); err != nil {
 		t.Fatalf("saved Markdown differs from the expected link text and target: %v", err)
 	}
 }

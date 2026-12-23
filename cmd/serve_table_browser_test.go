@@ -260,14 +260,9 @@ func TestServeEditsTableCells(t *testing.T) {
 			if want == tableBook {
 				t.Fatal("the case changes nothing")
 			}
-			for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-				saved, err := os.ReadFile(path)
-				if err == nil && string(saved) == want {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("saved\n%s\nwant\n%s", saved, want)
-				}
+			if err := chromedp.Do(ctx, pollSavedMarkdown("index.html", want, true, 8*time.Second)); err != nil {
+				saved, _ := os.ReadFile(path)
+				t.Fatalf("saved\n%s\nwant\n%s\n%v", saved, want, err)
 			}
 			leave(t)
 		})

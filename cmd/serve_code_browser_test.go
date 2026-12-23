@@ -89,20 +89,15 @@ func TestServeEditsCodeAndTablesWhereClicked(t *testing.T) {
 			if err := chromedp.Do(ctx, browsertest.Keys("X")); err != nil {
 				t.Fatal(err)
 			}
-			for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-				saved, err := os.ReadFile(path)
-				if err == nil && strings.Contains(string(saved), tc.want+"\n") {
-					return
-				}
-				if time.Now().After(deadline) {
-					line := "nothing"
-					for _, l := range strings.Split(string(saved), "\n") {
-						if strings.Contains(l, "X") {
-							line = l
-						}
+			if err := chromedp.Do(ctx, pollSavedMarkdown("index.html", tc.want+"\n", false, 8*time.Second)); err != nil {
+				saved, _ := os.ReadFile(path)
+				line := "nothing"
+				for _, l := range strings.Split(string(saved), "\n") {
+					if strings.Contains(l, "X") {
+						line = l
 					}
-					t.Fatalf("typed into %q, want %q", line, tc.want)
 				}
+				t.Fatalf("typed into %q, want %q: %v", line, tc.want, err)
 			}
 		})
 	}

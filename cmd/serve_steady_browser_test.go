@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,13 +86,9 @@ func TestServeEditLeavesThePageStill(t *testing.T) {
 				}
 				// Escape leaves what is already saved; a click saves it first.
 				if leave == "Escape" {
-					for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-						if saved, err := os.ReadFile(path); err == nil && strings.Contains(string(saved), "ZQZ") {
-							break
-						}
-						if time.Now().After(deadline) {
-							t.Fatal("the passage was not saved")
-						}
+					if err := chromedp.Do(ctx, pollSavedMarkdown("index.html", "ZQZ", false, 8*time.Second)); err != nil {
+						status, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.mdpress-inline-status')?.textContent ?? ''`))
+						t.Fatalf("the passage was not saved: %v (editor status %q)", err, status)
 					}
 					err = chromedp.Do(ctx, browsertest.Keys(kb.Escape))
 				} else {
