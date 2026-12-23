@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.34.0] - 2026-12-23
+
 ### Added
 
 - Tables are edited where they stand, in the browser editor (`mdpress serve --edit`) and in a book in the Mac app. A click opens one cell and nothing moves. Tab and Return walk through the cells and add rows, and the arrow keys cross from cell to cell.
@@ -2304,7 +2308,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/yeasy/mdpress/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/yeasy/mdpress/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/yeasy/mdpress/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/yeasy/mdpress/compare/v0.30.0...v0.31.0

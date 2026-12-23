@@ -100,6 +100,7 @@ v0.30.0  ███████████████████████�
 v0.31.0  █████████████████████████████████████████ released (2026-12-22)
 v0.32.0  █████████████████████████████████████████ released (2026-12-22)
 v0.33.0  █████████████████████████████████████████ released (2026-12-22)
+v0.34.0  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1529,6 +1530,10 @@ The Mac app shows a book you read before right away, at the place you left, and 
 ## v0.33.0 — Chapters turn in place
 
 The Mac app turns to another chapter without loading a new page. After a save it makes only the changed page again and replaces only the paragraphs that changed. Building the site of a long book again takes half the time or less. The browser editor keeps a passage's text in place when it opens.
+
+## v0.34.0 — Tables edited in place
+
+Tables are edited where they stand, in the browser and in the Mac app: click a cell to type, move with Tab, Return and the arrow keys, and use the handles to change rows and columns. Cells can be pasted from a spreadsheet, and only the rows that changed are written. Any text opened for editing keeps the look of its page and stays in place. A site's script is about half the size.
 
 ## v1.0.0 - Stable Release
 
