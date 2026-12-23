@@ -46,13 +46,13 @@ struct ReaderNotesSidebar: View {
                     Label(words("Highlight", "高亮"), systemImage: "highlighter")
                 }
                 Button { annotate(true) } label: {
-                    Label(words("Add Note…", "写旁注…"), systemImage: "note.text")
+                    Label(words("Add Note…", "写笔记…"), systemImage: "note.text")
                 }
             }
             .padding(10)
             Divider()
             if notes.isEmpty {
-                Text(words("Select a passage to highlight it or add a note.", "选中正文中的一段文字，即可高亮或写旁注。"))
+                Text(words("Select a passage to highlight it or add a note.", "选中正文中的一段文字，即可高亮或写笔记。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -95,9 +95,9 @@ struct ReaderNotesSidebar: View {
                     .accessibilityLabel(action.title)
             }
             Menu {
-                Button(note.body.isEmpty ? words("Add Note…", "写旁注…") : words("Edit Note…", "编辑旁注…")) { edit(note) }
+                Button(note.body.isEmpty ? words("Add Note…", "写笔记…") : words("Edit Note…", "编辑笔记…")) { edit(note) }
                 Button(note.body.isEmpty ? words("Delete Highlight", "删除高亮")
-                       : words("Delete Highlight and Note", "删除高亮和旁注"), role: .destructive) { remove(note) }
+                       : words("Delete Highlight and Note", "删除高亮和笔记"), role: .destructive) { remove(note) }
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -135,7 +135,7 @@ struct ReaderNoteEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(note.body.isEmpty ? words("Add Note", "写旁注") : words("Edit Note", "编辑旁注"))
+            Text(note.body.isEmpty ? words("Add Note", "写笔记") : words("Edit Note", "编辑笔记"))
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(note.target.quote)
@@ -146,15 +146,15 @@ struct ReaderNoteEditor: View {
             TextEditor(text: $draft.text)
                 .font(.body)
                 .focused($noteFocused)
-                .accessibilityLabel(words("Note text", "旁注内容"))
+                .accessibilityLabel(words("Note text", "笔记内容"))
                 .padding(6)
                 .frame(minHeight: 126)
                 .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerSmall).strokeBorder(.secondary.opacity(0.35)) }
             if bodyText.utf8.count > 32_768 {
-                Text(words("Shorten the note to save it.", "请缩短旁注后再保存。")).font(.caption).foregroundStyle(.secondary)
+                Text(words("Shorten the note to save it.", "请缩短笔记后再保存。")).font(.caption).foregroundStyle(.secondary)
             }
             if draft.saveFailed {
-                Label(words("Couldn’t save the note. Try again.", "无法保存旁注，请重试。"), systemImage: "exclamationmark.circle")
+                Label(words("Couldn’t save the note. Try again.", "无法保存笔记，请重试。"), systemImage: "exclamationmark.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -162,7 +162,7 @@ struct ReaderNoteEditor: View {
                 Spacer()
                 Button(words("Cancel", "取消"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(bodyText.isEmpty ? words("Keep Highlight", "仅保留高亮") : words("Save Note", "保存旁注")) {
+                Button(bodyText.isEmpty ? words("Keep Highlight", "仅保留高亮") : words("Save Note", "保存笔记")) {
                     if save(bodyText) { dismiss() } else { draft.saveFailed = true }
                 }
                 .keyboardShortcut(.defaultAction)

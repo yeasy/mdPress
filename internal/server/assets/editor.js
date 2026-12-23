@@ -62,6 +62,7 @@
     [t('Close the editor', '关闭编辑器'), ['Esc']],
   ];
   window.__mdpressSelectionRange = () => selectionInput?.range;
+  window.__mdpressSelectionText = () => selectionInput?.text;
 
   function element(tag, cls, text) {
     const node = document.createElement(tag);

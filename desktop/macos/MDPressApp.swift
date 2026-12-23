@@ -1711,7 +1711,7 @@ private final class Workspace: ObservableObject {
             guard preview == directory else { return }
             guard let target else {
                 showBookmarkFeedback(words("Select text within a single paragraph or list item to save a note.",
-                                           "请在同一段落或列表项中选中文字，再保存旁注。"), isError: true)
+                                           "请在同一段落或列表项中选中文字，再保存笔记。"), isError: true)
                 return
             }
             if let existing = readerNotes.first(where: { $0.target.matches(target) }) {
@@ -1738,7 +1738,7 @@ private final class Workspace: ObservableObject {
         note.updatedAt = Date()
         do {
             readerNotes = try store.save(note, for: manuscript)
-            showBookmarkFeedback(text.isEmpty ? words("Highlight saved", "已保存高亮") : words("Note saved", "已保存旁注"))
+            showBookmarkFeedback(text.isEmpty ? words("Highlight saved", "已保存高亮") : words("Note saved", "已保存笔记"))
             return true
         } catch {
             showBookmarkFeedback(words("Couldn’t save this annotation. Please try again.", "无法保存标记，请重试。"), isError: true)
@@ -6212,7 +6212,7 @@ private struct ReaderCommands: Commands {
 
             Button(words("Highlight Selected Passage", "高亮所选段落")) { workspace.annotateSelection(addNote: false) }
                 .disabled(menuState?.canUseBookmarks != true)
-            Button(words("Add Note to Selection…", "为选中文字写旁注…")) { workspace.annotateSelection(addNote: true) }
+            Button(words("Add Note to Selection…", "为选中文字写笔记…")) { workspace.annotateSelection(addNote: true) }
                 .disabled(menuState?.canUseBookmarks != true)
             Button(words("Look Up Selection", "查询所选文字")) { workspace.performSelectionAction(.lookUp) }
                 .keyboardShortcut("d", modifiers: [.command, .control])

@@ -3,6 +3,7 @@ package output
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,8 +52,9 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 			async function select(selector,action) {
 				const r = document.createRange(); r.selectNodeContents(document.querySelector(selector));
 				const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-				document.dispatchEvent(new Event('selectionchange')); await tick(); await tick();
+				document.dispatchEvent(new Event('selectionchange'));
 				const tools = document.querySelector('.reader-selection-tools');
+				for (const end = performance.now() + 3000; tools.hidden && performance.now() < end;) await tick();
 				assert(!tools.hidden, 'toolbar is hidden'); tools.querySelector('[data-action="'+action+'"]').click();
 			}
 		` + js + `
@@ -236,5 +238,59 @@ func TestSiteReaderNotesFollowJoinedLines(t *testing.T) {
 	}
 	if after != "都可以得到（同样）" {
 		t.Fatalf("highlighted %q after the lines were joined", after)
+	}
+}
+
+// The icons for selected text stay out of the way: they come after the pointer
+// is released, stand in the margin, and offer to copy any text of the chapter,
+// also where it cannot be marked.
+func TestSiteSelectionToolsStayQuiet(t *testing.T) {
+	dir := t.TempDir()
+	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "en-US"})
+	g.AddChapter(SiteChapter{Title: "First", Filename: "first.html", Content: `<h1>First</h1>
+		<p id="first">` + strings.Repeat("Enough words to fill several lines of the column. ", 12) + `</p><ul><li id="item">An item of a list.</li></ul>`})
+	if err := g.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	ctx := newBrowser(t)
+	var got string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1400, 900),
+		chromedp.Navigate(srv.URL+"/first.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		evalInto(`(async () => {
+			const tools = document.querySelector('.reader-selection-tools'), wait = ms => new Promise(done => setTimeout(done, ms));
+			const shown = () => [...tools.children].filter(b => !b.hidden).map(b => b.dataset.action).join();
+			const p = document.getElementById('first'), out = [];
+			let copied;
+			mdpress.copyText = (text, done) => { copied = text; done(); };
+			p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+			const range = document.createRange();
+			range.setStart(p.firstChild, 7); range.setEnd(p.firstChild, 12);
+			getSelection().removeAllRanges(); getSelection().addRange(range);
+			await wait(500);
+			if (!tools.hidden) out.push('shown while selecting');
+			p.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}));
+			await wait(500);
+			if (tools.hidden || shown() !== 'copy,highlight,note') out.push('offers ' + shown());
+			const box = tools.getBoundingClientRect(), text = document.createRange();
+			text.selectNodeContents(p);
+			if ([...text.getClientRects()].some(r => r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom)) out.push('covers the text');
+			tools.querySelector('[data-action=copy]').click();
+			if (copied !== 'words' || getSelection().toString() !== 'words') out.push('copied ' + copied);
+			await wait(1100);
+			if (!tools.hidden) out.push('stays after copying');
+			getSelection().selectAllChildren(document.getElementById('item'));
+			await wait(500);
+			if (tools.hidden || shown() !== 'copy') out.push('a list item offers ' + shown());
+			return out.join('; ');
+		})()`, &got, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Error(got)
 	}
 }

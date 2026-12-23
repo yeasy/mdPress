@@ -189,7 +189,7 @@
   const ask = action('reader-ask','ask',t('Ask this book','问这本书'),toggle('reader-ask',() => withAsk(tool => tool.open())));
   const back = action('reader-return','back',t('Return to answer','返回回答'),() => withAsk(tool => tool.returnToAnswer()));
   const notes = action('reader-notes','notes',t('My notes','我的笔记'),toggle('reader-notes',() => window.mdpressNotes.list()));
-  notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、旁注和书签');
+  notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、笔记和书签');
   const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),toggle('reader-settings',() => withAsk(tool => tool.settings())));
   for (const event of ['pointerenter','focus']) settings.addEventListener(event,() => { loadAsk().catch(() => {}); },{once:true});
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);

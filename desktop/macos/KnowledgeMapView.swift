@@ -111,7 +111,7 @@ struct KnowledgeMapView: View {
                     .fixedSize()
                     .help(modes.contains(.notes)
                           ? words("Show concepts as a graph or against the chapters, read the knowledge pages, or see your highlights and notes as a mind map",
-                                  "以关系图或按章节显示概念、阅读知识页，或以脑图查看高亮与旁注")
+                                  "以关系图或按章节显示概念、阅读知识页，或以脑图查看高亮与笔记")
                           : modes.contains(.pages)
                           ? words("Show concepts as a graph or against the chapters, or read the knowledge pages",
                                   "以关系图或按章节显示概念，或阅读知识页")

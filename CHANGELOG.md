@@ -18,9 +18,11 @@ All notable changes to this project will be documented in this file. The format 
 
 - With two facing pages, a chapter that fits on one page stands in the middle of the window, without an empty page beside it. A quiet link to the next page follows the end of each chapter where there is room, the footer no longer takes a page to itself, and the fold between the pages is slimmer and lighter.
 - **Warm paper** is now **Soft green**: dark text on a pale green page, a little dimmer than the cream one, which looked pink on some screens. It changes on sites, in single-file HTML and in the Mac app, and whoever had chosen warm paper gets it without doing anything. In Chinese it is still called 护眼. Custom CSS still finds it under `html[data-theme="warm"]`.
+- Selecting text no longer puts a box of words over the page. On a site a few faint icons come up in the margin beside the selection once you let go: copy, highlight, add a note, and ask when the reading assistant is on. They turn clear when the pointer comes near, never cover the text where there is a margin, and also let you copy from lists and tables. The bar in the Mac app has become a row of small faint icons too, starting with copy. In Chinese, notes are now called 笔记 everywhere instead of 旁注.
 
 ### Fixed
 
+- With two facing pages, text selected in an editable preview is marked where it stands. Once you let go, the blue moved one line down, though the right text was selected.
 - With two facing pages, a short paragraph that grows long while you write goes on over the page. It moved to the next page as a whole and left a hole.
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.
 - A longer Chinese caption under a table or figure is centered again on sites and in single-file HTML. It started at the left edge of the column, on wide screens well outside the text.

@@ -57,7 +57,7 @@
 
   function blocksOf() {
     return Array.from(content.children).filter(function(el) {
-      return !el.matches('.page-nav, script, style, template, [hidden]') && el.getClientRects().length;
+      return !el.matches('.page-nav, .mdpress-selection-backdrop, script, style, template, [hidden]') && el.getClientRects().length;
     });
   }
 

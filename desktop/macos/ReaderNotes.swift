@@ -108,7 +108,7 @@ struct ReaderNotes {
     static func markdown(_ notes: [ReaderNote], title: String) -> String {
         var lines = ["# \(words("Reading Notes", "阅读笔记")) — \(literal(title))", ""]
         for note in notes {
-            let type = note.body.isEmpty ? words("Highlight", "高亮") : words("Note", "旁注")
+            let type = note.body.isEmpty ? words("Highlight", "高亮") : words("Note", "笔记")
             lines.append("## \(type) · \(literal(note.target.chapterTitle))")
             if let section = note.target.position.sectionTitle, section != note.target.chapterTitle {
                 lines.append("\n\(literal(section))")

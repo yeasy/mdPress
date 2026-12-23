@@ -1,9 +1,9 @@
 import SwiftUI
 import Translation
 
-/// A small menu that floats above text selected in the book. A word offers
-/// Look Up, Translate and Ask; a passage offers Highlight, Note, Translate
-/// and Ask. Translation runs on this Mac with Apple's translation service.
+/// A small bar of icons that floats above text selected in the book, faint
+/// until the pointer is on it. A word offers Copy, Look Up, Translate and Ask;
+/// a passage offers Copy, Highlight, Note, Translate and Ask. Translation runs on this Mac with Apple's translation service.
 struct ReaderSelectionMenu: View {
     let actions: ReaderActions
     @ObservedObject private var state: ReaderSelectionState
@@ -30,7 +30,8 @@ struct ReaderSelectionMenu: View {
         @Published var question: PassageQuestion?
         @Published var anchor = CGRect.zero
         @Published var dismissed: ReaderTextSelection?
-        @Published var barSize = CGSize(width: 260, height: 30)
+        @Published var barSize = CGSize(width: 160, height: 30)
+        @Published var hovering = false
         @Published var translationText = ""
     }
 
@@ -83,6 +84,11 @@ struct ReaderSelectionMenu: View {
     @ViewBuilder
     private func bar(for selection: ReaderTextSelection) -> some View {
         HStack(spacing: 0) {
+            item(words("Copy", "拷贝"), symbol: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(selection.text, forType: .string)
+                menu.dismissed = selection
+            }
             if selection.isWord {
                 item(words("Look Up", "查询"), symbol: "character.book.closed") { perform(.lookUp) }
             } else if let highlight {
@@ -92,7 +98,7 @@ struct ReaderSelectionMenu: View {
                 }
             }
             if !selection.isWord, let note {
-                item(words("Note", "旁注"), symbol: "square.and.pencil") {
+                item(words("Note", "笔记"), symbol: "square.and.pencil") {
                     state.selection.map { menu.dismissed = $0 }
                     note()
                 }
@@ -107,7 +113,11 @@ struct ReaderSelectionMenu: View {
         .padding(.vertical, 3)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: ReaderLook.cornerMedium, style: .continuous).strokeBorder(.primary.opacity(0.12)) }
-        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+        .shadow(color: .black.opacity(menu.hovering ? 0.16 : 0.06), radius: menu.hovering ? 8 : 3, y: menu.hovering ? 3 : 1)
+        .opacity(menu.hovering ? 1 : 0.72)
+        .animation(ReaderLook.quick, value: menu.hovering)
+        .onHover { menu.hovering = $0 }
+        .onDisappear { menu.hovering = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words("Selected text", "选中文字"))
     }
@@ -115,9 +125,8 @@ struct ReaderSelectionMenu: View {
     private func item(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .labelStyle(.titleAndIcon)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
+                .labelStyle(.iconOnly)
+                .frame(width: 28, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(SelectionMenuButtonStyle())
@@ -145,7 +154,7 @@ struct ReaderSelectionMenu: View {
     }
 
     private struct BarSize: PreferenceKey {
-        static let defaultValue = CGSize(width: 260, height: 30)
+        static let defaultValue = CGSize(width: 160, height: 30)
         static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
     }
 }
@@ -349,7 +358,7 @@ struct PassageQuestionView: View {
                         NSPasteboard.general.setString(answer, forType: .string)
                     }
                     if let saveAnswer {
-                        Button(model.saved ? words("Saved as Note", "已存为旁注") : words("Save as Note", "存为旁注")) {
+                        Button(model.saved ? words("Saved as Note", "已存为笔记") : words("Save as Note", "存为笔记")) {
                             saveAnswer("\(words("Q", "问")): \(model.asked)\n\n\(answer)" + Self.sourceNote(model.sources))
                             model.saved = true
                         }

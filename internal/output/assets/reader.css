@@ -184,12 +184,22 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   color: var(--reader-mark-ink); font-size: var(--size-12);
 }
 .reader-selection-tools {
-  position: fixed; z-index: 325; display: flex; gap: 3px; max-width: calc(100vw - 16px); padding: 4px;
+  position: fixed; z-index: 325; display: flex; gap: 2px; padding: 3px;
   border: 1px solid var(--reader-line); border-radius: var(--corner-m); background: var(--reader-paper);
-  box-shadow: 0 3px 14px var(--reader-shade);
+  animation: reader-selection-tools var(--slow);
 }
-.reader-selection-tools button { padding: .35rem .55rem; min-height: 30px; border: 0; border-radius: var(--corner-s); background: transparent; color: var(--reader-link); font: inherit; font-size: var(--size-13); cursor: pointer; }
-.reader-selection-tools button:hover { background: var(--reader-soft); }
+@keyframes reader-selection-tools { from { opacity: 0; } }
+/* In the margin the icons stand alone, faint until the pointer comes near. */
+.reader-selection-tools.beside { flex-direction: column; border-color: transparent; background: none; opacity: .5; transition: opacity var(--quick); }
+.reader-selection-tools.beside::before { content: ""; position: absolute; inset: -14px -4px -14px 0; z-index: -1; }
+.reader-selection-tools.beside:is(:hover, :focus-within) { opacity: 1; }
+.reader-selection-tools button {
+  display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--corner-m);
+  background: none; color: var(--reader-muted); cursor: pointer;
+}
+.reader-selection-tools svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.reader-selection-tools button:hover { background: var(--reader-hover); color: var(--reader-link); }
+@media (hover: none) { .reader-selection-tools button { width: 40px; height: 40px; } }
 .reader-reread-bar {
   position: fixed; z-index: 220; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
   transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: .4rem;

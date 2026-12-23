@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -151,6 +152,52 @@ func TestServeEditStaysInTwoPages(t *testing.T) {
 	}
 	if divided == 0 {
 		t.Error("no passage goes on over a page")
+	}
+}
+
+// Selected text is painted where it stands on the two pages, once the pointer
+// is released too, and nothing moves.
+func TestServeSelectionOnTwoPages(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。\n\n", 30))
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url), chromedp.Evaluate[chromedp.Void](pagesSetup)); err != nil {
+		t.Fatal(err)
+	}
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[[3]float64](`(() => {
+		const own = places().filter(place => place.block?.matches('p'));
+		note();
+		return [own[4].x + 2, own[12].x + 2, own[4].y + 9];
+	})()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	press := func(event *input.DispatchMouseEventParams) {
+		event.Button, event.Buttons, event.ClickCount = input.MouseButtonLeft, 1, 1
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.MouseEvent(chromedp.MousePressed, at[0], at[2], press),
+		chromedp.MouseEvent(chromedp.MouseMoved, (at[0]+at[1])/2, at[2], press),
+		chromedp.MouseEvent(chromedp.MouseMoved, at[1], at[2], press),
+		chromedp.MouseEvent(chromedp.MouseReleased, at[1], at[2], func(event *input.DispatchMouseEventParams) {
+			event.Button, event.ClickCount = input.MouseButtonLeft, 1
+		}),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.mdpress-selection-backdrop') && !document.querySelector('.reader-selection-tools').hidden`, chromedp.WithPollingTimeout(6*time.Second)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	painted, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
+		const layer = document.querySelector('.mdpress-selection-backdrop'), box = layer.getBoundingClientRect();
+		const [left, top, , bottom] = layer.style.clipPath.match(/[\d.]+/g).map(Number);
+		const text = window.__mdpressSelectionRange().getBoundingClientRect(), middle = box.top + (top + bottom) / 2;
+		const off = [box.left + left - text.left, middle - (text.top + text.bottom) / 2];
+		return moved() + (off.some(by => Math.abs(by) > 2) ? ' painted off by ' + off.map(Math.round) : '');
+	})()`))
+	if err != nil || painted != "" {
+		t.Errorf("selected text: %s, %v", painted, err)
 	}
 }
 

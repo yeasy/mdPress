@@ -116,7 +116,7 @@ struct ReaderNotesMapView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Text(words("\(map.count) highlights and notes in \(map.chapters.count) chapters",
-                           "\(map.chapters.count) 章中的 \(map.count) 条高亮与旁注"))
+                           "\(map.chapters.count) 章中的 \(map.count) 条高亮与笔记"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
