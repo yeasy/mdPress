@@ -24,12 +24,7 @@ jobs:
   preflight:
     name: Check tag matches the source version
     runs-on: ubuntu-latest
-    # Includes waiting (up to an hour) for CI on the tagged commit to finish.
-    timeout-minutes: 75
-    permissions:
-      contents: read
-      checks: read
-      statuses: read
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,17 +51,6 @@ jobs:
 
       - name: Every version location must agree (README, CHANGELOG, docs)
         run: go test ./cmd/ -run 'TestRepoVersionsAreConsistent|TestChangelogLinksNewestRelease' -count=1
-
-      # CI is the release gate; GoReleaser no longer re-runs the tests. v0.26.1
-      # was tagged on a commit whose CI was red, failed mid-release, and the
-      # tag was then moved. Now a tag whose commit lacks a green result for
-      # every required check (main's branch protection, or
-      # .github/required-checks.json) never gets to build anything. Pushing the
-      # tag right after the commit is fine: this waits for CI to finish.
-      - name: Required CI checks passed on the tagged commit
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./scripts/require-green-ci.sh "$(git rev-parse HEAD)"
 
   macos-desktop:
     name: Build the macOS desktop app
@@ -387,3 +371,26 @@ jobs:
               exit 1
             fi
           done
+
+  # The gate is the local run of the same checks before the tag is pushed (see
+  # CONTRIBUTING.md). GitHub's own results come last, after everything is
+  # published, so a shortage of runners cannot hold a release back. When this
+  # job fails, find out whether the failed check shows a real fault.
+  ci-results:
+    name: CI results for the released commit
+    runs-on: ubuntu-latest
+    needs: [homebrew-tap, docker]
+    # Includes waiting (up to an hour) for CI on the tagged commit to finish.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Required CI checks passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/require-green-ci.sh "$(git rev-parse HEAD)"

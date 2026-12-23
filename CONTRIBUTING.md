@@ -225,7 +225,7 @@ Several files carry the version number or a release date and drift apart if they
 
 ### Tagging and failed releases
 
-- Tag a commit on `main` and push the tag (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`). The Release workflow first waits for CI on that commit and refuses to build anything unless every required check passed. The tests are not run again during the release: CI is the gate.
+- Tag a commit on `main` and push the tag (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`). Run the checks locally on that commit first: `make check`, the full `go test -race ./...` (which includes the browser tests that `make check` skips), and the browser tests on Linux when page layout changed. These local results decide the release. The Release workflow does not run the tests. Its last job, after everything is published, reports the CI results of that commit. If it fails, find out why: a job that got no runner only needs a re-run, and a real fault is fixed in the next patch version.
 - Release builds are reproducible: binaries are built with `-trimpath`, and file times and the stamped build time come from the commit, so rebuilding a tag gives byte-identical archives.
 - **Tags are never moved or re-pushed, and published assets are never replaced.** Users, package managers and mirrors may already have fetched and checksummed a version. If a release fails at any step, leave its tag where it is, fix the problem on `main`, and release the next patch version (a failed `v1.4.2` is followed by `v1.4.3`). Note the failed version in `CHANGELOG.md`.
 

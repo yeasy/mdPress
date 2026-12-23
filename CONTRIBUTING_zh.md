@@ -224,7 +224,7 @@ go run . validate --strict docs/manual/zh
 
 ### 打 tag 与发布失败
 
-- 在 `main` 上的提交打 tag 并推送（`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`）。Release 工作流会先等待该提交的 CI 跑完，只有全部必需检查都通过才开始构建。发布过程不再重跑测试：CI 就是门禁。
+- 在 `main` 上的提交打 tag 并推送（`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`）。打 tag 前先在本地对该提交跑完检查：`make check`、完整的 `go test -race ./...`（包含 `make check` 跳过的浏览器测试），页面排版有改动时还要在 Linux 上跑浏览器测试。能否发布以本地结果为准。Release 工作流不跑测试；全部发布完之后，最后一个任务才报告该提交的 CI 结果。如果失败，先查原因：没分到机器的任务重跑即可，真实的问题在下一个补丁版本中修复。
 - 发布构建可复现：二进制用 `-trimpath` 编译，文件时间和写入的构建时间都取自提交，同一个 tag 重新构建得到逐字节相同的压缩包。
 - **tag 一经推送就不再移动或重推，已发布的产物也不会被替换。** 用户、包管理器和镜像可能已经下载并校验过该版本。发布在任何一步失败，都保留原 tag 不动，在 `main` 上修复后发布下一个补丁版本（`v1.4.2` 失败就发 `v1.4.3`），并在 `CHANGELOG.md` 里注明失败的版本。
 

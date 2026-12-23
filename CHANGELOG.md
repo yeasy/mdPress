@@ -6,10 +6,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Fixed
-
-- On a phone, a wide formula on a line of its own no longer makes the whole page scroll sideways. The formula scrolls by itself, in single-file HTML too.
-
 ---
 
 ## [0.36.2] - 2026-12-23
@@ -23,6 +19,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- On a phone, a wide formula on a line of its own no longer makes the whole page scroll sideways. The formula scrolls by itself, in single-file HTML too.
 - A line of exactly 48 Chinese characters no longer wraps on Macs whose system font is slightly wider than usual, in a book, on a site and in the Markdown editor.
 - In the Mac app, going back right after going forward no longer loses the way forward or stays on the same page.
 

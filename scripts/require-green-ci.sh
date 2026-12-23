@@ -4,9 +4,10 @@
 #
 # v0.26.1 was tagged on a commit whose CI was red and released anyway, because
 # nothing in the release compared the tag with its CI result; the release then
-# re-ran the tests itself and failed halfway. The Release workflow's preflight
-# runs this script instead: it waits for the checks still running on the tagged
-# commit, then refuses the release unless all of them passed.
+# re-ran the tests itself and failed halfway. The checks now run locally before
+# the tag is pushed (see CONTRIBUTING.md), and the last job of the Release
+# workflow runs this script: it waits for the checks still running on the
+# released commit, then fails unless all of them passed.
 #
 # The required check names come from main's branch protection and rulesets,
 # which the workflow token can read; .github/required-checks.json is the
@@ -71,7 +72,7 @@ while :; do
   done <<<"$required"
 
   if [ "${#failed[@]}" -gt 0 ]; then
-    echo "::error::Required CI checks did not pass on $sha: ${failed[*]}. Fix main and release the next patch version; never move a tag."
+    echo "::error::Required CI checks did not pass on $sha: ${failed[*]}. Check whether the fault is real: a job that got no runner only needs a re-run. For a real fault, fix main and release the next patch version; never move a tag."
     exit 1
   fi
   if [ "${#pending[@]}" -eq 0 ]; then
