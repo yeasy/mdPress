@@ -959,7 +959,9 @@ func TestSitePreparedChapterIsTheSamePage(t *testing.T) {
 		main.click(); // The old chapter takes no clicks any more.
 		result.away = result.clicked;
 		while (!main.querySelector('#late') || main.querySelector('.page-rest')) await wait(10);
-		await wait(500);
+		// The words of the last paragraph are marked last, after a while on a busy machine.
+		while (!main.querySelector('#late + .phrase-wrapped')) await wait(10);
+		for (let page = ''; page !== main.innerHTML; await wait(500)) page = main.innerHTML;
 		result.active = document.querySelector('.toc-link.toc-active')?.textContent || '';
 		result.page = main.innerHTML;
 		return result;
