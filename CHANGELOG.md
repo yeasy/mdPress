@@ -27,6 +27,7 @@ All notable changes to this project will be documented in this file. The format 
 - In Chrome, a line of Chinese text that starts with an opening bracket is no longer indented by half a character.
 - In a Chinese paragraph, a Latin word at the start of a line keeps its gap from the Chinese character after it.
 - Clicking a justified Chinese paragraph in the browser editor (`mdpress serve --edit`) no longer shifts its characters by a few pixels, most visibly in Safari.
+- On a phone or tablet, the preview button beside a link stays while you edit the text around it, so the words after it no longer move.
 - Clicking the letter just before a link in text you are editing no longer shows the link's address.
 
 ---

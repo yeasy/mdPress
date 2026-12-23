@@ -942,6 +942,7 @@ function presentation(state, patch) {
       if (atMark(from, to) && !state.field(clicked, false)) mark(from, to, "md-syntax");
       else inline(from, to, widget);
     }
+    for (const { to, widget } of shows.buttons) decorations.push(Decoration.widget({ widget, side: 1 }).range(to));
     const definition = shows.back && noteDefinition.exec(doc.line(1).text)?.[0].length;
     if (definition) {
       if (lines.length && state.selection.ranges.some(range => range.from < definition)) mark(0, definition, "md-syntax");

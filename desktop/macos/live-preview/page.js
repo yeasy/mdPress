@@ -188,7 +188,7 @@ export const fenceLanguage = line => /^[ \t]*(?:`{3,}|~{3,})[ \t]*([^\s{,:]*)/.e
 // links, elements drawn in place of their source, and a code block's colors.
 // host takes the block's place, so it also gets the measures of its box.
 export function readPage(block, markdown, host) {
-  const page = { links: [], drawn: [], tags: new Set() };
+  const page = { links: [], drawn: [], buttons: [], tags: new Set() };
   const code = block.querySelector("pre > code");
   const font = block.querySelector("code");
   if (font) host.style.setProperty("--mdpress-code-font", getComputedStyle(font).fontFamily);
@@ -204,9 +204,14 @@ export function readPage(block, markdown, host) {
     return page;
   }
   let text = "";
-  const links = [], drawn = [];
+  const links = [], drawn = [], buttons = [];
   const walk = node => {
     if (node.nodeType === Node.TEXT_NODE) text += node.data;
+    // Without a mouse to hover, a link has a button for its preview, which
+    // takes room in the line.
+    else if (node.matches?.(".reader-preview-toggle") && getComputedStyle(node).position !== "absolute") {
+      buttons.push({ at: text.trimEnd().length - 1, element: node });
+    }
     if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skipped)) return;
     if (node.matches(".heading-number")) {
       page.number = node;
@@ -236,6 +241,16 @@ export function readPage(block, markdown, host) {
     const place = places.get(at);
     if (place) page.drawn.push({ from: place.from, to: place.to, widget: new PageWidget(element) });
   }
+  for (const { at, element } of buttons) {
+    const place = places.get(at);
+    if (!place) continue;
+    const tail = /^[*_~]*\]\([^()\n]*\)/.exec(markdown.slice(place.to))?.[0].length ?? 0;
+    const copy = element.cloneNode(true);
+    for (const { name } of [...copy.attributes]) if (!["class", "type"].includes(name)) copy.removeAttribute(name);
+    copy.tabIndex = -1;
+    copy.setAttribute("aria-hidden", "true");
+    page.buttons.push({ from: place.from, to: place.to + tail, widget: new PageWidget(copy) });
+  }
   const back = [...block.querySelectorAll(".footnote-backref")];
   if (back.length) {
     const links = document.createElement("span");
@@ -256,7 +271,7 @@ export const pageShows = StateField.define({
       transaction.changes.iterChangedRanges((from, to) => { changed ||= from < piece.to && to > piece.from; });
       return changed ? [] : [{ ...piece, from: transaction.changes.mapPos(piece.from, 1), to: transaction.changes.mapPos(piece.to, -1) }];
     });
-    return { ...page, links: keep(page.links), drawn: keep(page.drawn) };
+    return { ...page, links: keep(page.links), drawn: keep(page.drawn), buttons: keep(page.buttons) };
   },
 });
 
