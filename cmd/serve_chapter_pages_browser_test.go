@@ -58,7 +58,7 @@ func chapterBook(t *testing.T, ctx context.Context, folders bool) string {
 	}
 	url := startBrowserPreview(t, root, true)
 	if err := chromedp.Do(ctx, openTwoPages(t, url+"/"+strings.TrimSuffix(names[1], ".md")+".html"),
-		chromedp.Poll[chromedp.Void](`mdpress.sections.all.length === 4`, chromedp.WithPollingTimeout(8*time.Second)),
+		browsertest.ReloadUntil(twoPagesReady+` && mdpress.sections.all.length === 4`),
 		chromedp.Sleep(200*time.Millisecond), chromedp.Evaluate[chromedp.Void](pagesSetup), chromedp.Evaluate[chromedp.Void](chapterSetup)); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestServeTurnDuringEdit(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "b.md"), "# Beta\n\nBeta-first words.\n")
 	url := startBrowserPreview(t, root, true)
 	if err := chromedp.Do(ctx, openTwoPages(t, url+"/a.html"),
-		chromedp.Poll[chromedp.Void](`mdpress.sections.all.length === 3`, chromedp.WithPollingTimeout(8*time.Second)),
+		browsertest.ReloadUntil(twoPagesReady+` && mdpress.sections.all.length === 3`),
 		chromedp.Sleep(200*time.Millisecond), chromedp.Evaluate[chromedp.Void](chapterSetup)); err != nil {
 		t.Fatal(err)
 	}

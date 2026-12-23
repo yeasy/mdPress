@@ -54,9 +54,11 @@ const pagesSetup = `(() => {
 	return blocks.length;
 })()`
 
+// twoPagesReady holds once a preview is connected and in two facing pages.
+const twoPagesReady = `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`
+
 func openTwoPages(t *testing.T, url string) chromedp.Action[chromedp.Void] {
 	t.Helper()
-	ready := `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && document.readyState === 'complete'`
 	// Chosen before the page loads: a reload can leave the next step waiting for
 	// the page it replaced.
 	choose := func(ctx context.Context, target *chromedp.Target) (chromedp.Void, error) {
@@ -65,7 +67,7 @@ func openTwoPages(t *testing.T, url string) chromedp.Action[chromedp.Void] {
 		return chromedp.Void{}, err
 	}
 	return chromedp.Steps(chromedp.EmulateViewport(1440, 900), choose, chromedp.Navigate(url),
-		chromedp.Poll[chromedp.Void](ready+` && document.documentElement.classList.contains('two-pages')`, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Poll[chromedp.Void](twoPagesReady, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Sleep(300*time.Millisecond))
 }

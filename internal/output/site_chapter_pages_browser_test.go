@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // In two facing pages a chapter is read on from its introduction through all of
@@ -90,15 +92,16 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 	press := func(key string) chromedp.Action[chromedp.Void] {
 		return chromedp.Steps(run(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '`+key+`', bubbles: true, cancelable: true }))`), wait)
 	}
+	whole := func(files int) string {
+		return fmt.Sprintf(`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === %d && !document.documentElement.hasAttribute('data-pages-wait')`, files)
+	}
 	joined := func(files int) chromedp.Action[chromedp.Void] {
-		return chromedp.Steps(chromedp.Poll[chromedp.Void](fmt.Sprintf(
-			`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === %d && !document.documentElement.hasAttribute('data-pages-wait')`, files),
-			chromedp.WithPollingTimeout(8*time.Second)), wait)
+		return chromedp.Steps(chromedp.Poll[chromedp.Void](whole(files), chromedp.WithPollingTimeout(8*time.Second)), wait)
 	}
 
 	// Opened in the middle of the chapter.
 	got := see("open", chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one/a.html"),
-		run(`localStorage.setItem('mdpress-pages', '2')`), chromedp.Reload(), joined(4))
+		run(`localStorage.setItem('mdpress-pages', '2')`), chromedp.Reload(), browsertest.ReloadUntil(whole(4)), wait)
 	if want := "one/index.html one/a.html* one/deep/b.html one/c.html"; got.Sections != want {
 		t.Errorf("sections %q, want %q", got.Sections, want)
 	}

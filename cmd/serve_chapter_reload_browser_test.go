@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // A saved file shows in two facing pages also when it is another section of the
@@ -37,7 +39,7 @@ func TestServeRebuildsSectionsOnTwoPages(t *testing.T) {
 		}
 	}
 	const files = `mdpress.sections.all.map(el => mdpress.sections.file(el) + (el.id === 'main-content' ? '*' : '')).join(' ')`
-	if err := chromedp.Do(ctx, openTwoPages(t, url+"/one/index.html")); err != nil {
+	if err := chromedp.Do(ctx, openTwoPages(t, url+"/one/index.html"), browsertest.ReloadUntil(twoPagesReady+` && mdpress.sections.all.length === 3`)); err != nil {
 		t.Fatal(err)
 	}
 	shows("the chapter", files+` === 'one/index.html* one/a.html one/b.html'`)

@@ -12,6 +12,8 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // openJoinedChapter opens a chapter of three sections, a page each, in two
@@ -92,21 +94,11 @@ func openJoinedChapter(t *testing.T, width int64) (context.Context, func(string)
 }
 
 // reloadJoinedChapter loads the page again and waits until its three sections
-// are laid out. For a moment there is no document to ask.
-func reloadJoinedChapter(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
-	const ready = `document.readyState === 'complete' && !window.wasHere && mdpress.sections.all.length === 3 && !document.documentElement.hasAttribute('data-pages-wait')`
-	_, err := chromedp.Evaluate[chromedp.Void](`window.wasHere = true; setTimeout(() => location.reload())`)(ctx, t)
-	if err != nil {
-		return chromedp.Void{}, err
-	}
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		var joined bool
-		if joined, err = chromedp.Evaluate[bool](ready)(ctx, t); err == nil && joined {
-			return chromedp.Sleep(300*time.Millisecond)(ctx, t)
-		}
-	}
-	return chromedp.Void{}, fmt.Errorf("the chapter was not joined (last error: %v)", err)
-}
+// are laid out.
+var reloadJoinedChapter = chromedp.Steps(
+	chromedp.Evaluate[chromedp.Void](`window.wasHere = true; setTimeout(() => location.reload())`),
+	browsertest.ReloadUntil(`document.readyState === 'complete' && !window.wasHere && mdpress.sections.all.length === 3 && !document.documentElement.hasAttribute('data-pages-wait')`),
+	chromedp.Sleep(300*time.Millisecond))
 
 // Marks, notes and their margin entries show in every section of the chapter,
 // and each is kept under the section it is in.
