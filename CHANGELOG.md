@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file. The format 
 
 - Turning to another chapter in the Mac app takes about half as long. In a book with long chapters full of formulas the new text now shows within about 20 ms, and the slowest chapter within about 40 ms where it took over 100 ms. Sites prepare a chapter in the same way when you point at its link.
 
+- Click the text of two facing pages to edit it right there, in a browser and in the Mac app. The chapter no longer goes back to one column. Nothing moves when a passage opens, text that grows runs on over the page, and the pages turn with the caret. Only the source of a whole chapter, and a code block much longer than a page, still take one column.
+
 ### Fixed
 
 - On Windows, `mdpress serve` moves on to the next port when Windows keeps the usual one for itself, as it can with Hyper-V, WSL or Docker, instead of stopping with an error.

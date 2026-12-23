@@ -13,6 +13,7 @@ import { cellExtensions, markdownExtensions } from "./syntax.js";
 import { createTableEditor } from "./table.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { doubleClickWord, wordRange } from "./words.js";
+import { dividedKeys, dividedPassage, readingHeight } from "./divided.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
 
 let editor;
@@ -1005,6 +1006,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,
+        dividedPassage,
         clickPastLineEnd,
         doubleClickWord,
         EditorView.contentAttributes.of({
@@ -1043,7 +1045,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
           }
         }),
         keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
-          ...(inList ? listKeys : []),
+          ...(inList ? listKeys : []), ...dividedKeys,
           ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
     }),
@@ -1107,7 +1109,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
       const here = view.coordsAtPos(range.head);
       const edge = view.coordsAtPos(key === "ArrowUp" ? 0 : end);
       if (!here || !edge) return null;
-      const onEdge = key === "ArrowUp" ? here.top <= edge.top + 1 : here.bottom >= edge.bottom - 1;
+      const down = box => readingHeight(view, box);
+      const onEdge = key === "ArrowUp" ? down(here) <= down(edge) + 1 : down(here) + here.bottom - here.top >= down(edge) + edge.bottom - edge.top - 1;
       return onEdge ? { x: here.left } : null;
     },
     // Shows the text as read, with every mark folded, until the saved page

@@ -156,12 +156,16 @@ func TestTwoFacingPages(t *testing.T) {
 		t.Error("a section's address does not open its page")
 	}
 
-	// Editing takes one column, and paper its own layout.
-	var editing, resumed, printed string
+	// A passage is edited in the pages. The source of a whole chapter takes one
+	// column, and paper its own layout.
+	var written, editing, resumed, printed string
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#s45 + p').setAttribute('contenteditable', 'true')`),
+		chromedp.Sleep(100*time.Millisecond), evalInto(`String(`+paged+`)`, &written),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#s45 + p').removeAttribute('contenteditable');
+			document.getElementById('main-content').insertAdjacentHTML('beforeend', '<section class="mdpress-chapter-source"><textarea></textarea></section>')`),
 		poll(`!`+paged), evalInto(`String(!document.querySelector('.page-whole, .page-start, [style*="--page-"]:not(html)'))`, &editing),
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('#s45 + p').removeAttribute('contenteditable')`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.mdpress-chapter-source').remove()`),
 		poll(paged), evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('main-content').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &resumed),
 		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
 			_, err := cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Media: "print"})
@@ -171,8 +175,11 @@ func TestTwoFacingPages(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	if written != "true" {
+		t.Error("editing a passage leaves the two pages")
+	}
 	if editing != "true" || resumed != "true" {
-		t.Errorf("editing leaves the pages clean: %s, and returns to them: %s", editing, resumed)
+		t.Errorf("the source leaves the pages clean: %s, and returns to them: %s", editing, resumed)
 	}
 	if printed != "auto none" {
 		t.Errorf("on paper: %s", printed)

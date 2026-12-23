@@ -152,6 +152,7 @@ On a wide screen, a chapter can be read as an open book, two pages side by side.
 - The foot of the page shows its number and how many the chapter has. The page outline is in the menu under the chapter's name in the header.
 - A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. The lines of facing pages are level.
 - When the window or the type changes size, the pages are divided anew and you stay at the words you were reading.
+- In a preview you can edit, click the text to edit it in the pages; they turn when the caret goes to another one. The source of a whole chapter, or a code block much longer than a page, takes one column until you finish.
 
 Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, the chapter scrolls as usual until the window is wider. Single-file HTML, PDF and EPUB do not have this option.
 

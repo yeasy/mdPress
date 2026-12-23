@@ -1,0 +1,276 @@
+package cmd
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
+)
+
+// pagesSetup finds the passages of a chapter shown as two facing pages, and
+// tells whether any text of the chapter moved since note was called.
+const pagesSetup = `(() => {
+	window.article = document.querySelector('#main-content');
+	window.blocks = [...article.querySelectorAll('[data-mdpress-inline]')].filter(el => el.getClientRects().length && !el.querySelector('img'));
+	window.places = () => {
+		const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
+		while (walker.nextNode()) {
+			const node = walker.currentNode;
+			if (node.parentElement.closest('.header-anchor, button, [aria-hidden], .md-block-label, .page-nav, .page-foot')) continue;
+			for (let i = 0; i < node.length; i++) {
+				range.setStart(node, i); range.setEnd(node, i + 1);
+				const box = range.getBoundingClientRect();
+				if (box.width && /\S/.test(node.data[i])) out.push({letter: node.data[i], x: box.left, y: box.top, block: node.parentElement.closest('[data-mdpress-inline]')});
+			}
+		}
+		return out;
+	};
+	window.letters = list => list.map(place => place.letter).join('');
+	window.note = () => { window.before = places(); };
+	window.moved = () => {
+		if (!document.documentElement.classList.contains('two-pages')) return 'one column';
+		const now = places();
+		if (letters(now) !== letters(before)) return 'other text';
+		const at = now.findIndex((place, i) => Math.abs(place.x - before[i].x) > 1 || Math.abs(place.y - before[i].y) > 1.5);
+		return at < 0 ? '' : letters(now.slice(at, at + 8)) + ' by ' + (now[at].x - before[at].x).toFixed(1) + ', ' + (now[at].y - before[at].y).toFixed(1);
+	};
+	window.caret = () => {
+		const {focusNode, focusOffset} = getSelection(), range = document.createRange();
+		range.setStart(focusNode, focusOffset);
+		const box = range.getClientRects()[0] || (focusNode.nodeType === 1 ? focusNode : focusNode.parentElement).getClientRects()[0];
+		return [box.left, box.top + box.height / 2];
+	};
+	window.onScreen = place => place.x > 0 && place.x < innerWidth;
+	return blocks.length;
+})()`
+
+func openTwoPages(t *testing.T, url string) chromedp.Action[chromedp.Void] {
+	t.Helper()
+	ready := `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && document.readyState === 'complete'`
+	return chromedp.Steps(chromedp.EmulateViewport(1440, 900), chromedp.Navigate(url),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Reload(),
+		chromedp.Poll[chromedp.Void](ready+` && document.documentElement.classList.contains('two-pages')`, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Sleep(300*time.Millisecond))
+}
+
+const passageOpen = `document.activeElement.matches('.mdpress-inline-edit .cm-content')`
+const passageClosed = `!document.querySelector('.mdpress-inline-edit')`
+
+// A passage is edited where it stands on the two pages: opening it, wherever it
+// is clicked, and leaving it move no text, also where it goes on over the page.
+func TestServeEditStaysInTwoPages(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	const sentence = "分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升**查询性能**，但是会增加写入开销和存储空间，使用 `kubectl apply` 部署后请核对结果。"
+	var body strings.Builder
+	for i := range 24 {
+		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat(sentence, i%4+1))
+		switch i {
+		case 3:
+			body.WriteString("## 小节标题\n\n- 第一项，" + sentence + "\n- 第二项，" + strings.Repeat(sentence, 3) + "\n\n")
+		case 7:
+			body.WriteString("```go\nfunc alpha() int { return 1 }\n\n" + strings.Repeat("var x = 1 // a line\n", 12) + "```\n\n")
+		case 9:
+			body.WriteString("| 名称 | 说明 |\n| --- | --- |\n| 甲 | 第一种情况 |\n| 乙 | 第二种情况 |\n\n*表1-1 两种情况的对比和它们各自适用的不同场合*\n\n")
+		case 12:
+			body.WriteString("> 引用的文字，" + sentence + "\n\n")
+		}
+	}
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+body.String())
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url)); err != nil {
+		t.Fatal(err)
+	}
+	count, err := chromedp.Run(ctx, chromedp.Evaluate[int](pagesSetup))
+	if err != nil || count < 25 {
+		t.Fatalf("%d passages, %v", count, err)
+	}
+	divided := 0
+	for i := range count {
+		// The first letters of the passage, and the last ones, which can be on
+		// another page.
+		for _, end := range []string{"start", "end"} {
+			type click struct {
+				X, Y    float64
+				Name    string
+				Letter  int
+				Divided bool
+			}
+			at, err := chromedp.Run(ctx, chromedp.Evaluate[click](fmt.Sprintf(`(() => {
+				const block = blocks[%d], own = places().filter(place => block.contains(place.block) || place.block === block);
+				const pick = %q === 'start' ? Math.min(6, own.length - 1) : Math.max(0, own.length - 4);
+				const probe = own[pick], step = article.clientWidth + parseFloat(getComputedStyle(article).columnGap);
+				const turn = Math.floor((probe.x - article.getBoundingClientRect().left) / step);
+				if (turn) mdpress.pages.top = mdpress.pages.top + turn * 2 * article.clientHeight + 2;
+				note();
+				const place = places().filter(place => block.contains(place.block) || place.block === block)[pick];
+				return {x: place.x + 3, y: place.y + 8, name: letters(own).slice(0, 10), letter: pick, divided: Math.abs(own[0].x - own.at(-1).x) > article.clientWidth / 2 && own[0].y > own.at(-1).y};
+			})()`, i, end)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if at.Divided {
+				divided++
+			}
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y),
+				chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)), chromedp.Sleep(80*time.Millisecond)); err != nil {
+				t.Fatalf("%s of %s: %v", end, at.Name, err)
+			}
+			opened, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			caret, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](`caret()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second)),
+				chromedp.Sleep(50*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			left, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened != "" || left != "" {
+				t.Errorf("%s of %s (divided %v) moved: opened %q, left %q", end, at.Name, at.Divided, opened, left)
+			}
+			if max(caret[0]-at.X, at.X-caret[0]) > 20 || max(caret[1]-at.Y, at.Y-caret[1]) > 14 {
+				t.Errorf("%s of %s (divided %v): clicked %.0f, %.0f and the caret is at %.0f, %.0f", end, at.Name, at.Divided, at.X, at.Y, caret[0], caret[1])
+			}
+		}
+	}
+	if divided == 0 {
+		t.Error("no passage goes on over a page")
+	}
+}
+
+// Typing in a passage lets the text flow on from page to page, the arrow keys
+// follow its lines over the page, and the pages turn when the caret leaves them.
+func TestServeWritingFlowsOverTwoPages(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	var body strings.Builder
+	for i := range 14 {
+		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", i%3+4))
+	}
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+body.String())
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url), chromedp.Evaluate[chromedp.Void](pagesSetup)); err != nil {
+		t.Fatal(err)
+	}
+	// The passage that goes on from the left page to the right one, and its lines.
+	type start struct {
+		X, Y  float64
+		Lines int
+		Index int
+	}
+	const lines = `(block => {
+		const out = [], range = document.createRange(), walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+		while (walker.nextNode()) for (let i = 0; i < walker.currentNode.length; i++) {
+			range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i + 1);
+			const box = range.getClientRects()[0], last = out.at(-1);
+			if (!box?.width) continue;
+			if (!last || box.top > last.y + 14 || box.top < last.y - 14) out.push({x: box.left, y: box.top});
+		}
+		return out;
+	})`
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[start](`(() => {
+		window.linesOf = `+lines+`;
+		const index = blocks.findIndex(block => { const own = linesOf(block); return own[0].x < innerWidth / 2 && own.at(-1).x > innerWidth / 2 && own.at(-1).x < innerWidth; });
+		const own = linesOf(window.passage = blocks[index]);
+		return {x: own[0].x + 40, y: own[0].y + 10, lines: own.length, index};
+	})()`))
+	if err != nil || at.Lines < 3 {
+		t.Fatalf("no passage goes on over the page: %+v, %v", at, err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y), chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedp.Sleep(80*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	line := func() int {
+		t.Helper()
+		n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`(() => {
+			const [x, y] = caret();
+			return linesOf(passage).findIndex(line => Math.abs(line.y + 10 - y) < 14 && (x > innerWidth / 2) === (line.x > innerWidth / 2));
+		})()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, way := range []struct {
+		key  string
+		step int
+	}{{kb.ArrowDown, 1}, {kb.ArrowUp, -1}} {
+		for range at.Lines - 1 {
+			before := line()
+			if err := chromedp.Do(ctx, browsertest.Keys(way.key), chromedp.Sleep(60*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if now := line(); now != before+way.step {
+				t.Fatalf("%q moved the caret from line %d to %d of %d", way.key, before, now, at.Lines)
+			}
+		}
+	}
+	native, err := chromedp.Run(ctx, chromedp.Evaluate[string](`[getComputedStyle(passage.querySelector('.cm-line')).caretColor !== 'rgba(0, 0, 0, 0)', getComputedStyle(passage.querySelector('.cm-cursorLayer')).display].join()`))
+	if err != nil || native != "true,none" {
+		t.Errorf("a passage on two pages has the caret of the browser: %s, %v", native, err)
+	}
+	// Enough text to move the caret to the pages after these.
+	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("ZQZ words ", 200)),
+		chromedp.Poll[chromedp.Void](`article.scrollLeft > 0 && (() => { const [x] = caret(); return x > 0 && x < innerWidth; })()`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify([article.scrollLeft, caret(), document.documentElement.className, passage.getClientRects().length])`))
+		t.Fatalf("the caret is out of view: %v %s", err, state)
+	}
+	paged, err := chromedp.Run(ctx, chromedp.Evaluate[string](`[document.documentElement.classList.contains('two-pages'), article.scrollTop, Math.round(article.scrollLeft / 10)].join()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(paged, "true,0,") {
+		t.Errorf("the pages while writing: %s", paged)
+	}
+	if err := chromedp.Do(ctx, pollSavedMarkdown("index.html", "ZQZ words ZQZ", false, 8*time.Second), browsertest.Keys(kb.Escape),
+		chromedp.Poll[chromedp.Void](passageClosed+` && article.textContent.includes('ZQZ') && document.documentElement.classList.contains('two-pages')`, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The editor counts a passage divided between pages as no taller than one, and
+// would leave out the last lines of a much longer one: it takes one column.
+func TestServeEditLongCodeInOneColumn(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Book\n\nBefore the code.\n\n```go\n"+strings.Repeat("var x = 1\n", 120)+"```\n\nAfter the code.\n")
+	url := startBrowserPreview(t, root, true)
+	const paged = `document.documentElement.classList.contains('two-pages')`
+	if err := chromedp.Do(ctx, openTwoPages(t, url)); err != nil {
+		t.Fatal(err)
+	}
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](`(() => {
+		const box = document.querySelector('#main-content pre code').getClientRects()[0];
+		return [box.left + 12, box.top + 30];
+	})()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1]),
+		chromedp.Poll[chromedp.Void](passageOpen+` && !`+paged, chromedp.WithPollingTimeout(8*time.Second)),
+		browsertest.Keys(kb.Escape),
+		chromedp.Poll[chromedp.Void](passageClosed+` && `+paged, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -76,6 +76,19 @@
   html.two-pages #main-content .mdpress-folded:has(> .mdpress-unfold) > :is(pre, svg) { -webkit-mask-image: none; mask-image: none; }
   html.two-pages #main-content .mdpress-unfold { display: none; }
 
+  /* A passage opened for editing is divided between pages like the text it
+     stands for. Flex and scrolling boxes would keep it whole. */
+  html.two-pages #main-content .mdpress-inline-edit { display: block; }
+  html.two-pages #main-content .mdpress-inline-edit :is(.cm-editor, .cm-scroller) { display: block !important; height: auto; overflow: visible; }
+  /* The editor's empty images beside a hidden mark make no line taller. */
+  html.two-pages #main-content .mdpress-inline-edit .cm-widgetBuffer { height: .5em !important; }
+  /* The editor draws its caret and selection for a box in one piece. */
+  .mdpress-divided.mdpress-divided :is(.cm-cursorLayer, .cm-selectionLayer) { display: none; }
+  .mdpress-divided.mdpress-divided.mdpress-divided :is(.cm-content, .cm-line) { caret-color: var(--reader-link) !important; }
+  .mdpress-divided.mdpress-divided.mdpress-divided .cm-line::selection,
+  .mdpress-divided.mdpress-divided.mdpress-divided .cm-line ::selection { background-color: color-mix(in srgb, var(--reader-link) 29%, transparent) !important; }
+  html.two-pages #main-content .mdpress-inline-code .cm-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+
   /* The fold between the pages, their numbers, and the margins that turn them. */
   .page-frame { display: none; }
   html.two-pages .page-frame { display: block; position: absolute; inset: 0 auto 0 0; width: var(--page-width); pointer-events: none; }

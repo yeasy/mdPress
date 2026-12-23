@@ -15,8 +15,10 @@
   var place = null;                         // the text at the top of the spread the reader turned to
   var frame = null, sliding = 0, measured = '', waiting = 0, resumes = 0, slid = 0;
   var followed = false, moved = 0, following = 0; // whether place is where the reader is
+  var written = false;                      // whether text was edited since the pages were divided
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
+  var source = '.mdpress-chapter-source';   // the whole chapter as Markdown
   var passages = 'p, li, pre, td, th, dt, dd, figcaption, h1, h2, h3, h4, h5, h6';
   var isHeading = function(el) { return /^H[1-6]$/.test(el.tagName); };
 
@@ -188,7 +190,7 @@
   function layout(replaced) {
     if (!content || !main || !body) return;
     if (!replaced) onScroll();
-    var fits = wanted && !resting && !content.querySelector(editing);
+    var fits = wanted && !resting;
     var space = fits ? room() : null;
     if (hooks.fits) hooks.fits(wanted ? !!space && space.fits || resting : room().fits);
     if (!fits || !space.fits) { leave(); return; }
@@ -271,12 +273,51 @@
   function changed() {
     onScroll();
     var space = room();
-    if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line || content.querySelector(editing)) return true;
+    if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line) return true;
+    if (content.querySelector(editing)) { keepWriting(); return false; }
     content.classList.add('page-measure');
     var now = signature(blocksOf().map(function(el) { return el.getBoundingClientRect().height; }));
     content.classList.remove('page-measure');
     content.scrollLeft = spread * step;
     return now !== measured;
+  }
+
+  // ---- Writing in the pages ----
+
+  // While a passage is open the text flows on from page to page as it grows,
+  // and nothing else moves: the pages are divided anew once it is closed.
+  function keepWriting() {
+    written = true;
+    var blocks = blocksOf(), last = blocks.length ? pageAt(lastBox(blocks[blocks.length - 1])) : 0;
+    if (last + 1 !== columns) {
+      columns = last + 1;
+      count = Math.ceil(columns / 2);
+      content.classList.toggle('page-odd', columns % 2 === 1);
+      number();
+    }
+    var caret = caretBox();
+    if (!caret) return;
+    // It can be at the far end of a line, unlike the boxes pageAt is for.
+    var to = Math.floor((caret.left - content.getBoundingClientRect().left + content.scrollLeft + (step / 2 - column) / 2) / step);
+    if (to !== spread && to >= 0 && to < count) go(to);
+  }
+  // Where the text cursor of the open passage is.
+  function caretBox() {
+    var selection = getSelection(), node = selection.focusNode;
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!el || !content.contains(el) || !el.closest(editing)) return null;
+    var range = document.createRange();
+    range.setStart(node, selection.focusOffset);
+    var box = range.getClientRects()[0];
+    // An empty line has no box for a place in it.
+    return box || firstBox(node.nodeType === 1 && node.childNodes[selection.focusOffset]?.nodeType === 1 ? node.childNodes[selection.focusOffset] : el);
+  }
+  // The editor draws the lines of a passage near the screen only, and counts
+  // a passage divided between pages as no taller than one of them.
+  function tooLong(el) {
+    if (el.querySelectorAll('.cm-line').length < 2) return false;
+    var height = Array.from((el.querySelector('.cm-content') || el).getClientRects()).reduce(function(sum, box) { return sum + box.height; }, 0);
+    return height > tall + 400;
   }
 
   // ---- The place being read ----
@@ -514,7 +555,11 @@
     go(near);
   }
   function onFocus(e) {
-    if (active && content.contains(e.target) && spreadAt(e.target) !== spread) go(spreadAt(e.target));
+    if (!active || !content.contains(e.target)) return;
+    if (e.target.closest(editing)) { later(); return; }
+    // A passage that is partly on these pages is in view.
+    var shown = Array.from(e.target.getClientRects()).some(function(box) { return Math.floor(pageAt(box) / 2) === spread; });
+    if (!shown) go(spreadAt(e.target));
   }
 
   function start(options) {
@@ -535,15 +580,19 @@
     if (window.ResizeObserver) new ResizeObserver(later).observe(main);
     window.addEventListener('resize', later);
     window.addEventListener('scroll', followScroll, { passive: true });
-    // Text is edited in one column: a page that is turned while someone types
-    // in it takes the words away from under the cursor.
+    // Text is edited where it stands. Only a whole chapter of Markdown, or a
+    // passage much longer than a page, takes one column.
     new MutationObserver(function() {
-      var edited = content.querySelector(editing);
+      var edited = content.querySelector(editing), whole = content.querySelector(source);
       clearTimeout(resumes);
-      if (edited && !resting) keepInPlace(edited, function() { resting = true; layout(); });
-      // The next paragraph may be opened right after this one.
-      else if (!edited && resting) resumes = setTimeout(function() { resting = false; layout(); }, 700);
+      if (resting) {
+        // The next paragraph may be opened right after this one.
+        if (!edited && !whole) resumes = setTimeout(function() { resting = false; layout(); }, 700);
+      } else if (whole || active && edited && tooLong(edited)) keepInPlace(whole || edited, function() { resting = true; layout(); });
+      else if (edited) later();
+      else if (written) resumes = setTimeout(function() { written = false; later(); }, 700);
     }).observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
+    document.addEventListener('selectionchange', function() { if (active && content.querySelector(editing)) later(); });
     set(options.wanted);
   }
   // What is being edited stays at its height on the screen.
@@ -602,7 +651,7 @@
     // The chapter has other text now.
     changed: function(fresh) {
       if (fresh) { spread = 0; place = null; }
-      resting = !!content.querySelector(editing);
+      resting = !!content.querySelector(source);
       layout(true);
     },
     // Coming back over the first page of a chapter leads to the last page of

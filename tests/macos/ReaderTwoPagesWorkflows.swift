@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 
 /// A chapter read as two facing pages keeps its place: across a turn, a change
-/// of width, a bookmark, and an edit, which is made in one column.
+/// of width, a bookmark, and an edit, which is made in the pages.
 @main
 struct ReaderTwoPagesWorkflows {
     @MainActor
@@ -29,8 +29,11 @@ struct ReaderTwoPagesWorkflows {
         let book = root.appendingPathComponent("Book", isDirectory: true)
         try files.createDirectory(at: book, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
-        let sentence = "这一段文字用来检查翻页以后读者仍然停在原来的位置，前后两页的行也应当对齐。"
-        let text = (1...60).map { ($0 % 12 == 0 ? "## 第 \($0 / 12) 节\n\n" : "") + "第 \($0) 段。" + String(repeating: sentence, count: $0 % 4 + 1) }
+        // No two alike, so that the place of a click can be told from its words.
+        let sentences = { (part: Int) in
+            (0...part % 5 + 2).map { "这里的第 \(part * 10 + $0) 句文字用来检查翻页以后读者仍然停在原来的位置，前后两页的行也应当对齐。" }
+        }
+        let text = (1...60).map { ($0 % 12 == 0 ? "## 第 \($0 / 12) 节\n\n" : "") + "第 \($0) 段。" + sentences($0).joined() }
         for (name, title) in [("README.md", "第一章"), ("second.md", "第二章")] {
             try "# \(title)\n\n\(text.joined(separator: "\n\n"))\n".write(to: book.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
@@ -85,21 +88,47 @@ struct ReaderTwoPagesWorkflows {
             return (try? await javascript(view, "return [...document.querySelectorAll('.page-folio')].some(f => { const [at, of] = f.textContent.split(' / '); return at === of; });")) as? Bool == true
         }
 
-        // An edit is made in one column, and the pages come back after it.
-        try require(await go(actions, place), "Back to the mark")
+        // An edit is made in the pages, and moves none of their text, also in
+        // a passage that goes on over the page and clicked on either of them.
         let script = try editorScript()
         _ = try await javascript(view, script.source + "\nreturn null;")
-        let before = try await click(first, in: window, view)
-        try await wait("an editor in the page") {
-            guard actions.hasInlineEdit else { return false }
-            return (try? await javascript(view, "return !!document.querySelector('.cm-content');")) as? Bool == true
+        try require(await go(actions, place), "Back to the mark")
+        for _ in 0..<8 {
+            if try await javascript(view, places + "return passages().some(p => p.getClientRects().length > 1);") as? Bool == true { break }
+            try await press(.rightArrow, in: window, view)
         }
-        try await wait("one column to write in") { await !paged(view) }
-        let after = try await javascript(view, "return document.querySelector('.cm-content').getBoundingClientRect().top;") as? Double ?? -9999
-        try require(abs(after - before) < 3, "The passage stays at its height: \(before), \(after)")
-        try require(await actions.finishInlineEditing(), "Close the unchanged edit")
-        try await wait("the pages after the edit") { await paged(view) }
-        try await require(first, view, "After the edit")
+        let start = try await firstPassage(view)
+        let passages = try await javascript(view, places + "return passages().map(p => p.textContent.match(/^第 \\d+ 段。/)[0]);") as? [String] ?? []
+        try require(passages.count > 3, "Passages on the pages: \(passages)")
+        var divided = 0
+        for passage in passages {
+            for end in [false, true] {
+                let point = try await click(passage, atEnd: end, in: window, view)
+                try await wait("an editor in the page") {
+                    guard actions.hasInlineEdit else { return false }
+                    return (try? await javascript(view, "return !!document.querySelector('.cm-content');")) as? Bool == true
+                }
+                try await Task.sleep(for: .milliseconds(120))
+                try require(await paged(view), "Two pages to write in")
+                let opened = try await javascript(view, places + "return moved();") as? String
+                try require(opened == "", "Opening \(passage) moves nothing: \(opened ?? "?")")
+                let caret = try await javascript(view, places + "return caret();") as? [Double] ?? []
+                try require(caret.count == 2 && abs(caret[0] - point[0]) < 24 && abs(caret[1] - point[1]) < 16,
+                            "The caret of \(passage) is where it was clicked: \(point), \(caret)")
+                if try await javascript(view, "return !!document.querySelector('.mdpress-divided');") as? Bool == true {
+                    divided += 1
+                    if !end { try await followLines(in: window, view) }
+                }
+                try require(await actions.finishInlineEditing(), "Close the unchanged edit")
+                try await wait("the passage as read") {
+                    (try? await javascript(view, "return !document.querySelector('.mdpress-inline-edit');")) as? Bool == true
+                }
+                let left = try await javascript(view, places + "return moved();") as? String
+                try require(left == "", "Leaving \(passage) moves nothing: \(left ?? "?")")
+            }
+        }
+        try require(divided > 0, "A passage goes on over the page")
+        try await require(start, view, "After the edits")
 
         defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
         try await wait("the scrolling page") { await !paged(view) }
@@ -147,16 +176,70 @@ struct ReaderTwoPagesWorkflows {
         try await Task.sleep(for: .milliseconds(350))
     }
 
-    /// Clicks a character of the passage and returns the height it is shown at.
+    /// Where the text of the chapter is, and whether it moved since the last click.
+    private static let places = """
+        const article = document.getElementById("main-content"), page = article.getBoundingClientRect();
+        const shown = box => box.left > page.left - 5 && box.left < page.right;
+        const letters = root => {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (node.parentElement.closest(".header-anchor, button, [aria-hidden], .page-nav, .page-foot")) continue;
+                for (let i = 0; i < node.length; i++) {
+                    if (!/\\S/.test(node.data[i])) continue;
+                    range.setStart(node, i); range.setEnd(node, i + 1);
+                    const box = Array.from(range.getClientRects()).find(box => box.width);
+                    if (box) out.push([node.data[i], box.left, box.top, box.height]);
+                }
+            }
+            return out;
+        };
+        const passages = () => [...article.querySelectorAll(":scope > p")].filter(p => { const all = letters(p); return all.length && shown({ left: all[0][1] }) && shown({ left: all.at(-1)[1] }); });
+        const moved = () => {
+            const now = letters(article), before = window.lettersBefore, text = list => list.map(at => at[0]).join("");
+            if (text(now) !== text(before)) return "other text";
+            const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
+            return at < 0 ? "" : text(now.slice(at, at + 8)) + " by " + (now[at][1] - before[at][1]) + ", " + (now[at][2] - before[at][2]);
+        };
+        const caret = () => {
+            const drawn = document.querySelector(".mdpress-inline-edit:not(.mdpress-divided) .cm-cursor-primary")?.getBoundingClientRect();
+            const { focusNode, focusOffset } = getSelection(), range = document.createRange();
+            range.setStart(focusNode, focusOffset);
+            const box = drawn ?? range.getClientRects()[0] ?? focusNode.parentElement.getClientRects()[0];
+            return [box.left, box.top + box.height / 2];
+        };
+
+        """
+
+    /// The down arrow key goes through the lines of the open passage in order, over the page.
     @MainActor
-    private static func click(_ passage: String, in window: NSWindow, _ view: WKWebView) async throws -> Double {
-        let point = try await javascript(view, """
-            const block = [...document.querySelectorAll("#main-content > p")].find(p => p.textContent.startsWith("\(passage)"));
-            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-            const range = document.createRange();
-            range.setStart(walker.nextNode(), 2); range.setEnd(range.startContainer, 3);
-            const box = range.getBoundingClientRect();
-            return [box.left + 4, box.top + box.height / 2, block.getClientRects()[0].top];
+    private static func followLines(in window: NSWindow, _ view: WKWebView) async throws {
+        let lines = try await javascript(view, "return [...document.querySelector('.cm-content').getClientRects()].reduce((sum, part) => sum + part.height, 0) / parseFloat(getComputedStyle(document.querySelector('.cm-line')).lineHeight);") as? Double ?? 0
+        let place = places + "const [x, y] = caret(); return (x > page.left + page.width / 2 ? 10000 : 0) + y;"
+        var last = try await javascript(view, place) as? Double ?? 0
+        for line in 1..<Int(lines.rounded()) {
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                let down = String(NSEvent.SpecialKey.downArrow.unicodeScalar)
+                window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, characters: down, charactersIgnoringModifiers: down,
+                                                  isARepeat: false, keyCode: 125)!)
+            }
+            try await Task.sleep(for: .milliseconds(60))
+            let now = try await javascript(view, place) as? Double ?? 0
+            try require(now > last + 10 && (now - last < 60 || last < 10000 && now > 10000), "Line \(line) of \(lines): from \(last) to \(now)")
+            last = now
+        }
+        try require(last > 10000, "The caret goes over the page: \(last)")
+    }
+
+    /// Clicks a character near the start or the end of the passage, and returns where.
+    @MainActor
+    private static func click(_ passage: String, atEnd: Bool, in window: NSWindow, _ view: WKWebView) async throws -> [Double] {
+        let point = try await javascript(view, places + """
+            window.lettersBefore = letters(article);
+            const all = letters(passages().find(p => p.textContent.startsWith("\(passage)")));
+            const [, left, top, height] = all[\(atEnd) ? all.length - 4 : 6];
+            return [left + 4, top + height / 2];
             """) as? [Double]
         guard let point else { throw Failure("Missing passage") }
         let place = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
@@ -165,7 +248,7 @@ struct ReaderTwoPagesWorkflows {
                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                                                 pressure: kind == .leftMouseDown ? 1 : 0)!)
         }
-        return point[2]
+        return point
     }
 
     @MainActor

@@ -489,13 +489,21 @@ enum ReaderPositionBridge {
                     if (!texts.length) continue;
                     let node = forward ? texts[0] : texts.at(-1);
                     let offset = forward ? 0 : node.length;
+                    // Where the page scrolls sideways, the caret goes with it.
+                    const scrolled = article.scrollLeft;
                     block.scrollIntoView({ block: "nearest" });
+                    const startX = x === undefined ? undefined : x + scrolled - article.scrollLeft;
                     if (x !== undefined) {
                         const lines = document.createRange();
                         lines.selectNodeContents(block);
                         const rects = Array.from(lines.getClientRects()).filter(rect => rect.width > 0);
                         const line = forward ? rects[0] : rects.at(-1);
-                        const caret = line && document.caretRangeFromPoint(x, line.top + line.height / 2);
+                        // The next block may be on another page, beside this one.
+                        const pages = document.documentElement.classList.contains("two-pages") && getComputedStyle(article);
+                        const pitch = pages ? parseFloat(pages.columnWidth) + parseFloat(pages.columnGap) : 0;
+                        const left = article.getBoundingClientRect().left;
+                        const page = at => pitch ? Math.floor((at - left) / pitch) * pitch : 0;
+                        const caret = line && document.caretRangeFromPoint(startX - page(startX) + page(line.left + 1), line.top + line.height / 2);
                         if (caret && texts.includes(caret.startContainer)) {
                             node = caret.startContainer;
                             offset = caret.startOffset;
