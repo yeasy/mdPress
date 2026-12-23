@@ -107,6 +107,7 @@ v0.36.1  ███████████████████████�
 v0.36.2  █████████████████████████████████████████ released (2026-12-23)
 v0.36.3  █████████████████████████████████████████ released (2026-12-23)
 v0.37.0  █████████████████████████████████████████ released (2026-12-23)
+v0.37.1  █████████████████████████████████████████ released (2026-12-23)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1564,6 +1565,10 @@ One command installs or updates mdPress on a Mac or on Linux, one link downloads
 ## v0.37.0 — Knowledge beside the document
 
 Project Knowledge stands beside the document and fills in as files are organized, several at a time. Two facing pages can be edited in place, and turning to a long chapter takes about 20 ms.
+
+## v0.37.1 — A chapter in one run
+
+With two facing pages, the sections of a chapter follow one another without empty pages between them, and page numbers count the whole chapter. Editing, notes and bookmarks work in every section on the page.
 
 ## v1.0.0 - Stable Release
 
