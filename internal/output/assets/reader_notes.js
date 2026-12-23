@@ -76,10 +76,18 @@
       return Array.from(items.values()).filter(i => i.type === 'mark').sort((a,b) =>
         a.order - b.order || a.chapter.localeCompare(b.chapter) || a.paragraph - b.paragraph || a.start - b.start);
     }
+    // The page no longer shows some of the line breaks of its source, which an
+    // older quote still has: it gives the quote as this text has it.
+    function quoteIn(text, quote) {
+      if (text.includes(quote) || !quote.includes('\n')) return quote;
+      const lines = quote.split('\n').map(line => line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return text.match(new RegExp(lines.join('\\n?')))?.[0] ?? quote;
+    }
     // An inserted paragraph can move an identical quote from a different
     // section into the saved position. Prefer the section, then a unique quote.
     function offsetIn(p, i) {
       const text = p.textContent;
+      i = {...i, quote: quoteIn(text, i.quote)};
       if (text.slice(i.start, i.start + i.quote.length) === i.quote) return i.start;
       const pos = text.indexOf(i.quote);
       return pos >= 0 && text.indexOf(i.quote, pos + 1) === -1 ? pos : -1;
@@ -89,13 +97,13 @@
       const section = safeURL(i.sectionUrl)?.hash;
       let p = paragraphs[i.paragraph];
       if (!p || (section && sections.get(p) !== section) || offsetIn(p, i) < 0) {
-        let matches = paragraphs.filter(n => n.textContent.includes(i.quote));
+        let matches = paragraphs.filter(n => n.textContent.includes(quoteIn(n.textContent, i.quote)));
         if (section && matches.length > 1) matches = matches.filter(n => sections.get(n) === section);
         if (matches.length !== 1) return null;
         p = matches[0];
       }
       const start = offsetIn(p, i);
-      return start < 0 ? null : {p, start, end: start + i.quote.length};
+      return start < 0 ? null : {p, start, end: start + quoteIn(p.textContent, i.quote).length};
     }
     function listFor(p) {
       return Array.from(items.values()).filter(i => i.type === 'mark' && i.chapter === reader.chapterId)

@@ -393,6 +393,10 @@ struct ReadingWorkflows {
         return (CSS.highlights?.get("mdpress-native-notes")?.size ?? document.querySelectorAll("mark[data-mdpress-native-note]").length) > 0;
         """, arguments: ["note": note])
         precondition(painted as? Bool == true)
+        // Saved while the page still showed a line break of its source.
+        let wrapped = note.merging(["quote": "A qui\net river"]) { _, new in new }
+        let joined = try await page.evaluate("return window.__mdpressRevealNote(note);", arguments: ["note": wrapped])
+        precondition(joined as? Bool == true, "A note must be found after its lines were joined")
         let revealed = try await page.evaluate("""
         const p = document.createElement("p"); p.textContent = "A new leading paragraph.";
         document.querySelector("#a").before(p);

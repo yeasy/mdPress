@@ -123,6 +123,7 @@ func (p *Parser) initGoldmark() {
 			// "![caption](img){#fig-id}" and a "{#tab-id}" row below a table
 			// make cross-reference targets.
 			CrossRefTargets(),
+			CJKLineBreaks(),
 		),
 		goldmark.WithRendererOptions(append(p.rendererOptions(),
 			// Ahead of goldmark-highlighting (200), to skip its lexer lookup

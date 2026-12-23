@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
@@ -89,7 +88,7 @@ func newMarkdownParser() goldmark.Markdown {
 		),
 		// "## Heading {#custom-id}" sets the heading id instead of printing
 		// the braces, exactly as in the HTML output.
-		goldmark.WithParserOptions(parser.WithAttribute(), markdown.CrossRefTargets()),
+		goldmark.WithParserOptions(parser.WithAttribute(), markdown.CrossRefTargets(), markdown.CJKLineBreaks()),
 	)
 }
 
@@ -382,7 +381,7 @@ func (r *typstRenderer) renderAlert(n *ast.Blockquote, kind string, end *ast.Tex
 			case end.HardLineBreak():
 				r.w.call("#linebreak()")
 			case end.SoftLineBreak():
-				r.softBreak(end)
+				r.w.text(" ")
 			}
 		}
 		r.renderInlineRange(end.NextSibling(), nil)
@@ -545,7 +544,7 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 		case n.HardLineBreak():
 			r.w.call("#linebreak()")
 		case n.SoftLineBreak():
-			r.softBreak(n)
+			r.w.text(" ")
 		}
 	case *ast.String:
 		if n.IsCode() || n.IsRaw() {
@@ -595,17 +594,6 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 	default:
 		r.renderInlineChildren(n)
 	}
-}
-
-// softBreak renders a soft line break. Markdown treats it as a space, but a
-// space between two CJK characters is a visible gap in the typeset text:
-// Chinese and Japanese prose is written without inter-word spaces, and a
-// paragraph hard-wrapped in the source must not grow a gap at every wrap.
-func (r *typstRenderer) softBreak(n ast.Node) {
-	if isWideRune(prevLeafRune(n, r.src)) && isWideRune(nextLeafRune(n, r.src)) {
-		return
-	}
-	r.w.text(" ")
 }
 
 func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
@@ -868,83 +856,6 @@ func unescapeMarkdownText(v []byte) string {
 func isASCIIPunct(c byte) bool {
 	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') ||
 		(c >= '[' && c <= '`') || (c >= '{' && c <= '~')
-}
-
-// prevLeafRune returns the last character of text before n's end (n's own
-// text included), or 0 at the start of the enclosing block.
-func prevLeafRune(n ast.Node, src []byte) rune {
-	if r := lastRune(n, src); r != 0 {
-		return r
-	}
-	for cur := n; cur != nil && cur.Type() == ast.TypeInline; cur = cur.Parent() {
-		for p := cur.PreviousSibling(); p != nil; p = p.PreviousSibling() {
-			if r := lastRune(p, src); r != 0 {
-				return r
-			}
-		}
-	}
-	return 0
-}
-
-// nextLeafRune returns the first character of text after n, or 0 at the end
-// of the enclosing block.
-func nextLeafRune(n ast.Node, src []byte) rune {
-	for cur := n; cur != nil && cur.Type() == ast.TypeInline; cur = cur.Parent() {
-		for s := cur.NextSibling(); s != nil; s = s.NextSibling() {
-			if r := firstRune(s, src); r != 0 {
-				return r
-			}
-		}
-	}
-	return 0
-}
-
-func leafText(n ast.Node, src []byte) []byte {
-	switch n := n.(type) {
-	case *ast.Text:
-		return n.Segment.Value(src)
-	case *ast.String:
-		return n.Value
-	}
-	return nil
-}
-
-func firstRune(n ast.Node, src []byte) rune {
-	if t := leafText(n, src); len(t) > 0 {
-		r, _ := utf8.DecodeRune(t)
-		return r
-	}
-	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
-		if r := firstRune(c, src); r != 0 {
-			return r
-		}
-	}
-	return 0
-}
-
-func lastRune(n ast.Node, src []byte) rune {
-	if t := leafText(n, src); len(t) > 0 {
-		r, _ := utf8.DecodeLastRune(t)
-		return r
-	}
-	for c := n.LastChild(); c != nil; c = c.PreviousSibling() {
-		if r := lastRune(c, src); r != 0 {
-			return r
-		}
-	}
-	return 0
-}
-
-// isWideRune reports whether r belongs to a script written without spaces
-// between words (Chinese, Japanese) or is CJK/full-width punctuation. Hangul
-// is excluded: Korean separates words with spaces.
-func isWideRune(r rune) bool {
-	if r == 0 {
-		return false
-	}
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Bopomofo) ||
-		(r >= 0x3000 && r <= 0x303F) || // CJK symbols and punctuation
-		(r >= 0xFF00 && r <= 0xFFEF) // half-width and full-width forms
 }
 
 // ---- Output ----

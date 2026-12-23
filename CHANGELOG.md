@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- On a phone, a wide formula on a line of its own no longer makes the whole page scroll sideways. The formula scrolls by itself, in single-file HTML too.
+- Chinese and Japanese sentences wrapped over several lines of the source no longer show a space where the lines meet, such as 可 以, on a site, in single-file HTML, EPUB and PDF. A short line of its own, such as a bold term above its definition, stays apart from the next line, now in Typst PDF too.
+- Opening a paragraph that is wrapped in the source no longer moves its characters. A link whose text is wrapped no longer shows its address when the paragraph is opened.
+
 ---
 
 ## [0.36.2] - 2026-12-23

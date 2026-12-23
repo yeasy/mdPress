@@ -42,6 +42,22 @@ const originalBreaks = StateField.define({
   },
 });
 
+// The page joins Chinese and Japanese lines that were only wrapped in the
+// source, with the rule of internal/markdown/cjk_breaks.go, which says why.
+const unspacedText = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Bopomofo}\\u3000-\\u303F・ー\\uFE30-\\uFE4F\\uFF00-\\uFF9F\\uFFE0-\\uFFEF]";
+const sharedPunct = "[“”‘’…—]";
+const afterStop = /[，。、；：！？]\n(?!\p{Script=Hangul})|\n[，。、；：！？]/u;
+const insideText = new RegExp(`${unspacedText}\\n${unspacedText}|${unspacedText}\\n${sharedPunct}|${sharedPunct}\\n${unspacedText}|${unspacedText}${sharedPunct}+\\n${sharedPunct}+${unspacedText}`, "u");
+const markup = /!\[[^\]\n]*\]\([^()\n]*\)|\[\^[^\]\s]+\]|\]\([^()\n]*\)|<\/?[a-z][^<>]*>|[*_~`[\]]/gi;
+function joinsLines(text, at) {
+  const shown = part => part.replace(markup, piece => piece[0] === "!" ? "\uFFFC" : "");
+  const line = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+  const end = text.indexOf("\n", at + 1);
+  const joint = shown(line) + "\n" + shown(text.slice(at + 1, end < 0 ? undefined : end));
+  if (!joint.startsWith("\n") && !joint.endsWith("\n") && afterStop.test(joint)) return true;
+  return line.replace(/[\u2E80-\u{10FFFF}]/gu, "  ").length >= 60 && !/^\s*(\*{1,3}|_{1,3})(?:(?!\1).)+\1\s*$/.test(line) && insideText.test(joint);
+}
+
 // The page ends Chinese lines between words (mdpress.phraseBreaks), at places
 // chosen for the paragraph as a whole (mdpress.phraseLines). A passage opened
 // on it keeps those lines: words stay whole, and what did not fit at the end of
@@ -122,18 +138,17 @@ const pageWords = StateField.define({
 // characters the page sets off from a Latin word or number beside them: the
 // browser's own gaps (text-autospace) are not quite where the page has them.
 const gapOnPage = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
-function pageLineEnds(markdown, lines) {
-  if (!lines?.parts || lines.parts.length !== markdown.split("\n").length) return null;
+// With compactSoftBreaks only a hard break ends a line of the page by itself.
+function pageLineEnds(markdown, lines, compactSoftBreaks) {
+  const rows = Array.from(markdown.matchAll(compactSoftBreaks ? /(?<= {2}|\\)\n/g : /\n/g), match => match.index);
+  if (!lines?.parts || lines.parts.length !== rows.length + 1) return null;
   const { places: shown, whole, source } = shownIn(markdown, lines.text);
   if (!whole) return null;
   const ends = [];
-  let row = 0;
-  for (const part of lines.parts) {
+  for (const [row, part] of lines.parts.entries()) {
     for (const { next, inside, short } of part) {
       if (next === null) {
-        const end = markdown.indexOf("\n", row);
-        ends.push({ from: end < 0 ? markdown.length : end, short, last: true });
-        row = end + 1;
+        ends.push({ from: rows[row] ?? markdown.length, short, last: true });
         continue;
       }
       const place = shown.get(next);
@@ -147,13 +162,13 @@ function pageLineEnds(markdown, lines) {
         to = start + inside[1];
         if (/\S/.test(markdown.slice(from, to))) return null;
       } else {
-        const space = /[ \t]+/.exec(source.slice(place.after, from));
+        const space = /\s+/.exec(source.slice(place.after, from));
         if (space) {
           from = place.after + space.index;
           to = from + space[0].length;
         }
       }
-      if (markdown.slice(place.after, to).includes("\n")) return null;
+      if (rows.some(at => at >= place.after && at < to)) return null;
       ends.push({ from, to, short });
     }
   }
@@ -759,7 +774,7 @@ function presentation(state, patch) {
         for (const position of softBreaks) {
           if (position <= from || position >= to || doc.sliceString(position, position + 1) !== "\n" ||
               /(?: {2}|\\)$/.test(doc.lineAt(position).text)) continue;
-          inline(position, position + 1, new InlineWidget("soft-break", " "));
+          inline(position, position + 1, new InlineWidget("soft-break", joinsLines(doc.sliceString(from, to), position - from) ? "" : " "));
         }
       }
       if (shows?.code && (name === "FencedCode" || name === "CodeBlock")) {
@@ -888,7 +903,7 @@ function presentation(state, patch) {
           mark(link.from, link.to, "md-link", { "data-link-target": link.target }, inPassage ? "a" : undefined);
           // A click on the letter before a link does not open the link.
           const before = inPassage && state.field(clicked, false) && state.selection.ranges.every(range => range.to <= from);
-          if ((before || !atCaret(from, to)) && doc.lineAt(from).number === doc.lineAt(to).number) {
+          if ((before || !atCaret(from, to)) && doc.lineAt(link.to).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
           } else {
@@ -1081,4 +1096,4 @@ const passageMarkers = EditorView.baseTheme({
 export const passagePresentation = (compactSoftBreaks, lines, breaks, page) =>
   [pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
-    Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];
+    Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines, compactSoftBreaks))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

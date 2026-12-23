@@ -196,3 +196,45 @@ func TestSiteReaderNotesFollowSection(t *testing.T) {
 		t.Fatalf("heading %q, highlighted original section=%v, highlighted ambiguous quote=%v", label, followed, ambiguous)
 	}
 }
+
+// The page joins Chinese lines that were only wrapped in the source. Text
+// highlighted when it still showed the line break is found all the same.
+func TestSiteReaderNotesFollowJoinedLines(t *testing.T) {
+	dir := t.TempDir()
+	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "zh-CN"})
+	g.AddChapter(SiteChapter{Title: "First", Filename: "first.html", Content: "<h1>First</h1><p id=\"wrapped\">每个人都可\n以得到（同样）的结果。</p>"})
+	if err := g.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	ctx := newBrowser(t)
+	var before, after string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/first.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		evalInto(`(() => {
+			document.querySelectorAll('#wrapped .phrase-break').forEach(mark => mark.remove());
+			const p = document.getElementById('wrapped');
+			p.normalize();
+			const at = p.firstChild.data.indexOf('都可'), range = document.createRange();
+			range.setStart(p.firstChild, at);
+			range.setEnd(p.firstChild, p.firstChild.data.indexOf('的结果'));
+			getSelection().removeAllRanges();
+			getSelection().addRange(range);
+			return getSelection().rangeCount + '';
+		})()`, &before),
+		chromedp.Click(chromedp.CSS(".reader-selection-tools [data-action=highlight]")),
+		evalInto(`(() => {
+			const p = document.getElementById('wrapped');
+			p.textContent = '新加的一句。每个人都可以得到（同样）的结果。';
+			mdpressNotes.refresh();
+			return [...p.querySelectorAll('mark.reader-mark')].map(mark => mark.textContent).join('');
+		})()`, &after),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if after != "都可以得到（同样）" {
+		t.Fatalf("highlighted %q after the lines were joined", after)
+	}
+}

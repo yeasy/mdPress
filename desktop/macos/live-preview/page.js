@@ -23,7 +23,7 @@ export const noteDefinition = /^\[\^[^\]\s]+\]:[ \t]*/;
 export function shownIn(markdown, text) {
   // The page draws the marker of an item, and does not show where a link goes.
   const marker = /^(?:\[\^[^\]\s]+\]:[ \t]*|(?:[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]*))*)/.exec(markdown)[0].length;
-  const source = markdown.replace(/(!?\[[^\]\n]*\])(\([^()\n]*\))/g, (whole, label, target) => whole[0] === "!" ? whole : label + "\0".repeat(target.length));
+  const source = markdown.replace(/(!?\[[^\]]*\])(\([^()\n]*\))/g, (whole, label, target) => whole[0] === "!" ? whole : label + "\0".repeat(target.length));
   const places = new Map();
   let at = marker, last = marker;
   const matches = pattern => {

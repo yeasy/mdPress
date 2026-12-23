@@ -191,17 +191,19 @@ func TestEscapeTypstText(t *testing.T) {
 	}
 }
 
-// A soft line break between two CJK characters must not become a space: the
-// source is hard-wrapped, the prose has no inter-word spaces.
+// A sentence wrapped in the source must not grow a space where the lines meet:
+// Chinese and Japanese have none between words. See markdown.CJKLineBreaks.
 func TestConvertCJKSoftBreak(t *testing.T) {
+	full := strings.Repeat("中文", 16)
 	tests := []struct{ in, want string }{
-		{"中文\n测试", "中文测试"},
+		{full + "\n测试", full + "测试"},
+		{"**术语**\n释义", "#strong[术语] 释义"},
 		{"中文，\n测试", "中文，测试"},
-		{"日本語\nテキスト", "日本語テキスト"},
+		{full + "日本語\nテキスト", full + "日本語テキスト"},
 		{"中文\nabc", "中文 abc"},
 		{"abc\ndef", "abc def"},
 		{"한국어\n텍스트", "한국어 텍스트"},
-		{"**中文**\n测试", "#strong[中文]测试"},
+		{full + "**中文**\n测试", full + "#strong[中文]测试"},
 	}
 	for _, tt := range tests {
 		if got := convert(tt.in); got != tt.want {

@@ -74,11 +74,19 @@ enum ReaderNoteBridge {
                 if (!note.quote) return null;
                 let best, ties = 0, original;
                 for (const entry of paragraphs) {
-                    for (const start of locations(entry.text, note.quote)) {
-                        const before = note.before && entry.text.slice(0, start).endsWith(note.before);
-                        const after = note.after && entry.text.slice(start + note.quote.length).startsWith(note.after);
-                        const score = (before ? note.before.length : 0) + (after ? note.after.length : 0);
-                        const match = { ...entry, start, end: start + note.quote.length, score };
+                    // The page no longer shows some of the line breaks of its source,
+                    // which an older note still has: find its text without them.
+                    const saved = value => {
+                        if (!value?.includes("\n") || entry.text.includes(value)) return value;
+                        const lines = value.split("\n").map(line => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+                        return entry.text.match(new RegExp(lines.join("\\n?")))?.[0] ?? value;
+                    };
+                    const quote = saved(note.quote), leading = saved(note.before), trailing = saved(note.after);
+                    for (const start of locations(entry.text, quote)) {
+                        const before = leading && entry.text.slice(0, start).endsWith(leading);
+                        const after = trailing && entry.text.slice(start + quote.length).startsWith(trailing);
+                        const score = (before ? leading.length : 0) + (after ? trailing.length : 0);
+                        const match = { ...entry, start, end: start + quote.length, score };
                         if (!best || score > best.score) {
                             best = match;
                             ties = 1;
