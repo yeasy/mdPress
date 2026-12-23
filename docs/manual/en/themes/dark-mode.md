@@ -41,4 +41,4 @@ style:
   code_theme: github
 ```
 
-The `monokai` and `dracula` code styles keep their colors in both modes. Other styles pair with `github-dark`. If you omit `code_theme`, the book theme supplies the default. [Built-in themes](builtin-themes.md)
+Dark code styles, such as `monokai`, `dracula` and `nord`, keep their colors and their dark background in every mode, soft green included. Light styles pair with `github-dark` in dark mode. If you omit `code_theme`, the book theme supplies the default. [Built-in themes](builtin-themes.md)

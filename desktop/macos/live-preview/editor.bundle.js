@@ -358,8 +358,13 @@ p.caption .mdpress-inline-edit .md-emphasis:is(:lang(zh), :lang(ja), :lang(ko)) 
 .mdpress-inline-edit:is(.mdpress-inline-code, .mdpress-fence-open) { margin: var(--code-above, 1.1rem) 0 var(--code-below, 1.1rem); }
 :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
   box-sizing: border-box; border: 1px solid var(--reader-line); border-radius: var(--corner-l); overflow: hidden;
-  background: var(--reader-soft); color: var(--reader-ink);
+  background: var(--code-ground, var(--reader-soft)); color: var(--code-ink, var(--reader-ink));
 }
+html[data-theme="warm"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
+  background: var(--code-ground, var(--reader-paper));
+}
+/* A dark code theme (--code-ground) needs a light caret, also on a light page. */
+.mdpress-inline-edit:is(.mdpress-inline-code, .mdpress-fence-open) .cm-cursor { border-left-color: var(--code-ink, var(--reader-link)); }
 :is(.mdpress-inline-code, .mdpress-fence-open) .cm-content:not(:has(> .md-block:first-child)) {
   box-sizing: border-box; padding: var(--code-head, 16px) 20px var(--code-foot, 16px);
   font-family: var(--mdpress-code-font, ui-monospace, monospace); font-size: .875em; line-height: 1.6; tab-size: 8 !important;
@@ -387,7 +392,7 @@ p.caption .mdpress-inline-edit .md-emphasis:is(:lang(zh), :lang(ja), :lang(ko)) 
 .mdpress-inline-edit :is(.md-block-code, .md-code-line) > .md-block-label {
   font-family: var(--mdpress-text-font, inherit);
   position: absolute; top: 9px; left: 19px; pointer-events: none;
-  font-size: var(--size-12); line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--reader-muted);
+  font-size: var(--size-12); line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--code-quiet, var(--reader-muted));
 }
 /* A table is edited where it stands, one cell at a time. */
 .mdpress-cell-edit { display: block; min-width: 0; }

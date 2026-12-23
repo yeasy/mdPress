@@ -474,7 +474,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
   overflow-wrap: anywhere; word-break: break-word;
 }
 .content pre {
-  background: var(--reader-soft); color: var(--reader-ink); padding: 16px 20px;
+  background: var(--code-ground, var(--reader-soft)); color: var(--code-ink, var(--reader-ink)); padding: 16px 20px;
   border: 1px solid var(--reader-line); border-radius: var(--corner-l); overflow-x: auto; margin: 1.25em 0; line-height: 1.6;
   font-size: .875em; white-space: pre; word-break: normal;
 }
@@ -487,7 +487,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
   content: attr(data-lang);
   position: absolute; top: 10px; left: 20px;
   font-size: var(--size-12); font-weight: 600; letter-spacing: 0.05em;
-  text-transform: uppercase; color: var(--reader-muted); pointer-events: none; z-index: 1;
+  text-transform: uppercase; color: var(--code-quiet, var(--reader-muted)); pointer-events: none; z-index: 1;
 }
 .code-wrapper[data-lang] > pre { padding-top: 36px; }
 .code-wrapper .copy-btn {
@@ -1022,10 +1022,11 @@ select:focus-visible {
 html:is([data-theme="dark"], [data-theme="warm"]) .content th { background: var(--reader-hover); }
 /* A book's own stylesheet may name a color outright instead of a --color-*. */
 html:is([data-theme="dark"], [data-theme="warm"]) :is(body, .main) { background: var(--reader-paper); color: var(--reader-ink); }
-/* The syntax colors bring a ground of their own. */
-html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var(--reader-soft); color: var(--reader-ink); }
+/* The syntax colors bring a ground of their own. Only that of a dark code theme
+   stays, as --code-ground: its light words need it on every page. */
+html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var(--code-ground, var(--reader-soft)); color: var(--code-ink, var(--reader-ink)); }
 /* Colored code keeps its contrast on the page's own green; its frame sets it apart. */
-html[data-theme="warm"] .content pre { background: var(--reader-paper); }
+html[data-theme="warm"] .content pre { background: var(--code-ground, var(--reader-paper)); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content :not(pre) > code { color: var(--reader-ink); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
 html[data-theme="dark"] .content .mermaid text,

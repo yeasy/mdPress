@@ -15,6 +15,28 @@ pre {
   overflow-x: auto;
 }
 
+/* Every block, with a language or without, stands on the ground of a dark code theme. */
+pre:has(> code) {
+  background-color: var(--code-ground, var(--color-code-bg));
+}
+
+pre code {
+  color: var(--code-ink, var(--color-text));
+}
+
+.code-block-header {
+  background-color: var(--code-ground, var(--color-bg-alt));
+  border-bottom-color: var(--code-line, var(--color-border));
+}
+
+.code-lang-label {
+  color: var(--code-quiet, var(--color-code-lang));
+}
+
+.code-block-wrapper:hover .code-copy-btn:not(:hover, .copied) {
+  color: var(--code-ink, var(--color-text));
+}
+
 /* Tables: the rounded wrapper owns the frame — no outer margin or per-cell
    borders inside it; keep the theme's accent header underline. */
 .table-wrapper table {

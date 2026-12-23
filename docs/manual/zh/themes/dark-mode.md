@@ -41,4 +41,4 @@ style:
   code_theme: github
 ```
 
-如果选择 `monokai` 或 `dracula`，两种模式都使用所选配色。其他配色在深色模式下搭配 `github-dark`。省略 `code_theme` 时使用书稿主题的默认值。[内置主题](builtin-themes.md)
+如果选择 `monokai`、`dracula`、`nord` 这类深色配色，浅色、护眼和深色模式都使用它的颜色和深色底。浅色配色在深色模式下搭配 `github-dark`。省略 `code_theme` 时使用书稿主题的默认值。[内置主题](builtin-themes.md)

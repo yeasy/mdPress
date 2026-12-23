@@ -37,31 +37,54 @@ func resolveCodeTheme(codeTheme string) string {
 }
 
 // darkCodeTheme returns the dark-mode counterpart of a configured code theme:
-// styles that are already dark (monokai, dracula) keep themselves, everything
-// else pairs with github-dark.
+// styles that are already dark (monokai, dracula, nord) keep themselves,
+// everything else pairs with github-dark.
 func darkCodeTheme(codeTheme string) string {
-	switch resolveCodeTheme(codeTheme) {
-	case "monokai":
-		return "monokai"
-	case "dracula":
-		return "dracula"
-	default:
-		return "github-dark"
+	if isDarkCodeTheme(codeTheme) {
+		return resolveCodeTheme(codeTheme)
 	}
+	return "github-dark"
+}
+
+// isDarkCodeTheme reports whether a code theme has light text on a dark ground.
+func isDarkCodeTheme(codeTheme string) bool {
+	return styles.Get(resolveCodeTheme(codeTheme)).Mode() == chroma.Dark
 }
 
 // HighlightCSSLight returns the light-mode syntax-highlighting stylesheet for
 // the given chroma style name (theme.CodeTheme), scoped to .chroma. Unknown
 // style names fall back to defaultCodeTheme.
+//
+// Under a dark code theme the tokens it leaves uncolored take its own text
+// color. They had the dark text color of the page, on the dark ground.
 func HighlightCSSLight(codeTheme string) string {
-	return scopeChromaRules(chromaCSS(resolveCodeTheme(codeTheme)), nil)
+	name := resolveCodeTheme(codeTheme)
+	css := scopeChromaRules(chromaCSS(name), nil)
+	if isDarkCodeTheme(name) {
+		css += ".chroma code { color: " + baseTextColor(name) + " }\n"
+	}
+	return css
+}
+
+// HighlightCSSGround names the ground and the text color of a dark code theme.
+// Pages with color modes of their own put every code block on that ground in
+// all of them, since the light tokens need it. A light code theme needs none.
+func HighlightCSSGround(codeTheme string) string {
+	name := resolveCodeTheme(codeTheme)
+	if !isDarkCodeTheme(name) {
+		return ""
+	}
+	ground := styles.Get(name).Get(chroma.Background).Background.String()
+	return ":root { --code-ground: " + ground + "; --code-ink: " + baseTextColor(name) +
+		"; --code-quiet: color-mix(in srgb, var(--code-ink) 75%, var(--code-ground))" +
+		"; --code-line: color-mix(in srgb, var(--code-ink) 18%, var(--code-ground)) }\n"
 }
 
 // HighlightCSSGreen puts code on the page's own color in the soft green scheme,
 // where its tokens keep their contrast. A dark code theme keeps its own
 // background: its light tokens are unreadable on a light one.
 func HighlightCSSGreen(codeTheme string) string {
-	if styles.Get(resolveCodeTheme(codeTheme)).Mode() == chroma.Dark {
+	if isDarkCodeTheme(codeTheme) {
 		return ""
 	}
 	return "html[data-theme=\"warm\"] .chroma { background-color: var(--color-background) }\n"
@@ -80,7 +103,7 @@ func HighlightCSSGreen(codeTheme string) string {
 func HighlightCSSDark(codeTheme string) string {
 	dark := darkCodeTheme(codeTheme)
 	var b strings.Builder
-	if base := darkBaseTextColor(dark); base != "" {
+	if base := baseTextColor(dark); base != "" {
 		scoped := make([]string, len(DarkModeSelectors))
 		for i, prefix := range DarkModeSelectors {
 			scoped[i] = prefix + " .chroma span"
@@ -94,9 +117,9 @@ func HighlightCSSDark(codeTheme string) string {
 	return b.String()
 }
 
-// darkBaseTextColor returns the base text color of a chroma style, used for
-// tokens the style leaves uncolored.
-func darkBaseTextColor(styleName string) string {
+// baseTextColor returns the base text color of a chroma style, used for tokens
+// the style leaves uncolored.
+func baseTextColor(styleName string) string {
 	style := styles.Get(styleName)
 	if entry := style.Get(chroma.Text); entry.Colour.IsSet() { //nolint:misspell // Colour is chroma's API name
 		return entry.Colour.String() //nolint:misspell // Colour is chroma's API name
@@ -125,6 +148,9 @@ func chromaCSS(styleName string) string {
 	css := buf.String()
 	css = strings.ReplaceAll(css, ".chroma"+mode, ".chroma")
 	css = strings.ReplaceAll(css, ".bg"+mode, ".bg")
+	// github-dark marks a line in solid gray, too bright for its keywords and
+	// strings. GitHub itself lets the ground through.
+	css = strings.ReplaceAll(css, ".hl { background-color: #6e7681 }", ".hl { background-color: #6e768166 }")
 	return css
 }
 

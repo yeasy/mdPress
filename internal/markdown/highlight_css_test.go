@@ -3,6 +3,9 @@ package markdown
 import (
 	"strings"
 	"testing"
+
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/styles"
 )
 
 // TestResolveCodeTheme tests the code theme name resolution and fallback.
@@ -38,6 +41,7 @@ func TestDarkCodeTheme(t *testing.T) {
 		{"", "github-dark"},
 		{"monokai", "monokai"},
 		{"dracula", "dracula"},
+		{"nord", "nord"},
 		{"solarized-light", "github-dark"},
 		{"no-such-style", "github-dark"},
 	}
@@ -138,5 +142,32 @@ func TestHighlightCSSGreen(t *testing.T) {
 		if got := HighlightCSSGreen(name) != ""; got != want {
 			t.Errorf("HighlightCSSGreen(%q) sets a background: %v, want %v", name, got, want)
 		}
+	}
+}
+
+// TestDarkCodeThemeGround: the light tokens of every dark code theme come with
+// its ground and its text color; light themes leave both to the page.
+func TestDarkCodeThemeGround(t *testing.T) {
+	dark := 0
+	for _, name := range styles.Names() {
+		style, ground, light := styles.Get(name), HighlightCSSGround(name), HighlightCSSLight(name)
+		if style.Mode() != chroma.Dark {
+			if ground != "" || strings.Contains(light, ".chroma code {") {
+				t.Errorf("light theme %s names a ground", name)
+			}
+			continue
+		}
+		dark++
+		ink := baseTextColor(name)
+		if !strings.Contains(ground, "--code-ground: "+style.Get(chroma.Background).Background.String()+";") ||
+			!strings.Contains(ground, "--code-ink: "+ink+";") || !strings.Contains(light, ".chroma code { color: "+ink+" }") {
+			t.Errorf("dark theme %s: ground %q", name, ground)
+		}
+	}
+	if dark < 10 {
+		t.Errorf("only %d dark themes", dark)
+	}
+	if css := HighlightCSSDark("github"); !strings.Contains(css, ".hl { background-color: #6e768166 }") {
+		t.Error("a marked line of github-dark should let the ground through")
 	}
 }

@@ -101,6 +101,7 @@
   /* The editor draws its caret and selection for a box in one piece. */
   .mdpress-divided.mdpress-divided :is(.cm-cursorLayer, .cm-selectionLayer) { display: none; }
   .mdpress-divided.mdpress-divided.mdpress-divided :is(.cm-content, .cm-line) { caret-color: var(--reader-link) !important; }
+  .mdpress-divided.mdpress-divided.mdpress-divided.mdpress-inline-code :is(.cm-content, .cm-line) { caret-color: var(--code-ink, var(--reader-link)) !important; }
   .mdpress-divided.mdpress-divided.mdpress-divided .cm-line::selection,
   .mdpress-divided.mdpress-divided.mdpress-divided .cm-line ::selection { background-color: color-mix(in srgb, var(--reader-link) 29%, transparent) !important; }
   html.two-pages #main-content .mdpress-inline-code .cm-content { white-space: pre-wrap; overflow-wrap: anywhere; }

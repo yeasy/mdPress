@@ -197,6 +197,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		screenType + "\n" +
 		markdown.HighlightCSSLight(thm.CodeTheme) + "\n" +
 		markdown.HighlightCSSDark(thm.CodeTheme) + "\n" +
+		markdown.HighlightCSSGround(thm.CodeTheme) + "\n" +
 		customCSS)
 
 	pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames, links)
