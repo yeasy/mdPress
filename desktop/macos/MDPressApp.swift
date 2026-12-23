@@ -6496,6 +6496,19 @@ extension Workspace {
             workspace.latestReadingPosition?.chapter == "second.html" && workspace.pageHistory.canGoBack
         }
         try await scroll(to: 0.55)
+        // Going on before the window has told of the page it shows leaves the
+        // history as it is.
+        let first = ReaderPage(id: "index.html", title: "index"), second = ReaderPage(id: "second.html", title: "second")
+        let late = ReaderPageHistory()
+        late.record(first, in: scratch)
+        late.record(second, in: scratch)
+        _ = late.back()
+        late.record(second, in: scratch)
+        precondition(late.canGoForward && !late.canGoBack, "A late word of the page left must not cut off Forward")
+        late.record(first, in: scratch)
+        late.record(second, in: scratch)
+        precondition(late.canGoBack && !late.canGoForward, "A page opened after arriving is recorded")
+
         workspace.goBack()
         try await wait("Back restores first scroll") {
             workspace.latestReadingPosition?.chapter == "index.html"

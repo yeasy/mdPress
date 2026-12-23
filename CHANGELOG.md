@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - A line of exactly 48 Chinese characters no longer wraps on Macs whose system font is slightly wider than usual, in a book, on a site and in the Markdown editor.
+- In the Mac app, going back right after going forward no longer loses the way forward or stays on the same page.
 
 ---
 
