@@ -8,7 +8,7 @@ mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹�
 
 从笔记里找回读过的那句话，把 PDF、网页和 EPUB 整理成章节。写好后，用同一份稿子生成可搜索的网站、单文件 HTML、PDF 和 EPUB。
 
-**[下载 Mac 版](https://github.com/yeasy/mdPress/releases/latest)** · [Windows](#windows) · [Linux](#linux) · [命令行](#命令行与浏览器) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [中文手册](docs/manual/zh/SUMMARY.md)
+**[下载 Mac 版](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)** · [Windows](#windows) · [Linux](#linux) · [命令行](#命令行与浏览器) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [中文手册](docs/manual/zh/SUMMARY.md)
 
 ![在 mdPress 原生 Mac 版阅读中文手册，左侧是目录，右侧是「在 Mac 上编辑和导出书稿」一章](docs/assets/screenshots/mac-reader-zh.png)
 
@@ -16,7 +16,13 @@ mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹�
 
 ## 写下第一句话
 
-1. **安装。** 在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `mdPress-macOS-` 开头的 ZIP：Apple 芯片的 Mac 选以 `-arm64.zip` 结尾的，Intel 芯片的选以 `-x86_64.zip` 结尾的。解压，把 **mdPress** 拖到「应用程序」并打开。需要 macOS 13 及以上版本。
+1. **安装。** 把下面这行粘贴到「终端」，就会装好 mdPress 并打开；以后更新也用这一行。需要 macOS 13 及以上版本。
+
+   ```sh
+   curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+   ```
+
+   也可以下载[磁盘映像](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)，打开后把 **mdPress** 拖到「应用程序」。首次打开时，macOS 会要求你[确认一次](docs/manual/zh/getting-started/installation.md#macos-桌面版)。
 2. **试写。** 选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。
 3. **分享。** 选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选好位置保存。把这个 HTML 文件发给朋友，对方用浏览器就能读。
 
@@ -51,11 +57,13 @@ mdpress serve --edit --open my-book
 
 ### Linux
 
-在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `linux_amd64.tar.gz` 结尾的文件（ARM64 选 `linux_arm64.tar.gz`）。解压后，在含有 `mdpress` 的目录打开终端。
+安装或更新 `mdpress` 命令，然后在浏览器里打开样书。
 
 ```sh
-./mdpress quickstart my-book --lang zh-CN
-./mdpress serve --edit --open my-book
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+mdpress quickstart my-book --lang zh-CN
+mdpress serve --edit --open my-book
 ```
 
 ### 改一句话，分享整本书
@@ -67,8 +75,7 @@ mdpress serve --edit --open my-book
 | 系统 | 导出命令 |
 | --- | --- |
 | Windows PowerShell | `.\mdpress.exe build my-book --format html` |
-| macOS（Homebrew） | `mdpress build my-book --format html` |
-| Linux | `./mdpress build my-book --format html` |
+| macOS（Homebrew）、Linux | `mdpress build my-book --format html` |
 
 [其他安装方式](docs/manual/zh/getting-started/installation.md) · [从空白文稿开始](docs/manual/zh/getting-started/quickstart.md)
 

@@ -4,17 +4,17 @@
 
 ## macOS desktop app
 
-mdPress needs macOS 13 or later. Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the ZIP for your Mac.
+mdPress needs macOS 13 or later. Paste this line into Terminal and press Return.
 
-| Mac | File |
-| --- | --- |
-| With an Apple chip | `mdPress-macOS-<version>-arm64.zip` |
-| With an Intel chip | `mdPress-macOS-<version>-x86_64.zip` |
-| Either, at twice the size | `mdPress-macOS-<version>.zip` |
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
 
-To see which chip your Mac has, choose **Apple menu → About This Mac**. Unzip the file, drag **mdPress** to **Applications**, and open it. No Homebrew or Xcode installation is needed.
+It downloads the latest version for your Mac’s chip, checks it against the published checksum, puts **mdPress** in **Applications**, and opens it. Run it again to update. Quit mdPress first.
 
-The Mac app has an ad hoc signature and is distributed without Apple notarization. Homebrew clears the download quarantine when it installs the app, so macOS opens it without a warning. With the ZIP, if macOS cannot verify the developer when you first open the app, check the source and integrity of your download. If you trust it, go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+To install by hand, open the [disk image](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg) and drag **mdPress** to **Applications**. It works on both kinds of Mac. The [latest release](https://github.com/yeasy/mdPress/releases/latest) also has ZIPs of half the size: `mdPress-macOS-<version>-arm64.zip` for an Apple chip and `mdPress-macOS-<version>-x86_64.zip` for an Intel chip.
+
+The Mac app has an ad hoc signature and is distributed without Apple notarization. Installed with the command above or with Homebrew, it opens without a warning. If you downloaded it yourself and macOS cannot verify the developer when you first open the app, check the source and integrity of your download. If you trust it, go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
 
 ### Read a book on macOS
 
@@ -23,6 +23,14 @@ Choose **File → Create from Sample…**, pick a location, and click **Create**
 ## Command-line tool
 
 **You can use the prebuilt command-line tool without installing Go.** Download the version for your computer, then open a terminal in the extracted folder to run it.
+
+On Linux, one line installs or updates the `mdpress` command in `~/.local/bin`.
+
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
+
+The steps below install it by hand.
 
 ### Download and build your first book
 

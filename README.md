@@ -8,7 +8,7 @@ mdPress is an open-source Markdown editor that turns a folder of research into a
 
 Find a passage in your notes. Turn PDFs, web pages, and EPUBs into chapters. Publish the same manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
 
-**[Download for Mac](https://github.com/yeasy/mdPress/releases/latest)** · [Windows](#windows) · [Linux](#linux) · [Command line](#command-line-and-browser) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [User manual](docs/manual/en/SUMMARY.md)
+**[Download for Mac](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)** · [Windows](#windows) · [Linux](#linux) · [Command line](#command-line-and-browser) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [User manual](docs/manual/en/SUMMARY.md)
 
 ![Editing the opening paragraph of “Along the river” in the Field Notes tab of the native Mac app](docs/assets/screenshots/mac-inline-edit.png)
 
@@ -16,7 +16,13 @@ Find a passage in your notes. Turn PDFs, web pages, and EPUBs into chapters. Pub
 
 ## Write your first sentence
 
-1. **Install.** Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the `mdPress-macOS-` ZIP ending in `-arm64.zip` for a Mac with an Apple chip, or in `-x86_64.zip` for one with an Intel chip. Unzip it, drag **mdPress** to **Applications**, and open it. It needs macOS 13 or later.
+1. **Install.** Paste this line into Terminal. It installs the app, or updates it, and opens it. It needs macOS 13 or later.
+
+   ```sh
+   curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+   ```
+
+   Prefer a download? Open the [disk image](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg) and drag **mdPress** to **Applications**. The first time, macOS asks you to [approve it](docs/manual/en/getting-started/installation.md#macos-desktop-app).
 2. **Write.** Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save.
 3. **Share.** Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose where to save it. Send that HTML file to a friend. All they need is a browser.
 
@@ -51,11 +57,13 @@ mdpress serve --edit --open my-book
 
 ### Linux
 
-Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the file ending in `linux_amd64.tar.gz` (`linux_arm64.tar.gz` for ARM64). Extract it and open a terminal in the folder containing `mdpress`.
+Install the `mdpress` command, or update it, then open the sample in your browser.
 
 ```sh
-./mdpress quickstart my-book
-./mdpress serve --edit --open my-book
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+mdpress quickstart my-book
+mdpress serve --edit --open my-book
 ```
 
 ### Change a line and share the book
@@ -67,8 +75,7 @@ Press Ctrl+C in the terminal to stop the preview. Run the command for your syste
 | System | Export command |
 | --- | --- |
 | Windows PowerShell | `.\mdpress.exe build my-book --format html` |
-| macOS with Homebrew | `mdpress build my-book --format html` |
-| Linux | `./mdpress build my-book --format html` |
+| macOS with Homebrew, Linux | `mdpress build my-book --format html` |
 
 [More ways to install](docs/manual/en/getting-started/installation.md) · [Start with a blank page](docs/manual/en/getting-started/quickstart.md)
 

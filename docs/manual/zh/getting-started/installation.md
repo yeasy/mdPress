@@ -4,17 +4,17 @@
 
 ## macOS 桌面版
 
-mdPress 需要 macOS 13 及以上版本。打开[最新发布页](https://github.com/yeasy/mdPress/releases/latest)，在 **Assets** 中下载适合你电脑的 ZIP。
+mdPress 需要 macOS 13 及以上版本。把下面这行粘贴到「终端」，按回车。
 
-| 电脑 | 文件 |
-| --- | --- |
-| Apple 芯片的 Mac | `mdPress-macOS-<版本>-arm64.zip` |
-| Intel 芯片的 Mac | `mdPress-macOS-<版本>-x86_64.zip` |
-| 两种都能用，体积大一倍 | `mdPress-macOS-<版本>.zip` |
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
 
-不确定是哪种芯片时，可以查看「苹果菜单 → 关于本机」。解压后，把 **mdPress** 拖进「应用程序」并打开。无需安装 Homebrew 或 Xcode。
+它会下载适合本机芯片的最新版，核对校验和，把 **mdPress** 装进「应用程序」并打开。更新时再运行一次即可。运行前请先退出 mdPress。
 
-原生 Mac 版使用临时签名，未经 Apple 公证。用 Homebrew 安装时会自动清除下载隔离标记，打开时 macOS 不再提示。用 ZIP 安装时，如果首次打开提示无法验证开发者，请先核对下载来源和完整性。确认可信后，在「系统设置 → 隐私与安全性」点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件和 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+也可以手动安装：下载[磁盘映像](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)，打开后把 **mdPress** 拖进「应用程序」。它适用于两种芯片的 Mac。[最新发布页](https://github.com/yeasy/mdPress/releases/latest)另有体积小一半的 ZIP：Apple 芯片选 `mdPress-macOS-<版本>-arm64.zip`，Intel 芯片选 `mdPress-macOS-<版本>-x86_64.zip`。
+
+原生 Mac 版使用临时签名，未经 Apple 公证。用上面的命令或 Homebrew 安装，打开时 macOS 不会提示。手动下载安装时，如果首次打开提示无法验证开发者，请先核对下载来源和完整性。确认可信后，在「系统设置 → 隐私与安全性」点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件和 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
 ### 在 Mac 上阅读书稿
 
@@ -23,6 +23,14 @@ mdPress 需要 macOS 13 及以上版本。打开[最新发布页](https://github
 ## 命令行版
 
 **使用预编译的命令行版无需安装 Go。** 下载适合你电脑的版本、解压，然后在终端中运行即可。
+
+在 Linux 上，一行命令就能安装或更新 `mdpress`，装在 `~/.local/bin`。
+
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
+
+下面是手动安装的步骤。
 
 ### 下载并生成第一本书
 
