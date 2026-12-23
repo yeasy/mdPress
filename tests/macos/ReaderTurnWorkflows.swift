@@ -170,7 +170,16 @@ struct ReaderTurnWorkflows {
         // Back in the page's own menu.
         try await mark(view)
         try require(await go(actions, ReadingPosition(chapter: "first.html")), "Turn once more")
-        view.goBack()
+        // WebKit can skip entries created by a script without a user gesture.
+        // Select the preceding entry explicitly, as in the history menu.
+        try await wait("the first chapter in the reader and its history") {
+            view.backForwardList.currentItem?.url.lastPathComponent == "first.html" &&
+                reported.last?.chapter == "first.html"
+        }
+        guard let previous = view.backForwardList.backList.last, previous.url.lastPathComponent == "last.html" else {
+            throw Failure("Unexpected chapter history: \(view.backForwardList.backList.map { $0.url.lastPathComponent })")
+        }
+        try require(view.go(to: previous) != nil, "Open the preceding history entry")
         try await wait("the page before") {
             view.url?.lastPathComponent == "last.html" && reported.last?.chapter == "last.html"
         }
