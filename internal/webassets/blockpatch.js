@@ -119,12 +119,139 @@
     } };
   }
 
+  // ---- The change on screen ----
+  // Text that changed on its own, because its file was saved elsewhere, should
+  // not jump: what is new or has moved fades in while the old fades out over
+  // it. The rest of the page stays as it is. All of it is laid out at once, so
+  // nothing that measures the page has to wait.
+  var fadeIn = 240, fadeOut = 180;
+  var fades = new WeakMap(); // content -> ends its fade under way
+  var stopsFade = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+
+  function settle(content) {
+    var end = fades.get(content);
+    if (end) end();
+  }
+
+  // The part of the window that shows the text.
+  function textWindow() {
+    var top = Math.max(0, document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0);
+    var view = { top: top, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+    var pages = document.getElementById('mdpress-leaves')?.getBoundingClientRect();
+    if (pages && pages.width) {
+      view = { top: Math.max(top, pages.top), bottom: Math.min(view.bottom, pages.bottom),
+        left: Math.max(0, pages.left), right: Math.min(view.right, pages.right) };
+    }
+    return view;
+  }
+  function inside(rect, view) {
+    return rect.width > 0 && rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom &&
+      rect.right > view.left && rect.left < view.right;
+  }
+
+  // Where every block is before the change, or null when nothing is to fade.
+  // An edit made on this page is on screen already.
+  function lookBefore(content, plan, old, next) {
+    if (document.hidden || !content.animate || content.querySelector(edited + ', .mdpress-title-field') ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    var unpaired = new Map();
+    var taken = new Set(plan.pairs);
+    old.forEach(function(entry, i) { if (!taken.has(i) && !unpaired.has(entry.key)) unpaired.set(entry.key, i); });
+    var view = textWindow();
+    var rects = plan.blocks.map(function(block) { return block && block.nodeType === 1 ? block.getBoundingClientRect() : null; });
+    // Everything on screen, also what the reader put between the blocks.
+    var seen = Array.from(content.children).filter(function(el) { return inside(el.getBoundingClientRect(), view); });
+    return {
+      view: view, rects: rects, seen: seen,
+      heights: seen.map(function(el) { return el.getBoundingClientRect().height; }),
+      top: seen.length ? seen[0].getBoundingClientRect().top : 0,
+      // The block each new one stands for: itself, or one with the same markup
+      // that is only loaded again.
+      from: next.map(function(entry, to) { return plan.pairs[to] >= 0 ? plan.pairs[to] : (unpaired.get(entry.key) ?? -1); })
+    };
+  }
+
+  // The old text exactly where it was on screen, without the blocks that
+  // stay. Those are only hidden: the space around a block depends on the ones
+  // beside it.
+  function oldText(content, plan, before, still) {
+    var players = 'iframe, video, audio, object, embed, canvas';
+    var layer = document.createElement('div'), page = document.createElement('div'), any = false;
+    before.seen.forEach(function(block, i) {
+      var at = plan.blocks.indexOf(block), copy;
+      var plays = block.matches(players) || block.querySelector(players);
+      // One that plays something would start again.
+      if (plays) {
+        copy = document.createElement('div');
+        copy.style.height = before.heights[i] + 'px';
+      } else copy = block.cloneNode(true);
+      if (plays || at < 0 || still.has(at)) copy.style.visibility = 'hidden';
+      else any = true;
+      copy.querySelectorAll('button').forEach(function(el) { el.remove(); });
+      [copy].concat(Array.from(copy.querySelectorAll('[id]'))).forEach(function(el) {
+        // A drawing refers to its own parts.
+        if (!el.closest('svg')) el.removeAttribute('id');
+      });
+      page.append(copy);
+    });
+    if (!any) return null;
+    var own = getComputedStyle(content), box = content.getBoundingClientRect(), view = before.view;
+    layer.className = 'mdpress-fade';
+    layer.inert = true;
+    layer.setAttribute('aria-hidden', 'true');
+    Object.assign(layer.style, { position: 'fixed', top: view.top + 'px', left: view.left + 'px', overflow: 'hidden',
+      width: view.right - view.left + 'px', height: view.bottom - view.top + 'px', pointerEvents: 'none' });
+    page.className = 'content';
+    Object.assign(page.style, { position: 'relative', left: box.left - view.left + 'px', boxSizing: 'border-box', width: box.width + 'px',
+      maxWidth: 'none', minWidth: '0', margin: '0', padding: '0 ' + own.paddingRight + ' 0 ' + own.paddingLeft });
+    layer.append(page);
+    (content.closest('.main-body') || document.body).append(layer);
+    page.style.top = before.top - page.firstChild.getBoundingClientRect().top + 'px';
+    return layer;
+  }
+
+  // Runs right before the changed page is drawn, once it is laid out and back
+  // at the reader's place.
+  function fade(content, plan, before, nodes) {
+    if (!content.isConnected || document.hidden || content.querySelector('.mdpress-inline-edit')) return;
+    var view = textWindow(), still = new Set(), arriving = new Set();
+    nodes.forEach(function(node, to) {
+      while (node && node.parentNode !== content) node = node.parentNode;
+      if (!node || node.nodeType !== 1) return;
+      var from = before.from[to], was = from >= 0 && before.rects[from], now = node.getBoundingClientRect();
+      if (was && Math.abs(was.top - now.top) < 3 && Math.abs(was.left - now.left) < 3 && Math.abs(was.height - now.height) < 3) still.add(from);
+      else if (inside(now, view)) arriving.add(node);
+    });
+    // Pages side by side divide a block between them, so there the old text
+    // has no single place to fade out from.
+    var layer = document.documentElement.classList.contains('two-pages') ? null : oldText(content, plan, before, still);
+    if (!layer && !arriving.size) return;
+    // Without the old text below it, the new one starts from faint.
+    var running = Array.from(arriving, function(node) {
+      return node.animate([{ opacity: layer ? 0 : .3, offset: 0 }], { duration: fadeIn, easing: 'ease-out' });
+    });
+    if (layer) running.push(layer.animate([{ opacity: 0, offset: 1 }], { duration: fadeOut, easing: 'ease-out', fill: 'forwards' }));
+    function end() {
+      if (fades.get(content) === end) fades.delete(content);
+      stopsFade.forEach(function(type) { window.removeEventListener(type, end, true); });
+      clearTimeout(timer);
+      running.forEach(function(animation) { animation.cancel(); });
+      if (layer) layer.remove();
+    }
+    var timer = setTimeout(end, Math.max(fadeIn, fadeOut) + 20);
+    // The old text cannot follow a reader who moves on.
+    stopsFade.forEach(function(type) { window.addEventListener(type, end, { capture: true, passive: true }); });
+    fades.set(content, end);
+  }
+
   // Puts contentHTML into content, keeping the blocks it shares with what was
   // built ({nodes, markup}). Returns the block the reader was following and
   // where its top was, so the caller can keep it there.
   window.__mdpressPatchContent = function(content, built, contentHTML, media) {
-    var next = parse(contentHTML);
-    var plan = pairBlocks(content, recorded(built), next, media);
+    settle(content);
+    var old = recorded(built), next = parse(contentHTML);
+    var plan = pairBlocks(content, old, next, media);
+    var before = lookBefore(content, plan, old, next);
     var held = placeHeld(content, plan);
     var nodes = next.map(function(entry, to) {
       var from = plan.pairs[to];
@@ -147,6 +274,10 @@
       if (node === at) at = at.nextSibling;
       else content.insertBefore(node, at);
     });
+    if (before) {
+      var frame = requestAnimationFrame(function() { fades.delete(content); fade(content, plan, before, nodes); });
+      fades.set(content, function() { cancelAnimationFrame(frame); fades.delete(content); });
+    }
     return held && { top: held.top, block: held.find(nodes) };
   };
 })();

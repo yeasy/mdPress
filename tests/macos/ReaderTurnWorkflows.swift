@@ -217,6 +217,31 @@ struct ReaderTurnWorkflows {
         let after = try await javascript(view, place) as? Int
         try require(abs((before ?? 0) - (after ?? 999)) <= 1, "The reader's place holds: \(before ?? 0), \(after ?? 0)")
         try require(try await isMarked(view), "The reader keeps its page")
+
+        // Words changed on screen fade in over the old ones. WebKit takes a
+        // window beyond the screen for hidden and draws no frames for it, so
+        // the page is told otherwise. Less motion shows the words at once.
+        built.append(try await rebuild("last.md") { $0.replacingOccurrences(of: "Paragraph 31 of", with: "Reworded 31 of") })
+        let fades = try await javascript(view, """
+            Object.defineProperty(document, 'hidden', {configurable: true, get: () => false});
+            window.requestAnimationFrame = draw => setTimeout(() => draw(performance.now()), 16);
+            const top = [...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith('Paragraph 31 ')).getBoundingClientRect().top;
+            window.__faded = [];
+            new MutationObserver(() => {
+                const old = [...document.querySelectorAll('.mdpress-fade .content > *')].filter(el => el.style.visibility !== 'hidden');
+                if (old.length) window.__faded.push(old.map(el => el.textContent.trim() + ' ' + Math.round(el.getBoundingClientRect().top - top)).join('|'));
+            }).observe(document.querySelector('.main-body'), {childList: true});
+            return !matchMedia('(prefers-reduced-motion: reduce)').matches;
+            """, world: .page) as? Bool == true
+        try require(await actions.showRebuilt(built[2]) != nil, "A paragraph on screen changed")
+        try await wait("the old words to fade out") {
+            (try? await javascript(view, "return window.__faded.length === \(fades ? 1 : 0) && !document.querySelector('.mdpress-fade');", world: .page)) as? Bool == true
+        }
+        if fades {
+            let old = try await javascript(view, "return window.__faded[0];", world: .page) as? String
+            try require(old == "Paragraph 31 of this chapter, long enough to read. 0", "Only the paragraph that changed fades, in its place: \(old ?? "nothing")")
+        }
+        _ = try await javascript(view, "delete document.hidden; delete window.requestAnimationFrame; return null;", world: .page)
         try require(await go(actions, ReadingPosition(chapter: "first.html")), "Turn in the rebuilt book")
         try require(try await javascript(view, "return document.querySelector('#main-content').textContent.includes('Added elsewhere.');") as? Bool == true,
                     "Other chapters come from the rebuilt book")
@@ -225,7 +250,7 @@ struct ReaderTurnWorkflows {
         let summary = book.appendingPathComponent("SUMMARY.md")
         try "# Summary\n\n- [Last](last.md)\n".write(to: summary, atomically: true, encoding: .utf8)
         built.append(try await engine.makePreview(book: book))
-        try require(await actions.showRebuilt(built[2]) == nil, "The page being read is gone")
+        try require(await actions.showRebuilt(built[3]) == nil, "The page being read is gone")
         try require(await go(actions, ReadingPosition(chapter: secondChapter)), "The old book is still whole")
     }
 

@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- When another program saves a file you are reading, in `mdpress serve` or on a book's pages in the Mac app, the text that changed or moved fades over to its new state in a quarter of a second. It used to change all at once. The rest of the page stays still, your own edits on the page do not fade, and with reduced motion the new text shows at once.
 - With two facing pages, a figure or table stays on one page with its caption and the short paragraph that leads up to it. A picture may be drawn a little smaller for that, and a table is divided only when one page has no room for it all. In a PDF, too, the paragraph before a figure with a caption is kept with it.
 - The two pages change at once. They used to slide, which stuttered in long chapters.
 - A mention of a figure or table (“see Table 3-2”) in the paragraph right before or after it is no longer a link. Mentions further away still are.

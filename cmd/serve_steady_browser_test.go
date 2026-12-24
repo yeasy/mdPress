@@ -26,6 +26,10 @@ const columnFitsFont = `(() => {
 	return wide === !!document.documentElement.style.getPropertyValue('--reader-character');
 })()`
 
+// fading tells whether text that changed on its own is fading in or out.
+const fading = `(!!document.querySelector('.mdpress-fade') || document.querySelector('#main-content').getAnimations({subtree:true})
+	.some(a => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)))`
+
 // steadyWatch notes, on every frame, where the text after the edited block is
 // and whether the typed word is on screen.
 const steadyWatch = `(() => {
@@ -37,6 +41,7 @@ const steadyWatch = `(() => {
 		const frame = Math.round(tail().getBoundingClientRect().top) + (
 			[...article.querySelectorAll('p, h2, li, td, pre, .cm-line')].some(shown) ? ' new' : ' old');
 		if (steady.frames.at(-1) !== frame) steady.frames.push(frame);
+		steady.faded ||= ` + fading + `;
 		requestAnimationFrame(note);
 	};
 	note();
@@ -143,6 +148,9 @@ func TestServeEditLeavesThePageStill(t *testing.T) {
 					(steady.picture.isConnected ? 0 : 100)`))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if faded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`steady.faded`)); err != nil || faded {
+					t.Errorf("an edit made on the page faded in again (%v)", err)
 				}
 				if replaced != 1 {
 					t.Errorf("one edit replaced %d blocks, want 1 (100 stands for the picture)", replaced)

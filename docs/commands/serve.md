@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Build a local preview site and start an HTTP server. `serve` is meant for iterative writing: when files change, mdpress rebuilds and refreshes the browser automatically.
+Build a local preview site and start an HTTP server. `serve` is meant for iterative writing: when files change, mdpress rebuilds and refreshes the browser automatically. Text that changed fades in, and the rest of the page stays still.
 
 ## Syntax
 
