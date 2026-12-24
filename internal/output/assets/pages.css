@@ -200,10 +200,6 @@
   html.two-pages .chapter-menu .page-toc-nav a.toc-depth-2 { padding-left: 12px; }
   html.two-pages .chapter-menu .page-toc-nav a.toc-depth-3 { padding-left: 24px; }
 }
-.page-header .header-more-menu > #mdpress-pages[aria-pressed=true]::after {
-  content: ""; width: 5px; height: 9px; margin-inline-start: auto; margin-inline-end: 3px;
-  border: solid var(--reader-link); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
-}
 /* Said once, in the free space of the header beside the tools. */
 .page-header .header-right:has(> .pages-hint) { position: relative; }
 .pages-hint {

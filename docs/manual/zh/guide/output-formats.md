@@ -101,7 +101,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 发布图书的网站可以加上自己的内容，不用改动书稿，也不用修改生成的页面。
 
-**加入自己的内容。**`output.head_html`、`output.sidebar_html` 和 `output.menu_html` 分别把原始 HTML 加在每个页面的 `<head>` 末尾、侧边栏书名上方和**更多**（⋯）菜单顶部。
+**加入自己的内容。**`output.head_html`、`output.sidebar_html` 和 `output.menu_html` 分别把原始 HTML 加在每个页面的 `<head>` 末尾、侧边栏书名上方和**更多**（⋯）菜单里工具一组的开头。
 
 **设置放在书稿之外。**把设置写进自己的文件，构建时传入。无论书稿有没有 `book.yaml`，这些设置都优先于书稿自己的设置：
 

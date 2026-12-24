@@ -1143,9 +1143,6 @@ html[data-theme="dark"] .content .mermaid .cluster rect { fill: var(--reader-sof
 }
 .theme-toggle button:hover { background: var(--reader-hover); color: var(--reader-ink); }
 .theme-toggle button.active { background: var(--reader-paper); color: var(--reader-link); box-shadow: 0 1px 3px var(--reader-shade); }
-.sidebar > .theme-toggle { display: flex; margin: 10px 16px 14px; }
-.sidebar > .theme-toggle button { flex: 1; min-height: 36px; }
-.sidebar > .theme-toggle svg { vertical-align: middle; }
 
 /* ===== Toolbar tooltip (site.js) ===== */
 .mdpress-tip {

@@ -6147,8 +6147,14 @@ private struct ReaderCommands: Commands {
                     .disabled(menuState?.canOrganizeProject != true)
                 Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
                     .disabled(menuState?.canOrganizeNotes != true)
+                Divider()
+                Button(words("Suggest Links…", "建议添加链接…"), action: workspace.suggestLinks)
+                    .disabled(menuState?.canSuggestLinks != true)
+                Button(words("Check Book…", "检查全书…"), action: workspace.checkBook)
+                    .disabled(menuState?.canSuggestLinks != true)
             }
-            .disabled(menuState?.canOrganizeProject != true && menuState?.canOrganizeNotes != true)
+            .disabled(menuState?.canOrganizeProject != true && menuState?.canOrganizeNotes != true &&
+                      menuState?.canSuggestLinks != true)
         }
 
         CommandGroup(replacing: .printItem) {
@@ -6193,9 +6199,52 @@ private struct ReaderCommands: Commands {
             }
             Button(words("Ask About Selection…", "就所选文字提问…")) { workspace.performSelectionAction(.ask) }
                 .disabled(menuState?.hasReaderTextSelection != true)
-            Button(menuState?.showsReaderNotes == true ? words("Hide Reading Notes", "隐藏阅读笔记")
-                   : words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
-                .disabled(menuState?.canUseReader != true)
+        }
+
+        CommandMenu(words("Go", "前往")) {
+            // ⌘[ and ⌘] go back and forward, and with ⇧ move between tabs,
+            // as in Safari and Xcode. Back first returns from a jump such as
+            // a Section Relations link, then steps back through pages.
+            Button(words("Back", "后退"), action: workspace.goBack)
+                .keyboardShortcut("[")
+                .disabled(menuState?.canToggleSidebar != true && menuState?.canReturnToReadingPosition != true)
+
+            Button(words("Forward", "前进"), action: workspace.goForwardInPages)
+                .keyboardShortcut("]")
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
+                .disabled(menuState?.canShowProjectBook != true)
+
+            Divider()
+
+            Button(ReaderShortcut.previousChapter.title) { workspace.turnChapter(-1) }
+                .keyboardShortcut(ReaderShortcut.previousChapter.key, modifiers: ReaderShortcut.previousChapter.modifiers)
+                .disabled(menuState?.canTurnChapters != true)
+
+            Button(ReaderShortcut.nextChapter.title) { workspace.turnChapter(1) }
+                .keyboardShortcut(ReaderShortcut.nextChapter.key, modifiers: ReaderShortcut.nextChapter.modifiers)
+                .disabled(menuState?.canTurnChapters != true)
+
+            Divider()
+
+            Button(words("Previous Document Tab", "上一个文档标签")) { workspace.showAdjacentPage(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Reopen Closed Document Tab", "重新打开关闭的文档标签"), action: workspace.reopenClosedPage)
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Divider()
+
+            Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
+                .keyboardShortcut("d")
+                .disabled(menuState?.canUseBookmarks != true)
         }
 
         CommandMenu("Markdown") {
@@ -6208,9 +6257,6 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
-            Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
-                .disabled(menuState?.canShowProjectBook != true)
-
             Button(menuState?.sidebarVisible == true ? words("Hide Sidebar", "隐藏侧栏") :
                    words("Show Sidebar", "显示侧栏"), action: workspace.toggleSidebar)
                 .keyboardShortcut("s", modifiers: [.command, .control])
@@ -6220,6 +6266,11 @@ private struct ReaderCommands: Commands {
                    words("Show Project Sidebar", "显示项目侧栏"), action: workspace.toggleProjectSidebar)
                 .disabled(menuState?.canToggleProjectSidebar != true)
 
+            Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
+                .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
+
+            Divider()
+
             Button(menuState?.showsMarkdownSource == true
                    ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")) {
                 workspace.toggleMarkdownMode()
@@ -6227,52 +6278,13 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut(ReaderShortcut.markdownMode.key)
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
-            Toggle(words("Readable Line Width", "舒适行宽"), isOn: $limitsLineLength)
-            Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
-            Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
-
-            Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
-                .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
-
-            // ⌘[ and ⌘] go back and forward, and with ⇧ move between tabs,
-            // as in Safari and Xcode. Back first returns from a jump such as
-            // a Section Relations link, then steps back through pages.
-            Button(words("Back", "后退"), action: workspace.goBack)
-                .keyboardShortcut("[")
-                .disabled(menuState?.canToggleSidebar != true && menuState?.canReturnToReadingPosition != true)
-
-            Button(words("Forward", "前进"), action: workspace.goForwardInPages)
-                .keyboardShortcut("]")
-                .disabled(menuState?.canToggleSidebar != true)
-
-            Button(ReaderShortcut.previousChapter.title) { workspace.turnChapter(-1) }
-                .keyboardShortcut(ReaderShortcut.previousChapter.key, modifiers: ReaderShortcut.previousChapter.modifiers)
-                .disabled(menuState?.canTurnChapters != true)
-
-            Button(ReaderShortcut.nextChapter.title) { workspace.turnChapter(1) }
-                .keyboardShortcut(ReaderShortcut.nextChapter.key, modifiers: ReaderShortcut.nextChapter.modifiers)
-                .disabled(menuState?.canTurnChapters != true)
-
-            Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
-                .keyboardShortcut("]", modifiers: [.command, .shift])
-                .disabled(menuState?.canToggleSidebar != true)
-
-            Button(words("Previous Document Tab", "上一个文档标签")) { workspace.showAdjacentPage(-1) }
-                .keyboardShortcut("[", modifiers: [.command, .shift])
-                .disabled(menuState?.canToggleSidebar != true)
-
-            Button(words("Reopen Closed Document Tab", "重新打开关闭的文档标签"), action: workspace.reopenClosedPage)
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(menuState?.canToggleSidebar != true)
-
-            Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
-                .keyboardShortcut("d")
-                .disabled(menuState?.canUseBookmarks != true)
-
-            Button(menuState?.showsBookmarks == true ? words("Hide Bookmarks", "隐藏书签") : words("Show Bookmarks", "显示书签")) {
-                workspace.toggleBookmarks()
+            Menu(words("Editor", "编辑器")) {
+                Toggle(words("Readable Line Width", "舒适行宽"), isOn: $limitsLineLength)
+                Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
+                Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
             }
-            .disabled(menuState?.canUseReader != true)
+
+            Divider()
 
             Button(menuState?.showsBookAssistant == true ? words("Hide Book Assistant", "隐藏读书助手")
                    : words("Show Book Assistant", "显示读书助手"), action: workspace.toggleBookAssistant)
@@ -6283,16 +6295,19 @@ private struct ReaderCommands: Commands {
                    : words("Show Section Relations", "显示本节关系"), action: workspace.toggleSectionRelations)
                 .disabled(menuState?.canUseReader != true)
 
-            Button(words("Suggest Links…", "建议添加链接…"), action: workspace.suggestLinks)
-                .disabled(menuState?.canSuggestLinks != true)
-
-            Button(words("Check Book…", "检查全书…"), action: workspace.checkBook)
-                .disabled(menuState?.canSuggestLinks != true)
-
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
                    words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
                 .keyboardShortcut("g", modifiers: [.command, .option])
                 .disabled(menuState?.canShowKnowledgeMap != true && menuState?.showsKnowledgeMap != true)
+
+            Button(menuState?.showsBookmarks == true ? words("Hide Bookmarks", "隐藏书签") : words("Show Bookmarks", "显示书签")) {
+                workspace.toggleBookmarks()
+            }
+            .disabled(menuState?.canUseReader != true)
+
+            Button(menuState?.showsReaderNotes == true ? words("Hide Reading Notes", "隐藏阅读笔记")
+                   : words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
+                .disabled(menuState?.canUseReader != true)
 
             Divider()
 

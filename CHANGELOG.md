@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- The **More** (⋯) menu of a site has two groups: how the page looks (theme, line spacing, two pages), then what to do with it (print, assistant settings). On phones the theme is there too, instead of in the sidebar.
+- The Mac app's **View** menu is shorter and in groups. Moving between pages, chapters and tabs, and adding a bookmark, are in a new **Go** menu; line numbers, Vim mode and line width under **View → Editor**; **Suggest Links** and **Check Book** under **File → Organize**; and **Show Reading Notes** moved from Edit to View, beside the bookmarks. Shortcuts are the same.
+- The Mac app's settings have an **Editing** page for autosave, line width, line numbers, Vim mode and version history. The default export format is under **General**. **Page Zoom** is no longer in the settings: use ⌘+, ⌘− and ⌘0.
 - Chinese, Japanese and Korean text has 44 characters to a line instead of 48, on sites and in the Mac app, so the start of the next line is easier to find. In the Mac app, Latin text narrows in proportion, and a length you chose under **Settings → Reading → Line Length** stays. On a site, set `--prose-measure` in custom CSS for longer lines.
 - On phones and tablets the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points, as Apple advises. The icons are as large as before.
 - On sites and in the Mac app, tables have rules between their rows only: no lines between columns, no frame, and no tint on every other row. Code in a table has no background, and in running text a lighter one.

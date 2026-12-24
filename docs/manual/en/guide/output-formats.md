@@ -104,7 +104,7 @@ With `site_url` set, every page also carries structured data (schema.org `Book`,
 
 A website that publishes books can add to them without changing the books or editing the generated pages.
 
-**Its own markup.** `output.head_html`, `output.sidebar_html` and `output.menu_html` add raw HTML at the end of each page's `<head>`, above the book's title in the sidebar, and at the top of the **More** (⋯) menu.
+**Its own markup.** `output.head_html`, `output.sidebar_html` and `output.menu_html` add raw HTML at the end of each page's `<head>`, above the book's title in the sidebar, and at the head of the tools in the **More** (⋯) menu.
 
 **Settings kept outside the book.** Put them in a file of your own and pass it to the build. They win over the book's settings, whether the book has a `book.yaml` or not:
 

@@ -107,11 +107,16 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   flex: none; width: 17px; height: 17px; color: var(--reader-tool);
 }
 .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) {
-  display: flex; align-items: center; gap: 2px; height: auto; margin: 0 0 4px; padding: 2px 2px 7px .6rem;
-  border: 0; border-bottom: 1px solid var(--reader-line); border-radius: 0; background: transparent;
+  display: flex; align-items: center; gap: 2px; height: auto; margin: 0; padding: 2px 2px 2px .6rem;
+  border: 0; border-radius: 0; background: transparent;
 }
-/* The two choices about how the page looks stand together. */
-.page-header .header-more-menu > .theme-toggle:has(+ .spacing-toggle) { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+/* Two pages is a choice about the look too: its icon stands under theirs. */
+.page-header .header-more-menu > #mdpress-pages { flex-direction: row-reverse; justify-content: space-between; padding-inline-end: 2px; }
+.page-header .header-more-menu > #mdpress-pages svg { box-sizing: border-box; width: 32px; height: 30px; padding: 7px 8px; border-radius: var(--corner-m); }
+.page-header .header-more-menu > #mdpress-pages[aria-pressed="true"] svg { background: var(--reader-soft); color: var(--reader-link); }
+/* Between how the page looks and what to do with it. */
+.header-more-menu > hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--reader-line); }
+.header-more-menu > hr:not(:has(~ :not([hidden]))) { display: none; }
 .header-more-menu > :is(.theme-toggle,.spacing-toggle)::before {
   content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem;
   color: var(--reader-ink); font-size: var(--size-14); white-space: nowrap;
@@ -289,6 +294,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .nav-toggle::after { inset: -7px -4px -7px -10px; } /* its row, from the edge of the sidebar */
   .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 44px; }
   .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button { width: 44px; height: 44px; }
+  .page-header .header-more-menu > #mdpress-pages svg { width: 44px; height: 44px; padding: 14px; }
   .header-languages > * { padding-block: .8rem; }
 }
 @media print {

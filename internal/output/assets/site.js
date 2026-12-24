@@ -2290,18 +2290,6 @@
     });
   })();
 
-  // A phone has no room for the theme in the toolbar; it heads the sidebar.
-  var themeSwitch = moreMenu && moreMenu.querySelector('.theme-toggle');
-  if (sidebar && themeSwitch && !readingPreview) {
-    var compactHeader = window.matchMedia('(max-width: 480px)');
-    function placeThemeSwitch() {
-      if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
-      else moreMenu.prepend(themeSwitch);
-    }
-    placeThemeSwitch();
-    compactHeader.addEventListener('change', placeThemeSwitch);
-  }
-
   function syncSidebarState() {
     if (!sidebar) return;
     var drawer = usesSidebarDrawer();
