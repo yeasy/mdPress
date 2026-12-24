@@ -8,6 +8,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.38.1] - 2026-12-24
+
+### Fixed
+
+- The one-line install command works on a Mac again. In a terminal set to UTF-8, as they are by default, it stopped with `unbound variable` before it downloaded anything, since v0.36.3.
+
+---
+
 ## [0.38.0] - 2026-12-24
 
 ### Added
@@ -2496,7 +2504,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.38.1...HEAD
+[0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/yeasy/mdpress/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/yeasy/mdpress/compare/v0.36.3...v0.37.0
