@@ -38,7 +38,7 @@ Line two
 
 You can also wrap Chinese or Japanese sentences over several lines of the source. No space appears where the lines meet, in every output format, when a line ends or the next one starts with a pause or stop such as ，or 。, or when a line of at least 30 Chinese characters runs on into the next. A shorter line, or one that is only a bold term, keeps the space that sets it apart from the next line. End it with a backslash to give it a line of its own.
 
-On web pages and in mdPress Desktop, Chinese lines end between words, so 数据 is never split over two lines. Paragraphs are justified: the breaks are chosen for the paragraph as a whole, and the space left in a line is spread between its characters. Where Chinese meets a Latin word or a number without a space, the page leaves a thin gap; copied text stays as you wrote it. See [Adjust Chinese line breaks and line length](../themes/custom-css.md#adjust-chinese-line-breaks-and-line-length).
+On web pages and in mdPress Desktop, Chinese lines end between words, so 数据 is never split over two lines. Paragraphs are justified: the breaks are chosen for the paragraph as a whole, and the space left in a line is spread between its characters. Where Chinese meets a Latin word or a number without a space, the page leaves a thin gap; copied text stays as you wrote it. See [Adjust Chinese line breaks and line length](../themes/custom-css.md#adjust-chinese-line-breaks-and-line-length). Two marks of punctuation side by side, such as `）：`, are closed up. On a phone the lines are left uneven instead: they hold too few characters to spread the space between. Table cells with more than a short label break between words too, so a table fits the page where it can.
 
 ### Emphasis and Strong Text
 

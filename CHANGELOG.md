@@ -12,10 +12,18 @@ All notable changes to this project will be documented in this file. The format 
 - With two facing pages, a figure or table stays on one page with its caption and the short paragraph that leads up to it. A picture may be drawn a little smaller for that, and a table is divided only when one page has no room for it all. In a PDF, too, the paragraph before a figure with a caption is kept with it.
 - The two pages change at once. They used to slide, which stuttered in long chapters.
 - A mention of a figure or table (“see Table 3-2”) in the paragraph right before or after it is no longer a link. Mentions further away still are.
+- Pages are easier on the eyes. Captions stand close to their figure and away from the next paragraph, also with two facing pages, where headings no longer sit right on the text below; the lines of facing pages stay level. Lines with a note or inline code are no taller than the others, and tables have a closed frame. English text has about 78 letters to a line instead of 90.
+- On a phone, Chinese text is no longer justified, which spread the few characters of a line unevenly.
+- With two facing pages, a table is divided between rows, its caption stays with the last row, and a line of code that goes on below is set in. A large table no longer leaves most of a page empty before it.
 
 ### Fixed
 
 - Clicking a paragraph on a site and then pressing a key, to copy for example, no longer draws a colored frame around it. The frame still shows where you are when you move between paragraphs with Tab or the arrow keys.
+- In Safari and the Mac app, tables with Chinese sentences ran out of the page, and the last column was cut off. Their cells now break between words.
+- In Safari and the Mac app, two marks of punctuation side by side, such as `）：`, no longer leave a wide gap.
+- Reading on into a long chapter with two facing pages could freeze the page for ten seconds or more, and some chapters were divided into pages again and again, which made turning stutter.
+- A line of Chinese that cannot be filled is no longer both spread out and short, and a long path in it may break after a slash. A paragraph of English with a word of Chinese in it is no longer justified.
+- Chinese titles in the sidebar break between words.
 - One swipe on a trackpad no longer turns the two facing pages twice.
 - With two facing pages, a picture drawn smaller to fit could have the pages divided again and again, which slowed down reading.
 

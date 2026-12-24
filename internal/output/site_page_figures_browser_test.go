@@ -140,3 +140,77 @@ func TestOneSwipeTurnsOnce(t *testing.T) {
 		t.Error("the pages take time to turn")
 	}
 }
+
+// TestPagesAreDividedOnce: without room for the footer on the last page, its
+// absence was taken for a change, and the chapter was divided into pages again
+// and again, which made turning stutter.
+func TestPagesAreDividedOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<h1 id="one">章</h1>`)
+	b.WriteString(strings.Repeat("<p>一行文字。</p>", 30))
+	run := openPages(t, b.String()+`<div id="end"></div>`)
+	got := run(`(async () => {
+		const leaves = document.getElementById('mdpress-leaves'), end = document.getElementById('end');
+		const wait = time => new Promise(done => setTimeout(done, time));
+		let divided = 0, full = 0;
+		new MutationObserver(changes => { divided += changes.filter(change => /page-odd|page-measure/.test(change.oldValue)).length; })
+			.observe(leaves, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
+		for (let i = 0; i < 45; i++) {
+			const p = document.createElement('p');
+			p.textContent = '一行文字。';
+			end.before(p);
+			mdpress.pages.changed();
+			await wait(40);
+			if (!document.documentElement.classList.contains('page-full')) continue;
+			full++;
+			// A picture that arrives has the pages looked at once more.
+			end.style.height = '3px';
+			await wait(150);
+			end.style.height = '';
+			await wait(150);
+			divided = 0;
+			await wait(400);
+			if (divided > 1) return 'divided ' + divided + ' times with nothing changed';
+			if (full > 1) break;
+		}
+		return full ? '' : 'the footer always had room';
+	})()`)
+	if got != "" {
+		t.Error(got)
+	}
+}
+
+// TestPagesKeepLinesLevel: captions and headings are drawn nearer to what they
+// belong to, and the text on both pages stays on the same lines.
+func TestPagesKeepLinesLevel(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<h1 id="one">章</h1>`)
+	row := "<tr><td>甲</td><td>乙</td></tr>"
+	for i := range 12 {
+		b.WriteString(strings.Repeat("<p class=\"text\">一行文字。</p>", i*5%7+2))
+		fmt.Fprintf(&b, `<h2 id="s%d">节</h2><p class="text">正文。</p><table><tbody>%s</tbody></table><p class="caption">表%d 取舍</p><p class="text">正文。</p>`, i, strings.Repeat(row, i%4+2), i+1)
+		b.WriteString(`<pre><code><span class="line">` + strings.Repeat("word ", 40) + "\n</span></code></pre>")
+	}
+	got := openPages(t, b.String())(`(() => {
+		const leaves = document.getElementById('mdpress-leaves'), top = leaves.getBoundingClientRect().top, found = [];
+		const line = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-line'));
+		for (const p of leaves.querySelectorAll('p.text')) {
+			const off = (p.getClientRects()[0].top - top) / line;
+			if (Math.abs(off - Math.round(off)) > .05) found.push('off the lines by ' + (off - Math.round(off)).toFixed(2));
+		}
+		let near = 0;
+		for (const caption of leaves.querySelectorAll('p.caption')) {
+			const box = caption.getClientRects()[0], table = caption.previousElementSibling.getBoundingClientRect(), next = caption.nextElementSibling.getClientRects()[0];
+			if (Math.abs(next.left - box.left) > box.width) continue;
+			near++;
+			if (box.top - table.bottom > line * 1.1 || next.top - box.bottom < line * .3) found.push('caption: ' + (box.top - table.bottom) + ' above, ' + (next.top - box.bottom) + ' below');
+		}
+		if (!near) found.push('no caption has text below it');
+		const code = leaves.querySelector('pre .line');
+		if (parseFloat(getComputedStyle(code).textIndent) >= 0) found.push('code that goes on below looks like a new line');
+		return found.slice(0, 4).join('; ');
+	})()`)
+	if got != "" {
+		t.Error(got)
+	}
+}

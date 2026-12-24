@@ -13,6 +13,9 @@ struct ReaderInlinePlaceWorkflows {
         "1. **先看清修复改了什么**。用 `git show 5be71d0` 查看原修复的差异，分清哪些是修复本身，哪些是主干上的其他改动。如果两边代码相差太大，或修复牵连过多前置改动，就用 `git cherry-pick --abort` 放弃这次拣选，改为在旧版上实现等效修复。",
         "- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
         "团队把服务部署到Kubernetes集群，用Prometheus采集指标，再由Grafana展示趋势。告警经Alertmanager分派给值班工程师，处理完毕后在Jira补充记录，方便下次Review时查阅，也便于新人了解SLO与Error Budget的由来。",
+        // Two marks of punctuation side by side are closed up, and a long path breaks after a slash.
+        "**一成不变**（Nothing Changes）：选好版本后不再主动升级（也不修补），遇到必须修补的漏洞（或重大变更）时，才手动迁移到《升级指南》（第二版）。迁移前先核对账本（ledger）、钱包（wallet），再通知各个站点。",
+        "站点在欧洲的两次升级都须由合规负责人加签，避开 `sites/site-eu/release/calendar.yaml` 中的冻结时段，每次全站放量完成后至少观察两天，再按 `sites/site-apac/release/deploy.lock.yaml` 的记录继续推进到下一个站点。",
         "Plain English prose keeps its lines as well, with `inline code`, **bold words** and a [link](https://example.com/address) that the page shows without its address, over two lines or more.",
         "## 先修主干再向后移植",
         "![图](p.png)\n\n*图 2-5 同一处入账缺陷*",

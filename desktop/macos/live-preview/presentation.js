@@ -138,6 +138,9 @@ const pageWords = StateField.define({
 // characters the page sets off from a Latin word or number beside them: the
 // browser's own gaps (text-autospace) are not quite where the page has them.
 const gapOnPage = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
+// Two marks of punctuation that the page closes up (phrase-pair in phrases.js).
+const pairOnPage = globalThis.CSS?.supports("text-spacing-trim", "trim-start") ? /$^/ :
+  /^(?:[，。、；：）》」』】〕〉][，。、；：）》」』】〕〉（《「『【〔〈]|[（《「『【〔〈][（《「『【〔〈])$/;
 // With compactSoftBreaks only a hard break ends a line of the page by itself.
 function pageLineEnds(markdown, lines, compactSoftBreaks) {
   const rows = Array.from(markdown.matchAll(compactSoftBreaks ? /(?<= {2}|\\)\n/g : /\n/g), match => match.index);
@@ -176,7 +179,10 @@ function pageLineEnds(markdown, lines, compactSoftBreaks) {
   const gaps = [];
   // The browser sets the gaps itself where the page has none of its own.
   for (let i = lines.plain ? lines.text.length : 1; i < lines.text.length; i++) {
-    if (starts.has(i) || !gapOnPage.test(lines.text.slice(i - 1, i + 1))) continue;
+    if (starts.has(i)) continue;
+    const beside = lines.text.slice(i - 1, i + 1);
+    if (pairOnPage.test(beside)) gaps.push({ at: shown.get(i).from, pair: true });
+    if (!gapOnPage.test(beside)) continue;
     const after = /\p{Script=Han}/u.test(lines.text[i - 1]);
     gaps.push({ at: shown.get(after ? i - 1 : i).from, after });
   }
@@ -1033,6 +1039,7 @@ const liveDecorations = StateField.define({
 const passageResized = StateEffect.define();
 const gapBefore = Decoration.mark({ class: "md-gap-before" });
 const gapAfter = Decoration.mark({ class: "md-gap-after" });
+const pairAfter = Decoration.mark({ class: "md-pair" });
 const pageLines = StateField.define({
   create: () => null,
   update: (ends, transaction) => transaction.docChanged || transaction.effects.some(effect => effect.is(passageResized)) ? null : ends,
@@ -1047,7 +1054,7 @@ const pageLines = StateField.define({
       return false;
     });
     if (open) return Decoration.none;
-    const decorations = lines.gaps.map(({ at, after }) => (after ? gapAfter : gapBefore).range(at, at + 1));
+    const decorations = lines.gaps.map(({ at, after, pair }) => (pair ? pairAfter : after ? gapAfter : gapBefore).range(at, at + 1));
     for (const { from, to, short, last } of lines.ends) {
       const widget = new LineEndWidget(short, last);
       decorations.push(from < to ? Decoration.replace({ widget }).range(from, to)
@@ -1075,6 +1082,7 @@ const passageMarkers = EditorView.baseTheme({
   "& .md-page-line, & .md-page-line :not(code)": { textAutospace: "no-autospace !important" },
   "& .md-gap-before": { marginInlineStart: ".125em" },
   "& .md-gap-after": { marginInlineEnd: ".125em" },
+  "& .md-pair": { marginInlineStart: "-.5em" },
   "& .md-page-line > *": { textAlignLast: "auto" },
   // Justification would add space beside the editor's own empty images. Out of
   // the line, they still tell the editor where the caret goes.

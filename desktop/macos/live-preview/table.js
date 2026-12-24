@@ -5,8 +5,8 @@ import { alignColumn, alignment, breakOf, cellAt, cellFrame, cellSource, cellsTy
 import { linesIn, readPage } from "./page.js";
 import { interaction, openedByClick } from "./presentation.js";
 
-// As in site.js: a run of Chinese or Japanese this long breaks between words.
-const longRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+// As in site.js: a cell with more than a short label breaks between words.
+const longRun = /[\p{Script=Han}，。、；：！？（）…]{9,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
 // The places in a cell's Markdown where the page marked that a line may end. The
 // Mac app's editor cannot ask the page's own script for them. Both
 // have the same Chinese characters, or this gives up.

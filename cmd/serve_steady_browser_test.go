@@ -287,7 +287,7 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 		}
 		return out;
 	})`
-	for _, width := range []int64{360, 390, 397, 430, 1280} {
+	for _, width := range []int64{360, 397, 500, 540, 1280} {
 		for _, block := range []string{"#main-content p", "#main-content li", "#main-content blockquote p"} {
 			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
@@ -331,8 +331,8 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 					t.Errorf("the block does not wrap: %q", read)
 				}
 				if chosen, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(
-					`!!document.querySelector(%q).parentElement.querySelector('.phrase-set')`, block))); err != nil || !chosen && width < 500 {
-					t.Errorf("the lines of the block were not chosen: %v", err)
+					`!!document.querySelector(%q).parentElement.querySelector('.phrase-set')`, block))); err != nil || chosen == (width <= 480) && width < 600 {
+					t.Errorf("lines are chosen for a page, but not on a phone: %v, %v", chosen, err)
 				}
 				if opened != read {
 					t.Errorf("opening the block moved its lines\n read %q\n open %q", read, opened)
@@ -394,7 +394,7 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 				for (let i = 0; i < node.length; i++) {
 					range.setStart(node, i); range.setEnd(node, i + 1);
 					const box = range.getBoundingClientRect();
-					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top, drawn]);
+					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top, drawn, box.right]);
 				}
 			}
 			return out;
@@ -402,7 +402,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		window.moved = () => {
 			const now = places(block), text = list => list.map(at => at[0]).join('');
 			if (text(now) !== text(before)) return 'shows ' + text(now);
-			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
+			// A letter's box can hold the gap before it, which the page has as a margin.
+			const at = now.findIndex((place, i) => Math.min(Math.abs(place[1] - before[i][1]), Math.abs(place[4] - before[i][4])) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
 			if (at >= 0) return text(now.slice(at, at + 8)) + ' by ' + (now[at][1] - before[at][1]).toFixed(1) + ', ' + (now[at][2] - before[at][2]).toFixed(1);
 			const other = now.findIndex((place, i) => place[3] !== before[i][3]);
 			if (other >= 0) return text(now.slice(other, other + 8)) + ' as ' + now[other][3] + ', not ' + before[other][3];

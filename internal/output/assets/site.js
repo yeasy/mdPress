@@ -1067,6 +1067,7 @@
     var scroller = sidebarNav.closest('.sidebar') || sidebarNav;
     var top = scroller.scrollTop;
     sidebarNav.innerHTML = menu.html;
+    mdpress.wrapPhrases(sidebarNav);
     if (menu.contents) sidebarNav.dataset.contents = menu.contents;
     else delete sidebarNav.dataset.contents;
     contentsRequest = null;
@@ -1355,12 +1356,18 @@
   }
   function folderOf(file) { return file.slice(0, file.lastIndexOf('/') + 1); }
 
-  function dressSection(section) {
-    if (window.__addCopyButtons) window.__addCopyButtons(section, true);
-    if (window.__wrapTables) window.__wrapTables(section, true);
-    if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
-    mdpress.wrapPhrases(section);
-    if (window.__measureBlocks) window.__measureBlocks(section, function() { return true; });
+  // Every section is changed before any is measured, and all are measured at
+  // once and in one column: a layout of a long chapter in pages takes long.
+  function dressSections(sections) {
+    sections.forEach(function(section) {
+      if (window.__addCopyButtons) window.__addCopyButtons(section, true);
+      if (window.__wrapTables) window.__wrapTables(section, true);
+      if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
+    });
+    leaves.classList.add('page-measure');
+    mdpress.wrapPhrases(sections);
+    if (window.__measureBlocks) window.__measureBlocks(leaves, function(el) { return sections.includes(el.closest('.content')); });
+    leaves.classList.remove('page-measure');
   }
 
   // Puts the other sections around the one being read. The caller lays out.
@@ -1381,7 +1388,7 @@
       if (before) mainContent.before(section); else leaves.append(section);
     });
     keepIdsApart();
-    beside.forEach(function(state, section) { dressSection(section); });
+    dressSections(Array.from(beside.keys()));
     ensureMermaid();
     document.dispatchEvent(new Event('mdpress-chapter'));
   }
@@ -1499,7 +1506,7 @@
         pages.changed(false);
         return;
       }
-      var changed = false;
+      var changed = [];
       beside.forEach(function(state, section) {
         var payload = chapter.payloads.get(fileOf(section));
         // A passage opened since is saved first, which rebuilds the book again.
@@ -1510,10 +1517,10 @@
         state.payload = payload;
         state.built = { nodes: Array.from(section.childNodes), markup: payload.contentHTML };
         if (new Set(files.map(folderOf)).size > 1) settleAddresses(section, addressOf(fileOf(section)));
-        dressSection(section);
-        changed = true;
+        changed.push(section);
       });
-      if (!changed) return;
+      if (!changed.length) return;
+      dressSections(changed);
       keepIdsApart();
       ensureMermaid();
       document.dispatchEvent(new Event('mdpress-chapter'));
@@ -3107,11 +3114,11 @@
     });
     addCopyButtons();
     // Table cells keep Chinese and Japanese phrases whole (word-break:
-    // keep-all in site.css). A run with no space or punctuation longer than
-    // this would hold its column wider than a phone, so that cell breaks
-    // inside the run: between words, or between characters where
+    // keep-all in site.css). Safari would not even end a line after a comma,
+    // and a table would run out of the page. A cell with more than a short
+    // label breaks between words, or between characters where
     // mdpress.wrapPhrases cannot tell them apart.
-    var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+    var longCJKRun = /[\p{Script=Han}，。、；：！？（）…]{9,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
     function markLongRunCells(root) {
       root.querySelectorAll('.content td, .content th').forEach(function(cell) {
         cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
@@ -3186,6 +3193,7 @@
     // the same way addCopyButtons() above handles the first page.
     wrapTables(document);
     mdpress.wrapPhrases(mainContent);
+    mdpress.wrapPhrases(sidebarNav);
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
     // Measures the blocks in root, or only those that includes accepts.

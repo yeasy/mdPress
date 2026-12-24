@@ -632,7 +632,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 // TestSiteProseMeasureIsCapped pins the reading measure on wide screens. The
 // content column grows to 1200px at 1920px viewports, and prose used to grow
 // with it — ~158 characters per line, double the readable range — while the
-// print-point theme size rendered body text at 14.7px. Prose now holds ~76ch;
+// print-point theme size rendered body text at 14.7px. Prose now holds ~66ch;
 // tables, code blocks and figures keep the full column, which is what
 // actually benefits from the width.
 func TestSiteProseMeasureIsCapped(t *testing.T) {
@@ -1255,8 +1255,9 @@ func TestSiteDarkModeMermaidIsNotAWhiteBlock(t *testing.T) {
 // TestSiteTableKeepsCJKPhrasesWhole: Chinese may break between any two
 // characters, so automatic table layout squeezed a column of two-character
 // labels to one character per line and split inline code such as 存款服务
-// across lines. Short phrases and code now stay whole; a cell with a run too
-// long for a phone still breaks between characters.
+// across lines. Short phrases and code now stay whole; a cell with more than a
+// short label breaks between words. Safari ends no line after a comma there, so
+// such a table ran out of the page.
 func TestSiteTableKeepsCJKPhrasesWhole(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
@@ -1313,7 +1314,7 @@ func TestSiteTableKeepsCJKPhrasesWhole(t *testing.T) {
 		t.Errorf("inline code in a table cell spans %d lines, want 1", r.Code)
 	}
 	if !r.LongRun || r.LabelRun {
-		t.Errorf("only the cell with a long unpunctuated run should fall back to normal breaking (long=%v, label=%v)", r.LongRun, r.LabelRun)
+		t.Errorf("only a cell with more than a short label should break between words (long=%v, label=%v)", r.LongRun, r.LabelRun)
 	}
 }
 

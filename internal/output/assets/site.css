@@ -241,7 +241,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-me
    both edges of the page are straight. The measure is worked out once, in the
    font of the text: ch in a heading or a code block is another length. */
 @property --measure { syntax: "<length>"; inherits: true; initial-value: 100vw; }
-.content { --measure: var(--prose-measure, 76ch); }
+.content { --measure: var(--prose-measure, 66ch); }
 .content > :not(.reader-bookmark-slot) { max-width: var(--measure); margin-inline: auto; }
 .content > .reader-bookmark-slot { margin-inline-end: max(0px, (100% - var(--measure)) / 2); }
 /* Code or a table that does not fit takes more of the column, to both sides,
@@ -355,7 +355,7 @@ body[data-reading-preview] .page-toc-nav a {
 /* Ideographs already fill their squares; tightening them makes them touch. */
 html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content h2 { font-size: 1.4em; font-weight: 650; line-height: 1.4; margin: 1.7em 0 .55em; color: var(--color-text, var(--reader-ink)); }
-.content h3 { font-size: 1.2em; margin: 1.6em 0 .5em; color: inherit; }
+.content h3 { font-size: 1.2em; font-weight: 650; margin: 1.6em 0 .5em; color: inherit; }
 /* From here down headings are the size of the text. Weight sets them apart,
    and the space tells what they belong to: wide above, narrow below. */
 .content :is(h4, h5, h6) { font-size: 1em; font-weight: 650; margin: 1.5em 0 .35em; color: inherit; }
@@ -393,6 +393,10 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content p { margin: .85em 0; }
 /* Leaves Chinese prose to be justified (reading.css). */
 :where(.content p) { text-align: left; }
+/* Raised figures and code in the text make no line taller than the others. */
+.content :is(sup, sub) { line-height: 0; }
+.content :not(pre) > :is(code, kbd, samp) { line-height: 1; }
+.content .alert > .alert-title { margin: 0 0 4px; }
 .content img { max-width: 100%; height: auto; border-radius: var(--corner-s); vertical-align: middle; }
 .content p:has(> img), .content p:has(> a > img) { text-align: center; }
 /* Only style a following paragraph as a caption when the image stands alone
@@ -422,6 +426,11 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 /* A reference jumps to the caption, which sits under its figure: stop with
    the figure in view above it. */
 .content p.caption[id] { scroll-margin-top: 60vh; }
+/* Near its figure, and away from the text on the other side. */
+.content p.caption { margin: .5em 0 1.6em; }
+.content :is(.table-scroll, table, .mermaid, .mermaid-diagram, .plantuml-diagram, .code-wrapper, pre):has(+ p.caption) { margin-bottom: .5em; }
+.content p.caption:has(+ :is(.table-scroll, table)):not(:is(.table-scroll, table) + *) { margin: 1.6em 0 .5em; }
+.content p.caption:not(:is(.table-scroll, table) + *) + :is(.table-scroll, table) { margin-top: .5em; }
 .content p.caption {
   text-align: center;
   font-size: var(--size-14);
@@ -472,12 +481,15 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
   background: var(--reader-hover); padding: .1em .32em; border-radius: var(--corner-s);
   font-family: "Fira Code", "Consolas", "Monaco", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace, -apple-system; font-size: .875em;
   overflow-wrap: anywhere; word-break: break-word;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 .content pre {
   background: var(--code-ground, var(--reader-soft)); color: var(--code-ink, var(--reader-ink)); padding: 16px 20px;
   border: 1px solid var(--reader-line); border-radius: var(--corner-l); overflow-x: auto; margin: 1.25em 0; line-height: 1.6;
   font-size: .875em; white-space: pre; word-break: normal;
 }
+/* Safari leaves the padding at the end of a justified line out of it. */
+.content .phrase-set code { -webkit-box-decoration-break: slice; box-decoration-break: slice; }
 .content pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; display: block; }
 
 /* ===== Code Block Copy Button ===== */
@@ -512,16 +524,19 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 .content td { text-wrap: balance; }
 /* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
    short label such as 规划 or `存款服务` is never split one character per
-   line. A cell whose run is too long for a phone (.cell-long-run, set by
-   site.js) breaks between words instead; inline code always stays whole. */
-.content th code, .content td code { overflow-wrap: normal; word-break: keep-all; }
+   line. A cell with more than a short label (.cell-long-run, set by site.js)
+   breaks between words instead, and has room for a few of them; inline code
+   always stays whole. */
+.content th code, .content td code, .content :is(th, td).phrase-wrapped.phrase-wrapped code { overflow-wrap: normal; word-break: keep-all; }
 .content :is(th, td).cell-long-run:not(.phrase-wrapped) { word-break: normal; }
+.content :is(th, td).cell-long-run { min-width: 9em; }
 /* Wide tables scroll sideways inside their wrapper instead of crushing the
    columns and shredding identifiers character by character on a phone. */
 /* Positioned, so the preview buttons in its cells are clipped with the rest
    and cannot widen the whole page on a phone. */
-.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; }
-.table-scroll > table { margin: 0; }
+.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; border: 1px solid var(--reader-line); border-radius: var(--corner-m); }
+/* The frame is drawn here: a table cuts off its own. */
+.table-scroll > table { margin: 0; border: 0; border-radius: 0; }
 .content th { background: var(--reader-soft); font-weight: 600; font-size: 1em; text-transform: none; letter-spacing: 0; color: var(--reader-muted); }
 .content tr:nth-child(even) { background: var(--reader-soft); }
 .content th:first-child, .content td:first-child { border-left: none; }

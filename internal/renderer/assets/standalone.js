@@ -605,11 +605,10 @@
       wrapper.appendChild(table);
     });
     // Cells keep Chinese and Japanese phrases whole (keep-all in
-    // standalone_web_reset.css). A run with no space or punctuation longer
-    // than this would hold its column wider than a phone, so that cell
-    // breaks inside the run: between words, or between characters where
-    // mdpress.wrapPhrases cannot tell them apart.
-    var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+    // standalone_web_reset.css). Safari would not even end a line after a
+    // comma, so a cell with more than a short label breaks between words, or
+    // between characters where mdpress.wrapPhrases cannot tell them apart.
+    var longCJKRun = /[\p{Script=Han}，。、；：！？（）…]{9,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
     document.querySelectorAll('.chapter-content td, .chapter-content th').forEach(function(cell) {
       cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
     });

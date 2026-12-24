@@ -135,7 +135,10 @@
     loose.clear();
     var above = new Set();
     blocks.forEach(function(el, i) {
-      if (el.matches('p.caption') && !(isFigure(blocks[i - 1]) && !above.has(blocks[i - 1])) && isFigure(blocks[i + 1])) above.add(blocks[i + 1]);
+      if (!el.matches('p.caption')) return;
+      var heads = !(isFigure(blocks[i - 1]) && !above.has(blocks[i - 1])) && isFigure(blocks[i + 1]);
+      if (heads) above.add(blocks[i + 1]);
+      el.classList.toggle('page-above', heads);
     });
     blocks.forEach(function(el, i) {
       if (!isFigure(el)) return;
@@ -175,18 +178,52 @@
     });
   }
 
+  function resetRow(row) {
+    row.classList.remove('page-row');
+    row.style.removeProperty('--page-row');
+    if (!row.className) row.removeAttribute('class');
+    if (!row.getAttribute('style')) row.removeAttribute('style');
+  }
+  function moveRow(row, room) {
+    row.classList.add('page-row');
+    row.style.setProperty('--page-row', room.toFixed(2) + 'px');
+  }
+  // Takes each row of a table that would end on the page after the one it
+  // starts on there as a whole. Moving one moves all below it, which is worked
+  // out here: a long table has many, and laying it out for each takes long.
+  function moveRows(el) {
+    var origin = content.getBoundingClientRect().top, down = 0, moved = false;
+    var rows = Array.from(el.querySelectorAll('tr'), function(row) {
+      var boxes = Array.from(row.getClientRects()), height = boxes.reduce(function(sum, box) { return sum + box.height; }, 0);
+      return { row: row, height: height, top: boxes.length ? pageAt(boxes[0]) * tall + boxes[0].top - origin : 0 };
+    });
+    rows.forEach(function(it) {
+      if (!it.height || it.row.classList.contains('page-row')) return;
+      var room = tall - (it.top + down) % tall;
+      if (room < 1 || it.height <= room + 1 || it.height > tall * .4) return;
+      moveRow(it.row, room);
+      down += room;
+      moved = true;
+    });
+    return moved;
+  }
+
   function settleHeights(blocks) {
     blocks.forEach(function(el) { if (el.style.getPropertyValue('--page-shrink')) el.style.removeProperty('--page-shrink'); });
     var heights = blocks.map(function(el) { return el.getBoundingClientRect().height; });
     // A table too wide for the page has smaller type, and only when that is
     // not enough does it break its words.
     var tables = Array.from(content.querySelectorAll('.table-scroll')), wide = tables;
-    tables.forEach(function(el) { el.classList.remove('page-narrow', 'page-narrowest'); });
-    ['page-narrow', 'page-narrowest'].forEach(function(narrow) {
+    tables.forEach(function(el) { el.classList.remove('page-narrow', 'page-narrowest', 'page-broken'); });
+    content.querySelectorAll('.page-row').forEach(resetRow);
+    ['page-narrow', 'page-narrowest', 'page-broken'].forEach(function(narrow) {
       wide = wide.filter(function(el) { return el.scrollWidth > el.clientWidth + 1; });
       wide.forEach(function(el) { el.classList.add(narrow); });
     });
-    if (tables.some(function(el) { return el.classList.contains('page-narrow'); })) {
+    // Code that stays on one page shows which of its lines go on below.
+    var code = blocks.filter(function(el, i) { return el.matches('pre, .code-wrapper') && heights[i] < tall * .5; });
+    blocks.forEach(function(el) { el.classList.toggle('page-hang', code.includes(el)); });
+    if (code.length || tables.some(function(el) { return el.classList.contains('page-narrow'); })) {
       blocks.forEach(function(el, i) { heights[i] = el.getBoundingClientRect().height; });
     }
     // What has fewer lines cannot be divided without leaving one alone.
@@ -196,7 +233,7 @@
     blocks.forEach(function(el, i) {
       var text = el.matches(running);
       setPad(el, blocks[i + 1], heights[i]);
-      el.classList.remove('page-start', 'page-split');
+      el.classList.remove('page-start', 'page-split', 'page-near');
       // Short blocks stay whole. A long one may go on over the page.
       el.classList.toggle('page-whole', !text && heights[i] < tall * .5 || text && heights[i] < line * divisible && !el.matches('ul, ol, dl'));
     });
@@ -210,19 +247,26 @@
   // knows what belongs to a figure. And a block that does not fit moves to the
   // next page and can leave a hole: a picture is then drawn a little smaller,
   // and a table or code without a caption goes on over the page instead.
+  // Every change has the browser lay out all that follows. In a long chapter
+  // that took seconds, so what is still far off waits outside the page.
   function settleBreaks(blocks) {
+    var ahead = 12, shown = Math.min(blocks.length, 48);
+    blocks.forEach(function(el, i) { if (i >= shown) el.classList.add('page-later'); });
     for (var changes = 0, at = 0, most = Math.max(24, blocks.length); changes < most; changes++) {
       var origin = content.getBoundingClientRect().top;
       var next = -1;
       for (var i = Math.max(1, at); i < blocks.length; i++) {
+        if (shown < blocks.length && i >= shown - ahead) {
+          for (var until = Math.min(blocks.length, shown + 48); shown < until; shown++) blocks[shown].classList.remove('page-later');
+        }
         var before = lastBox(blocks[i - 1]);
         // A block divided between pages does not fill the first of them to the
         // last line, so what is left of it needs another space below.
         var rest = blocks[i - 1].getClientRects().length > 1 ? (before.bottom - origin) % line : 0;
         if (rest > .5 && rest < line - .5) {
-          blocks[i - 1].style.setProperty('--page-pad', (line - rest + linesAbove(blocks[i]) * line).toFixed(2) + 'px');
+          repad(blocks[i - 1], line - rest + linesAbove(blocks[i]) * line);
         } else if (blocks[i - 1].getClientRects().length > 1 && !blocks[i - 1].matches(running)) {
-          blocks[i - 1].style.setProperty('--page-pad', (opensSection(blocks[i]) ? 0 : line) + 'px');
+          repad(blocks[i - 1], opensSection(blocks[i]) ? 0 : line);
         }
         // Not every browser keeps two lines of a paragraph together.
         var parts = blocks[i].getClientRects();
@@ -240,8 +284,25 @@
           })[0];
           if (torn) { torn.classList.add('page-whole'); next = i; break; }
         }
+        if (safari && parts.length > 1 && blocks[i].matches('table, .table-scroll, div') && moveRows(blocks[i])) { next = i; break; }
         var box = firstBox(blocks[i]);
         if (pageAt(box) <= pageAt(before)) continue;
+        // The caption of a divided table takes the last row along.
+        if (blocks[i].matches('p.caption') && blocks[i - 1].classList.contains('page-split')) {
+          var rows = blocks[i - 1].querySelectorAll('tr'), row = rows[rows.length - 1];
+          if (rows.length > 2 && !row.classList.contains('page-row')) {
+            moveRow(row, origin + tall - lastBox(row).top);
+            next = i - 1;
+            break;
+          }
+        }
+        // Safari keeps the space above a block that starts a page by itself.
+        var low = box.top - origin;
+        if (low > line * .5 && low < line * 1.5 && !opensSection(blocks[i]) && !blocks[i].classList.contains('page-start')) {
+          blocks[i].classList.add('page-start');
+          next = i;
+          break;
+        }
         if (opensSection(blocks[i]) && !pageStarter(blocks[i]).classList.contains('page-start')) {
           pageStarter(blocks[i]).classList.add('page-start');
           next = i;
@@ -259,12 +320,14 @@
         if (hole < tall * .3) continue;
         var el = blocks[block], head = firstBox(el).top - firstBox(blocks[moved]).top + line;
         var space = hole - head - (together.get(el) || 0), height = el.getBoundingClientRect().height;
+        // A table with a caption is divided when more than half a page would
+        // stay empty: between facing pages all of it is still in view.
         // A tall drawing is not marked as whole, but no browser divides it.
         var drawing = isDrawing(el);
         if (!drawing && !el.classList.contains('page-whole') || el.dataset.pageSettled) continue;
         el.dataset.pageSettled = '';
         if (drawing && space >= height * .6 && space >= line * 5) shrink(el, blocks[block + 1], Math.floor((space - line * 1.5) / line) * line);
-        else if (!drawing && (!together.has(el) || loose.has(el) && hole > tall * .5) && space >= line * 5) {
+        else if (!drawing && (!together.has(el) || (loose.has(el) || el.matches('table, .table-scroll')) && hole > tall * (loose.has(el) || pageAt(before) % 2 === 0 ? .5 : .7)) && space >= line * 5) {
           el.classList.replace('page-whole', 'page-split');
           tied.delete(el);
         }
@@ -276,12 +339,30 @@
       if (next < 0) break;
       at = Math.max(0, next - 1);
     }
-    blocks.forEach(function(el) { delete el.dataset.pageSettled; });
+    blocks.forEach(function(el) {
+      delete el.dataset.pageSettled;
+      el.classList.remove('page-later');
+      if (!el.className) el.removeAttribute('class');
+    });
+  }
+  // Headings and captions are drawn a little nearer to what they belong to,
+  // unless they start a page: that would show at the foot of the one before.
+  function bringNear(blocks) {
+    var top = content.getBoundingClientRect().top;
+    blocks.filter(function(el) {
+      return (el.matches('p.caption') || isHeading(el) && el.tagName !== 'H1') && firstBox(el).top - top > line * .5;
+    }).forEach(function(el) { el.classList.add('page-near'); });
+  }
+  // Setting even the same space has the page laid out again.
+  function repad(el, space) {
+    space = space.toFixed(2) + 'px';
+    if (el.style.getPropertyValue('--page-pad') !== space) el.style.setProperty('--page-pad', space);
   }
 
   function clear() {
-    content.querySelectorAll('.page-start, .page-split, .page-whole, .page-narrow, [style*="--page-"]').forEach(function(el) {
-      el.classList.remove('page-start', 'page-split', 'page-whole', 'page-narrow', 'page-narrowest');
+    content.querySelectorAll('.page-row').forEach(resetRow);
+    content.querySelectorAll('.page-start, .page-split, .page-whole, .page-narrow, .page-hang, .page-above, .page-near, [style*="--page-"]').forEach(function(el) {
+      el.classList.remove('page-start', 'page-split', 'page-whole', 'page-narrow', 'page-narrowest', 'page-broken', 'page-hang', 'page-above', 'page-near');
       el.style.removeProperty('--page-pad');
       el.style.removeProperty('--page-shrink');
       if (!el.className) el.removeAttribute('class');
@@ -323,10 +404,11 @@
     var blocks = blocksOf(), heights = settleHeights(blocks);
     content.classList.remove('page-measure');
     settleBreaks(blocks);
+    bringNear(blocks);
     // What was drawn smaller has another height now. Taken for a change, it
     // would have the pages divided again and again.
     blocks.forEach(function(el, i) { if (el.style.getPropertyValue('--page-shrink')) heights[i] = el.getBoundingClientRect().height; });
-    measured = signature(heights);
+    measured = signature(heights.filter(function(_, i) { return !isFoot(blocks[i]); }));
     settleEnd(blocks);
     // Safari may divide the text otherwise once something follows it.
     columns = lastPage(blocks) + 1;
@@ -382,6 +464,8 @@
     document.dispatchEvent(new Event('mdpress-pages'));
   }
 
+  // The footer is only there when the last page has room for it.
+  function isFoot(el) { return el.matches('.page-foot'); }
   function signature(heights) {
     return [column, tall, line].concat(heights.map(Math.round)).join();
   }
@@ -409,7 +493,7 @@
     if (content.querySelector(editing)) { keepWriting(); return false; }
     content.classList.add('page-measure');
     layAnew();
-    var now = signature(blocksOf().map(function(el) { return el.getBoundingClientRect().height; }));
+    var now = signature(blocksOf().filter(function(el) { return !isFoot(el); }).map(function(el) { return el.getBoundingClientRect().height; }));
     content.classList.remove('page-measure');
     content.scrollLeft = spread * step;
     return now !== measured;

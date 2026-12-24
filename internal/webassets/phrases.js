@@ -11,7 +11,7 @@
   var segmenter = null;
   try { segmenter = new Intl.Segmenter('zh', { granularity: 'word' }); } catch (_) { /* Lines break between characters. */ }
 
-  var blocks = 'p, li, dt, dd, h1, h2, h3, h4, h5, h6, figcaption, summary, span[data-mdpress-inline], .cell-long-run, .toc-link, .nav-title';
+  var blocks = 'p, li, dt, dd, h1, h2, h3, h4, h5, h6, figcaption, summary, span[data-mdpress-inline], .cell-long-run, .toc-link, .nav-title, .nav-chapter';
   // Text that belongs to another block, or is not running text.
   var inner = 'address, article, aside, blockquote, details, div, dl, dt, dd, figure, figcaption, h1, h2, h3, h4, h5, h6, li, ' +
     'ol, p, pre, section, summary, table, ul, span[data-mdpress-inline], .katex-display';
@@ -34,6 +34,12 @@
   var digit = /\p{Nd}$/u;
   var ordinal = /^第?[零〇一二两三四五六七八九十百千万几半]+$/;
   var gap = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
+  // Of two marks of punctuation side by side, one blank half too many: ）：
+  // Chrome closes that up by itself (text-spacing-trim), Safari and Firefox do not.
+  var pair = window.CSS && CSS.supports('text-spacing-trim', 'trim-start') ? /$^/ :
+    /^(?:[，。、；：）》」』】〕〉][，。、；：）》」』】〕〉（《「『【〔〈]|[（《「『【〔〈][（《「『【〔〈])$/;
+  // Traditional Chinese has some of these marks in the middle of their square.
+  var hant = /^zh-(?:hant|tw|hk|mo)\b/i;
   // Words of one character that lean on the word before (数据的, 容器中) ...
   var trailing = /^[的地得了着过们吗呢吧啊呀嘛么之等里中上下内外后前时]$/;
   var society = /(?:委员|基金)$/;
@@ -135,16 +141,16 @@
   }
 
   // A mark lets a line end, sets Chinese off from a Latin word or number, or
-  // both. Browsers put no text-autospace gap across a <wbr>, and Safari puts
+  // closes up two marks of punctuation. Browsers put no text-autospace gap across a <wbr>, and Safari puts
   // uneven ones, so a prepared block has the marks' gaps alone.
-  function markAt(ends, spaced) {
+  function markAt(ends, spaced, closed) {
     var line = ends ? document.createElement('wbr') : '';
     var mark = line;
-    if (spaced) {
+    if (spaced || closed) {
       mark = document.createElement('span');
       mark.append(line);
     }
-    mark.className = spaced ? 'phrase-break phrase-gap' : 'phrase-break';
+    mark.className = closed ? 'phrase-break phrase-gap phrase-pair' : spaced ? 'phrase-break phrase-gap' : 'phrase-break';
     return mark;
   }
 
@@ -166,17 +172,20 @@
     var read = readBlock(block);
     var kana = read.text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu);
     // A short paragraph fits a line even on a phone; larger headings may not.
-    if (read.text.length < (block.matches('p, li, dd, span') ? 16 : 8) || !/\p{Script=Han}{2}/u.test(read.text) || (kana && kana.length * 20 > read.text.length)) return;
+    var pairs = !hant.test((block.closest('[lang]') || block).lang || '') && read.text.split('').some(function(mark, i) { return i && pair.test(read.text[i - 1] + mark); });
+    if (read.text.length < (block.matches('p, li, dd, span') ? 16 : 8) && !pairs || !/\p{Script=Han}{2}/u.test(read.text) || (kana && kana.length * 20 > read.text.length)) return;
+    // A word or two of Chinese in a text of another language.
+    if ((read.text.match(/\p{Script=Latin}{2,}/gu) || []).length > read.text.match(/\p{Script=Han}/gu).length) return;
     var ends = new Set(phraseBreaks(read.text)), marks = [];
     for (var i = 1; i < read.text.length; i++) {
-      var spaced = gap.test(read.text.slice(i - 1, i + 1));
-      if (spaced || ends.has(i)) marks.push({ at: i, ends: ends.has(i), spaced: spaced });
+      var beside = read.text.slice(i - 1, i + 1), spaced = gap.test(beside), closed = pairs && pair.test(beside);
+      if (spaced || closed || ends.has(i)) marks.push({ at: i, ends: ends.has(i), spaced: spaced, closed: closed });
     }
     // From the end, so that the offsets before stay true.
     for (var j = read.pieces.length - 1; j >= 0; j--) {
       var piece = read.pieces[j];
       while (marks.length && marks[marks.length - 1].at >= piece.start) {
-        var next = marks.pop(), mark = markAt(next.ends, next.spaced);
+        var next = marks.pop(), mark = markAt(next.ends, next.spaced, next.closed);
         if (next.at > piece.start && piece.node.nodeType === 3) piece.node.splitText(next.at - piece.start).before(mark);
         else piece.node.before(mark);
       }
@@ -221,7 +230,7 @@
   var spread = .15;  // TeX's stretch ratio 1;
   var tight = .12;   // up to here no break of last resort is looked for;
   var loosest = .28; // a line that needs more
-  var eased = .22;   // gets this much, and ends short of the edge.
+  var eased = .05;   // gets hardly any, and ends short of the edge.
   var opening = /[\p{Ps}\p{Pi}]/u;
 
   // Where a line may end: at a mark, at a space, or inside a formula or code.
@@ -251,7 +260,7 @@
         if (spaced || mark) part.breaks.push({ at: i, room: room, before: place(part.last), after: here, spaced: spaced, mark: mark });
       }
       if (character === atom) insideAtom(place(i).node).forEach(function(pair) {
-        part.breaks.push({ at: i, room: room, before: pair[0], after: pair[1], spaced: true, inside: true, penalty: 150 });
+        part.breaks.push({ at: i, room: room, before: pair[0], after: pair[1], spaced: true, inside: true, penalty: pair[2] || 150 });
       });
       if (stretches.test(character)) room++;
       part.last = i;
@@ -259,7 +268,8 @@
     return { text: read.text, parts: parts, place: place };
   }
 
-  // A formula may break after a relation, and inline code at its spaces.
+  // A formula may break after a relation, and inline code at its spaces. Rather
+  // than leave a line far from full, a long path or name breaks after a mark in it.
   function insideAtom(node) {
     var pairs = [];
     if (node.matches('.katex')) {
@@ -269,6 +279,10 @@
       for (var space of node.textContent.matchAll(/(?<=\S)\s+(?=\S)/g)) {
         pairs.push([{ node: node.firstChild, offset: space.index - 1 }, { node: node.firstChild, offset: space.index + space[0].length }]);
       }
+      for (var mark of node.textContent.matchAll(/(?<=[^\s/._-]{3}[/._-])[^\s/._-]{3}/g)) {
+        pairs.push([{ node: node.firstChild, offset: mark.index - 1 }, { node: node.firstChild, offset: mark.index }, node.textContent[mark.index - 1] === '/' ? 300 : 500]);
+      }
+      pairs.sort(function(a, b) { return a[1].offset - b[1].offset; });
     }
     return pairs;
   }
@@ -456,7 +470,7 @@
           point.left = box.left;
           point.wide = point.mark && opening.test(layout.text[point.at]) ? box.width : 0;
           point.right = point.spaced ? boxAt(point.before).right
-            : point.left - (point.mark.localName === 'span' ? layout.size / 8 : 0);
+            : point.left - (point.mark.localName !== 'span' ? 0 : point.mark.matches('.phrase-pair') ? -layout.size / 2 : layout.size / 8);
         });
       });
       layout.worst = choose(layout);
@@ -524,16 +538,18 @@
     found.slice(0, firstScreens(found)).forEach(function(block) { if (!block.closest('table')) wrapBlock(block); });
   }
 
-  // wrapPhrases prepares the Chinese blocks in root, root itself included.
+  // wrapPhrases prepares the Chinese blocks in root, root itself included, or
+  // in each of several roots.
   // Blocks done before are done again, so it can follow any change. A page
   // about to be shown fromStart needs only its first screens at once: the rest
   // follows a few blocks at a time, before the reader can get there.
   function wrapPhrases(root, fromStart) {
     if (!segmenter || !root) return;
-    var found = Array.from(root.querySelectorAll(blocks));
-    if (root.nodeType === 1 && root.matches(blocks)) found.unshift(root);
+    var roots = [].concat(root), found = roots.flatMap(function(root) {
+      return (root.nodeType === 1 && root.matches(blocks) ? [root] : []).concat(Array.from(root.querySelectorAll(blocks)));
+    });
     if (!fromStart) {
-      if (root.querySelector('.phrase-break')) found.forEach(unwrapBlock);
+      if (roots.some(function(root) { return root.querySelector('.phrase-break'); })) found.forEach(unwrapBlock);
       wrapBlocks(found);
       return;
     }
