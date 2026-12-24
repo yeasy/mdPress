@@ -793,10 +793,13 @@ select:focus-visible {
 /* A heading or passage that a jump or the editor hands the focus to is not a
    control: the page has already scrolled to it, so it needs no ring. */
 .content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }
-/* The paragraph that holds the prose's one tab stop is the exception: the
-   reader reached it with Tab or the arrow keys and has to see where they are,
-   in edit mode too. A code block or table that scrolls is a tab stop as well. */
-.content p[data-reader-paragraph]:focus-visible,
+/* A paragraph clicked to read or select in needs none either, though the
+   browser would show one at the next key press. */
+.content p[data-reader-paragraph]:focus { outline: none; }
+/* A paragraph reached with Tab or the arrow keys is the exception: the reader
+   has to see where they are, in edit mode too. A code block or table that
+   scrolls is a tab stop as well. */
+.content p[data-reader-paragraph][data-reader-keyboard]:focus-visible,
 .content [data-mdpress-scroll]:focus-visible {
   outline: 2px solid var(--reader-link);
   outline-offset: 3px;

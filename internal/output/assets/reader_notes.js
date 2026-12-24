@@ -509,8 +509,19 @@
       } else return;
       refresh(false); document.dispatchEvent(new CustomEvent('reader-notes-change'));
     });
+    // A paragraph clicked to read or select in shows no focus ring, even once a
+    // key is pressed; one reached with Tab or the arrow keys does.
+    let byKey = false;
+    const ring = p => {
+      for (const el of document.querySelectorAll('[data-reader-keyboard]')) if (el !== p) el.removeAttribute('data-reader-keyboard');
+      p?.setAttribute('data-reader-keyboard', '');
+    };
+    document.addEventListener('pointerdown', () => { byKey = false; ring(null); }, true);
     document.addEventListener('focusin', e => {
       if (!e.target.matches?.('p[data-reader-paragraph]') || !siblings(e.target).length) return;
+      // Coming back to the window focuses the same paragraph again: it keeps its ring.
+      if (byKey) ring(e.target);
+      else if (!e.target.hasAttribute('data-reader-keyboard')) ring(null);
       for (const p of siblings(e.target)) if (p.hasAttribute('data-reader-paragraph')) p.tabIndex = p === e.target ? 0 : -1;
     });
     function markFor(target) { return target.closest?.('mark.reader-mark[data-reader-note][role="button"]'); }
@@ -520,11 +531,12 @@
     });
     document.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229) return;
+      byKey = e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey;
       const p = e.target, sel = window.getSelection();
       if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
         const paragraphs = shown.flatMap(s => s.paragraphs);
         const neighbor = paragraphs[paragraphs.indexOf(p) + (e.key === 'ArrowDown' ? 1 : -1)];
-        if (neighbor?.getClientRects().length) { e.preventDefault(); clear(); neighbor.focus(); }
+        if (neighbor?.getClientRects().length) { e.preventDefault(); clear(); byKey = true; neighbor.focus(); byKey = false; }
         return;
       }
       if (p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {

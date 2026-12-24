@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Clicking a paragraph on a site and then pressing a key, to copy for example, no longer draws a colored frame around it. The frame still shows where you are when you move between paragraphs with Tab or the arrow keys.
 - One swipe on a trackpad no longer turns the two facing pages twice.
 - With two facing pages, a picture drawn smaller to fit could have the pages divided again and again, which slowed down reading.
 
