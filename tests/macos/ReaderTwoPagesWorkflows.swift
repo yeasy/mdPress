@@ -387,7 +387,7 @@ struct ReaderTwoPagesWorkflows {
         try await wait("the page to turn") {
             (try? await javascript(view, "return document.querySelector('.page-folio').textContent;")) as? String != before
         }
-        // Let the slide end.
+        // Let what follows a turn end.
         try await Task.sleep(for: .milliseconds(350))
     }
 

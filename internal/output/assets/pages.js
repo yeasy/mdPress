@@ -16,7 +16,7 @@
   var spread = 0, count = 1, columns = 1;   // the spread shown, how many, and their pages
   var column = 0, step = 0, tall = 0, line = 0;
   var place = null;                         // the text at the top of the spread the reader turned to
-  var frame = null, sliding = 0, measured = '', waiting = 0, resumes = 0, slid = 0;
+  var frame = null, measured = '', waiting = 0, resumes = 0;
   var followed = false, moved = 0, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
   var afresh = false;                       // whether the section is to be shown from its start
@@ -60,8 +60,8 @@
 
   // ---- Dividing the chapter into pages ----
 
-  function blocksOf() {
-    return Array.from(content.querySelectorAll(':scope > .content > *')).filter(function(el) {
+  function blocksOf(section) {
+    return Array.from(section ? section.children : content.querySelectorAll(':scope > .content > *')).filter(function(el) {
       return !el.matches('.page-nav, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden]') && el.getClientRects().length;
     });
   }
@@ -103,7 +103,80 @@
     content.style.removeProperty('display');
     if (!content.getAttribute('style')) content.removeAttribute('style');
   }
+  // Any block but text can have a caption, below it or above.
+  function isFigure(el) { return !!el && !el.matches(running + ', h1, hr, .page-foot'); }
+  function isDrawing(el) {
+    return el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
+  }
+  // The space a block takes: a whole number of lines.
+  function linesOf(el, height) { return Math.ceil((height + (el.matches(running) ? -1 : line * .4)) / line) * line; }
+
+  function setPad(el, next, height) {
+    var pad = Math.max(0, linesOf(el, height) - height);
+    if (pad && next && !isHeading(el)) pad += linesAbove(next) * line;
+    el.style.setProperty('--page-pad', pad.toFixed(2) + 'px');
+  }
+  // Draws a picture smaller, by a height for the drawing itself.
+  function shrink(el, next, height) {
+    el.style.setProperty('--page-shrink', height.toFixed(2) + 'px');
+    setPad(el, next, el.getBoundingClientRect().height);
+  }
+
+  // A figure or table stands on one page with its caption and the short
+  // paragraph that leads up to it. tied has the blocks that stay with the next
+  // one. together has the figures that go on one page with their caption, and
+  // the space it takes below them: only what is longer than a page is divided.
+  // loose has those that leave no room for the text before them.
+  var tied = new Set(), together = new Map(), loose = new Set();
+  function holds(el) { return isHeading(el) || tied.has(el); }
+  function tieFigures(blocks, heights) {
+    tied.clear();
+    together.clear();
+    loose.clear();
+    var above = new Set();
+    blocks.forEach(function(el, i) {
+      if (el.matches('p.caption') && !(isFigure(blocks[i - 1]) && !above.has(blocks[i - 1])) && isFigure(blocks[i + 1])) above.add(blocks[i + 1]);
+    });
+    blocks.forEach(function(el, i) {
+      if (!isFigure(el)) return;
+      var near = function(at) { return blocks[at] && blocks[at].parentNode === el.parentNode ? blocks[at] : null; };
+      var first = i, last = i, next = near(i + 1), before;
+      if (above.has(el)) tied.add(blocks[first = i - 1]);
+      else if (next && next.matches('p.caption')) last = i + 1;
+      var captioned = first < last || !!el.querySelector('figcaption, caption'), group = first;
+      before = near(first - 1);
+      if (before && before.matches('p:not(.caption)') && before.matches(running) && heights[first - 1] < line * 5.5 &&
+          (captioned || (isDrawing(el) || el.matches('table, .table-scroll')) && /[:：]\s*$/.test(before.textContent))) tied.add(blocks[--first]);
+      if (!captioned) return;
+      while (near(first - 1) && isHeading(blocks[first - 1])) first--;
+      var sizeFrom = function(from) {
+        for (var size = 0, at = from; at <= last; at++) {
+          size += linesOf(blocks[at], heights[at]) + (at > from && !isHeading(blocks[at - 1]) ? linesAbove(blocks[at]) * line : 0) + (blocks[at].tagName === 'H1' ? 2 * line : 0);
+        }
+        return size;
+      };
+      var size = sizeFrom(first);
+      // Without room for all of it, the caption comes before the text.
+      if (size > tall + 1 && tied.has(blocks[group - 1]) && sizeFrom(group) <= tall + 1) {
+        tied.delete(blocks[group - 1]);
+        loose.add(el);
+        size = sizeFrom(group);
+      }
+      var over = Math.ceil((size - tall) / line - .01) * line;
+      if (over > 0) {
+        // A picture can be drawn a little smaller to leave room for the text.
+        var art = isDrawing(el) && el.querySelector('img, svg'), drawn = art ? art.getBoundingClientRect().height : 0;
+        if (drawn - over < drawn * .6 || !drawn) return;
+        shrink(el, blocks[i + 1], drawn - over);
+      }
+      el.classList.add('page-whole');
+      if (last > i) tied.add(el);
+      together.set(el, last > i ? linesOf(next, heights[last]) : 0);
+    });
+  }
+
   function settleHeights(blocks) {
+    blocks.forEach(function(el) { if (el.style.getPropertyValue('--page-shrink')) el.style.removeProperty('--page-shrink'); });
     var heights = blocks.map(function(el) { return el.getBoundingClientRect().height; });
     // A table too wide for the page has smaller type, and only when that is
     // not enough does it break its words.
@@ -121,25 +194,22 @@
     items.forEach(function(el, i) { el.classList.toggle('page-whole', sizes[i] < line * divisible); });
     content.querySelectorAll(':scope > .page-start').forEach(function(el) { el.classList.remove('page-start'); });
     blocks.forEach(function(el, i) {
-      var text = el.matches(running), next = blocks[i + 1];
-      var full = Math.ceil((heights[i] + (text ? -1 : line * .4)) / line) * line;
-      var pad = Math.max(0, full - heights[i]);
-      if (pad && next && !isHeading(el)) pad += linesAbove(next) * line;
-      el.style.setProperty('--page-pad', pad.toFixed(2) + 'px');
+      var text = el.matches(running);
+      setPad(el, blocks[i + 1], heights[i]);
       el.classList.remove('page-start', 'page-split');
-      el.style.removeProperty('--page-shrink');
       // Short blocks stay whole. A long one may go on over the page.
       el.classList.toggle('page-whole', !text && heights[i] < tall * .5 || text && heights[i] < line * divisible && !el.matches('ul, ol, dl'));
     });
+    tieFigures(blocks, heights);
     return heights;
   }
 
   // The browser fills the pages and keeps to the rules for where one may end:
   // never after a heading, and no single line of a paragraph alone. Two things
-  // are left to do. Not every browser keeps headings with their text. And a
-  // block that does not fit moves to the next page and can leave a hole: a
-  // picture is then drawn a little smaller, and a table or code goes on over
-  // the page instead.
+  // are left to do. Not every browser keeps headings with their text, and none
+  // knows what belongs to a figure. And a block that does not fit moves to the
+  // next page and can leave a hole: a picture is then drawn a little smaller,
+  // and a table or code without a caption goes on over the page instead.
   function settleBreaks(blocks) {
     for (var changes = 0, at = 0, most = Math.max(24, blocks.length); changes < most; changes++) {
       var origin = content.getBoundingClientRect().top;
@@ -177,24 +247,27 @@
           next = i;
           break;
         }
-        if (isHeading(blocks[i - 1]) && !pageStarter(blocks[i - 1]).classList.contains('page-start') && before.top - origin > line) {
+        if (holds(blocks[i - 1]) && !pageStarter(blocks[i - 1]).classList.contains('page-start') && before.top - origin > line) {
           var first = i - 1;
-          while (first > 0 && isHeading(blocks[first - 1]) && pageAt(firstBox(blocks[first - 1])) === pageAt(before)) first--;
+          while (first > 0 && holds(blocks[first - 1]) && pageAt(firstBox(blocks[first - 1])) === pageAt(before)) first--;
           if (firstBox(blocks[first]).top - origin > line) { pageStarter(blocks[first]).classList.add('page-start'); next = first; break; }
         }
-        // The headings that moved along with the block.
+        // The headings and the text that moved along with the block.
         var moved = i, block = i;
-        while (block < blocks.length - 1 && isHeading(blocks[block])) block++;
+        while (block < blocks.length - 1 && holds(blocks[block]) && !together.has(blocks[block])) block++;
         var hole = origin + tall - before.bottom;
         if (hole < tall * .3) continue;
         var el = blocks[block], head = firstBox(el).top - firstBox(blocks[moved]).top + line;
-        var space = hole - head, height = el.getBoundingClientRect().height;
+        var space = hole - head - (together.get(el) || 0), height = el.getBoundingClientRect().height;
         // A tall drawing is not marked as whole, but no browser divides it.
-        var drawing = el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
+        var drawing = isDrawing(el);
         if (!drawing && !el.classList.contains('page-whole') || el.dataset.pageSettled) continue;
         el.dataset.pageSettled = '';
-        if (drawing && space >= height * .6 && space >= line * 5) el.style.setProperty('--page-shrink', Math.floor((space - line * 1.5) / line) * line + 'px');
-        else if (!drawing && space >= line * 5) el.classList.replace('page-whole', 'page-split');
+        if (drawing && space >= height * .6 && space >= line * 5) shrink(el, blocks[block + 1], Math.floor((space - line * 1.5) / line) * line);
+        else if (!drawing && (!together.has(el) || loose.has(el) && hole > tall * .5) && space >= line * 5) {
+          el.classList.replace('page-whole', 'page-split');
+          tied.delete(el);
+        }
         else continue;
         pageStarter(blocks[moved]).classList.remove('page-start');
         next = moved;
@@ -240,18 +313,20 @@
     step = 2 * (column + 2 * space.margin);
     [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line], ['--page-top', space.top],
       ['--page-room', space.height], ['--page-width', space.width]].forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
-    var spot = sliding ? null : place;
+    var spot = place;
     opened = null;
-    stopSliding();
     content.classList.add('page-measure');
     content.classList.remove('page-odd');
     layAnew();
     root.classList.remove('one-page', 'page-next', 'page-full');
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
     var blocks = blocksOf(), heights = settleHeights(blocks);
-    measured = signature(heights);
     content.classList.remove('page-measure');
     settleBreaks(blocks);
+    // What was drawn smaller has another height now. Taken for a change, it
+    // would have the pages divided again and again.
+    blocks.forEach(function(el, i) { if (el.style.getPropertyValue('--page-shrink')) heights[i] = el.getBoundingClientRect().height; });
+    measured = signature(heights);
     settleEnd(blocks);
     // Safari may divide the text otherwise once something follows it.
     columns = lastPage(blocks) + 1;
@@ -287,7 +362,6 @@
   function leave() {
     root.removeAttribute('data-pages-wait');
     if (!active) return;
-    stopSliding();
     active = false;
     var spot = place && find(place), from = spread - startOf(section());
     // One column shows the section being read alone.
@@ -462,29 +536,11 @@
     return Math.max(0, Math.min(count - 1, Math.floor(pageAt(box || target.getBoundingClientRect()) / 2)));
   }
 
-  function stopSliding() {
-    cancelAnimationFrame(sliding);
-    clearTimeout(slid);
-    sliding = 0;
-  }
-
-  function show(to, slide) {
-    stopSliding();
+  // The pages change at once. Moving or fading a whole chapter costs the
+  // browser a drawing of it per frame, and a turn is too frequent to wait for.
+  function show(to) {
     spread = Math.max(0, Math.min(count - 1, to));
-    var end = spread * step, start = content.scrollLeft;
-    if (!slide || Math.abs(end - start) < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      content.scrollLeft = end;
-    } else {
-      var began = 0, lasts = 220;
-      sliding = requestAnimationFrame(function move(now) {
-        began = began || now;
-        var t = Math.min(1, (now - began) / lasts);
-        content.scrollLeft = start + (end - start) * (1 - Math.pow(1 - t, 3));
-        sliding = t < 1 ? requestAnimationFrame(move) : 0;
-      });
-      // A window that is covered draws no frames.
-      slid = setTimeout(function() { stopSliding(); content.scrollLeft = end; }, lasts + 100);
-    }
+    content.scrollLeft = spread * step;
     number();
     if (!held) root.removeAttribute('data-pages-wait');
   }
@@ -518,11 +574,11 @@
 
   // The first and the last spread with something of a section on them.
   function startOf(el) {
-    var first = blocksOf().find(function(block) { return el.contains(block); });
+    var first = blocksOf(el)[0];
     return first ? Math.floor(pageAt(firstBox(first)) / 2) : 0;
   }
   function endOf(el) {
-    var last = blocksOf().filter(function(block) { return el.contains(block) && !block.matches('.page-foot'); }).pop();
+    var last = blocksOf(el).filter(function(block) { return !block.matches('.page-foot'); }).pop();
     return last ? Math.floor(pageAt(lastBox(last)) / 2) : 0;
   }
 
@@ -532,7 +588,7 @@
   function turn(way) {
     if (!active) return false;
     if (spread + way >= 0 && spread + way < count) {
-      go(spread + way, true);
+      go(spread + way);
       return true;
     }
     // The rest of the chapter may have arrived since the page was shown.
@@ -543,9 +599,8 @@
     chapter.click();
     return true;
   }
-  function go(to, slide) {
-    show(to, slide);
-    // The boxes are where they will be; only the scroll is under way.
+  function go(to) {
+    show(to);
     remember();
     turned();
   }
@@ -557,26 +612,42 @@
 
   // ---- What moves the pages ----
 
-  // One swipe or one notch of a wheel turns one page. The momentum that
-  // follows a swipe only ever slows down; a new swipe is faster again.
-  var pulled = 0, spent = false, quiet = 0, before = 0, spentAt = 0;
+  // One swipe or one notch of a wheel turns the pages once, however long its
+  // momentum goes on. The next one is told by a pause, by the other direction,
+  // or by a pull that grows again after the last one had died down. A single
+  // stronger event tells nothing: the browser puts several into one when it is
+  // busy. Neither does a gap between two that waited for the page.
+  var pulled = 0, spent = 0, spentAt = 0, made = 0, seen = 0, most = 0, least = 0, growing = 0, steady = 0, size = 0;
   function onWheel(e) {
     if (!active || e.ctrlKey || e.metaKey) return;
     if (scrollsItself(e.target, e.deltaX, e.deltaY)) return;
     e.preventDefault();
     var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (e.deltaMode) delta *= 40;
-    clearTimeout(quiet);
-    quiet = setTimeout(function() { pulled = 0; spent = false; before = 0; }, 140);
-    var harder = Math.abs(delta) >= before && Math.abs(delta) > 20;
-    before = Math.abs(delta);
-    if (spent && !(harder && Date.now() - spentAt > 320)) return;
-    if (spent) { spent = false; pulled = 0; }
+    if (!delta) return;
+    var now = performance.now(), gap = Math.min(now - seen, e.timeStamp - made), last = size;
+    seen = now;
+    made = e.timeStamp;
+    size = Math.abs(delta);
+    if (gap > 140) pulled = spent = 0;
+    if (spent) {
+      // The weakest since the strongest: a swipe also grows while it begins.
+      var peak = most, low = least;
+      if (size > most && !growing) most = least = size;
+      else least = Math.min(least, size);
+      growing = delta * spent < 0 || low < peak * .5 && size > low * 2 + 4 ? growing + 1 : 0;
+      // The notches of a wheel come further apart than the steps of a swipe.
+      steady = gap > 30 && size >= last ? steady + 1 : 0;
+      if (growing < 3 && !(steady > 2 && now - spentAt > 320)) return;
+      pulled = spent = 0;
+    }
     pulled += delta;
     if (Math.abs(pulled) < 36) return;
-    spent = true;
-    spentAt = Date.now();
-    turn(pulled > 0 ? 1 : -1);
+    spent = pulled > 0 ? 1 : -1;
+    spentAt = now;
+    most = least = size;
+    growing = steady = 0;
+    turn(spent);
   }
   function scrollsItself(el, x, y) {
     for (; el && el !== content && el !== body; el = el.parentElement) {
@@ -592,7 +663,6 @@
   function onTouchStart(e) {
     touch = active && e.touches.length === 1 && !scrollsItself(e.target, 1, 0) && !scrollsItself(e.target, -1, 0)
       ? { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: 0 } : null;
-    if (touch) stopSliding();
   }
   function onTouchMove(e) {
     if (!touch || !getSelection().isCollapsed) return;
@@ -606,7 +676,7 @@
     var moved = touch.moved;
     touch = null;
     if (Math.abs(moved) > 48 && turn(moved < 0 ? 1 : -1)) return;
-    show(spread, true);
+    show(spread);
   }
 
   function onKey(e) {
@@ -620,8 +690,8 @@
     case 'ArrowRight': case 'ArrowDown': case 'PageDown': case 'j': case 'd': turn(1); return true;
     case 'ArrowLeft': case 'ArrowUp': case 'PageUp': case 'k': case 'u': turn(-1); return true;
     case ' ': turn(e.shiftKey ? -1 : 1); return true;
-    case 'Home': go(0, true); return true;
-    case 'End': case 'G': go(count - 1, true); return true;
+    case 'Home': go(0); return true;
+    case 'End': case 'G': go(count - 1); return true;
     }
     return false;
   }
@@ -630,7 +700,7 @@
   // gets the focus, and may stop between two spreads.
   // The desktop app moves them to where the reader was.
   function onScroll() {
-    if (!active || sliding || touch) return;
+    if (!active || touch) return;
     if (content.scrollTop) content.scrollTop = 0;
     var near = Math.round(content.scrollLeft / step);
     if (Math.abs(content.scrollLeft - near * step) < 2 && near === spread) return;
@@ -720,9 +790,9 @@
     turn: turn,
     key: onKey,
     // show turns to an element or a range. It answers whether it did.
-    show: function(target, slide) {
+    show: function(target) {
       if (!active) return false;
-      go(spreadAt(target), slide);
+      go(spreadAt(target));
       return true;
     },
     // Of these headings, the first on the spread, or the last one before it.

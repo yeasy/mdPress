@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- With two facing pages, a figure or table stays on one page with its caption and the short paragraph that leads up to it. A picture may be drawn a little smaller for that, and a table is divided only when one page has no room for it all. In a PDF, too, the paragraph before a figure with a caption is kept with it.
+- The two pages change at once. They used to slide, which stuttered in long chapters.
+- A mention of a figure or table (“see Table 3-2”) in the paragraph right before or after it is no longer a link. Mentions further away still are.
+
+### Fixed
+
+- One swipe on a trackpad no longer turns the two facing pages twice.
+- With two facing pages, a picture drawn smaller to fit could have the pages divided again and again, which slowed down reading.
+
 ---
 
 ## [0.37.1] - 2026-12-23

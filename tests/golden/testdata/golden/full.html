@@ -209,8 +209,9 @@
     .chapter-content {
       overflow-wrap: anywhere;
     }
-
-    .chapter-content > :has(+ p.caption) {
+    .chapter-content > :has(+ p.caption),
+    .chapter-content > p.caption:has(+ :is(table, .table-scroll, pre, figure, div, p:has(> img))),
+    .chapter-content > p:has(+ :is(table, .table-scroll, pre, figure, div, p:has(> img)) + p.caption) {
       break-after: avoid-page;
     }
     .chapter-content > :has(+ hr + blockquote:last-child),
