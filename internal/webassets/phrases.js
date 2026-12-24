@@ -503,6 +503,43 @@
     else changed.forEach(removeEnds); // The browser's own lines spread nothing.
   }
 
+  // shownLines finds the lines the browser chose by itself, as it does on a
+  // phone, in the form chooseBlocks leaves its own. It gives up where one ends
+  // inside a word.
+  function shownLines(layout, block) {
+    if (!layout.key || !layout.key.startsWith('start,') || !block.matches(running)) return null;
+    var boxes = function(place) {
+      if (place.node.nodeType !== 3) return place.node.getClientRects();
+      ruler.setStart(place.node, place.offset);
+      ruler.setEnd(place.node, place.offset + 1);
+      return ruler.getClientRects();
+    };
+    var read = readBreaks(block), style = getComputedStyle(block);
+    var edge = block.getClientRects()[0].left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) + layout.width;
+    var known = read.parts.every(function(part) {
+      var from = part.start;
+      part.lines = [];
+      return part.breaks.concat(part).every(function(point) {
+        var last = point === part, before = Array.from(boxes(last ? part.end : point.before)).pop();
+        var after = last ? null : boxes(point.after)[0];
+        if (!before || !last && !after) return false;
+        point.right = before.right;
+        if (!last) point.left = after.left;
+        if (!last && after.top < before.bottom - 2) return true;
+        var rest = edge - before.right, end = last ? part.end : point.before, range = document.createRange();
+        if (from.node.nodeType === 3) range.setStart(from.node, from.offset);
+        else range.setStartBefore(from.node);
+        if (end.node.nodeType === 3) range.setEnd(end.node, end.offset + 1);
+        else range.setEndAfter(end.node);
+        var row = Array.from(range.getClientRects()).filter(function(box) { return box.width; });
+        part.lines.push({ point: point, rest: rest, short: Math.max(0, rest - .5) });
+        from = point.after;
+        return row.every(function(box) { return box.top < row[0].bottom - 2; });
+      });
+    });
+    return known ? { text: read.text, parts: read.parts, size: layout.size } : null;
+  }
+
   // phraseLines tells an editor opening on block where its lines start: the
   // text it shows, and for each line after the first the run of text, from
   // offset from up to to, that did not fit at the end of the line before, with
@@ -511,7 +548,8 @@
   // broken over two lines has no such place, and there are no parts then.
   function phraseLines(block) {
     var layout = layouts.get(block);
-    if (!layout || !block.classList.contains('phrase-set')) return null;
+    if (layout && !block.classList.contains('phrase-set')) layout = shownLines(layout, block);
+    if (!layout) return null;
     var starts = [], whole = true;
     var parts = layout.parts.map(function(part) {
       return part.lines.map(function(line) {
