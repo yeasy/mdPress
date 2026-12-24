@@ -306,7 +306,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
 /* The desktop window hosts navigation and appearance controls. */
 @media screen {
   /* The app sets the size of the text and the length of a line over these. */
-  html:has(> body[data-reading-preview]) { scroll-behavior: auto; --reader-text: 1.0625rem; --reader-measure: 48; }
+  html:has(> body[data-reading-preview]) { scroll-behavior: auto; --reader-text: 1.0625rem; --reader-measure: 44; }
   body[data-reading-preview] {
     --header-h: 0px;
     --reader-gutter: clamp(1rem, 4vw, 3rem);
@@ -322,7 +322,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   }
   body[data-reading-preview] .content {
     width: 100%;
-    /* 70 Latin zeros where a Chinese line has 48 characters. */
+    /* 70 Latin zeros where a Chinese line has 48 characters, 64 where it has 44. */
     max-width: calc(var(--reader-measure) / 48 * 70ch + 2 * var(--reader-gutter));
     padding: clamp(2.45rem, 5.8vw, 4.4rem) var(--reader-gutter) 4.5rem;
     font-size: var(--reader-text);

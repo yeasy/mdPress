@@ -770,7 +770,7 @@ func TestSiteWideBlocksDoNotWidenAPhonePage(t *testing.T) {
 	}
 }
 
-// Chinese lines stop at 48 characters, wider than the Latin measure and still
+// Chinese lines stop at 44 characters, wider than the Latin measure and still
 // short enough to find the start of the next line.
 func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 	ctx := newBrowser(t)
@@ -806,7 +806,7 @@ func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 	); err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
-	if desktop.Prose < 740 || desktop.Prose > 800 || desktop.Heading != desktop.Prose {
+	if desktop.Prose < 680 || desktop.Prose > 740 || desktop.Heading != desktop.Prose {
 		t.Errorf("Chinese prose and headings should share a wider capped measure: %+v", desktop)
 	}
 	if desktop.Code <= desktop.Prose {
@@ -818,14 +818,14 @@ func TestSiteChineseProseUsesAWiderMeasure(t *testing.T) {
 }
 
 // Some Macs draw the ideographs of the system font wider than 1em. A line of
-// 48 characters still fits there, and no line holds 49 anywhere.
-func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
+// 44 characters still fits there, and no line holds 45 anywhere.
+func TestSiteLineHolds44CharactersOfAnyWidth(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "阅读测试", Language: "zh-CN"})
 	gen.AddChapter(SiteChapter{
 		Title: "正文", Filename: "one.html",
-		Content: `<h1>正文</h1><p>` + strings.Repeat("国", 48) + `</p><p>` + strings.Repeat("国", 49) + `</p>`,
+		Content: `<h1>正文</h1><p>` + strings.Repeat("国", 44) + `</p><p>` + strings.Repeat("国", 45) + `</p>`,
 	})
 	if err := gen.Generate(dir); err != nil {
 		t.Fatalf("Generate: %v", err)
@@ -842,7 +842,7 @@ func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
 			return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
 		});
 		range.selectNodeContents(paragraphs[0]);
-		const width = range.getBoundingClientRect().width / 48 / parseFloat(getComputedStyle(paragraphs[0]).fontSize);
+		const width = range.getBoundingClientRect().width / 44 / parseFloat(getComputedStyle(paragraphs[0]).fontSize);
 		return [...lines, width > .99 ? 1 : 0];
 	})()`
 	if err := chromedp.Do(ctx,
@@ -865,7 +865,7 @@ func TestSiteLineHolds48CharactersOfAnyWidth(t *testing.T) {
 			t.Skip("no Chinese font on this machine")
 		}
 		if len(got) != 3 || got[0] != 1 || got[1] != 2 {
-			t.Errorf("letter spacing %s: 48 and 49 characters take %v lines, want [1 2 1]", spacing, got)
+			t.Errorf("letter spacing %s: 44 and 45 characters take %v lines, want [1 2 1]", spacing, got)
 		}
 	}
 }

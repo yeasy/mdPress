@@ -45,7 +45,8 @@
     var ideographs = /^(zh|ja|ko)/i.test(root.lang);
     // The line length the reader chose, in Chinese characters. Latin letters
     // are narrower, and a line of them is comfortable at a smaller width.
-    var longest = (parseFloat(getComputedStyle(root).getPropertyValue('--reader-measure')) || 48) * (ideographs ? 1 : .78);
+    var chosen = parseFloat(getComputedStyle(root).getPropertyValue('--reader-measure'));
+    var longest = ideographs ? chosen || 44 : (chosen || 48) * .78;
     // A whole number of characters, so that full lines need no filling out.
     var characters = Math.floor(Math.min(longest, (width / 2 - 2 * margin) / size));
     var leading = Math.round(parseFloat(style.lineHeight) || size * 1.75);

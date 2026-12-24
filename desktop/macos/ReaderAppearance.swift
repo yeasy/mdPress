@@ -39,7 +39,7 @@ struct ReaderTypography: Equatable {
     /// Chinese characters in a full line. Latin text, whose letters are
     /// narrower, is given lines in proportion: 58, 64 and 70 zeros wide.
     static let lineLengths = [40, 44, 48]
-    static let defaultLineLength = 48
+    static let defaultLineLength = 44
 
     let family: String
     let size: Int

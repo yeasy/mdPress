@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- Chinese, Japanese and Korean text has 44 characters to a line instead of 48, on sites and in the Mac app, so the start of the next line is easier to find. In the Mac app, Latin text narrows in proportion, and a length you chose under **Settings → Reading → Line Length** stays. On a site, set `--prose-measure` in custom CSS for longer lines.
 - On phones and tablets the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points, as Apple advises. The icons are as large as before.
 - On sites and in the Mac app, tables have rules between their rows only: no lines between columns, no frame, and no tint on every other row. Code in a table has no background, and in running text a lighter one.
 - With two facing pages, a line stays free after a list. The text after it used to follow without any space.

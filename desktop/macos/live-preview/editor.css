@@ -37,7 +37,7 @@ body {
 .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--reader-link) 29%, transparent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--reader-link); margin-left: -1px; }
 .cm-editor .cm-line { padding: 0; }
-/* 48 characters, to see how wide the font draws them. */
+/* A row of 48 characters, to see how wide the font draws them. */
 .prose-ruler {
   position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
   white-space: nowrap; font: var(--size-16) var(--prose);

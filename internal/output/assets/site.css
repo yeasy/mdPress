@@ -226,14 +226,14 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
 .content > .page-rest, .content > .page-rest ~ * { display: none !important; }
 /* The text keeps a readable measure on wide screens. The Latin zero used by
    ch is narrower than an ideograph. Use one CJK measure for prose and headings:
-   past about 48 characters the eye loses the start of the next line. */
-html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 48) * var(--reader-character, 1) * var(--reader-text, 1rem)); }
+   past about 44 characters the eye loses the start of the next line. */
+html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 44) * var(--reader-character, 1) * var(--reader-text, 1rem)); }
 @supports (width: 1ric) {
-  /* Browsers round the width of each word up to 1/64px, so 48 full characters
-     can be a fraction of a pixel wider than 48ric. */
-  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 48) * var(--reader-character, 1) * var(--reader-text, 1ric) + 1px); }
+  /* Browsers round the width of each word up to 1/64px, so 44 full characters
+     can be a fraction of a pixel wider than 44ric. */
+  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 44) * var(--reader-character, 1) * var(--reader-text, 1ric) + 1px); }
 }
-/* 48 characters, to see how wide the font draws them. */
+/* A row of 48 characters, to see how wide the font draws them. */
 .prose-ruler {
   position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
   white-space: nowrap; font-style: normal;

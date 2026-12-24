@@ -355,8 +355,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "p.png"), string(steadyPicture(t)))
 	passages := []string{
-		// 48 characters, which fill the column of 48 to the last pixel.
-		"如果修复可以直接随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
+		// 44 characters, which fill the column of 44 to the last pixel.
+		"如果修复随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
 		"主干随时可以发布，例如内部 Web 服务，从主干生成 `rc` 制品并部署即可，**无须新建发布分支**，见[官方文档](https://example.com/a/long/address)。",
 		"**解冲突**。先手工解决冲突，用 `git add` 标记已解决的文件，再执行 `git cherry-pick --continue`，最后用 `git log -1 --format=%B` 核对来源记录。新版 Git 在 `--continue` 后通常会自动保留这行记录。",
 		"变量未定义时，Compose 会显示警告并将其替换为空字符串。可以用 `${MONGO_VERSION:-8.0}` 指定默认值，或用 `${MONGO_VERSION:?未设置 MONGO_VERSION}` 在变量缺失时报错退出。",

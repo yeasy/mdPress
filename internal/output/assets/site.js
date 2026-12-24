@@ -3048,7 +3048,7 @@
   /* ===== Line Length ===== */
   (function() {
     /* Some Macs have a system font whose ideographs are wider than 1em, which
-       no CSS unit tells. There a line of 48 characters needs a wider column. */
+       no CSS unit tells. There a full line needs a wider column. The ruler has 48 characters. */
     var root = document.documentElement;
     if (!window.ResizeObserver || !/^(zh|ja|ko)\b/.test(root.lang)) return;
     var ruler = document.createElement('i');
