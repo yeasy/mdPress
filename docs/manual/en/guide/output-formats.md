@@ -148,6 +148,12 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
 
+### Touch screens and increased contrast
+
+On phones and tablets, the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points. The icons keep their size. On a very narrow screen the header's buttons are a little smaller.
+
+When the system asks for more contrast (**Increase contrast** on a Mac), the site and the live editor of the Mac app draw text, icons and rules darker, or lighter in the dark theme. These colors take the place of those of the book's theme. Highlighted code and pictures stay as they are, and so does print.
+
 ### Two facing pages
 
 On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.

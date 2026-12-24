@@ -11,6 +11,20 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+// waitUntil waits for a condition in the page just opened. On a busy machine
+// chromedp.Poll can still ask in the page before it, and fails: "Cannot find
+// context with specified id".
+func waitUntil(condition string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`new Promise((done, fail) => {
+		const start = Date.now();
+		(function look() {
+			if (`+condition+`) done();
+			else if (Date.now() - start > 10000) fail(new Error('timed out'));
+			else setTimeout(look, 20);
+		})();
+	})`, chromedp.EvalAwaitPromise)
+}
+
 // openPages serves one chapter and opens it as two facing pages.
 func openPages(t *testing.T, content string) func(expression string) string {
 	t.Helper()
@@ -25,8 +39,7 @@ func openPages(t *testing.T, content string) func(expression string) string {
 	t.Cleanup(srv.Close)
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one.html"),
 		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Navigate(srv.URL+"/one.html"),
-		chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`,
-			chromedp.WithPollingTimeout(10*time.Second)),
+		waitUntil(`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`),
 		chromedp.Sleep(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}

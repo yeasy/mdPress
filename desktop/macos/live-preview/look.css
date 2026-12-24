@@ -106,3 +106,50 @@ html[data-theme="warm"] {
   --color-code-text: var(--reader-ink);
   --color-border: var(--reader-line);
 }
+
+/* The system's "Increase contrast". The colors of a book's theme give way here
+   on a light page too: "html:root" outranks the theme's own ":root". */
+@media screen and (prefers-contrast: more) {
+  html:root {
+    --reader-line: #7d8a97;
+    --reader-edge: #566575;
+    --reader-ink: #111a24;
+    --reader-muted: #33404e;
+    --reader-tool: #465362;
+    --reader-link: #1c4070;
+    --reader-good: #12522f;
+    --reader-warn: #633a00;
+    --reader-bad: #861d28;
+
+    --color-text: var(--reader-ink);
+    --color-heading: var(--reader-ink);
+    --color-background: var(--reader-paper);
+    --color-link: var(--reader-link);
+    --color-accent: var(--reader-link);
+    --color-code-bg: var(--reader-soft);
+    --color-code-text: var(--reader-ink);
+    --color-border: var(--reader-line);
+  }
+  html[data-theme="dark"] {
+    --reader-line: #7c8fa4;
+    --reader-edge: #a5b3c2;
+    --reader-ink: #f4f7fa;
+    --reader-muted: #cfd8e1;
+    --reader-tool: #b9c5d1;
+    --reader-link: #b9d6fb;
+    --reader-good: #a5e3c0;
+    --reader-warn: #f3cd8e;
+    --reader-bad: #ffc9cd;
+  }
+  html[data-theme="warm"] {
+    --reader-line: #748561;
+    --reader-edge: #4d5945;
+    --reader-ink: #182016;
+    --reader-muted: #333d2d;
+    --reader-tool: #465140;
+    --reader-link: #1d4a2f;
+    --reader-good: #0f4d2c;
+    --reader-warn: #5a3400;
+    --reader-bad: #7a1720;
+  }
+}

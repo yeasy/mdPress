@@ -8,10 +8,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- When the system asks for more contrast, sites and the Mac app's live editor draw text, icons and rules in stronger colors, in all three color schemes. They take the place of the colors of the book's theme.
 - Readers of a site can choose compact, standard or relaxed line spacing under **More** (⋯). Standard is the book's own spacing; the choice is remembered, and the page stays at the words being read.
 
 ### Changed
 
+- On phones and tablets the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points, as Apple advises. The icons are as large as before.
 - On sites and in the Mac app, tables have rules between their rows only: no lines between columns, no frame, and no tint on every other row. Code in a table has no background, and in running text a lighter one.
 - With two facing pages, a line stays free after a list. The text after it used to follow without any space.
 - In the sidebar the page being read is the boldest entry, not the chapter titles.
@@ -26,6 +28,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Clicking the bookmark at the top of a chapter did nothing: the title lay over it.
+- On a touch screen, a line with links could run out of the text by the width of their preview buttons, and the page then moved sideways.
 - A short command in Chinese text, such as `go list -m all`, goes to the next line whole instead of being cut in two, unless the line before it would be spread far.
 - With two facing pages, the text below a picture stood half a line lower than the text on the other page.
 - With two facing pages, a table that went on over the page drew an empty box down to the foot of the page.

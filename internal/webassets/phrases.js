@@ -453,7 +453,8 @@
         return sum + parseFloat(style[side]);
       }, 0);
       var key = [style.textAlign, width.toFixed(2), style.fontSize, style.fontFamily, style.letterSpacing, style.textIndent]
-        .concat(Array.from(block.querySelectorAll('img, .katex'), function(held) { return held.getBoundingClientRect().width; })).join();
+        .concat(Array.from(block.querySelectorAll('img, .katex, .reader-preview-toggle'), function(held) { return held.getBoundingClientRect().width; })
+          .filter(function(room) { return room > 1; })).join(); // with a mouse a preview button takes no room
       if (!(width > 0) || layout.key === key) return;
       Object.assign(layout, { block: block, key: key, width: width, size: parseFloat(style.fontSize), indent: parseFloat(style.textIndent) || 0 });
       changed.push(layout);
@@ -651,7 +652,7 @@
   mdpress.preparePhrases = preparePhrases;
   mdpress.unwrapPhrases = unwrapPhrases;
   mdpress.phraseLines = phraseLines;
-  // For a caller that has changed the width and measures the page at once.
+  // For a caller that has changed the width, or what a line holds.
   mdpress.setPhraseLines = function() { layoutBlocks(Array.from(layouts.keys())); };
   mdpress.textRuns = textRuns;
   mdpress.runRange = runRange;

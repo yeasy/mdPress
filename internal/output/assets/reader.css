@@ -36,8 +36,9 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   min-width: 0; white-space: nowrap; overflow: hidden;
 }
 body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadcrumb a { overflow: hidden; text-overflow: ellipsis; }
-/* A fixed footprint keeps the chapter still while reader state loads. */
-.reader-bookmark-slot { float: right; width: 36px; height: 36px; margin-inline-start: .5rem; }
+/* A fixed footprint keeps the chapter still while reader state loads. It stands
+   above the title, whose box is as wide as the text and would take the click. */
+.reader-bookmark-slot { position: relative; z-index: 1; float: right; width: 36px; height: 36px; margin-inline-start: .5rem; }
 .reader-bookmark-slot .reader-bookmark { width: 100%; height: 100%; padding: 0; }
 .reader-bookmark-slot .reader-bookmark span { display: none; }
 .reader-bookmark[aria-pressed="true"] svg { fill: currentColor; }
@@ -201,7 +202,8 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 }
 .reader-selection-tools svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .reader-selection-tools button:hover { background: var(--reader-hover); color: var(--reader-link); }
-@media (hover: none) { .reader-selection-tools button { width: 40px; height: 40px; } }
+@media (hover: none) { .reader-selection-tools button { width: 44px; height: 44px; } }
+@media (prefers-contrast: more) { .reader-selection-tools.beside { opacity: 1; } }
 .reader-reread-bar {
   position: fixed; z-index: 220; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
   transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: .4rem;
@@ -265,6 +267,28 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   }
   .page-header .header-right > .header-author-tools { flex: 0 1 auto; min-width: 0; gap: 3px; }
   .header-author-tools::before { margin-inline: 1px; }
+}
+/* A finger needs about 44px. Small buttons look the same and answer around
+   themselves; those that stand side by side in a menu are larger. */
+@media (pointer: coarse) {
+  body:not([data-reading-preview], [data-reading-share]) .page-header .header-right { gap: 8px; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn),
+  .page-header .header-more-btn { width: 36px; min-width: 36px; height: 36px; }
+  .header-language { min-width: 36px; height: 36px; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn,.header-language), .header-author-tools > button,
+  .header-more-btn, .chapter-location, .reader-bookmark, .reader-panel-head button, .search-esc, .sidebar-close, .nav-toggle { position: relative; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn,.header-language)::after, .header-author-tools > button::after,
+  .header-more-btn::after, .chapter-location::before, .reader-bookmark::after, .reader-panel-head button::after, .search-esc::after,
+  .sidebar-close::after, .sidebar-toggle::after, .nav-toggle::after { content: ""; position: absolute; inset: -4px; }
+  /* From inside a border of 1px. */
+  .page-header .header-right > :is(.reader-action,.header-search-btn)::after, .header-more-btn::after, .reader-bookmark::after { inset: -5px; }
+  .header-author-tools > button::after { inset-inline: -1.5px; }
+  .search-esc::after { inset-block: -6px; }
+  .sidebar-close::after { inset: -7px; }
+  .nav-toggle::after { inset: -7px -4px -7px -10px; } /* its row, from the edge of the sidebar */
+  .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 44px; }
+  .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button { width: 44px; height: 44px; }
+  .header-languages > * { padding-block: .8rem; }
 }
 @media print {
   .reader-action, .header-more, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,

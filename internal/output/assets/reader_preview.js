@@ -195,7 +195,11 @@
   card.addEventListener('focusout',e=>{if(pinned && e.relatedTarget && !card.contains(e.relatedTarget)) close();});
   window.addEventListener('resize',position);
   window.addEventListener('scroll',position,true);
-  function refresh() {close(); reader.sections.forEach(decorate);}
+  function refresh() {
+    close(); reader.sections.forEach(decorate);
+    // On a touch screen the buttons take room in lines that are already chosen.
+    if (!matchMedia('(hover: hover) and (pointer: fine)').matches) mdpress.setPhraseLines();
+  }
   document.addEventListener('reader-page-change',e=>{
     if (!e.detail?.beside) refresh();
     else if (anchor && besideOf(anchor)) close();

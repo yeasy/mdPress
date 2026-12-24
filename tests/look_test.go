@@ -108,11 +108,14 @@ func TestEverySharedNameExists(t *testing.T) {
 // in light, dark and warm, against the 4.5:1 of WCAG AA.
 func TestLookIsReadable(t *testing.T) {
 	light, dark, warm := lookNames(t)
-	for scheme, names := range map[string]map[string]string{"light": light, "dark": dark, "warm": warm} {
+	schemes := map[string]map[string]string{"light": light, "dark": dark, "warm": warm}
+	maps.Copy(schemes, contrastNames(t))
+	for scheme, names := range schemes {
+		more := strings.HasSuffix(scheme, " with more contrast")
 		link := names["reader-link"]
 		// The tint lies over the sidebar's or the page's ground.
 		share := 0.12
-		if scheme == "dark" {
+		if strings.HasPrefix(scheme, "dark") {
 			share = 0.16
 		}
 		if !strings.Contains(names["reader-tint"], strconv.Itoa(int(share*100))+"%") {
@@ -140,6 +143,18 @@ func TestLookIsReadable(t *testing.T) {
 		// Icons and the borders of controls need 3:1.
 		if ratio := contrast(names["reader-tool"], names["reader-soft"]); ratio < 3 {
 			t.Errorf("%s: icons on soft are %.2f:1, below 3:1", scheme, ratio)
+		}
+		// What "Increase contrast" is for: Apple's 7:1 for text, and rules and
+		// icons that can be told from the page.
+		if more {
+			for name, least := range map[string]float64{"reader-ink": 7, "reader-muted": 7, "reader-link": 7, "reader-good": 7,
+				"reader-warn": 7, "reader-bad": 7, "reader-tool": 4.5, "reader-edge": 4.5, "reader-line": 3} {
+				for _, ground := range []string{"reader-paper", "reader-soft"} {
+					if ratio := contrast(names[name], names[ground]); ratio < least {
+						t.Errorf("%s: %s on %s is %.2f:1, below %.1f:1", scheme, name, ground, ratio, least)
+					}
+				}
+			}
 		}
 	}
 }
@@ -209,10 +224,7 @@ func TestAppUsesTheSharedLook(t *testing.T) {
 // var(--color-link, x) read as x.
 func lookNames(t *testing.T) (light, dark, warm map[string]string) {
 	t.Helper()
-	rules := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(cssComment.ReplaceAllString(webassets.LookCSS(), ""), -1)
-	if len(rules) != 3 {
-		t.Fatalf("look.css has %d rules, want the light, the dark and the warm one", len(rules))
-	}
+	rules := lookRules(t)
 	light = map[string]string{}
 	for _, m := range cssDeclaration.FindAllStringSubmatch(rules[0][2], -1) {
 		light[strings.TrimPrefix(m[1], "--")] = strings.TrimSuffix(strings.TrimPrefix(m[2], "var(--color-link, "), ")")
@@ -238,6 +250,34 @@ func lookNames(t *testing.T) (light, dark, warm map[string]string) {
 		t.Errorf("look.css names %d colors; use one of those there before adding another", colors)
 	}
 	return light, dark, warm
+}
+
+// contrastNames returns the same names as they are under "Increase contrast".
+func contrastNames(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	light, dark, warm := lookNames(t)
+	rules, out := lookRules(t), map[string]map[string]string{}
+	for i, scheme := range []string{"light", "dark", "warm"} {
+		names := []map[string]string{light, dark, warm}[i]
+		// The light rule holds for the other two as well: each must take
+		// every reader color of it back.
+		for _, rule := range []string{rules[3][2], rules[3+i][2]} {
+			for _, m := range cssDeclaration.FindAllStringSubmatch(rule, -1) {
+				names[strings.TrimPrefix(m[1], "--")] = m[2]
+			}
+		}
+		out[scheme+" with more contrast"] = names
+	}
+	return out
+}
+
+func lookRules(t *testing.T) [][]string {
+	t.Helper()
+	rules := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(cssComment.ReplaceAllString(webassets.LookCSS(), ""), -1)
+	if len(rules) != 6 {
+		t.Fatalf("look.css has %d rules, want the light, the dark and the warm one, and the same with more contrast", len(rules))
+	}
+	return rules
 }
 
 func readText(t *testing.T, path string) string {
