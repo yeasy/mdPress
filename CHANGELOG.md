@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- With two facing pages, a code block that starts or ends near the foot of a page stays still when you click it to edit. It used to break over the page at another line than when read.
+
 ---
 
 ## [0.38.1] - 2026-12-24
