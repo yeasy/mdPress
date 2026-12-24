@@ -91,7 +91,8 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   border: 1px solid var(--reader-line); border-radius: var(--corner-l); background: var(--reader-paper);
   box-shadow: 0 8px 24px var(--reader-shade);
 }
-.header-more-menu[hidden], .header-more-menu > [hidden] { display: none; }
+/* Over the ids below, which outrank any class. */
+.header-more-menu[hidden], .header-more-menu > [hidden] { display: none !important; }
 .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) {
   display: flex; align-items: center; justify-content: flex-start; gap: .65rem;
   box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; padding: 0 .6rem;

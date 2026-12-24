@@ -115,7 +115,13 @@ func TestTwoFacingPages(t *testing.T) {
 		evalInto(folio, &turned), evalInto(first, &before),
 		// A narrow window scrolls. Wide again, the same words are shown.
 		chromedp.EmulateViewport(900, 900), poll(`!`+paged),
-		evalInto(`String(document.getElementById('mdpress-pages').hidden)`, &narrow),
+		evalInto(`(() => {
+			const more = document.querySelector('.header-more-btn'), item = document.getElementById('mdpress-pages');
+			more.click();
+			const gone = item.hidden && !item.getClientRects().length;
+			more.click();
+			return String(gone);
+		})()`, &narrow),
 		chromedp.EmulateViewport(1500, 900), poll(paged),
 		evalInto(first, &after),
 	); err != nil {

@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- The **More** (⋯) menu of a site offered **Two pages** on phones and in narrow windows, where they have no room and choosing it did nothing.
 - Clicking the bookmark at the top of a chapter did nothing: the title lay over it.
 - On a touch screen, a line with links could run out of the text by the width of their preview buttons, and the page then moved sideways.
 - A short command in Chinese text, such as `go list -m all`, goes to the next line whole instead of being cut in two, unless the line before it would be spread far.
