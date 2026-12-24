@@ -623,8 +623,8 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 .page-meta, .build-meta { color: var(--reader-muted); font-size: var(--size-13); }
 /* The default credit joins the edit link on one line; a book's own copyright
    or footer keeps a line to itself. */
-.page-foot:has(.build-meta-default:first-child) > * { display: inline; }
-.page-foot:has(.build-meta-default:first-child) > .page-meta + .build-meta::before { content: "· "; }
+.page-foot-short > * { display: inline; }
+.page-foot-short > .page-meta + .build-meta::before { content: "· "; }
 .build-meta .build-meta-copyright { display: block; }
 .build-meta .build-meta-copyright + .build-meta-text { display: block; margin-top: 4px; }
 .build-meta a {

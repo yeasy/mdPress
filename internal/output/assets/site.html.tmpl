@@ -136,7 +136,7 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
           {{if gt .TotalPages 1}}<span class="page-count"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}
         </nav>
 
-        <footer class="page-foot">
+        <footer class="page-foot{{if and .ShowDefaultFooter (not .FooterHTML) (not .Copyright)}} page-foot-short{{end}}">
           {{if .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a></div>{{end}}
           {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
             {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}

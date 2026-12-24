@@ -5,7 +5,7 @@
    #main-content is the section being read, and in two pages the other sections
    of the chapter stand before and after it. */
 #mdpress-leaves { display: contents; }
-#mdpress-leaves > .content:not([id=main-content]) { display: none; }
+#mdpress-leaves > .content:not([id=main-content]), #mdpress-leaves .page-room { display: none; }
 @media screen {
   /* Until the pages are laid out, the scrolling page would show for a moment. */
   html[data-pages-wait] .main-body { visibility: hidden; }
@@ -38,6 +38,9 @@
   html.two-pages #mdpress-leaves > .content > * { max-width: 100%; line-height: var(--page-line); margin-block: 0 var(--page-pad, 0px); }
   html.two-pages #mdpress-leaves > .content > :is(pre, .code-wrapper, table, .table-scroll, div[data-mdpress-inline]) { width: 100%; min-width: 0; }
   html.two-pages #mdpress-leaves > .content > :not(p, ul, ol, dl, :first-child) { margin-top: var(--page-line); }
+  /* A picture has that line above it, too, in place of its own space. */
+  html.two-pages #mdpress-leaves > .content > :where(p:has(> img:only-child, > a:only-child > img:only-child)):not(:first-child) { margin-top: var(--page-line); }
+  html.two-pages #mdpress-leaves > .content > p > img:only-child, html.two-pages #mdpress-leaves > .content > p > a:only-child > img { margin-block: 0; }
   html.two-pages #mdpress-leaves > .content > :is(h1, h2, h3, h4, h5, h6) + :is(*, h2, h3, h4, h5, h6) { margin-top: 0; }
   html.two-pages #mdpress-leaves > .content > .page-start { break-before: column; margin-top: 0; }
   html.two-pages #mdpress-leaves > .content.page-start { break-before: column; }
@@ -55,6 +58,12 @@
   /* The bookmark floats beside the title, and must not reach the first line. */
   html.two-pages #mdpress-leaves > .content > .reader-bookmark-slot { margin-bottom: 0; }
   html.two-pages #mdpress-leaves :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }
+
+  /* A figure the text goes past is drawn where a block keeps its place. */
+  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-afloat.page-afloat {
+    position: absolute; top: var(--page-y); left: var(--page-x); box-sizing: border-box; width: var(--page-column); margin: 0;
+  }
+  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-room { display: block; }
 
   html.two-pages #mdpress-leaves .page-later { display: none !important; }
 

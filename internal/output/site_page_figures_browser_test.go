@@ -40,9 +40,9 @@ func openPages(t *testing.T, content string) func(expression string) string {
 	}
 }
 
-// A figure or table, its caption and the text that leads up to it are on one
-// page, wherever they come. A table without a caption, or one longer than a
-// page, goes on over the page.
+// A figure or table and its caption are on one page, wherever they come: the
+// page of the text that leads up to them, or the one after. A table without a
+// caption, or one longer than a page, goes on over the page.
 func TestFigureStaysWithItsText(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`<h1 id="one">章</h1>`)
@@ -61,7 +61,7 @@ func TestFigureStaysWithItsText(t *testing.T) {
 		case 1:
 			b.WriteString(caption + table)
 		default:
-			b.WriteString(`<div class="mermaid-diagram"><svg viewBox="0 0 600 420" width="600" height="420"><rect width="600" height="420"/></svg></div>` + caption)
+			fmt.Fprintf(&b, `<div class="mermaid-diagram"><svg viewBox="0 0 600 %[1]d" width="600" height="%[1]d"><rect width="600" height="%[1]d"/></svg></div>%[2]s`, 300+i*12, caption)
 		}
 	}
 	b.WriteString(`<p class="lead">长表如下。</p><table id="long"><tbody>` + strings.Repeat(row, 60) + `</tbody></table><p class="caption">表99 长表</p>`)
@@ -71,12 +71,12 @@ func TestFigureStaysWithItsText(t *testing.T) {
 		const on = el => [...new Set([...el.getClientRects()].map(page))];`
 	if apart := see(`(() => { ` + pages + `
 		return [...document.querySelectorAll('.lead')].slice(0, -1).filter(lead => {
-			const group = [lead, lead.nextElementSibling, lead.nextElementSibling.nextElementSibling];
-			if (/^H\d/.test(lead.previousElementSibling.tagName)) group.push(lead.previousElementSibling);
-			return new Set(group.flatMap(on)).size > 1;
+			const [at] = on(lead), figure = [lead.nextElementSibling, lead.nextElementSibling.nextElementSibling].flatMap(on);
+			const heading = lead.previousElementSibling;
+			return new Set(figure).size > 1 || figure[0] < at || figure[0] > at + 1 || /^H\d/.test(heading.tagName) && on(heading)[0] !== at;
 		}).map(lead => lead.textContent).join();
 	})()`); apart != "" {
-		t.Errorf("on more than one page: %s", apart)
+		t.Errorf("not on one page, or far from the text: %s", apart)
 	}
 	if long := see(`(() => { ` + pages + `
 		const table = document.getElementById('long'), box = table.closest('.table-scroll') || table;
@@ -94,6 +94,78 @@ func TestFigureStaysWithItsText(t *testing.T) {
 		return [small > 0, changes].join();
 	})()`); again != "true,0" {
 		t.Errorf("pictures drawn smaller, changes to a page at rest: %s", again)
+	}
+}
+
+// A figure that does not fit on the rest of a page left up to half of it
+// empty. The text after it fills the page, and the figure stands on the next.
+func TestTextGoesOnPastAFigure(t *testing.T) {
+	const figure = `<div class="mermaid-diagram"><svg viewBox="0 0 600 470" width="600" height="470"><rect width="600" height="470"/></svg></div><p class="caption">图%d 关系</p>`
+	var b strings.Builder
+	b.WriteString(`<h1 id="one">章</h1>`)
+	for i := range 14 {
+		b.WriteString(strings.Repeat("<p>"+strings.Repeat("一行文字。", 20)+"</p>", i*3%8+1))
+		fmt.Fprintf(&b, `<p class="lead">关系如图%d 所示。</p>`+figure, i+1, i+1)
+		if i%7 == 3 {
+			b.WriteString(`<p class="points">上图画出了两种关系。</p>`)
+		}
+		b.WriteString(strings.Repeat("<p>"+strings.Repeat("后面的文字。", 16)+"</p>", 5))
+		fmt.Fprintf(&b, `<h2 id="s%d">节</h2>`, i)
+	}
+	see := openPages(t, b.String())
+	const look = `const leaves = document.getElementById('mdpress-leaves'), box = leaves.getBoundingClientRect();
+		const size = name => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)), tall = size('--page-tall');
+		const page = rect => Math.floor((rect.left - box.left + leaves.scrollLeft) / (size('--page-column') + size('--page-gap')) + .1);
+		const blocks = () => [...document.querySelectorAll('#main-content > :is(h1, h2, p, .mermaid-diagram)')];`
+	if got := see(`(() => { ` + look + `
+		const found = [], feet = [], drawn = blocks().flatMap(el => [...el.getClientRects()].map(rect => ({ el, rect, page: page(rect) })));
+		for (const { rect, page } of drawn) feet[page] = Math.max(feet[page] || 0, rect.bottom - box.top);
+		feet.slice(0, -1).forEach((foot, i) => { if (foot < tall * .7) found.push('page ' + (i + 1) + ' is empty from ' + (foot / tall).toFixed(2)); });
+		if (feet.some(foot => foot > tall + 1)) found.push('something runs out of the page');
+		drawn.forEach((one, i) => drawn.slice(i + 1).forEach(two => {
+			if (one.page === two.page && one.rect.top < two.rect.bottom - 6 && two.rect.top < one.rect.bottom - 6) found.push(one.el.textContent.slice(0, 9) + ' lies on ' + two.el.textContent.slice(0, 9));
+		}));
+		let past = 0;
+		for (const figure of document.querySelectorAll('.mermaid-diagram')) {
+			const at = page(figure.getClientRects()[0]), top = figure.getClientRects()[0].top, caption = figure.nextElementSibling, next = caption.nextElementSibling;
+			const before = el => { const rect = el.getClientRects()[0]; return page(rect) < at || page(rect) === at && rect.top < top; };
+			if (page(caption.getClientRects()[0]) !== at) found.push('a caption is apart from its figure');
+			if (!before(figure.previousElementSibling)) found.push('a figure comes before its text');
+			if (before(next)) { past++; if (next.matches('.points')) found.push('text on the figure above it comes before it'); }
+			let title = next;
+			while (title && title.tagName !== 'H2') title = title.nextElementSibling;
+			if (title && before(title)) found.push('a figure leaves its section');
+		}
+		if (past < 3) found.push('the text went past ' + past + ' figures');
+		return [...new Set(found)].slice(0, 5).join('; ');
+	})()`); got != "" {
+		t.Error(got)
+	}
+	// Text that grows while it is written takes the figure along.
+	if got := see(`(async () => { ` + look + `
+		const wait = time => new Promise(done => setTimeout(done, time)), room = document.querySelector('.page-room');
+		const figure = [...document.querySelectorAll('.page-afloat')].find(el => Math.abs(el.getBoundingClientRect().top - room.getBoundingClientRect().top) < 1);
+		if (!figure) return 'no figure stands where its place is kept';
+		const text = room.previousElementSibling;
+		text.setAttribute('contenteditable', 'true');
+		text.append('又写了一些文字。'.repeat(30));
+		await wait(200);
+		const off = figure.getBoundingClientRect().top - room.getBoundingClientRect().top;
+		text.removeAttribute('contenteditable');
+		await wait(900);
+		return Math.abs(off) < 1 ? '' : 'the figure stayed behind by ' + off;
+	})()`); got != "" {
+		t.Error(got)
+	}
+	// One column has every figure in its place again.
+	if got := see(`(async () => {
+		mdpress.pages.set(false); mdpress.pages.changed(false);
+		await new Promise(done => setTimeout(done, 100));
+		const left = document.querySelectorAll('.page-room, .page-afloat, [style*="--page-x"]').length;
+		const wrong = [...document.querySelectorAll('.mermaid-diagram')].filter(el => el.getBoundingClientRect().top < el.previousElementSibling.getBoundingClientRect().bottom - 1);
+		return document.documentElement.classList.contains('two-pages') ? 'still two pages' : left || wrong.length ? left + ' marks left, ' + wrong.length + ' figures out of place' : '';
+	})()`); got != "" {
+		t.Error(got)
 	}
 }
 
@@ -190,6 +262,7 @@ func TestPagesKeepLinesLevel(t *testing.T) {
 		b.WriteString(strings.Repeat("<p class=\"text\">一行文字。</p>", i*5%7+2))
 		fmt.Fprintf(&b, `<h2 id="s%d">节</h2><p class="text">正文。</p><table><tbody>%s</tbody></table><p class="caption">表%d 取舍</p><p class="text">正文。</p>`, i, strings.Repeat(row, i%4+2), i+1)
 		b.WriteString(`<pre><code><span class="line">` + strings.Repeat("word ", 40) + "\n</span></code></pre>")
+		b.WriteString(`<p><img alt="" width="600" height="131" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='131'/%3E"></p><p class="text">正文。</p>`)
 		b.WriteString(`<p class="text">分两步。</p><ul class="steps"><li>先升级账本。</li><li>再升级钱包。</li></ul><p class="text">正文。</p>`)
 	}
 	got := openPages(t, b.String())(`(() => {
