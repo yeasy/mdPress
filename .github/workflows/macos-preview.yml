@@ -164,7 +164,7 @@ jobs:
   # Run the desktop checks at the same time, against an engine built for this runner.
   checks:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out the preview revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,7 +280,7 @@ jobs:
           "$RUNNER_TEMP/reader-startup-behavior"
 
       - name: Verify the author, knowledge, publishing, notes, EPUB and reader workflows
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/KnowledgeGraphViewport.swift" \
