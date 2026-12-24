@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.38.0] - 2026-12-24
+
 ### Added
 
 - When the system asks for more contrast, sites and the Mac app's live editor draw text, icons and rules in stronger colors, in all three color schemes. They take the place of the colors of the book's theme.
@@ -2488,7 +2492,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.37.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/yeasy/mdpress/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/yeasy/mdpress/compare/v0.36.3...v0.37.0
 [0.36.3]: https://github.com/yeasy/mdpress/compare/v0.36.2...v0.36.3

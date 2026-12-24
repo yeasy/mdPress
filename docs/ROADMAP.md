@@ -108,6 +108,7 @@ v0.36.2  ███████████████████████�
 v0.36.3  █████████████████████████████████████████ released (2026-12-23)
 v0.37.0  █████████████████████████████████████████ released (2026-12-23)
 v0.37.1  █████████████████████████████████████████ released (2026-12-23)
+v0.38.0  █████████████████████████████████████████ released (2026-12-24)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1569,6 +1570,10 @@ Project Knowledge stands beside the document and fills in as files are organized
 ## v0.37.1 — A chapter in one run
 
 With two facing pages, the sections of a chapter follow one another without empty pages between them, and page numbers count the whole chapter. Editing, notes and bookmarks work in every section on the page.
+
+## v0.38.0 — A calmer page
+
+Two facing pages fill up before a figure that does not fit, as in a printed book, and long chapters no longer freeze them. Chinese lines hold 44 characters, tables and short code are set more quietly, and readers of a site choose the line spacing. Buttons are easy to hit with a finger, and colors follow the system’s increased contrast. Text saved by another program fades in where it changed. The menus and settings of sites and the Mac app are in clear groups.
 
 ## v1.0.0 - Stable Release
 
