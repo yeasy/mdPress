@@ -25,7 +25,9 @@
    the "dark" class is a deprecated alias kept for custom CSS written
    against html.dark. */
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}var d=document.documentElement;if(t==='warm')d.setAttribute('data-theme',t);else if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){d.setAttribute('data-theme','dark');d.classList.add('dark')}
-/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
+/* The space between lines, before the first of them shows. The Mac app has its own setting. */
+{{if not .ReadingPreview}}try{var s=localStorage.getItem('mdpress-spacing');if(s==='compact'||s==='relaxed')d.setAttribute('data-spacing',s)}catch(e){}
+{{end}}/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
 try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttribute('data-pages-wait','');setTimeout(function(){d.removeAttribute('data-pages-wait')},2000)}}catch(e){}})();
 </script>{{end}}
 {{with .StructuredData}}{{safeHTML .}}
@@ -103,6 +105,11 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
         <div class="header-more">
           <button class="header-more-btn" type="button" aria-label="{{.UI.MoreTools}}" aria-expanded="false" aria-controls="mdpress-more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></button>
           <div class="header-more-menu" id="mdpress-more-menu" hidden>
+            {{if not .ReadingShare}}<div class="spacing-toggle" role="group" aria-label="{{.UI.Spacing}}">
+              <button type="button" data-spacing="compact" title="{{.UI.SpacingTight}}" aria-label="{{.UI.SpacingTight}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16"></path><path d="M4 12h16"></path><path d="M4 16h16"></path></svg></button>
+              <button type="button" data-spacing="standard" title="{{.UI.SpacingNormal}}" aria-label="{{.UI.SpacingNormal}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h16"></path></svg></button>
+              <button type="button" data-spacing="relaxed" title="{{.UI.SpacingLoose}}" aria-label="{{.UI.SpacingLoose}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4h16"></path><path d="M4 12h16"></path><path d="M4 20h16"></path></svg></button>
+            </div>{{end}}
             {{with .MenuHTML}}{{safeHTML .}}{{end}}
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">

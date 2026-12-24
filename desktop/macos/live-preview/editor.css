@@ -83,12 +83,13 @@ body {
   font-size: .875em;
 }
 .md-code {
-  background: var(--reader-hover);
-  box-shadow: 0 0 0 .1em var(--reader-hover);
+  background: var(--reader-code);
+  box-shadow: 0 0 0 .1em var(--reader-code);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   border-radius: var(--corner-s);
 }
+:is(th, td) .md-code { background: none; box-shadow: none; }
 .md-code-line { background: var(--reader-soft); }
 .md-marker { color: var(--reader-link); }
 /* Syntax opened under the caret stays legible but steps back from the text. */
@@ -179,7 +180,8 @@ body {
 }
 .md-block th, .md-block td {
   padding: .35rem .65rem;
-  border: 1px solid var(--reader-line);
+  border: solid var(--reader-line);
+  border-width: 1px 0;
   text-align: left;
   vertical-align: top;
 }

@@ -104,20 +104,22 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) svg {
   flex: none; width: 17px; height: 17px; color: var(--reader-tool);
 }
-.page-header .header-more-menu > .theme-toggle {
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) {
   display: flex; align-items: center; gap: 2px; height: auto; margin: 0 0 4px; padding: 2px 2px 7px .6rem;
   border: 0; border-bottom: 1px solid var(--reader-line); border-radius: 0; background: transparent;
 }
-.header-more-menu > .theme-toggle::before {
+/* The two choices about how the page looks stand together. */
+.page-header .header-more-menu > .theme-toggle:has(+ .spacing-toggle) { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.header-more-menu > :is(.theme-toggle,.spacing-toggle)::before {
   content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem;
   color: var(--reader-ink); font-size: var(--size-14); white-space: nowrap;
 }
-.page-header .header-more-menu > .theme-toggle button {
-  display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0;
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button {
+  display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; cursor: pointer;
   border-radius: var(--corner-m); background: transparent; box-shadow: none; color: var(--reader-tool);
 }
-.page-header .header-more-menu > .theme-toggle button:hover { background: var(--reader-soft); color: var(--reader-ink); }
-.page-header .header-more-menu > .theme-toggle button.active { background: var(--reader-soft); color: var(--reader-link); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button:hover { background: var(--reader-soft); color: var(--reader-ink); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button.active { background: var(--reader-soft); color: var(--reader-link); }
 .header-more-menu :is(button,.header-more-btn):focus-visible, .header-more-btn:focus-visible {
   outline: 2px solid var(--reader-link); outline-offset: 1px;
 }

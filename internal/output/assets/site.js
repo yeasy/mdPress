@@ -2227,7 +2227,7 @@
     // opens returns focus to "more" rather than to a hidden item.
     moreMenu.addEventListener('click', function(e) {
       var item = e.target.closest('button');
-      if (!item || item.closest('.theme-toggle')) return;
+      if (!item || item.closest('.theme-toggle, .spacing-toggle')) return;
       toggle.focus({ preventScroll: true });
       setOpen(false);
     }, true);
@@ -3317,6 +3317,46 @@
       clearHighlights();
       if (debounceTimer) clearTimeout(debounceTimer);
     };
+  })();
+
+  /* ===== Space between lines ===== */
+  // The Mac app has a setting of its own for this.
+  if (!readingPreview && !readingShare) (function() {
+    var key = 'mdpress-spacing', root = document.documentElement;
+    var group = document.querySelector('.spacing-toggle');
+    if (!group) return;
+    function mark() {
+      var now = root.getAttribute('data-spacing') || 'standard';
+      group.querySelectorAll('button').forEach(function(button) {
+        var on = button.getAttribute('data-spacing') === now;
+        button.classList.toggle('active', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+    }
+    group.addEventListener('click', function(e) {
+      var button = e.target.closest('button');
+      if (!button) return;
+      var choice = button.getAttribute('data-spacing');
+      // The line at the top of the window stays there. Two pages see to it themselves.
+      var header = document.querySelector('.page-header'), edge = header ? header.getBoundingClientRect().bottom : 0;
+      var first = !pages.active && mainContent && Array.from(mainContent.querySelectorAll('p, li, h1, h2, h3, h4, pre, table')).find(function(el) {
+        return el.getBoundingClientRect().bottom > edge;
+      });
+      var box = first && first.getBoundingClientRect(), part = box && box.top < edge ? (edge - box.top) / box.height : 0;
+      if (choice === 'standard') root.removeAttribute('data-spacing');
+      else root.setAttribute('data-spacing', choice);
+      try {
+        if (choice === 'standard') localStorage.removeItem(key);
+        else localStorage.setItem(key, choice);
+      } catch (e) { /* Kept for this page only. */ }
+      mark();
+      if (box && window.scrollY > 0) {
+        var now = first.getBoundingClientRect();
+        window.scrollBy({ top: now.top + part * now.height - (box.top + part * box.height), behavior: 'instant' });
+      }
+      document.dispatchEvent(new Event('mdpress-typography'));
+    });
+    mark();
   })();
 
   /* ===== Two facing pages (pages.js) ===== */

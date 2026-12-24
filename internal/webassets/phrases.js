@@ -268,16 +268,19 @@
     return { text: read.text, parts: parts, place: place };
   }
 
-  // A formula may break after a relation, and inline code at its spaces. Rather
-  // than leave a line far from full, a long path or name breaks after a mark in it.
+  // A formula may break after a relation, and inline code at its spaces: a short
+  // command, such as go list -m all, only where the lines would be spread far
+  // without it. Rather than leave a line far from full, a long path or name
+  // breaks after a mark in it.
   function insideAtom(node) {
     var pairs = [];
     if (node.matches('.katex')) {
       var bases = node.querySelectorAll('.katex-html > :is(.base, .katex-base)');
       for (var i = 1; i < bases.length; i++) pairs.push([{ node: bases[i - 1] }, { node: bases[i] }]);
     } else if (node.matches('code, kbd, samp') && node.childNodes.length === 1 && node.firstChild.nodeType === 3) {
+      var split = node.textContent.length > 24 ? 150 : 400;
       for (var space of node.textContent.matchAll(/(?<=\S)\s+(?=\S)/g)) {
-        pairs.push([{ node: node.firstChild, offset: space.index - 1 }, { node: node.firstChild, offset: space.index + space[0].length }]);
+        pairs.push([{ node: node.firstChild, offset: space.index - 1 }, { node: node.firstChild, offset: space.index + space[0].length }, split]);
       }
       for (var mark of node.textContent.matchAll(/(?<=[^\s/._-]{3}[/._-])[^\s/._-]{3}/g)) {
         pairs.push([{ node: node.firstChild, offset: mark.index - 1 }, { node: node.firstChild, offset: mark.index }, node.textContent[mark.index - 1] === '/' ? 300 : 500]);
@@ -360,6 +363,13 @@
       return part.lines;
     });
     return fits ? worst : Infinity;
+  }
+
+  // Whether a line ends inside a short command or a name.
+  function cutsCode(layout) {
+    return layout.parts.some(function(part) {
+      return part.lines && part.lines.some(function(line) { return line.point.inside && line.point.penalty > 150; });
+    });
   }
 
   function endLines(layout) {
@@ -474,7 +484,7 @@
         });
       });
       layout.worst = choose(layout);
-      if (layout.worst > tight) {
+      if (layout.worst > tight || cutsCode(layout)) {
         addInnerBreaks(layout);
         layout.worst = choose(layout);
       }

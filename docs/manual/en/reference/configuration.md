@@ -84,7 +84,7 @@ chapters:
 
 - `theme`: a built-in theme (`technical`, `elegant`, `minimal`), the name of a custom theme defined at `themes/<name>.yaml` (or `.yml`) in the project, or a path to a YAML theme file (e.g. `theme: mytheme.yaml`, relative to `book.yaml`). A `themes/<name>.yaml` file also overrides the built-in theme of the same name. See the theme file schema in [Built-in Themes](../themes/builtin-themes.md).
 - `page_size`: `A4`, `A5`, `Letter`, `Legal`, or `B5`.
-- `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output.
+- `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output. Readers of a multi-page site can [change the line spacing](../guide/output-formats.md#line-spacing) from there.
 - `margin` sets top, bottom, left, and right margins in millimeters.
 - `header` and `footer` override the default PDF layout. Body pages show the book title on the left and the chapter title on the right when space permits. The page number is centered in the footer. Each setting accepts `left`, `center` and `right` strings with [template tokens](template-variables.md) such as `{title}`, `{author}`, `{page}` and `{pages}`. See [Headers and Footers](../themes/headers-footers.md).
 - `custom_css` points to an extra CSS file.

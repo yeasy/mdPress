@@ -129,7 +129,9 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   white-space: normal; overflow-wrap: anywhere;
 }
 .nav-chapter { flex: 1; padding: 7px 10px; line-height: 1.55; }
-.nav-toggle + .nav-chapter { font-weight: 600; }
+.nav-toggle + .nav-chapter { font-weight: 500; }
+/* The heaviest line of the contents is the one being read. */
+.nav-item.nav-item.active { font-weight: 600; }
 .nav-heading { padding: 5px 12px; font-size: var(--size-13); margin-left: 26px; }
 /* A leaf reserves the same toggle space as its ancestors, even in an all-leaf group. */
 .sidebar-nav:has(.nav-toggle) .nav-row:not(:has(.nav-toggle)) { padding-left: 28px; }
@@ -390,7 +392,11 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 }
 .nav-section:first-child { padding-top: 4px; }
 
-.content p { margin: .85em 0; }
+/* The reader's choice of spacing changes what the book has by one step. */
+html[data-spacing="compact"] .content { --spacing-step: .9; }
+html[data-spacing="relaxed"] .content { --spacing-step: 1.15; }
+html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(--spacing-step, 1)); }
+.content p { margin: calc(.85em * var(--spacing-step, 1)) 0; }
 /* Leaves Chinese prose to be justified (reading.css). */
 :where(.content p) { text-align: left; }
 /* Raised figures and code in the text make no line taller than the others. */
@@ -478,7 +484,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 }
 .content blockquote p { margin: 0.3em 0; }
 .content code {
-  background: var(--reader-hover); padding: .1em .32em; border-radius: var(--corner-s);
+  background: var(--reader-code); padding: .1em .32em; border-radius: var(--corner-s);
   font-family: "Fira Code", "Consolas", "Monaco", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace, -apple-system; font-size: .875em;
   overflow-wrap: anywhere; word-break: break-word;
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
@@ -518,8 +524,11 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 /* Selection highlight: matching keywords in code blocks */
 pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now) 35%, transparent); border-radius: var(--corner-s); box-shadow: 0 0 0 1px color-mix(in srgb, var(--reader-find-now) 20%, transparent); }
 
-.content table { border-collapse: collapse; width: 100%; font-size: .875em; margin: 1em 0; table-layout: auto; border-radius: var(--corner-m); overflow: hidden; border: 1px solid var(--reader-line); }
-.content th, .content td { border: 1px solid var(--reader-line); padding: 8px 12px; text-align: left; line-height: 1.6; overflow-wrap: normal; word-break: keep-all; }
+/* Rules between the rows and none between the columns: the space there tells
+   them apart, and a page of code and figures stays calm. Safari draws no
+   collapsed borders in a table that is divided between pages. */
+.content table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .875em; margin: 1em 0; table-layout: auto; border: solid var(--reader-line); border-width: 1px 0; }
+.content th, .content td { border: solid var(--reader-line); border-width: 0 0 1px; padding: 8px 12px; text-align: left; line-height: 1.6; overflow-wrap: normal; word-break: keep-all; }
 /* Lines of similar length, rather than one last character on its own. */
 .content td { text-wrap: balance; }
 /* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
@@ -534,14 +543,14 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
    columns and shredding identifiers character by character on a phone. */
 /* Positioned, so the preview buttons in its cells are clipped with the rest
    and cannot widen the whole page on a phone. */
-.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; border: 1px solid var(--reader-line); border-radius: var(--corner-m); }
-/* The frame is drawn here: a table cuts off its own. */
-.table-scroll > table { margin: 0; border: 0; border-radius: 0; }
+.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; border: solid var(--reader-line); border-width: 1px 0; }
+/* The rules above and below are drawn here, over the whole width. */
+.table-scroll > table { margin: 0; border: 0; }
 .content th { background: var(--reader-soft); font-weight: 600; font-size: 1em; text-transform: none; letter-spacing: 0; color: var(--reader-muted); }
-.content tr:nth-child(even) { background: var(--reader-soft); }
-.content th:first-child, .content td:first-child { border-left: none; }
-.content th:last-child, .content td:last-child { border-right: none; }
-.content tr:first-child th { border-top: none; }
+/* A book's theme tints every other row, which the rules make needless. */
+.content tbody tr:nth-child(even) td { background: none; }
+/* The type alone tells code apart here, where most cells may be code. */
+.content :is(th, td) :not(pre) > code, .content :is(th, td) > code { background: none; padding: 0; }
 .content tr:last-child td { border-bottom: none; }
 /* Links in the text are underlined, not told apart by color alone: the link
    blue is too close to the body text for a reader who cannot see the hue.
@@ -555,7 +564,7 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 }
 .content a:hover { text-decoration-color: currentColor; }
 .content ul, .content ol { padding-left: 1.8em; margin: 0.5em 0; }
-.content li { margin: 0.3em 0; }
+.content li { margin: calc(.3em * var(--spacing-step, 1)) 0; }
 .content hr { border: none; height: 1px; background: var(--reader-line); margin: 2em 0; }
 
 /* ===== Glossary terms ===== */
@@ -1046,7 +1055,6 @@ html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var
 /* Colored code keeps its contrast on the page's own green; its frame sets it apart. */
 html[data-theme="warm"] .content pre { background: var(--code-ground, var(--reader-paper)); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content :not(pre) > code { color: var(--reader-ink); }
-html:is([data-theme="dark"], [data-theme="warm"]) .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
 html[data-theme="dark"] .content .mermaid text,
 html[data-theme="dark"] .content .mermaid tspan,
 html[data-theme="dark"] .content .mermaid .nodeLabel,

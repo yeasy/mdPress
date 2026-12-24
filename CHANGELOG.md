@@ -6,19 +6,28 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Readers of a site can choose compact, standard or relaxed line spacing under **More** (⋯). Standard is the book's own spacing; the choice is remembered, and the page stays at the words being read.
+
 ### Changed
 
+- On sites and in the Mac app, tables have rules between their rows only: no lines between columns, no frame, and no tint on every other row. Code in a table has no background, and in running text a lighter one.
+- With two facing pages, a line stays free after a list. The text after it used to follow without any space.
+- In the sidebar the page being read is the boldest entry, not the chapter titles.
 - When another program saves a file you are reading, in `mdpress serve` or on a book's pages in the Mac app, the new text fades in over the old, and what it pushes away glides to its new place, all in a quarter of a second. It used to change all at once. The rest of the page stays still, your own edits on the page do not fade, and with reduced motion the new text shows at once.
 - When another program or tab saves the Markdown file open in the Mac app's live editor, only the lines that differ change, in the same way. The line you are writing stays where it is on screen. The editor used to load again, which lost the selection, folded sections and the undo history. Undo still takes back only what you typed.
 - With two facing pages, a figure or table stays on one page with its caption and the short paragraph that leads up to it. A picture may be drawn a little smaller for that, and a table is divided only when one page has no room for it all. In a PDF, too, the paragraph before a figure with a caption is kept with it.
 - The two pages change at once. They used to slide, which stuttered in long chapters.
 - A mention of a figure or table (“see Table 3-2”) in the paragraph right before or after it is no longer a link. Mentions further away still are.
-- Pages are easier on the eyes. Captions stand close to their figure and away from the next paragraph, also with two facing pages, where headings no longer sit right on the text below; the lines of facing pages stay level. Lines with a note or inline code are no taller than the others, and tables have a closed frame. English text has about 78 letters to a line instead of 90.
+- Pages are easier on the eyes. Captions stand close to their figure and away from the next paragraph, also with two facing pages, where headings no longer sit right on the text below; the lines of facing pages stay level. Lines with a note or inline code are no taller than the others. English text has about 78 letters to a line instead of 90.
 - On a phone, Chinese text is no longer justified, which spread the few characters of a line unevenly.
 - With two facing pages, a table is divided between rows, its caption stays with the last row, and a line of code that goes on below is set in. A large table no longer leaves most of a page empty before it.
 
 ### Fixed
 
+- A short command in Chinese text, such as `go list -m all`, goes to the next line whole instead of being cut in two, unless the line before it would be spread far.
+- With two facing pages, a table that went on over the page drew an empty box down to the foot of the page.
 - Clicking a paragraph on a site and then pressing a key, to copy for example, no longer draws a colored frame around it. The frame still shows where you are when you move between paragraphs with Tab or the arrow keys.
 - In Safari and the Mac app, tables with Chinese sentences ran out of the page, and the last column was cut off. Their cells now break between words.
 - In Safari and the Mac app, two marks of punctuation side by side, such as `）：`, no longer leave a wide gap.

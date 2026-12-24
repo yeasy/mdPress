@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -483,5 +485,35 @@ func TestSiteLongChineseCaptionsStayCentered(t *testing.T) {
 		if faults != "" {
 			t.Errorf("%dpx: %s", width, faults)
 		}
+	}
+}
+
+// A short command goes to the next line whole, unless the line it leaves would
+// be spread far.
+func TestSiteShortCommandsStayWhole(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	var b strings.Builder
+	for width := 30; width <= 48; width++ {
+		for lead := range 6 {
+			fmt.Fprintf(&b, `<p style="width: %dem">%s没有对应的机制，可由机器人统一升级各仓的核心库，再由流水线用<code>go list -m all</code>核对实际选中的版本，并固定核心库版本，其余依赖仍由各仓自行决定。</p>`, width, strings.Repeat("它", lead))
+		}
+	}
+	gen.AddChapter(SiteChapter{Title: "命令", Filename: "commands.html", Content: `<h1>命令</h1>` + b.String()})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	var cut string
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1400, 900), chromedp.Navigate(srv.URL+"/commands.html"),
+		chromedp.WaitReady(chromedp.CSS("p.phrase-set")), chromedp.Sleep(300*time.Millisecond),
+		evalInto(`String([...document.querySelectorAll('#main-content code')].filter(code => code.getClientRects().length > 1).length)`, &cut)); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s of 114 commands are cut in two", cut)
+	if n, err := strconv.Atoi(cut); err != nil || n > 2 {
+		t.Errorf("%s of 114 commands are cut in two", cut)
 	}
 }

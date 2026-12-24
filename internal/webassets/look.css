@@ -4,8 +4,9 @@
    value in their stylesheets. A book's own theme comes in as --color-*. */
 :root {
   --reader-paper: #ffffff;       /* the page, panels, menus */
-  --reader-soft: #f5f7fa;        /* code blocks, table stripes, quiet areas */
-  --reader-hover: #e9eef3;       /* what the pointer is on, inline code, keys */
+  --reader-soft: #f5f7fa;        /* code blocks, table heads, quiet areas */
+  --reader-hover: #e9eef3;       /* what the pointer is on, keys */
+  --reader-code: color-mix(in srgb, var(--reader-ink) 6%, transparent); /* inline code */
   --reader-tint: color-mix(in srgb, var(--reader-link) 12%, transparent); /* the current chapter */
   --reader-line: #d8dfe6;        /* rules and borders */
   --reader-edge: #b8c3ce;        /* a border that has to stand out */

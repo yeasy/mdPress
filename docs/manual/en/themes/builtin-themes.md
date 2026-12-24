@@ -12,7 +12,7 @@ The Technical theme is the default. It is designed for API documentation, techni
 - Navy ink palette: `#12344D` headings, `#1C5A9E` links and accent
 - Clean, sans-serif typography optimized for readability
 - Code blocks with `github` syntax highlighting on a subtle tinted background
-- Hairline table borders with a tinted header row and zebra striping
+- Hairline table borders with a tinted header row and zebra striping; on the multi-page site and in the Mac app, only rules between the rows
 - Deep-navy full-bleed default cover
 
 **Best for:**

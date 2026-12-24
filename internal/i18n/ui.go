@@ -34,6 +34,10 @@ type UI struct {
 	Copied        string
 	TwoPages      string // shows two facing pages
 	TwoPagesHint  string // says once that two pages have room
+	Spacing       string // names the choice of space between lines
+	SpacingTight  string
+	SpacingNormal string
+	SpacingLoose  string
 	Print         string // prints the page
 	PrintFailed   string
 	NotFoundTitle string // 404 page
@@ -128,6 +132,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copied!",
 		TwoPages:                "Two pages",
 		TwoPagesHint:            "Room for two pages – try it",
+		Spacing:                 "Line spacing",
+		SpacingTight:            "Compact",
+		SpacingNormal:           "Standard",
+		SpacingLoose:            "Relaxed",
 		Print:                   "Print this page",
 		PrintFailed:             "Some images could not be loaded. Try printing again.",
 		SearchPending:           "Searching the full text…",
@@ -207,6 +215,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "已复制！",
 		TwoPages:                "双页阅读",
 		TwoPagesHint:            "窗口够宽，试试双页阅读",
+		Spacing:                 "行距",
+		SpacingTight:            "紧凑",
+		SpacingNormal:           "标准",
+		SpacingLoose:            "宽松",
 		Print:                   "打印本页",
 		PrintFailed:             "有图片加载失败，请重试打印。",
 		SearchPending:           "正在搜索全文…",
@@ -286,6 +298,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "コピー済み！",
 		TwoPages:                "見開き表示",
 		TwoPagesHint:            "見開き表示で読めます",
+		Spacing:                 "行間",
+		SpacingTight:            "狭め",
+		SpacingNormal:           "標準",
+		SpacingLoose:            "広め",
 		Print:                   "このページを印刷",
 		PrintFailed:             "読み込めない画像があります。もう一度印刷してください。",
 		SearchPending:           "全文を検索中…",
@@ -365,6 +381,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "복사됨!",
 		TwoPages:                "두 쪽 보기",
 		TwoPagesHint:            "두 쪽 보기로 읽어 보세요",
+		Spacing:                 "줄 간격",
+		SpacingTight:            "좁게",
+		SpacingNormal:           "보통",
+		SpacingLoose:            "넓게",
 		Print:                   "이 페이지 인쇄",
 		PrintFailed:             "불러오지 못한 이미지가 있습니다. 다시 인쇄해 주세요.",
 		SearchPending:           "전체 본문 검색 중…",
@@ -444,6 +464,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copié !",
 		TwoPages:                "Deux pages",
 		TwoPagesHint:            "Essayez la lecture sur deux pages",
+		Spacing:                 "Interligne",
+		SpacingTight:            "Serré",
+		SpacingNormal:           "Normal",
+		SpacingLoose:            "Aéré",
 		Print:                   "Imprimer cette page",
 		PrintFailed:             "Certaines images n’ont pas pu être chargées. Réessayez l’impression.",
 		SearchPending:           "Recherche dans tout le texte…",

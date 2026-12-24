@@ -83,7 +83,7 @@ chapters:
 
 - `theme`：内置主题（`technical`、`elegant`、`minimal`）、项目内 `themes/<name>.yaml`（或 `.yml`）定义的自定义主题名，或指向 YAML 主题文件的路径（如 `theme: mytheme.yaml`，相对于 `book.yaml`）。`themes/<name>.yaml` 文件也可以覆盖同名的内置主题。主题文件的字段说明见[内置主题](../themes/builtin-themes.md)。
 - `page_size`：`A4`、`A5`、`Letter`、`Legal` 或 `B5`。
-- `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。
+- `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。多页站点的读者可以在此基础上[调整行距](../guide/output-formats.md#行距)。
 - `margin` 设置上、下、左、右页边距，单位为毫米。
 - `header` 和 `footer` 分别用于自定义 PDF 页眉和页脚。空间足够时，默认正文页眉左侧显示书名，右侧显示章名。默认页脚居中显示页码。两项均可设置 `left`、`center` 和 `right`，支持 `{title}`、`{author}`、`{page}`、`{pages}` 等[占位符](template-variables.md)。示例见[页眉和页脚](../themes/headers-footers.md)。
 - `custom_css` 指向额外的 CSS 文件。

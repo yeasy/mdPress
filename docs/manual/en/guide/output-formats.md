@@ -144,6 +144,10 @@ The file can set anything under `book` and `output`. In a multi-language project
 }
 ```
 
+### Line spacing
+
+Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
+
 ### Two facing pages
 
 On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.
@@ -154,8 +158,8 @@ The first time the window has room for two pages, the header says so; click the 
 - Press ← / →, Space or Page Up / Page Down, turn the mouse wheel, swipe sideways, or click the outer margins to turn both pages. The pages change at once, and one swipe turns them once, however fast it is. Past the last page comes the next chapter, and before the first page the last page of the previous one. Home and End go to the start and the end of the whole chapter.
 - A chapter that fits on one page stands in the middle, with no empty page beside it. At the end of a chapter, where there is room, a link leads on to the next chapter.
 - The foot of the page shows its number and how many the whole chapter has, unless it has only one. The outline of the present section is in the menu under its name in the header.
-- A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. A figure or table with a caption stays on one page with its caption and the short paragraph just before it. A picture may be drawn a little smaller for that, and space may be left on the page before; a table is divided only when one page has no room for it all, or when most of a page would stay empty otherwise. It is divided between rows, and its caption stays with the last one. A line of code that goes on below is set in. The lines of facing pages are level.
-- When the window or the type changes size, the pages are divided anew and you stay at the words you were reading.
+- A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. A figure or table with a caption stays on one page with its caption and the short paragraph just before it. A picture may be drawn a little smaller for that, and space may be left on the page before; a table is divided only when one page has no room for it all, or when most of a page would stay empty otherwise. It is divided between rows, and its caption stays with the last one. A line of code that goes on below is set in. A line stays free after a list. The lines of facing pages are level.
+- When the window, the type or the line spacing changes, the pages are divided anew and you stay at the words you were reading.
 - In a preview you can edit, click the text to edit it in the pages; they turn when the caret goes to another one. The source of a whole chapter, or a code block much longer than a page, takes one column until you finish.
 
 Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, the chapter scrolls as usual until the window is wider. Single-file HTML, PDF and EPUB do not have this option.

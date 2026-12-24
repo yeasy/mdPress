@@ -72,6 +72,10 @@
   // The lines a block's margin below has to hold for the one that follows: the
   // larger of two margins that meet counts. A section's own do not meet it.
   function linesAbove(el) { return el.matches('p, ul, ol, dl') || opensSection(el) ? 0 : 1; }
+  // A list follows the sentence that leads up to it at once, and a line stays
+  // free below it. Half a line on both sides would have the pages out of level.
+  function isList(el) { return el.matches('ul, ol, dl'); }
+  function linesBetween(el, next) { return isList(el) && !opensSection(next) ? 1 : linesAbove(next); }
   // A section goes to the next page with all that stands beside its title.
   function pageStarter(el) { return opensSection(el) ? el.parentNode : el; }
 
@@ -108,12 +112,13 @@
   function isDrawing(el) {
     return el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
   }
-  // The space a block takes: a whole number of lines.
-  function linesOf(el, height) { return Math.ceil((height + (el.matches(running) ? -1 : line * .4)) / line) * line; }
+  // The space a block takes: a whole number of lines. A little of it stays free
+  // below what is no text, and below a title, which closely set lines leave less.
+  function linesOf(el, height) { return Math.ceil((height + (el.matches(running) ? -1 : line * (el.tagName === 'H1' ? .3 : .4))) / line) * line; }
 
   function setPad(el, next, height) {
     var pad = Math.max(0, linesOf(el, height) - height);
-    if (pad && next && !isHeading(el)) pad += linesAbove(next) * line;
+    if ((pad || isList(el)) && next && !isHeading(el)) pad += linesBetween(el, next) * line;
     el.style.setProperty('--page-pad', pad.toFixed(2) + 'px');
   }
   // Draws a picture smaller, by a height for the drawing itself.
@@ -264,7 +269,7 @@
         // last line, so what is left of it needs another space below.
         var rest = blocks[i - 1].getClientRects().length > 1 ? (before.bottom - origin) % line : 0;
         if (rest > .5 && rest < line - .5) {
-          repad(blocks[i - 1], line - rest + linesAbove(blocks[i]) * line);
+          repad(blocks[i - 1], line - rest + linesBetween(blocks[i - 1], blocks[i]) * line);
         } else if (blocks[i - 1].getClientRects().length > 1 && !blocks[i - 1].matches(running)) {
           repad(blocks[i - 1], opensSection(blocks[i]) ? 0 : line);
         }

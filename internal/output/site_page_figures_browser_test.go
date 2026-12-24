@@ -190,6 +190,7 @@ func TestPagesKeepLinesLevel(t *testing.T) {
 		b.WriteString(strings.Repeat("<p class=\"text\">一行文字。</p>", i*5%7+2))
 		fmt.Fprintf(&b, `<h2 id="s%d">节</h2><p class="text">正文。</p><table><tbody>%s</tbody></table><p class="caption">表%d 取舍</p><p class="text">正文。</p>`, i, strings.Repeat(row, i%4+2), i+1)
 		b.WriteString(`<pre><code><span class="line">` + strings.Repeat("word ", 40) + "\n</span></code></pre>")
+		b.WriteString(`<p class="text">分两步。</p><ul class="steps"><li>先升级账本。</li><li>再升级钱包。</li></ul><p class="text">正文。</p>`)
 	}
 	got := openPages(t, b.String())(`(() => {
 		const leaves = document.getElementById('mdpress-leaves'), top = leaves.getBoundingClientRect().top, found = [];
@@ -206,6 +207,15 @@ func TestPagesKeepLinesLevel(t *testing.T) {
 			if (box.top - table.bottom > line * 1.1 || next.top - box.bottom < line * .3) found.push('caption: ' + (box.top - table.bottom) + ' above, ' + (next.top - box.bottom) + ' below');
 		}
 		if (!near) found.push('no caption has text below it');
+		// A list follows its text at once, and a line stays free below it.
+		let lists = 0;
+		for (const list of leaves.querySelectorAll('.steps')) {
+			const box = list.getClientRects()[0], before = list.previousElementSibling.getClientRects()[0], next = list.nextElementSibling.getClientRects()[0];
+			if (list.getClientRects().length > 1 || before.left > box.left || next.left - box.left > box.width || before.left < box.left - box.width) continue;
+			lists++;
+			if (Math.abs(box.top - before.bottom) > 1 || Math.abs(next.top - box.bottom - line) > 1) found.push('list: ' + (box.top - before.bottom) + ' above, ' + (next.top - box.bottom) + ' below');
+		}
+		if (!lists) found.push('no list has text below it');
 		const code = leaves.querySelector('pre .line');
 		if (parseFloat(getComputedStyle(code).textIndent) >= 0) found.push('code that goes on below looks like a new line');
 		return found.slice(0, 4).join('; ');
