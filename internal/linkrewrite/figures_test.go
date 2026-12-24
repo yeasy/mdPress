@@ -7,7 +7,7 @@ import (
 
 func TestLinkFigureReferences(t *testing.T) {
 	first := `<h2 id="a">图1-1 标题不链接</h2>` +
-		`<p data-mdpress-inline="ab:1:2">再看图1-1。也见<strong>表 1-2</strong>、图2-1和图9-9，<code>图1-1</code>，<a href="x.html">图1-1</a>。</p>` +
+		`<p data-mdpress-inline="ab:1:2">再看图1-1。也见<strong>表 1-2</strong>、图2-1和图9-9，<code>图1-1</code>，<a href="x.html">图1-1</a>。</p><p>说明。</p>` +
 		`<div class="mermaid">图1-1</div>` +
 		`<p class="caption" data-mdpress-inline="ab:3:4"><em>图1-1 两张交易表</em></p>` +
 		`<p class="caption">表 1-2 对比</p>`
@@ -49,6 +49,33 @@ func TestLinkFigureReferences(t *testing.T) {
 	plain := []string{`<p>No figures here, 图 without a number.</p>`}
 	if got := linkFigures(plain, nil); got[0] != plain[0] {
 		t.Errorf("plain text changed: %s", got[0])
+	}
+}
+
+// Next to its figure a mention needs no link: the figure is in view.
+func TestFigureReferenceBesideItsFigure(t *testing.T) {
+	const table, below, above = `<div class="table-scroll"><table><tr><td>表3-2</td></tr></table></div>`,
+		`<p class="caption"><em>表3-2 取舍</em></p>`, `<p class="caption">表3-3 对比</p>`
+	link := func(number string) string {
+		return `<a class="figure-ref" href="#tab-3-` + number + `">表3-` + number + `</a>`
+	}
+	for _, tt := range []struct{ name, content, want string }{
+		{"before and after", `<p>见表3-2。</p>` + table + below + `<p>表3-2 说明。</p><p>再看表3-2。</p>`,
+			`<p>见表3-2。</p>|<p>表3-2 说明。</p><p>再看` + link("2") + `。</p>`},
+		{"caption above", `<p>见表3-3。</p>` + above + table + `<p>表3-3 说明。</p><p>再看表3-3。</p>`,
+			`<p>见表3-3。</p>|<p>表3-3 说明。</p><p>再看` + link("3") + `。</p>`},
+		{"another figure", `<p>见表3-2 和表3-3。</p>` + table + below + `<p>文字。</p>` + above + table,
+			`<p>见表3-2 和` + link("3") + `。</p>`},
+		{"text between", `<p>见表3-2。</p><p>文字。</p>` + table + below, `<p>见` + link("2") + `。</p>`},
+		{"a picture", `<p>见表3-2。</p><p><img src="a.png"></p>` + below, `<p>见表3-2。</p>`},
+		{"a caption of nothing", `<p>见表3-2。</p>` + below, `<p>见` + link("2") + `。</p>`},
+	} {
+		got := linkFigures([]string{tt.content}, []string{"a.html"})[0]
+		for want := range strings.SplitSeq(tt.want, "|") {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: %s lacks %s", tt.name, got, want)
+			}
+		}
 	}
 }
 
