@@ -51,6 +51,10 @@ All notable changes to this project will be documented in this file. The format 
 - One swipe on a trackpad no longer turns the two facing pages twice.
 - With two facing pages, a picture drawn smaller to fit could have the pages divided again and again, which slowed down reading.
 
+### Security
+
+- The Docker images are built with Go 1.27.5, which fixes five vulnerabilities in the standard library's HTTP and JSON code. The other downloads are built with Go 1.26.12, which `govulncheck` finds free of them.
+
 ---
 
 ## [0.37.1] - 2026-12-23
