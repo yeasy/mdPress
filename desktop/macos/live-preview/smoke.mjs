@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
 import * as cells from "./cells.js";
+import { differences } from "./outside.js";
 
 const target = new URL("./index.html", import.meta.url).href;
 const fence = "`".repeat(3);
@@ -154,6 +155,7 @@ async function testWebKit() {
     await testLinkBoundaryArrows(browser);
     await testLineEndClicks(browser);
     await testDoubleClicks(browser);
+    await testOutsideChange(browser);
     await testHeadingFolds(browser);
     await testMermaid(browser);
     await testVim(browser);
@@ -1058,5 +1060,123 @@ function testCells() {
   console.log("Table cell checks passed.");
 }
 
+function testDifferences() {
+  const apply = (text, changes) => changes.reduceRight((text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to), text);
+  const texts = ["", "a", "a\n", "a\nb\nc", "a\nc", "a\nb2\nc", "\na\nb\nc\n", "c\nb\na", "x\na\nb\nc\ny", "a\nb\nb\nb\nc", "表😀情\nb", "表😁情\nb", "表😀😀情", "\n\n", "\n\n\n"];
+  for (const before of texts) {
+    for (const after of texts) {
+      const changes = differences(before, after);
+      assert.equal(apply(before, changes), after, JSON.stringify([before, after, changes]));
+      changes.forEach(({ from, to }, index) => assert.ok(from <= to && (!index || from >= changes[index - 1].to)));
+      for (const { from, to, insert } of changes) assert.ok((before.slice(from, to) + insert).isWellFormed());
+    }
+  }
+  assert.deepEqual(differences("one\ntwo\nthree\nfour", "one\n2\nthree\nfour!"),
+    [{ from: 4, to: 7, insert: "2" }, { from: 18, to: 18, insert: "!" }]);
+  // In a long text, too, only what differs changes, blank lines and all.
+  const long = Array.from({ length: 5000 }, (_, index) => index % 2 ? "" : `Line ${index}`);
+  const edited = long.with(4, "first").toSpliced(3000, 0, "between", "").with(4900, "last");
+  const far = differences(long.join("\n"), edited.join("\n"));
+  assert.equal(apply(long.join("\n"), far), edited.join("\n"));
+  assert.ok(far.length === 3 && far.every(({ from, to }) => to - from < 20), JSON.stringify(far));
+  const unlike = [long.map(() => "a").join("\n"), long.map(() => "b").join("\n")];
+  assert.equal(apply(unlike[0], differences(...unlike)), unlike[1]);
+  console.log("Text difference checks passed.");
+}
+
+// Another program saves the open file. The editor changes only what differs:
+// the caret, a folded section, the place on screen and Undo are as before.
+async function testOutsideChange(browser) {
+  const lines = Array.from({ length: 80 }, (_, index) => `Paragraph ${index} of the note.\n`);
+  const text = "# Note\n\n" + lines.join("\n") + "\n## Folded\n\nHidden.\n\n## Last\n\nEnd.\n";
+  const page = await startPage(browser, text, { outline: true });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const caret = text.indexOf("40 of");
+  await page.evaluate(caret => { mdpressEditor.focus(); mdpressEditor.reveal({ location: caret, length: 0 }); }, caret);
+  await page.keyboard.type("X");
+  const typed = await page.evaluate(() => mdpressEditor.snapshot().text);
+  const watch = () => page.evaluate(() => {
+    window.fading = [];
+    new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => {
+      if (node.classList?.contains("md-leaving")) window.fading.push(Array.from(node.querySelectorAll(".cm-line"), line => [line.textContent, line.getBoundingClientRect().top]));
+    }))).observe(document.getElementById("editor"), { childList: true });
+  });
+  await watch();
+  const top = () => page.evaluate(() => Array.from(document.querySelectorAll(".cm-line")).find(line => line.textContent.includes("X40 of")).getBoundingClientRect().top);
+  await page.waitForTimeout(200);
+  const place = await top();
+  const next = await page.evaluate(() => Array.from(document.querySelectorAll(".cm-line")).find(line => line.textContent.includes("41 of")).getBoundingClientRect().top);
+  const outside = typed.replace("Paragraph 3 of the note.", "Paragraph 3 rewritten.\n\nAdded above.\n\nAnd more.").replace("Paragraph 41 of", "Reworded 41 of");
+  assert.equal(await page.evaluate(([a, b]) => mdpressEditor.reload(a, b), [typed, outside]), true);
+  await page.waitForFunction(() => fading.length === 1);
+  // The old words fade out right where they were.
+  const [[words, at], ...others] = await page.evaluate(() => fading[0]);
+  assert.equal(words, "Paragraph 41 of the note.");
+  assert.equal(others.length, 0);
+  assert.ok(Math.abs(at - next) <= 1, `the old words are at ${at}, not ${next}`);
+  assert.ok(Math.abs(await top() - place) <= 1, `the place on screen moved from ${place} to ${await top()}`);
+  const after = await page.evaluate(() => ({ ...mdpressEditor.snapshot(), focused: document.activeElement.matches(".cm-content"),
+    types: events.map(event => event.type), edits: events.findLast(event => event.type === "reload").edits }));
+  assert.equal(after.text, outside);
+  assert.equal(after.caret, outside.indexOf("X40 of") + 1);
+  assert.ok(after.focused);
+  assert.equal(after.types.filter(type => type === "change").length, 1);
+  assert.equal(after.edits.length, 3);
+  await page.waitForFunction(() => !document.querySelector(".md-leaving"));
+
+  // A text that has moved on is left alone, and Undo takes back only the X.
+  assert.equal(await page.evaluate(text => mdpressEditor.reload(text, "gone"), typed), false);
+  await page.evaluate(() => mdpressEditor.editHistory("undo"));
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), outside.replace("X40", "40"));
+
+  // A line added in sight fades in. The line being written stays where it is,
+  // and what makes room glides there without growing pale.
+  const spots = () => page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll("#editor .cm-line"),
+    line => [line.textContent, line.getBoundingClientRect().top])));
+  const settled = await page.evaluate(() => mdpressEditor.snapshot().text);
+  const old = await spots();
+  await page.evaluate(() => {
+    window.moving = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, timing) {
+      moving.push([this.textContent, frames[0]]);
+      return animate.call(this, frames, timing);
+    };
+  });
+  const roomier = settled.replace("Paragraph 39 of", "Put in between.\n\nParagraph 39 of");
+  assert.equal(await page.evaluate(([a, b]) => mdpressEditor.reload(a, b), [settled, roomier]), true);
+  await page.waitForFunction(() => moving.length);
+  const moving = await page.evaluate(() => moving);
+  await page.waitForTimeout(300);
+  const spot = await spots();
+  assert.ok(Math.abs(spot["Paragraph 40 of the note."] - old["Paragraph 40 of the note."]) <= 1, "the line being written stays");
+  assert.ok(Math.abs(spot["Paragraph 39 of the note."] - old["Paragraph 39 of the note."]) <= 1);
+  const glide = moving.find(([text]) => text === "Paragraph 38 of the note.")?.[1].translate;
+  const by = old["Paragraph 38 of the note."] - spot["Paragraph 38 of the note."];
+  assert.ok(by > 10 && Math.abs(parseFloat(glide?.split(" ")[1]) - by) <= 1, `line 38 glides ${glide}, not ${by}`);
+  assert.deepEqual(moving.filter(([text, frame]) => text && "opacity" in frame).map(([text]) => text), ["Put in between."]);
+
+  // A folded section stays folded.
+  await page.evaluate(at => mdpressEditor.reveal({ location: at, length: 0 }), roomier.indexOf("End."));
+  const heading = page.locator(".cm-line.md-h2").filter({ hasText: "Folded" });
+  await heading.hover();
+  await heading.locator(".md-fold").click();
+  await page.waitForSelector(".md-fold-placeholder");
+  const now = await page.evaluate(() => mdpressEditor.snapshot().text);
+  await page.evaluate(([a, b]) => mdpressEditor.reload(a, b), [now, now.replace("End.", "The end.")]);
+  assert.equal(await page.locator(".md-fold-placeholder").count(), 1);
+
+  await page.waitForFunction(() => fading.length === 2 && !document.querySelector(".md-leaving"));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => { fading.length = 0; });
+  const last = await page.evaluate(() => mdpressEditor.snapshot().text);
+  await page.evaluate(([a, b]) => mdpressEditor.reload(a, b), [last, last.replace("The end.", "Finished.")]);
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => fading.length), 0);
+  await page.close();
+  console.log("WebKit outside change checks passed.");
+}
+
 testCells();
+testDifferences();
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

@@ -52,7 +52,7 @@ In an editable book, click a link in the text to edit its Markdown in place. Hol
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
 
-If another app changes the file you're viewing and you have no unsaved changes, mdPress shows the new text. On a book's pages the changed text fades in and the rest stays still. If your Markdown tab has an unsaved draft, automatic saving pauses and you choose which version to keep. **Compare Versions…** shows both first. You can also save the draft as a new file.
+If another app changes the file you're viewing and you have no unsaved changes, mdPress shows the new text. The changed text fades in, what it pushes away glides to its new place, and the rest stays still. In the live editor your cursor, folded sections and the line you are writing stay where they are, and Undo still takes back only what you typed. If your Markdown tab has an unsaved draft, automatic saving pauses and you choose which version to keep. **Compare Versions…** shows both first. You can also save the draft as a new file.
 
 ### Go back to an earlier version
 

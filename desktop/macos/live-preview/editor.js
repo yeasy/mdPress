@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, r
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQuery, selectMatches, setSearchQuery } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
@@ -14,6 +14,7 @@ import { createTableEditor } from "./table.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { doubleClickWord, wordRange } from "./words.js";
 import { dividedKeys, dividedPassage, readingHeight } from "./divided.js";
+import { differences, fadeOver } from "./outside.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
 
 let editor;
@@ -218,7 +219,8 @@ function notify(update) {
       update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
         edits.push({ location: from, length: to - from, text: inserted.toString() });
       });
-      post({ type: "change", edits, selection, caret, composing: activeComposition });
+      const outside = update.transactions.some(transaction => transaction.annotation(fromOutside));
+      post({ type: outside ? "reload" : "change", edits, selection, caret, composing: activeComposition });
     } else {
       post({ type: "selection", selection, caret, composing: activeComposition });
     }
@@ -531,6 +533,34 @@ function replaceRange(range, insert, selection) {
     scrollIntoView: true,
   });
   return focus();
+}
+
+// The file was saved elsewhere. Only what differs changes, so the caret, the
+// folds and the place on screen stay, and Undo still takes back only what was
+// typed here. Answers false when the editor no longer shows the text expected.
+const fromOutside = Annotation.define();
+function reload(expected, text) {
+  if (!editor || composing(editor) || editor.state.doc.toString() !== expected) return false;
+  const view = editor;
+  const changes = view.state.changes(differences(expected, text));
+  const show = fadeOver(view, changes);
+  // The line being written stays where it is. Without one, or with it out of
+  // sight, the first line on screen does.
+  const { head } = view.state.selection.main;
+  const caret = view.hasFocus && view.coordsAtPos(head);
+  const { top, bottom } = view.scrollDOM.getBoundingClientRect();
+  let scroll = [];
+  if (caret && caret.top >= top && caret.bottom <= bottom) {
+    scroll = EditorView.scrollIntoView(changes.mapPos(head), { y: "start", yMargin: caret.top - top });
+  } else if (view.scrollDOM.scrollTop > 0) scroll = view.scrollSnapshot().map(changes) ?? [];
+  view.dispatch({
+    changes, effects: scroll,
+    annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
+  });
+  // What is on screen is drawn in its final form at once.
+  forceParsing(view, view.viewport.to, 50);
+  show();
+  return true;
 }
 
 function format(kind) {
@@ -1140,6 +1170,6 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
 window.__mdpressReadPage = readPage;
 window.__mdpressCreatePassageEditor = createPassageEditor;
 window.__mdpressCreateTableEditor = (table, markdown, options) => createTableEditor(createPassageEditor, table, markdown, options);
-window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
+window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, reload, editHistory, snapshot, find,
   beginImageInsertion, finishImageInsertion, captureViewport, restoreViewport };
 post({ type: "ready" });

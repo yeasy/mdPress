@@ -27,6 +27,13 @@ final class LiveMarkdownEditorActions: ObservableObject {
         await editor?.replace(selection, with: suggestion) ?? false
     }
 
+    /// Puts the text of a file saved elsewhere into the open editor, changing
+    /// only what differs. `adopt` runs as soon as the editor shows it, before
+    /// anything typed after it arrives. False means nothing was changed.
+    func reload(from current: String, to text: String, adopt: @escaping () -> Void) async -> Bool {
+        await editor?.reload(from: current, to: text, adopt: adopt) ?? false
+    }
+
     fileprivate func update(hasSelection: Bool, isComposing: Bool) {
         if self.hasSelection != hasSelection { self.hasSelection = hasSelection }
         if self.isComposing != isComposing { self.isComposing = isComposing }
@@ -126,6 +133,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var range: NSRange?
         private var composing = false
         private var synchronizationRevision = 0
+        private var adoptReload: (() -> Void)?
         private var started = false
         private var ready = false
         private var failed = false
@@ -290,6 +298,17 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             }
         }
 
+        func reload(from current: String, to text: String, adopt: @escaping () -> Void) async -> Bool {
+            guard isReady, !composing, adoptReload == nil, document.utf8.elementsEqual(current.utf8), let view else { return false }
+            guard !text.utf8.elementsEqual(current.utf8) else { adopt(); return true }
+            adoptReload = adopt
+            defer { adoptReload = nil }
+            _ = try? await view.callAsyncJavaScript("return window.mdpressEditor.reload(current, text)",
+                                                    arguments: ["current": current, "text": text], in: nil, contentWorld: .page)
+            // The editor reports the change before the call returns.
+            return adoptReload == nil
+        }
+
         func selection() -> MarkdownPolishSelection? {
             guard isCurrent, !composing, let range else { return nil }
             return MarkdownPolishSelection(document: document, range: range)
@@ -333,6 +352,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             case "change":
                 guard let edits = body["edits"] as? [[String: Any]], let text = applying(edits) else { fail(); return }
                 updateDocument(text, from: body)
+            case "reload":
+                guard let edits = body["edits"] as? [[String: Any]], let text = applying(edits), let adoptReload else { fail(); return }
+                document = text
+                synchronizationRevision &+= 1
+                self.adoptReload = nil
+                adoptReload()
+                updateSelection(body)
             case "save":
                 guard let text = body["text"] as? String else { return }
                 updateDocument(text, from: body)

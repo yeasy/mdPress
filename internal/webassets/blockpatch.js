@@ -121,10 +121,15 @@
 
   // ---- The change on screen ----
   // Text that changed on its own, because its file was saved elsewhere, should
-  // not jump: what is new or has moved fades in while the old fades out over
-  // it. The rest of the page stays as it is. All of it is laid out at once, so
-  // nothing that measures the page has to wait.
-  var fadeIn = 240, fadeOut = 180;
+  // not jump: what is new fades in while the old fades out over it, and what
+  // it pushes away glides to its new place. The rest of the page stays as it
+  // is. All of it is laid out at once, so nothing that measures the page has
+  // to wait. The live editor of the Mac app does the same (outside.js).
+  // The old text lets go only once the new one has nearly arrived, so words
+  // that are in both never grow pale, however often the file is saved.
+  var arrives = { duration: 160, easing: 'ease-out' };
+  var leaves = { duration: 220, easing: 'ease-in', fill: 'forwards' };
+  var glides = { duration: 220, easing: 'cubic-bezier(.2, 0, 0, 1)' };
   var fades = new WeakMap(); // content -> ends its fade under way
   var stopsFade = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
 
@@ -214,23 +219,31 @@
   // at the reader's place.
   function fade(content, plan, before, nodes) {
     if (!content.isConnected || document.hidden || content.querySelector('.mdpress-inline-edit')) return;
-    var view = textWindow(), still = new Set(), arriving = new Set();
+    var view = textWindow(), still = new Set(), arriving = new Set(), gliding = new Map();
+    var facing = document.documentElement.classList.contains('two-pages');
+    var far = (view.bottom - view.top) / 2; // too far to follow with the eye
     nodes.forEach(function(node, to) {
       while (node && node.parentNode !== content) node = node.parentNode;
       if (!node || node.nodeType !== 1) return;
       var from = before.from[to], was = from >= 0 && before.rects[from], now = node.getBoundingClientRect();
-      if (was && Math.abs(was.top - now.top) < 3 && Math.abs(was.left - now.left) < 3 && Math.abs(was.height - now.height) < 3) still.add(from);
-      else if (inside(now, view)) arriving.add(node);
+      var by = was ? was.top - now.top : 0;
+      var asBefore = was && Math.abs(was.left - now.left) < 3 && Math.abs(was.height - now.height) < 3;
+      if (asBefore && Math.abs(by) < 3) still.add(from);
+      else if (asBefore && !facing && Math.abs(by) <= far && plan.pairs[to] >= 0) {
+        still.add(from);
+        if (inside(was, before.view) || inside(now, view)) gliding.set(node, by);
+      } else if (inside(now, view)) arriving.add(node);
     });
     // Pages side by side divide a block between them, so there the old text
     // has no single place to fade out from.
-    var layer = document.documentElement.classList.contains('two-pages') ? null : oldText(content, plan, before, still);
-    if (!layer && !arriving.size) return;
-    // Without the old text below it, the new one starts from faint.
+    var layer = facing ? null : oldText(content, plan, before, still);
+    if (!layer && !arriving.size && !gliding.size) return;
+    // There the new text starts from faint.
     var running = Array.from(arriving, function(node) {
-      return node.animate([{ opacity: layer ? 0 : .3, offset: 0 }], { duration: fadeIn, easing: 'ease-out' });
+      return node.animate([{ opacity: facing ? .3 : 0, offset: 0 }], arrives);
     });
-    if (layer) running.push(layer.animate([{ opacity: 0, offset: 1 }], { duration: fadeOut, easing: 'ease-out', fill: 'forwards' }));
+    gliding.forEach(function(by, node) { running.push(node.animate([{ translate: '0 ' + by + 'px', offset: 0 }], glides)); });
+    if (layer) running.push(layer.animate([{ opacity: 0, offset: 1 }], leaves));
     function end() {
       if (fades.get(content) === end) fades.delete(content);
       stopsFade.forEach(function(type) { window.removeEventListener(type, end, true); });
@@ -238,7 +251,7 @@
       running.forEach(function(animation) { animation.cancel(); });
       if (layer) layer.remove();
     }
-    var timer = setTimeout(end, Math.max(fadeIn, fadeOut) + 20);
+    var timer = setTimeout(end, 240);
     // The old text cannot follow a reader who moves on.
     stopsFade.forEach(function(type) { window.addEventListener(type, end, { capture: true, passive: true }); });
     fades.set(content, end);

@@ -29,6 +29,7 @@ const fadeWatch = `(() => {
 	};
 	const words = el => [el, ...el.querySelectorAll('*')].filter(el => !el.closest('button'))
 		.flatMap(el => [...el.childNodes].filter(n => n.nodeType === 3 && n.data.trim()).map(n => n.data.trim())).join(' ');
+	window.belowAt = block('Below').getBoundingClientRect().top;
 	window.placesBefore = Object.fromEntries([...document.querySelectorAll('#main-content > *')].map(el => [words(el), place(el)]));
 	const note = () => {
 		if (` + fading + `) {
@@ -36,7 +37,8 @@ const fadeWatch = `(() => {
 			const shown = old ? [...old.querySelectorAll('.content > *')].filter(el => getComputedStyle(el).visibility === 'visible') : [];
 			fades.push({old: shown.map(words).join('|'),
 				places: shown.map(place).join(' '), ids: old ? old.querySelectorAll('[id]').length : 0,
-				changed: opacity(block('Changed')), above: opacity(block('Above')), below: opacity(block('Below'))});
+				changed: opacity(block('Changed')), above: opacity(block('Above')), below: opacity(block('Below')),
+				belowMoved: block('Below').getBoundingClientRect().top - belowAt});
 		}
 		requestAnimationFrame(note);
 	};
@@ -46,6 +48,7 @@ const fadeWatch = `(() => {
 type fadeFrame struct {
 	Old, Places           string
 	Changed, Above, Below float64
+	BelowMoved            float64
 	IDs                   int
 }
 
@@ -127,13 +130,22 @@ func TestServeOutsideChangeFades(t *testing.T) {
 		if len(frames) == 0 {
 			t.Fatal("the change showed at once")
 		}
-		if first := frames[0]; first.Below > .5 || first.Changed != 1 || !strings.HasPrefix(first.Old, "Below the change.") {
-			t.Errorf("text that moved fades to its new place: %+v", first)
+		first, last := frames[0], frames[len(frames)-1]
+		if first.Below != 1 || first.Changed != 1 || first.Old != "" {
+			t.Errorf("text that only moved is faded: %+v", first)
+		}
+		if first.BelowMoved < -8 || last.BelowMoved < 10 {
+			t.Errorf("text below glides from its old place: %v to %v", first.BelowMoved, last.BelowMoved)
+		}
+		for i := 1; i < len(frames); i++ {
+			if frames[i].BelowMoved < frames[i-1].BelowMoved-.1 {
+				t.Errorf("text below goes back and forth: %+v", frames)
+			}
 		}
 	})
 	// Boxes with margins inside them, and tables wider than the text.
 	t.Run("in place", func(t *testing.T) {
-		frames := change(t, strings.Replace(before, "before.", "after.\n\n```go\nvar x = 2\n```\n\n| a | b |\n| - | - |\n| c | e |\n\n- one\n- three", 1),
+		frames := change(t, strings.NewReplacer("before.", "after.", "x = 1", "x = 2", "| c | d |", "| c | e |", "two", "three").Replace(before),
 			"three", motion("no-preference"))
 		if len(frames) == 0 {
 			t.Fatal("the change showed at once")
