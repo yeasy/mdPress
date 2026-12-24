@@ -275,6 +275,7 @@ struct ReaderTwoPagesWorkflows {
             send(.downArrow, code: 125, to: window)
             try await Task.sleep(for: .milliseconds(300))
         }
+        try await wait("the next section to open") { edits.activeSource != nil }
         try require(edits.activeSource == sections[1].source, "The next section is open: \(edits.activeSource ?? "nothing")")
         try require(await actions.finishInlineEditing() && saved.isEmpty, "Nothing was changed")
 
@@ -345,12 +346,12 @@ struct ReaderTwoPagesWorkflows {
         defer { unmount(bar) }
         try await wait("the hint") { defaults.bool(forKey: key) }
         try await Task.sleep(for: .milliseconds(500))
-        click(NSPoint(x: 40, y: 12), in: bar)
+        press(at: NSPoint(x: 40, y: 12), in: bar)
         try await wait("two pages after a click on the hint") { await paged(view) }
         defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
         try await wait("the scrolling page") { await !paged(view) }
         try await Task.sleep(for: .seconds(3))
-        click(NSPoint(x: 40, y: 12), in: bar)
+        press(at: NSPoint(x: 40, y: 12), in: bar)
         try await Task.sleep(for: .milliseconds(300))
         try require(!defaults.bool(forKey: ReaderPageLayout.twoPagesPreference), "The hint does not come back")
     }
@@ -467,11 +468,23 @@ struct ReaderTwoPagesWorkflows {
 
     @MainActor
     private static func click(_ place: NSPoint, in window: NSWindow) {
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                                                pressure: kind == .leftMouseDown ? 1 : 0)!)
-        }
+        window.sendEvent(mouse(.leftMouseDown, at: place, in: window))
+        window.sendEvent(mouse(.leftMouseUp, at: place, in: window))
+    }
+
+    /// A button of macOS 26 waits for the mouse to go up before the event that
+    /// pressed it returns, so that is in the queue first.
+    @MainActor
+    private static func press(at place: NSPoint, in window: NSWindow) {
+        NSApplication.shared.postEvent(mouse(.leftMouseUp, at: place, in: window), atStart: false)
+        window.sendEvent(mouse(.leftMouseDown, at: place, in: window))
+    }
+
+    @MainActor
+    private static func mouse(_ kind: NSEvent.EventType, at place: NSPoint, in window: NSWindow) -> NSEvent {
+        NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                           pressure: kind == .leftMouseDown ? 1 : 0)!
     }
 
     @MainActor
