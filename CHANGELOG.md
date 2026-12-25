@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Books previewed on this computer share how you like to read, whichever port each one is on: the theme, line spacing and the width of the sidebar now, as well as the text size and two pages. A book that is already open takes over a change when you come back to its tab or window, and stays at the words you were reading; while you are editing, it waits until you are done. `mdpress serve` renews the settings whenever a page is opened, so that they do not expire.
+
 ---
 
 ## [0.40.0] - 2026-12-25

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -694,6 +695,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			scripts += publishCheckAssets
 		}
 		injected := setPagePolicy(w, strings.Replace(html, "</body>", scripts+"</body>", 1))
+		renewReadingChoices(w, r)
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -701,6 +703,29 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			s.logger.Debug("Failed to write HTTP response", slog.Any("error", err))
 		}
 	})
+}
+
+// readingChoices are the cookies in which the pages of a book keep how a
+// reader likes to read. Cookies are shared by all ports, and so by all books
+// previewed on this computer. See keepChoice in site.js.
+var readingChoices = []string{"mdpress-theme", "mdpress-spacing", "mdpress-text-size", "mdpress-pages", "mdpress-sidebar-width"}
+
+var readingChoiceValue = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+
+// renewReadingChoices keeps the choices for another year when a page is
+// opened. Browsers may give a cookie set by a script only a week. A page that
+// is fetched ahead of its reading is left alone: its answer could arrive after
+// a new choice and undo it.
+func renewReadingChoices(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" || !isLoopbackName(splitRequestHost(r.Host)) {
+		return
+	}
+	for _, name := range readingChoices {
+		if c, err := r.Cookie(name); err == nil && readingChoiceValue.MatchString(c.Value) {
+			// The page's script reads and changes it, over plain HTTP.
+			http.SetCookie(w, &http.Cookie{Name: name, Value: c.Value, Path: "/", MaxAge: 365 * 24 * 60 * 60, SameSite: http.SameSiteLaxMode}) //nolint:gosec // a display setting, not a secret
+		}
+	}
 }
 
 // staticAssetExts are the extensions whose requests keep the file server's own

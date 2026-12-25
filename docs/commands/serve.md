@@ -75,6 +75,8 @@ mdpress serve --output ./preview
 
 If `--port` is not explicitly provided, `serve` starts at `9000` and increments until it finds a free port.
 
+Previews on different ports share the reader's theme, text size, line spacing, two pages and sidebar width in the same browser.
+
 ### Network Binding
 
 By default, `serve` listens on `127.0.0.1`, so only the local machine can access the preview.

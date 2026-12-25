@@ -146,7 +146,7 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 ### Text size
 
-Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
+Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 ⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
 
@@ -158,7 +158,7 @@ This works on sites, in `mdpress serve` and in the Mac app, also while you edit 
 
 ### Line spacing
 
-Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
+Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once). Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
 
 ### Touch screens and increased contrast
 
@@ -168,7 +168,7 @@ When the system asks for more contrast (**Increase contrast** on a Mac), the sit
 
 ### Two facing pages
 
-On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
+On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 The first time the window has room for two pages, the header says so; click the hint to switch. Left alone, it goes away after a few seconds and never returns. It takes only free space in the header, so it neither covers nor moves the text.
 
