@@ -177,6 +177,7 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .reader-note-body, .reader-ask-answer { white-space: pre-wrap; }
 .reader-note-meta, .reader-ask-status, #reader-panel-body small { font-size: var(--size-12); color: var(--reader-muted); }
 .reader-note-actions, .reader-ask-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .55rem; }
+.reader-notes-actions { margin: 0 0 .85rem; }
 .reader-note-input { margin-bottom: .55rem; }
 .reader-ask-citation { min-height: 26px; padding: .15rem .4rem; background: var(--reader-soft); }
 .reader-ask-sources { margin-block: .65rem; }

@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - In the Mac app, ⌘+ and ⌘− enlarge the text of a book instead of the whole page. The column and the pictures stay as they are, and so do two pages.
+- Exported notes read like notes. Highlights and notes stand under their chapter and section in reading order, each heading of a site's export links to its place, and the file carries the book's title. A note keeps the Markdown it was written in, and the book's text is no longer full of backslashes. Sites and the Mac app write the same layout; the Mac app used to list the newest first.
 
 ### Fixed
 

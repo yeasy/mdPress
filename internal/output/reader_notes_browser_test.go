@@ -101,7 +101,9 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		click('Export Markdown');
 		const md = await download.text();
 		assert(md.includes('Start with this line.') && md.includes('Carry this annotation.') && md.includes('guide/first.html#install') && md.includes('Chapter bookmark'), 'incomplete Markdown export: '+md);
-		assert(decodeURI(md).includes('deep/第二 章.html#second') && !md.includes('Second ·') && !md.includes('Continue later.'), 'wrong title or draft exported: '+md);
+		assert(md.includes('\n> Start with this line.\n\nCarry this annotation.\n'), 'the note does not follow its passage: '+md);
+		assert(md.indexOf('\n## [First]') < md.indexOf('\n### [Install]') && md.indexOf('\n### [Install]') < md.indexOf('\n## [Second]'), 'not in chapters and sections: '+md);
+		assert(decodeURI(md).includes('deep/第二 章.html>)') && !md.includes('Second ·') && !md.includes('Continue later.'), 'wrong title or draft exported: '+md);
 	`)
 	clickToChapter("#reader-panel-body button.reader-primary", `document.activeElement.matches('#one mark')`)
 	probe(`

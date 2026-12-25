@@ -390,21 +390,41 @@
       if (i && i.chapter === reader.chapterId) land(i, match[1] === 'reread', !window.__mdpressHasSavedScroll());
       else { reading = null; bar.hidden = true; }
     }
+    // Text from the book reads as it does there. Only what Markdown would take
+    // for its own marks is escaped.
+    function plain(text) {
+      return String(text).replace(/[\\`*_\[\]<]|~(?=~)|&(?=#?\w+;)/g, '\\$&')
+        .replace(/^(\s*)([#>+=-])/, '$1\\$2').replace(/^(\s*\d+)([.)])(?=\s|$)/, '$1\\$2');
+    }
+    // The book, its chapters and their sections, each linked to its place, with
+    // the passages in reading order. A note stands below its passage as it was
+    // written.
     function exportMarkdown() {
-      const escape = s => String(s).replace(/[\\`*_\[\]<>#!|]/g, '\\$&');
-      const heading = t('My notes', '我的笔记');
-      const lines = ['# ' + heading, ''];
+      const line = text => plain(String(text).trim()).replace(/\s+/g, ' ');
+      const linked = (text, raw) => { const url = safeURL(raw); return url ? '[' + line(text) + '](<' + url.href + '>)' : line(text); };
+      const book = document.querySelector('meta[property="og:site_name"]')?.content.trim() || '';
+      const lines = ['# ' + (book ? line(book) + ' · ' : '') + t('My notes', '我的笔记'), ''];
+      const chapters = new Map();
       for (const i of Array.from(items.values()).sort((a,b) => a.order - b.order || (a.paragraph ?? -1) - (b.paragraph ?? -1) || (a.start || 0) - (b.start || 0))) {
-        const url = safeURL(i.sectionUrl) || safeURL(i.url);
-        const type = i.type === 'bookmark' ? t('Chapter bookmark','章节收藏') : i.body ? t('Note','笔记') : t('Highlight','高亮');
-        lines.push('## ' + type + ' · ' + escape(locationLabel(i)).replace(/\s+/g, ' '), '');
-        if (i.quote) lines.push(...i.quote.split(/\r?\n/).map(line => '> ' + escape(line)), '');
-        if (i.body) lines.push(escape(i.body), '');
-        if (url) lines.push('[' + t('Source','原文位置') + '](<' + url.href + '>)', '');
+        if (!chapters.has(i.chapter)) chapters.set(i.chapter, []);
+        chapters.get(i.chapter).push(i);
+      }
+      for (const kept of chapters.values()) {
+        const url = safeURL(kept[0].url);
+        lines.push('## ' + linked(kept[0].title, url && url.href), '');
+        let section = '';
+        for (const i of kept) {
+          if (i.type === 'bookmark') { lines.push('*' + t('Chapter bookmark','章节收藏') + '*', ''); continue; }
+          const heading = i.heading && i.heading !== i.title ? i.heading : '';
+          if (heading && heading !== section) lines.push('### ' + linked(heading, i.sectionUrl || i.url), '');
+          section = heading || section;
+          lines.push(...i.quote.split(/\r?\n/).map(part => ('> ' + plain(part)).trimEnd()), '');
+          if (i.body.trim()) lines.push(i.body.trim(), '');
+        }
       }
       const blob = new Blob([lines.join('\n')], {type:'text/markdown;charset=utf-8'});
       const href = URL.createObjectURL(blob), link = el('a');
-      link.download = 'mdpress-notes.md'; link.href = href; document.body.append(link); link.click(); link.remove();
+      link.download = (book.replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'mdPress') + t('-notes','-笔记') + '.md'; link.href = href; document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
     }
     function list(subset) {
@@ -412,8 +432,12 @@
       const all = !Array.isArray(subset), records = all ? marks() : subset;
       const panel = all ? reader.openPanel(t('My notes','我的笔记'),'reader-notes') : reader.openPanel(t('Notes on this paragraph','本段笔记'));
       if (volatile) panel.append(el('p','reader-note-meta',t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。')));
-      if (all && records.length) panel.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
-      if (all && items.size) panel.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));
+      if (all && items.size) {
+        const actions = el('div','reader-note-actions reader-notes-actions');
+        if (records.length) actions.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
+        actions.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));
+        panel.append(actions);
+      }
       if (all) {
         for (const [id, d] of drafts) {
           const card = el('article','reader-note-card');

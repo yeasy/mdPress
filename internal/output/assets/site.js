@@ -3394,7 +3394,10 @@
       var by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null;
       if (by === null) return;
       if (by) e.preventDefault();
+      var before = size();
       step(by);
+      // With the menu closed nothing else tells the size, or that it is the last.
+      if ((by || before !== size()) && window.mdpressReader) window.mdpressReader.notify(__ui.textSize + ' ' + size() + '%');
     });
     mark();
   })();

@@ -56,6 +56,8 @@ func TestSiteTextSizeChangesTheTextAlone(t *testing.T) {
 				const at = [...document.querySelectorAll('#main-content > p')].find(p => p.getBoundingClientRect().bottom > edge);
 				const share = () => { const box = at.getBoundingClientRect(); return (edge - box.top) / box.height; }, place = share();
 				const check = async (scale, name) => {
+					const said = document.querySelector('#reader-status');
+					if (!name.includes('menu') && (said.hidden || !said.textContent.endsWith(Math.round(scale * 100) + '%'))) found.push(name + ': the page says ' + said.textContent);
 					await new Promise(done => setTimeout(done, 120)); // lines are set again after a change
 					if (document.querySelector('.text-size-now').textContent !== Math.round(scale * 100) + '%') found.push(name + ': the menu has ' + document.querySelector('.text-size-now').textContent);
 					type.forEach((at, i) => { if (Math.abs(px(at, 'fontSize') / before[i] - scale) > .01) found.push(name + ': ' + at + ' is ' + px(at, 'fontSize') + ', was ' + before[i]); });
