@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - Books previewed on this computer share how you like to read, whichever port each one is on: the theme, line spacing and the width of the sidebar now, as well as the text size and two pages. A book that is already open takes over a change when you come back to its tab or window, and stays at the words you were reading; while you are editing, it waits until you are done. `mdpress serve` renews the settings whenever a page is opened, so that they do not expire.
+- "Built with mdPress" is on the last page of a book only, not after every chapter. A site's footer now stands at the foot of the page: level with the page numbers in two pages, and at the foot of the window where a page is shorter than it. Your own `book.copyright` and `output.footer_html` are still on every page.
 
 ---
 

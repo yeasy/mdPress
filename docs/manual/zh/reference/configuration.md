@@ -125,7 +125,7 @@ chapters:
 | `default_language` | string | 配合 `LANGS.md` 且每种语言都在自己的文件夹里：站点根打开的语言，例如 `zh-CN`。 |
 | `edit_base` | string | “编辑此页”链接的基础 URL（例如 `https://github.com/user/repo/edit/main/`）。设置后每个站点章节都会带一个编辑链接。 |
 | `tagged_pdf` | bool | 生成可访问的带标签 PDF（默认 `true`）。设为 `false` 可显著减小文件体积，代价是丢失无障碍标签。 |
-| `footer_html` | string | 替换站点页脚默认的 "Built with mdPress" 一行。不设置则保留默认值；显式设为空字符串（`footer_html: ""`）会彻底移除这一行。它的取值按原始 HTML 输出，信任级别与 Markdown 中的原始 HTML 相同。 |
+| `footer_html` | string | 站点每一页页脚中的一行，取代默认的“使用 mdPress 构建”；默认的这一行只出现在全书最后一页。不设置则保留默认值；显式设为空字符串（`footer_html: ""`）会彻底移除这一行。它的取值按原始 HTML 输出，信任级别与 Markdown 中的原始 HTML 相同。 |
 | `head_html` | string | 加在每个站点页面 `<head>` 的末尾，例如样式表或访问统计脚本。与 `footer_html` 一样是原始 HTML。各页面的目录深度不同，地址要写完整，或从网站根目录写起（`/style.css`）。 |
 | `sidebar_html` | string | 显示在站点侧边栏的书名上方，例如返回书架的链接。原始 HTML。 |
 | `menu_html` | string | 加在工具栏**更多**（⋯）菜单里工具一组的开头。`<button>` 和 `<a>` 的外观与菜单自带的条目一致。原始 HTML。 |

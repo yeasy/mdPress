@@ -333,7 +333,8 @@ type OutputConfig struct {
 	DefaultLanguage string `yaml:"default_language"`
 	EditBase        string `yaml:"edit_base"`  // Base URL for "edit this page" links (e.g. https://github.com/user/repo/edit/main/)
 	TaggedPDF       *bool  `yaml:"tagged_pdf"` // Generate accessible tagged PDF (default true; false produces smaller files)
-	// FooterHTML replaces the site's default "Built with mdPress" footer line.
+	// FooterHTML is a line in the footer of every site page. It replaces the
+	// default "Built with mdPress", which is on the last page of the book only.
 	// A nil pointer means "not configured" and keeps the default; an explicit
 	// empty string removes the line. It is a pointer for exactly that reason —
 	// a plain string cannot tell "unset" from "the user wants no footer".

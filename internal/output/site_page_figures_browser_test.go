@@ -238,6 +238,8 @@ func TestPagesAreDividedOnce(t *testing.T) {
 		const leaves = document.getElementById('mdpress-leaves'), end = document.getElementById('end');
 		const wait = time => new Promise(done => setTimeout(done, time));
 		let divided = 0, full = 0;
+		// One line is level with the page numbers. This many reach into the page.
+		document.querySelector('.page-foot').innerHTML = '页脚<br>'.repeat(6);
 		new MutationObserver(changes => { divided += changes.filter(change => /page-odd|page-measure/.test(change.oldValue)).length; })
 			.observe(leaves, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
 		for (let i = 0; i < 45; i++) {

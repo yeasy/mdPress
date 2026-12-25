@@ -68,7 +68,7 @@
     // Measured in one long column, every figure is in its own place.
     var elsewhere = content.classList.contains('page-measure') ? '.page-room' : '.page-afloat';
     return Array.from(section ? section.children : content.querySelectorAll(':scope > .content > *')).filter(function(el) {
-      return !el.matches('.page-nav, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden], ' + elsewhere) && el.getClientRects().length;
+      return !el.matches('.page-nav, .page-foot, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden], ' + elsewhere) && el.getClientRects().length;
     });
   }
   // Whether a block is the title of a section that follows another.
@@ -115,7 +115,7 @@
     if (!content.getAttribute('style')) content.removeAttribute('style');
   }
   // Any block but text can have a caption, below it or above.
-  function isFigure(el) { return !!el && !el.matches(running + ', h1, hr, .page-foot'); }
+  function isFigure(el) { return !!el && !el.matches(running + ', h1, hr'); }
   function isDrawing(el) {
     return el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
   }
@@ -540,7 +540,7 @@
     // What was drawn smaller has another height now. Taken for a change, it
     // would have the pages divided again and again.
     all.forEach(function(el, i) { if (el.style.getPropertyValue('--page-shrink')) heights[i] = el.getBoundingClientRect().height; });
-    measured = signature(heights.filter(function(_, i) { return !isFoot(all[i]); }));
+    measured = signature(heights);
     settleEnd(blocks);
     // Safari may divide the text otherwise once something follows it.
     columns = lastPage(blocks) + 1;
@@ -557,20 +557,25 @@
 
   // The last page with text of the chapter on it.
   function lastPage(blocks) {
-    var text = blocks.filter(function(el) { return !el.matches('.page-foot'); }).pop();
+    var text = blocks[blocks.length - 1];
     return text ? pageAt(lastBox(text)) : 0;
   }
-  // The way on to the next chapter and the footer follow the text where its
-  // last page has room. Neither gets a page to itself.
+  // The way on to the next chapter follows the text where its last page has
+  // room, and does not get a page to itself.
   function settleEnd(blocks) {
+    var next = link(1);
+    root.classList.add('page-next');
+    if (next && pageAt(lastBox(next)) > lastPage(blocks)) root.classList.remove('page-next');
+    placeFoot(blocks);
+  }
+  // The footer is below the last page with text, unless it has more lines than
+  // are free there.
+  function placeFoot(blocks) {
     var foot = content.querySelector(':scope > .content:last-child > .page-foot'), next = link(1);
-    [[true, true], [true, false], [false, true], [false, false]].some(function(shown) {
-      root.classList.toggle('page-next', shown[0]);
-      root.classList.toggle('page-full', !shown[1]);
-      return [shown[0] && next, shown[1] && foot].every(function(el) {
-        return !el || !el.getClientRects().length || pageAt(lastBox(el)) <= lastPage(blocks);
-      });
-    });
+    root.style.setProperty('--page-end', lastPage(blocks) * step / 2 + 'px');
+    if (!foot || !blocks.length) return;
+    var end = next && next.getClientRects().length ? next : blocks[blocks.length - 1];
+    root.classList.toggle('page-full', firstBox(foot).top < lastBox(end).bottom);
   }
 
   function leave() {
@@ -596,8 +601,6 @@
     document.dispatchEvent(new Event('mdpress-pages'));
   }
 
-  // The footer is only there when the last page has room for it.
-  function isFoot(el) { return el.matches('.page-foot'); }
   function signature(heights) {
     return [column, tall, line].concat(heights.map(Math.round)).join();
   }
@@ -625,7 +628,7 @@
     if (content.querySelector(editing)) { keepWriting(); return false; }
     content.classList.add('page-measure');
     layAnew();
-    var now = signature(blocksOf().filter(function(el) { return !isFoot(el); }).map(function(el) { return el.getBoundingClientRect().height; }));
+    var now = signature(blocksOf().map(function(el) { return el.getBoundingClientRect().height; }));
     content.classList.remove('page-measure');
     content.scrollLeft = spread * step;
     return now !== measured;
@@ -644,7 +647,8 @@
     if (!whole) opened = null;
     else if (!opened || opened.block !== whole) opened = { block: whole, page: pageAt(firstBox(whole)) };
     else if (pageAt(firstBox(whole)) > opened.page) whole.classList.remove('page-whole');
-    var last = lastPage(blocksOf());
+    var blocks = blocksOf(), last = lastPage(blocks);
+    placeFoot(blocks);
     if (last + 1 !== columns) {
       columns = last + 1;
       count = Math.ceil(columns / 2);
@@ -795,7 +799,7 @@
     return first ? Math.floor(pageAt(firstBox(first)) / 2) : 0;
   }
   function endOf(el) {
-    var last = blocksOf(el).filter(function(block) { return !block.matches('.page-foot'); }).pop();
+    var last = blocksOf(el).pop();
     return last ? Math.floor(pageAt(lastBox(last)) / 2) : 0;
   }
 

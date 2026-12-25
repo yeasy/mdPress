@@ -159,7 +159,7 @@ Each margin is unset by default and inherits `style.margin` (which the active th
 | --- | --- | --- |
 | `output.site_url` | unset | Public base URL of the deployed site (e.g. `https://user.github.io/repo`). When set, a spec-compliant `sitemap.xml` is generated; without it no sitemap is written. |
 | `output.edit_base` | unset | Base URL for "edit this page" links (e.g. `https://github.com/user/repo/edit/main/`). |
-| `output.footer_html` | unset | Replaces the site's default "Built with mdPress" footer line. An explicit empty string removes the line entirely. Emitted as raw HTML. |
+| `output.footer_html` | unset | A line in the footer of every site page, in place of the default "Built with mdPress" on the last page of the book. An explicit empty string removes the line entirely. Emitted as raw HTML. |
 | `output.head_html` | unset | Raw HTML added at the end of every site page's `<head>`. |
 | `output.sidebar_html` | unset | Raw HTML shown above the book's title in the site sidebar. |
 | `output.menu_html` | unset | Raw HTML added at the head of the tools in the toolbar's **More** menu. |

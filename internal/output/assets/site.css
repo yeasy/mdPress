@@ -635,6 +635,14 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 
 /* ===== Page Foot ===== */
 .page-foot { margin-top: 1.6rem; text-align: center; }
+/* On a page shorter than the window it stands at the foot of the window: it
+   cannot be a window's height down, so it goes as far as its page does. */
+@media screen {
+  body:not([data-reading-preview]) .main { display: flex; flex-direction: column; }
+  body:not([data-reading-preview]) .main-body { flex: 1 0 auto; }
+  body:not([data-reading-preview]) .page-foot { position: sticky; top: 100vh; }
+  body:not([data-reading-preview]) .content:has(> .page-foot) { padding-bottom: 32px; }
+}
 .page-meta, .build-meta { color: var(--reader-muted); font-size: var(--size-13); }
 /* The default credit joins the edit link on one line; a book's own copyright
    or footer keeps a line to itself. */
