@@ -111,6 +111,7 @@ v0.37.1  ███████████████████████�
 v0.38.0  █████████████████████████████████████████ released (2026-12-24)
 v0.38.1  █████████████████████████████████████████ released (2026-12-24)
 v0.39.0  █████████████████████████████████████████ released (2026-12-25)
+v0.40.0  █████████████████████████████████████████ released (2026-12-25)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1584,6 +1585,10 @@ The install command stopped in every UTF-8 terminal on a Mac. It works again, an
 ## v0.39.0 — Text in your size
 
 Readers change the size of the text alone, with the keys that zoom a page: lines break anew, the column and two facing pages stay. Notes are exported by chapter and section, as they were written. Images written from the book's root folder are found from every chapter.
+
+## v0.40.0 — Closer to the page
+
+A click on a picture shows it as large as the window allows. Highlights and notes open at their passage. Callouts are titled in the book's language, drawn quietly and edited where they stand. Every book has an icon of its own in the browser tab, cut from its cover.
 
 ## v1.0.0 - Stable Release
 

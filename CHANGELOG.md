@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.40.0] - 2026-12-25
+
 ### Added
 
 - Click a picture in a chapter to see it on its own, as large as the window allows; click it again to bring that spot closer. This works on sites, in `mdpress serve` and in the Mac app, also while editing. Only the single-file HTML could enlarge pictures before.
@@ -2542,7 +2546,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
