@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- An image written from the book's root folder is found from a chapter in any subfolder, in every format, when nothing by that name is beside the chapter. Docsify books write their images this way; each one was reported as missing and shown broken, although `mdpress validate` accepted it.
 - With two facing pages, a code block that starts or ends near the foot of a page stays still when you click it to edit. It used to break over the page at another line than when read.
 
 ---

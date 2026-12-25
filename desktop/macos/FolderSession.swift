@@ -489,7 +489,9 @@ final class FolderSession: ObservableObject {
     func resolveLiveImage(_ target: String) -> URL? {
         guard let current = selected, let snapshot,
               let link = URLComponents(string: target), link.scheme == nil, link.host == nil, !link.path.isEmpty,
-              let item = snapshot.resolveLink(link.path, from: current.relativePath) else { return nil }
+              // Some books write image paths from their root, as a build also accepts.
+              let item = snapshot.resolveLink(link.path, from: current.relativePath) ?? snapshot.resolveLink("/" + link.path, from: current.relativePath)
+        else { return nil }
         return snapshot.fileURL(for: item.relativePath)
     }
 

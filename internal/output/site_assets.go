@@ -287,14 +287,15 @@ type imageUse struct{ Source, Name string }
 
 // chapterImage publishes the project file an image reference names.
 func (a *assetExtractor) chapterImage(src, bookRoot, chapterDir string) string {
-	// Resolve relative to the chapter, but contain within the book root.
+	// Resolve relative to the chapter, then to the book, but contain within
+	// the book root.
 	root, dir := bookRoot, filepath.Join(bookRoot, filepath.FromSlash(chapterDir))
 	if a.imageRoot != "" {
 		if _, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
 			root = a.imageRoot
 		}
 	}
-	source, err := assets.Resolve(root, dir, assets.Decode(src))
+	source, err := assets.Resolve(root, bookRoot, dir, assets.Decode(src))
 	if err != nil {
 		slog.Debug("site image not published", slog.String("src", src), slog.Any("error", err))
 		return ""

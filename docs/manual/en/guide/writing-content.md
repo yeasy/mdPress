@@ -216,7 +216,7 @@ Set `style.code_theme` in `book.yaml` to choose a syntax theme, such as `github`
 
 ## Images
 
-Describe the image for a reader who cannot see it. This example looks for `images/setup.png` relative to the chapter file.
+Describe the image for a reader who cannot see it. This example looks for `images/setup.png` relative to the chapter file. If there is no such file, mdPress looks from the book's root folder, so books written for Docsify need no changes.
 
 ```markdown
 ![Setup screen with English selected](images/setup.png)
