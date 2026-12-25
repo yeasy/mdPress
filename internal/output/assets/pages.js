@@ -32,7 +32,9 @@
 
   // A page narrower than this many characters breaks its lines too often, and
   // one with fewer lines than this is turned before it is read.
-  var narrowest = 26, fewest = 12;
+  // Text the reader has made larger keeps the two pages it had, down to
+  // smallest characters in a line.
+  var narrowest = 26, fewest = 12, smallest = 18;
 
   function room() {
     var style = getComputedStyle(section()), size = parseFloat(style.fontSize);
@@ -45,15 +47,16 @@
     var ideographs = /^(zh|ja|ko)/i.test(root.lang);
     // The line length the reader chose, in Chinese characters. Latin letters
     // are narrower, and a line of them is comfortable at a smaller width.
-    var chosen = parseFloat(getComputedStyle(root).getPropertyValue('--reader-measure'));
-    var longest = ideographs ? chosen || 44 : (chosen || 48) * .78;
+    var look = getComputedStyle(root), scale = parseFloat(look.getPropertyValue('--text-scale')) || 1;
+    var chosen = parseFloat(look.getPropertyValue('--reader-measure'));
+    var longest = ideographs ? chosen || Math.floor(44 / scale + .01) : (chosen || 48 / scale) * .78;
     // A whole number of characters, so that full lines need no filling out.
-    var characters = Math.floor(Math.min(longest, (width / 2 - 2 * margin) / size));
+    var most = Math.min(longest, (width / 2 - 2 * margin) / size), characters = Math.floor(most);
     var leading = Math.round(parseFloat(style.lineHeight) || size * 1.75);
     var top = Math.round(Math.max(28, Math.min(56, height * .05))), bottom = 56;
     var lines = Math.floor((height - top - bottom) / leading);
     return {
-      fits: characters >= narrowest && lines >= fewest,
+      fits: Math.floor(most * scale + .01) >= narrowest && characters >= smallest && (height - top - bottom) / leading * scale >= fewest,
       width: width, height: height, margin: margin, top: top,
       column: Math.floor(characters * size), line: leading, tall: lines * leading
     };

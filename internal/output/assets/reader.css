@@ -106,7 +106,7 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) svg {
   flex: none; width: 17px; height: 17px; color: var(--reader-tool);
 }
-.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) {
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) {
   display: flex; align-items: center; gap: 2px; height: auto; margin: 0; padding: 2px 2px 2px .6rem;
   border: 0; border-radius: 0; background: transparent;
 }
@@ -117,16 +117,18 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 /* Between how the page looks and what to do with it. */
 .header-more-menu > hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--reader-line); }
 .header-more-menu > hr:not(:has(~ :not([hidden]))) { display: none; }
-.header-more-menu > :is(.theme-toggle,.spacing-toggle)::before {
+.header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size)::before {
   content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem;
   color: var(--reader-ink); font-size: var(--size-14); white-space: nowrap;
 }
-.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button {
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button {
   display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; cursor: pointer;
   border-radius: var(--corner-m); background: transparent; box-shadow: none; color: var(--reader-tool);
 }
-.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button:hover { background: var(--reader-soft); color: var(--reader-ink); }
-.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button.active { background: var(--reader-soft); color: var(--reader-link); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button:hover { background: var(--reader-soft); color: var(--reader-ink); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button.active { background: var(--reader-soft); color: var(--reader-link); }
+.page-header .header-more-menu > .text-size .text-size-now { font-family: inherit; font-size: var(--size-12); font-variant-numeric: tabular-nums; }
+.page-header .header-more-menu > .text-size button[aria-disabled="true"] { opacity: .35; cursor: default; background: transparent; }
 .header-more-menu :is(button,.header-more-btn):focus-visible, .header-more-btn:focus-visible {
   outline: 2px solid var(--reader-link); outline-offset: 1px;
 }
@@ -293,7 +295,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .sidebar-close::after { inset: -7px; }
   .nav-toggle::after { inset: -7px -4px -7px -10px; } /* its row, from the edge of the sidebar */
   .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 44px; }
-  .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle) button { width: 44px; height: 44px; }
+  .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button { width: 44px; height: 44px; }
   .page-header .header-more-menu > #mdpress-pages svg { width: 44px; height: 44px; padding: 14px; }
   .header-languages > * { padding-block: .8rem; }
 }

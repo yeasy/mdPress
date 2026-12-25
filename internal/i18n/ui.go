@@ -34,6 +34,10 @@ type UI struct {
 	Copied        string
 	TwoPages      string // shows two facing pages
 	TwoPagesHint  string // says once that two pages have room
+	TextSize      string // names the choice of text size
+	TextSmaller   string
+	TextLarger    string
+	TextNormal    string // goes back to the book's own size
 	Spacing       string // names the choice of space between lines
 	SpacingTight  string
 	SpacingNormal string
@@ -132,6 +136,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copied!",
 		TwoPages:                "Two pages",
 		TwoPagesHint:            "Room for two pages – try it",
+		TextSize:                "Text size",
+		TextSmaller:             "Smaller text",
+		TextLarger:              "Larger text",
+		TextNormal:              "The book's own size",
 		Spacing:                 "Line spacing",
 		SpacingTight:            "Compact",
 		SpacingNormal:           "Standard",
@@ -215,6 +223,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "已复制！",
 		TwoPages:                "双页阅读",
 		TwoPagesHint:            "窗口够宽，试试双页阅读",
+		TextSize:                "字号",
+		TextSmaller:             "缩小文字",
+		TextLarger:              "放大文字",
+		TextNormal:              "恢复原字号",
 		Spacing:                 "行距",
 		SpacingTight:            "紧凑",
 		SpacingNormal:           "标准",
@@ -298,6 +310,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "コピー済み！",
 		TwoPages:                "見開き表示",
 		TwoPagesHint:            "見開き表示で読めます",
+		TextSize:                "文字サイズ",
+		TextSmaller:             "文字を小さく",
+		TextLarger:              "文字を大きく",
+		TextNormal:              "元のサイズに戻す",
 		Spacing:                 "行間",
 		SpacingTight:            "狭め",
 		SpacingNormal:           "標準",
@@ -381,6 +397,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "복사됨!",
 		TwoPages:                "두 쪽 보기",
 		TwoPagesHint:            "두 쪽 보기로 읽어 보세요",
+		TextSize:                "글자 크기",
+		TextSmaller:             "글자 작게",
+		TextLarger:              "글자 크게",
+		TextNormal:              "원래 크기로",
 		Spacing:                 "줄 간격",
 		SpacingTight:            "좁게",
 		SpacingNormal:           "보통",
@@ -464,6 +484,10 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copié !",
 		TwoPages:                "Deux pages",
 		TwoPagesHint:            "Essayez la lecture sur deux pages",
+		TextSize:                "Taille du texte",
+		TextSmaller:             "Texte plus petit",
+		TextLarger:              "Texte plus grand",
+		TextNormal:              "Taille d’origine",
 		Spacing:                 "Interligne",
 		SpacingTight:            "Serré",
 		SpacingNormal:           "Normal",

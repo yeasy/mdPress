@@ -106,7 +106,7 @@
   /* A line of code that goes on below is set in, so it looks like no new one. */
   html.two-pages #mdpress-leaves .page-hang .line:not(.hl, :has(.ln)) { display: block !important; padding-inline-start: 2ch; text-indent: -2ch; }
   html.two-pages #mdpress-leaves .page-narrow :is(td, th, td *, th *) { white-space: normal; }
-  html.two-pages #mdpress-leaves .page-narrow :is(td, th) { padding-inline: 8px; font-size: var(--size-12); }
+  html.two-pages #mdpress-leaves .page-narrow :is(td, th) { padding-inline: 8px; font-size: calc(var(--size-12) * var(--text-scale, 1)); }
   html.two-pages #mdpress-leaves .page-narrowest code { overflow-wrap: anywhere; }
   html.two-pages #mdpress-leaves .page-broken :is(td, th) { min-width: 5em; overflow-wrap: anywhere; }
   /* Safari would cut a row's lines in two at the end of a page. */

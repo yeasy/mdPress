@@ -79,9 +79,34 @@ struct ReaderTwoPagesWorkflows {
         try await wait("one column") { await !paged(view) }
         let narrow = try await javascript(view, "return Math.round([...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith('\(first)')).getBoundingClientRect().top);") as? Int ?? -9999
         try require(abs(narrow) < 300, "In a narrow window the same passage is at the top: \(narrow)")
+        // Command and + enlarge the text alone: the words being read stay, and
+        // so do the two pages.
+        let size = "return parseFloat(getComputedStyle(document.querySelector('#main-content p')).fontSize);"
+        let top = "return [...document.querySelectorAll('#main-content p')].find(p => p.getBoundingClientRect().bottom > 0).textContent.slice(0, 8);"
+        let normal = try await javascript(view, size) as? Double ?? 0
+        let reading = try await javascript(view, top) as? String
+        defer { defaults.removeObject(forKey: "readerZoom") }
+        defaults.set(1.3, forKey: "readerZoom")
+        try await wait("larger text") { (try? await javascript(view, size)) as? Double ?? 0 > normal * 1.29 }
+        try require(view.pageZoom == 1, "The page itself is not enlarged: \(view.pageZoom)")
+        // Chinese lines are set again once more after the change.
+        try await Task.sleep(for: .milliseconds(300))
+        let after = try await javascript(view, top) as? String
+        try require(after == reading, "Larger text keeps the words at the top: \(reading ?? "") became \(after ?? "")")
+        defaults.removeObject(forKey: "readerZoom")
+        try await wait("the size before") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
         window.setContentSize(NSSize(width: 1400, height: 800))
         try await wait("two pages again") { await paged(view) }
         try await require(first, view, "Wide again")
+        defaults.set(1.3, forKey: "readerZoom")
+        try await wait("larger text in two pages") { (try? await javascript(view, size)) as? Double ?? 0 > normal * 1.29 }
+        try await Task.sleep(for: .milliseconds(300))
+        try require(await paged(view), "Larger text keeps the two pages")
+        let kept = try await javascript(view, places + "return passages().some(p => p.textContent.startsWith('\(first)'));") as? Bool
+        try require(kept == true, "Larger text keeps the pages at \(first)")
+        defaults.removeObject(forKey: "readerZoom")
+        try await wait("the size before, in two pages") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
+        try await require(first, view, "The size before")
 
         // Back over the first page of a chapter is the last page of the one before.
         try require(await go(actions, ReadingPosition(chapter: "second.html")), "Open the second chapter")

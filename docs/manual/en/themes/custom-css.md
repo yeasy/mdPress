@@ -45,7 +45,7 @@ Both web formats put the reading area inside `#main-content`. Add the rules you 
 ```css
 #main-content p {
   font-family: Georgia, serif;
-  font-size: 1.125rem;
+  font-size: 1.125em;
   line-height: 1.7;
 }
 
@@ -62,12 +62,12 @@ Both web formats put the reading area inside `#main-content`. Add the rules you 
 }
 ```
 
-Use a media query for a smaller screen. Here the paragraph text changes from `1.125rem` to `1rem` when the viewport is 600 pixels wide or narrower.
+Use a media query for a smaller screen. Here the paragraph text changes from `1.125em` to `1em` when the viewport is 600 pixels wide or narrower. With `em`, the paragraphs follow the [text size](../guide/output-formats.md#text-size) a reader chooses.
 
 ```css
 @media (max-width: 600px) {
   #main-content p {
-    font-size: 1rem;
+    font-size: 1em;
   }
 }
 ```

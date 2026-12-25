@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Readers of a site can change the size of the text alone, with ⌘+, ⌘− and ⌘0 (Ctrl on Windows and Linux) or under **More** (⋯) → **Text size**, from 90% to 140%. The lines break anew in the same column, pictures and controls keep their size, two pages stay two pages, and you stay at the words you were reading. The choice is remembered, and shared by every book previewed on this computer. ⌘0 also resets the browser's own zoom.
+
+### Changed
+
+- In the Mac app, ⌘+ and ⌘− enlarge the text of a book instead of the whole page. The column and the pictures stay as they are, and so do two pages.
+
 ### Fixed
 
 - An image written from the book's root folder is found from a chapter in any subfolder, in every format, when nothing by that name is beside the chapter. Docsify books write their images this way; each one was reported as missing and shown broken, although `mdpress validate` accepted it.

@@ -367,7 +367,16 @@ struct ReadingWorkflows {
         """)
         precondition(typography as? Bool == true)
         let measure = try await page.evaluate("return getComputedStyle(document.documentElement).getPropertyValue('--reader-measure').trim();")
-        precondition(measure as? String == "48")
+        precondition(measure as? String == "44")
+        // Enlarged text is given the same column, which holds fewer characters.
+        var larger = ReaderTypography(family: "", size: 20, lineHeight: 1.8)
+        larger.textScale = 1.3
+        larger.apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
+        let enlarged = try await page.evaluate("""
+        return getComputedStyle(document.querySelector("#a")).fontSize
+            + " " + getComputedStyle(document.documentElement).getPropertyValue("--reader-measure").trim();
+        """)
+        precondition(enlarged as? String == "26px 33", "Enlarged text: \(enlarged ?? "nothing")")
         ReaderTypography(family: "", size: 17, lineHeight: 1.8, lineLength: 40)
             .apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
         let reset = try await page.evaluate("""
