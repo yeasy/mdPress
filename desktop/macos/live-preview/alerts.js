@@ -3,6 +3,14 @@
 import { icons, labels } from "./alerts.json";
 
 const marker = new RegExp(`^\\[!(${Object.keys(icons).join("|")})\\](?![(\\[])[ \\t]*`, "i");
+
+// In a passage of the page, the marks before the text of an alert that stands
+// on its marker's line, and those once Return has moved the text below it.
+const quote = "(?:[ \\t]*>)+[ \\t]*";
+const marked = `^${quote}\\[!(?:${Object.keys(icons).join("|")})\\](?![(\\[])[ \\t]*`;
+export const alertMarks = new RegExp(marked, "i");
+export const alertMarksBelow = new RegExp(`${marked}(?:\\n${quote})?`, "i");
+
 const unquoted = text => text.replace(/^[ \t>]+/gm, "").trim();
 
 // alertOf reads the alert that a Blockquote node is, or returns null. The rest

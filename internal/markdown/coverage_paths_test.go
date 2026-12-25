@@ -39,7 +39,7 @@ func readerRanges(t *testing.T, source, html string) []string {
 
 func TestReaderEditRangesMapBlocksToTheirSource(t *testing.T) {
 	source := "---\ntitle: x\n---\n# Title 😀\n\nPara $x_1$ text.\n\n- item one\n- item two\n\n" +
-		"| a | b |\n| - | - |\n| 1 | 2 |\n\n```go\nfmt.Println()\n```\n\nSetext\n===\n\n> [!NOTE]\n> alert\n"
+		"| a | b |\n| - | - |\n| 1 | 2 |\n\n```go\nfmt.Println()\n```\n\nSetext\n===\n\n> [!NOTE]\n> alert\n>\n> more\n"
 	html, _, _, err := NewParser(WithReaderEditRanges()).ParseWithDiagnostics([]byte(source))
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +52,8 @@ func TestReaderEditRangesMapBlocksToTheirSource(t *testing.T) {
 		"| a | b |\n| - | - |\n| 1 | 2 |",
 		"```go\nfmt.Println()\n```", // both fences of a top-level code block
 		"Setext\n===",               // the underline belongs to the heading
+		"> alert",                   // the text of an alert, without its marker
+		"> more",
 	}
 	got := readerRanges(t, source, html)
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
@@ -61,7 +63,37 @@ func TestReaderEditRangesMapBlocksToTheirSource(t *testing.T) {
 		t.Errorf("code blocks and tight list items should be wrapped:\n%s", html)
 	}
 	if strings.Count(html, "data-mdpress-inline") != len(want) {
-		t.Errorf("the GFM alert directive must not be editable:\n%s", html)
+		t.Errorf("only these blocks should be editable:\n%s", html)
+	}
+}
+
+// The first paragraph of an alert is split into its title and its text; the
+// range must be that of the text, on the text.
+func TestReaderEditRangesOfAlerts(t *testing.T) {
+	for source, want := range map[string][]string{
+		"> [!TIP] Mine\n> one\n> two\n":         {"> one\n> two"},
+		"> [!tip] **Mine**\\\n> one\n":          {"> one"},
+		"> [!TIP] only line\n":                  {"> [!TIP] only line"}, // it has no line of its own
+		"> [!TIP]\n>\n> body\n":                 {"> body"},
+		"> [!TIP] Mine\n>\n> body\n":            {"> body"}, // the title is not text
+		"> [!TIP]\n":                            nil,
+		"> [!TIP] **two\n> lines** of title\n":  nil,
+		"> [!TIP] <b>two\n> lines</b>\n> one\n": nil,
+		"> [!TIP](x.md) a link\n> two\n":        {"> [!TIP](x.md) a link\n> two"},
+		"> [!INFO] no alert\n> two\n":           {"> [!INFO] no alert\n> two"},
+		"- > [!NOTE]\n  > in a list\n":          {"  > in a list"},
+		"> > [!NOTE]\n> > inner\n":              {"> > inner"},
+	} {
+		html, _, _, err := NewParser(WithReaderEditRanges(), WithLanguage("zh-CN")).ParseWithDiagnostics([]byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readerRanges(t, source, html); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+			t.Errorf("%q: edit ranges %q, want %q\n%s", source, got, want, html)
+		}
+		if strings.Contains(html, `class="alert-title" data-mdpress-inline`) || strings.Contains(html, "[!") && strings.Contains(source, "[!NOTE]") {
+			t.Errorf("%q: unexpected HTML:\n%s", source, html)
+		}
 	}
 }
 

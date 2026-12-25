@@ -24,6 +24,10 @@ struct ReaderInlinePlaceWorkflows {
         "必须移植的缺陷不能自行放弃，应交由对应的批准人决定，见图 2-5，再按灰度发布的办法逐步扩大范围，发现问题就立即停下来。[^1]",
         "按 <kbd>Ctrl</kbd> 与 <kbd>C</kbd> 停止运行，此时质量与能量满足 $E = mc^2$，这个公式与文字混排，前后的文字也应当留在原位不动。",
         "- [x] 已经完成的任务，见图 2-5",
+        // The text of an alert, below its marker and on the marker's own line.
+        "> [!NOTE]\n> 补丁分支只能够接收**已经合入主干**的修复，见图 2-5；从旧版分支直接修改的内容，下一个版本会丢失，读者很容易忽略这一点，所以每次拣选后都要核对来源。",
+        "> [!tip] 个人思考\n> 先修主干，再向后移植，顺序反过来就容易漏掉一边。",
+        "> [!WARNING] 冻结时段内不要放量，发现问题就立即停下来，再联系值班的工程师。",
         "```go\npackage main\n\nfunc main() {\n\tprintln(\"hello\", 42)\n}\n```",
     ]
 

@@ -15,8 +15,9 @@ var AlertMarker = regexp.MustCompile(`^\[!(` + alertKinds + `)\]`)
 const alertKinds = `(?i:NOTE|TIP|IMPORTANT|WARNING|CAUTION)`
 
 // alertPattern matches the marker in a rendered blockquote: goldmark renders
-// "> [!NOTE]" as "<blockquote>\n<p>[!NOTE]...".
-var alertPattern = regexp.MustCompile(`<blockquote>\s*<p>\[!(` + alertKinds + `)\]`)
+// "> [!NOTE]" as "<blockquote>\n<p>[!NOTE]...". In an editable preview the
+// paragraph says where the text of the alert is in the source.
+var alertPattern = regexp.MustCompile(`<blockquote>\s*<p( data-mdpress-inline="[a-f0-9:]+")?>\[!(` + alertKinds + `)\]`)
 
 // alertIcons are drawn in the color of the title they stand before, on a
 // 16-unit square. Unlike emoji they look the same on every system.
@@ -68,7 +69,8 @@ func processAlerts(html, language string) string {
 	const openTag, closeTag = "<blockquote", "</blockquote>"
 	pos := 0
 	for _, loc := range locs {
-		// loc[0]:loc[1] = full match, loc[2]:loc[3] = alert type name.
+		// loc[0]:loc[1] = full match, loc[2]:loc[3] = the paragraph's place in
+		// the source, if given, loc[4]:loc[5] = alert type name.
 		// A match that lies inside an alert already converted was handled by
 		// the recursive call for that alert's content.
 		if loc[0] < pos {
@@ -79,9 +81,13 @@ func processAlerts(html, language string) string {
 			break
 		}
 		closeIdx += loc[0]
-		kind := strings.ToUpper(html[loc[2]:loc[3]])
+		kind := strings.ToUpper(html[loc[4]:loc[5]])
+		place := ""
+		if loc[2] >= 0 {
+			place = html[loc[2]:loc[3]]
+		}
 		b.WriteString(html[pos:loc[0]])
-		writeAlert(&b, kind, language, processAlerts(html[loc[1]:closeIdx], language))
+		writeAlert(&b, kind, language, place, processAlerts(html[loc[1]:closeIdx], language))
 		pos = closeIdx + len(closeTag)
 	}
 	b.WriteString(html[pos:])
@@ -89,9 +95,9 @@ func processAlerts(html, language string) string {
 }
 
 // writeAlert writes one converted alert. inner is the blockquote's content
-// after the marker.
-func writeAlert(b *strings.Builder, kind, language, inner string) {
-	title, inner := cutAlertTitle(inner)
+// after the marker, and place the attribute of its first paragraph.
+func writeAlert(b *strings.Builder, kind, language, place, inner string) {
+	title, inner := cutAlertTitle(inner, "<p"+place+">")
 	if title == "" {
 		title = i18n.AlertLabel(language, kind)
 	}
@@ -107,9 +113,9 @@ func writeAlert(b *strings.Builder, kind, language, inner string) {
 // author wrote on the marker's line ("> [!TIP] Title"), if any, and the body.
 // A line with nothing below it is the body.
 //
-// The marker was cut off with the <p> before it, which the body gets back,
-// unless the marker had a paragraph to itself ("> [!TIP]" and an empty line).
-func cutAlertTitle(inner string) (title, body string) {
+// The marker was cut off with the <p> before it, which the body gets back as
+// open, unless the marker had a paragraph to itself ("> [!TIP]" and an empty line).
+func cutAlertTitle(inner, open string) (title, body string) {
 	line, rest, closed := cutFirstLine(inner)
 	title = strings.TrimSpace(line)
 	for _, br := range []string{"<br />", "<br>"} {
@@ -121,9 +127,11 @@ func cutAlertTitle(inner string) (title, body string) {
 	case closed && title == "":
 		return "", strings.TrimPrefix(rest, "\n")
 	case closed, line == inner:
-		return "", "<p>" + strings.TrimLeft(inner, " \t")
+		return "", open + strings.TrimLeft(inner, " \t")
+	case strings.Contains(title, "\n"):
+		return title, "<p>" + rest // An HTML tag spans two lines: the place is not that of rest.
 	default:
-		return title, "<p>" + rest
+		return title, open + rest
 	}
 }
 

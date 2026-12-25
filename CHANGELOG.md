@@ -17,6 +17,11 @@ All notable changes to this project will be documented in this file. The format 
 - Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.
 - In the single-file HTML, a quote that opens with a bold label such as **Note** or **注意** looks like any other callout. It used to show two emoji over one another. A label in the middle of a sentence no longer makes a callout.
 
+### Fixed
+
+- The first paragraph of a callout can be edited in the page like any other text, in the Mac app and with `mdpress serve --edit`. A click on it did nothing before, and most callouts have just one paragraph.
+- Return in a callout or a quote starts a new paragraph inside it, and Backspace at its start joins the two again. In a callout the new paragraph used to fall outside the box.
+
 ---
 
 ## [0.39.0] - 2026-12-25

@@ -26,7 +26,7 @@ func parserVariantKey(cfg *config.BookConfig, codeTheme string) string {
 		if !cfg.AllowRawHTML() {
 			codeTheme += "|no-raw-html"
 		}
-		codeTheme += "|wiki-links-v3|alerts-v2-" + cfg.Book.Language
+		codeTheme += "|wiki-links-v3|alerts-v3-" + cfg.Book.Language
 	}
 	return codeTheme
 }

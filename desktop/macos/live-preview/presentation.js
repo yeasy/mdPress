@@ -2,7 +2,7 @@ import { Annotation, EditorSelection, Facet, MapMode, Prec, StateEffect, StateFi
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
-import { alertIcon, alertLabel, alertOf, textLanguage } from "./alerts.js";
+import { alertIcon, alertLabel, alertMarksBelow, alertOf, textLanguage } from "./alerts.js";
 import { FenceLabel, fenceLanguage, noteDefinition, pageColors, pageShows, shownIn } from "./page.js";
 
 export const interaction = StateEffect.define();
@@ -1037,6 +1037,11 @@ function presentation(state, patch) {
     if (definition) {
       if (lines.length && state.selection.ranges.some(range => range.from < definition)) mark(0, definition, "md-syntax");
       else hide(0, definition);
+    }
+    const marks = alertMarksBelow.exec(doc.sliceString(0, Math.min(doc.length, 300)))?.[0].length;
+    if (marks) {
+      if (lines.length && state.selection.ranges.some(range => range.from < marks)) mark(0, marks, "md-syntax");
+      else hide(0, marks);
     }
     if (shows.number) decorations.push(Decoration.widget({ widget: shows.number, side: -1 }).range(0));
     if (shows.back) decorations.push(Decoration.widget({ widget: shows.back, side: 1 }).range(doc.length));
