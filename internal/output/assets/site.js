@@ -2352,6 +2352,91 @@
     });
   }
 
+  // ===== A picture on its own =====
+  // A click on a picture shows it as large as the window allows. Another click
+  // brings that spot closer. A linked picture follows its link.
+  (function() {
+    var view, shown, close, from, near = false, dragged = false;
+
+    function build() {
+      view = document.createElement('dialog');
+      view.className = 'picture-view';
+      view.setAttribute('aria-label', __ui.imagePreview);
+      shown = document.createElement('img');
+      shown.draggable = false;
+      close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'picture-close';
+      close.title = __ui.close;
+      close.setAttribute('aria-label', __ui.close);
+      close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      view.append(shown, close);
+      document.body.append(view);
+
+      view.addEventListener('click', function(e) {
+        // The second click of a double click on the page lands here.
+        if (e.detail > 1 || dragged) { dragged = false; return; }
+        if (e.target !== shown) { view.close(); return; }
+        var box = shown.getBoundingClientRect();
+        var x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+        near = !near;
+        size();
+        box = shown.getBoundingClientRect();
+        view.scrollBy(box.left + x * box.width - e.clientX, box.top + y * box.height - e.clientY);
+      });
+      // A mouse has no sideways scrolling, so the picture can be dragged.
+      view.addEventListener('pointerdown', function() { dragged = false; });
+      view.addEventListener('pointermove', function(e) {
+        if (!near || e.pointerType !== 'mouse' || e.buttons !== 1) return;
+        if (Math.abs(e.movementX) + Math.abs(e.movementY) > 1) dragged = true;
+        view.scrollBy(-e.movementX, -e.movementY);
+      });
+      // The page behind stays where it is, and its keys rest.
+      view.addEventListener('wheel', function(e) { if (!near && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+      view.addEventListener('keydown', function(e) {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); view.close(); }
+      });
+      view.addEventListener('close', function() { shown.removeAttribute('src'); });
+      window.addEventListener('resize', function() { if (view.open) size(); });
+      window.addEventListener('popstate', function() { view.close(); });
+    }
+
+    function size() {
+      var room = window.innerWidth < 600 ? 12 : 48;
+      var fit = Math.min(view.clientWidth - 2 * room, (view.clientHeight - 2 * room) * from.ratio);
+      // Beyond twice its own size a photo only gets coarse; a drawing does not.
+      if (!from.drawing) fit = Math.min(fit, Math.max(from.width, from.natural * 2));
+      shown.style.width = Math.max(1, near ? Math.max(fit * 2.5, from.drawing ? 0 : from.natural) : fit) + 'px';
+      shown.style.aspectRatio = String(from.ratio);
+      view.classList.toggle('near', near);
+    }
+
+    // Ahead of the editors, which take a click on the page as well.
+    document.addEventListener('click', function(e) {
+      var picture = e.target;
+      if (e.button || e.detail > 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !picture.matches('.content img') ||
+          picture.closest('a, button, summary, label, .mdpress-inline-edit, [contenteditable="true"]')) return;
+      var box = picture.getBoundingClientRect();
+      if (!box.width || !box.height || window.getSelection()?.isCollapsed === false) return;
+      e.preventDefault();
+      if (!view) build();
+      var address = picture.currentSrc || picture.src;
+      from = { ratio: box.width / box.height, width: box.width, natural: picture.naturalWidth,
+               drawing: /^data:image\/svg|\.svg(?:[?#]|$)/i.test(address) };
+      near = false;
+      shown.src = address;
+      shown.alt = picture.alt;
+      view.showModal();
+      size();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var to = shown.getBoundingClientRect();
+      shown.animate([{ transform: 'translate(' + (box.left + box.width / 2 - to.left - to.width / 2) + 'px,' +
+        (box.top + box.height / 2 - to.top - to.height / 2) + 'px) scale(' + box.width / to.width + ')' }, { transform: 'none' }],
+        { duration: 180, easing: 'ease-out' });
+    }, true);
+  })();
+
   // Escape dismisses only the frontmost control.
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && sidebar) {

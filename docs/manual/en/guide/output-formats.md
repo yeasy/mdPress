@@ -150,6 +150,12 @@ Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text 
 
 ⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
 
+### Look at a picture up close
+
+Click a picture in the text to see it on its own, as large as the window allows. Click it again to bring that spot closer, drag or scroll to see the rest, and click once more to go back to the whole picture. Press Esc, or click beside the picture or on ×, to return to the page where you left it. A photo is enlarged to twice its own size at most, so that it stays sharp; an SVG has no such limit. A picture with a link still opens the link.
+
+This works on sites, in `mdpress serve` and in the Mac app, also while you edit a book. In the single-file HTML a click enlarges a picture too, and ← and → go to the previous and the next one.
+
 ### Line spacing
 
 Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.

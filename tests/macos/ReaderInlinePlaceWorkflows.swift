@@ -211,6 +211,30 @@ struct ReaderInlinePlaceWorkflows {
             (try? await javascript(view, "return !!block.querySelector('.cm-content')?.innerText.includes('**无须新建发布分支**');")) as? Bool == true
         }
         try require(await actions.finishInlineEditing(), "Close the passage with open marks")
+
+        // A click on a picture enlarges it and opens no editor; Escape goes back.
+        let picture = try await javascript(view, """
+            const image = document.querySelector("#main-content img");
+            image.scrollIntoView({ block: "center", behavior: "instant" });
+            const box = image.getBoundingClientRect();
+            return [box.left + box.width / 2, box.top + box.height / 2];
+            """) as? [Double]
+        guard let picture else { throw Failure("Missing picture") }
+        click(picture, in: view, window: window)
+        try await wait("the picture on its own") {
+            (try? await javascript(view, "return !!document.querySelector('.picture-view[open] img')?.naturalWidth;")) as? Bool == true
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        try require(!actions.hasInlineEdit, "A click on a picture opened the editor")
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            view.window?.makeFirstResponder(view)
+            window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                              charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        }
+        try await wait("Escape to close the picture") {
+            (try? await javascript(view, "return !document.querySelector('.picture-view[open]');")) as? Bool == true
+        }
         return moves
     }
 
