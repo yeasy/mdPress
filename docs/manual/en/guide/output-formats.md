@@ -156,7 +156,7 @@ When the system asks for more contrast (**Increase contrast** on a Mac), the sit
 
 ### Two facing pages
 
-On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.
+On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
 
 The first time the window has room for two pages, the header says so; click the hint to switch. Left alone, it goes away after a few seconds and never returns. It takes only free space in the header, so it neither covers nor moves the text.
 

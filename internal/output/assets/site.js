@@ -3368,6 +3368,10 @@
         try {
           if (wanted) localStorage.setItem(key, '2');
           else localStorage.removeItem(key);
+          // The previews on this computer's other ports read it in the page's head.
+          if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+            document.cookie = key + '=' + (wanted ? 2 : 1) + '; path=/; max-age=31536000; samesite=lax';
+          }
         } catch (e) { /* Kept for this page only. */ }
       });
     }
