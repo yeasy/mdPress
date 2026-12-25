@@ -52,12 +52,15 @@ func LookCSS() string { return lookCSS }
 // diagrams — light and dark.
 func ContentCSS() string { return contentCSS }
 
-// ContentLightCSS returns ContentCSS without its dark-mode rules, for outputs
+// ContentLightCSS returns ContentCSS without its rules for dark mode and more
+// contrast, for outputs
 // such as the ePub where the reading system, not the book, decides on night
 // mode and no data-theme attribute is ever set.
 func ContentLightCSS() string {
 	var b strings.Builder
-	for _, line := range strings.SplitAfter(contentCSS, "\n") {
+	before, more, _ := strings.Cut(contentCSS, "@media screen and (prefers-contrast: more) {\n")
+	_, after, _ := strings.Cut(more, "\n}\n")
+	for _, line := range strings.SplitAfter(before+after, "\n") {
 		if strings.HasPrefix(line, `html[data-theme="dark"]`) {
 			continue
 		}

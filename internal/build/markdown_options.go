@@ -13,7 +13,7 @@ func markdownParserOptions(cfg *config.BookConfig, codeTheme string) []markdown.
 	opts := []markdown.ParserOption{markdown.WithCodeTheme(codeTheme)}
 	if cfg != nil {
 		opts = append(opts, markdown.WithAllowHTML(cfg.AllowRawHTML()))
-		opts = append(opts, markdown.WithWikiLinks())
+		opts = append(opts, markdown.WithWikiLinks(), markdown.WithLanguage(cfg.Book.Language))
 	}
 	return opts
 }
@@ -26,7 +26,7 @@ func parserVariantKey(cfg *config.BookConfig, codeTheme string) string {
 		if !cfg.AllowRawHTML() {
 			codeTheme += "|no-raw-html"
 		}
-		codeTheme += "|wiki-links-v3"
+		codeTheme += "|wiki-links-v3|alerts-v2-" + cfg.Book.Language
 	}
 	return codeTheme
 }

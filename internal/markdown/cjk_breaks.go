@@ -47,6 +47,7 @@ func joinCJKLines(block ast.Node, source []byte) {
 	}
 	var shown []rune
 	var breaks []lineBreak
+	firstLine := -1 // characters in it, once it has ended
 	_ = ast.Walk(block, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -54,6 +55,9 @@ func joinCJKLines(block ast.Node, source []byte) {
 		switch n := n.(type) {
 		case *ast.Text:
 			shown = append(shown, []rune(string(n.Segment.Value(source)))...)
+			if firstLine < 0 && (n.SoftLineBreak() || n.HardLineBreak()) {
+				firstLine = len(shown)
+			}
 			if n.SoftLineBreak() && !n.IsRaw() {
 				breaks = append(breaks, lineBreak{n, len(shown)})
 			}
@@ -71,11 +75,21 @@ func joinCJKLines(block ast.Node, source []byte) {
 		}
 		return ast.WalkContinue, nil
 	})
+	if len(breaks) > 0 && breaks[0].at == firstLine && isAlertBlock(block, shown) {
+		breaks = breaks[1:] // The first line of an alert is its type and title.
+	}
 	for _, b := range breaks {
 		if joinsCJK(shown[:b.at], shown[b.at:], isWrappedLine(b.node, source)) {
 			b.node.SetSoftLineBreak(false)
 		}
 	}
+}
+
+// isAlertBlock reports whether block, which shows the given text, opens an
+// alert ("> [!NOTE]").
+func isAlertBlock(block ast.Node, shown []rune) bool {
+	return block.Parent().Kind() == ast.KindBlockquote && block.PreviousSibling() == nil &&
+		AlertMarker.MatchString(string(shown[:min(len(shown), len("[!IMPORTANT]"))]))
 }
 
 // wrappedColumns is the least width of a source line that counts as full, with

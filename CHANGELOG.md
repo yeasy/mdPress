@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- A callout can have a title of its own, as in Obsidian: `> [!TIP] My view`. With nothing below that line it is the text, as before. The marker may be written in lower case too.
+
+### Changed
+
+- Callouts are titled in the book's language: a Chinese book shows 说明, 提示, 重要, 警告 and 当心 instead of Note, Tip, Important, Warning and Caution. Japanese, Korean and French books have their own words as well.
+- Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.
+- In the single-file HTML, a quote that opens with a bold label such as **Note** or **注意** looks like any other callout. It used to show two emoji over one another. A label in the middle of a sentence no longer makes a callout.
+
 ---
 
 ## [0.39.0] - 2026-12-25

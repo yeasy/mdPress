@@ -10,37 +10,13 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// alertTypes maps GFM Alert type names to their label and icon.
-//
-// Colors deliberately live in the stylesheets, not here. They used to be
-// written as inline style= attributes, which no rule could override, so
-// callouts kept their light background in dark mode and became unreadable.
-// Each output format now styles .alert-<type> in its own CSS, where a dark
-// override can win.
-var alertTypes = map[string]alertStyle{
-	"NOTE":      {icon: "ℹ️", label: "Note"},
-	"TIP":       {icon: "💡", label: "Tip"},
-	"IMPORTANT": {icon: "🔔", label: "Important"},
-	"WARNING":   {icon: "⚠️", label: "Warning"},
-	"CAUTION":   {icon: "🔴", label: "Caution"},
-}
-
-type alertStyle struct {
-	icon, label string
-}
-
-// alertPattern matches the [!TYPE] marker inside a blockquote.
-// goldmark renders "> [!NOTE]" as "<blockquote>\n<p>[!NOTE]...".
-var alertPattern = regexp.MustCompile(
-	`<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]`)
-
 // postProcess applies all post-processing transforms to goldmark-rendered HTML.
-func postProcess(html string) string {
-	return postProcessWithDiagrams(html, true)
+func postProcess(html, language string) string {
+	return postProcessWithDiagrams(html, language, true)
 }
 
-func postProcessWithDiagrams(html string, renderDiagrams bool) string {
-	html = processAlerts(html)
+func postProcessWithDiagrams(html, language string, renderDiagrams bool) string {
+	html = processAlerts(html, language)
 	if renderDiagrams {
 		html = processMermaid(html)
 	}
@@ -89,87 +65,6 @@ var chromaPreStylePattern = regexp.MustCompile(`(<pre)\s+style="[^"]*"`)
 // cause invisible text when it conflicts with the CSS text color.
 func stripChromaPreStyle(html string) string {
 	return chromaPreStylePattern.ReplaceAllString(html, "$1")
-}
-
-// processAlerts converts GFM Alert syntax to styled HTML divs.
-//
-// Input (goldmark-rendered HTML):
-//
-//	<blockquote>
-//	<p>[!NOTE]
-//	This is a note.</p>
-//	</blockquote>
-//
-// Output:
-//
-//	<div class="alert alert-note">
-//	<p class="alert-title">ℹ️ Note</p>
-//	<p>This is a note.</p>
-//	</div>
-//
-// The page is scanned once: each alert is converted in place and the scan
-// resumes after it, and an alert's own content is converted recursively, so
-// alerts nested in alerts are handled without rescanning from the start.
-func processAlerts(html string) string {
-	locs := alertPattern.FindAllStringSubmatchIndex(html, -1)
-	if locs == nil {
-		return html
-	}
-	var b strings.Builder
-	b.Grow(len(html) + 64*len(locs))
-	const openTag, closeTag = "<blockquote", "</blockquote>"
-	pos := 0
-	for _, loc := range locs {
-		// loc[0]:loc[1] = full match, loc[2]:loc[3] = alert type name.
-		// A match that lies inside an alert already converted was handled by
-		// the recursive call for that alert's content.
-		if loc[0] < pos {
-			continue
-		}
-		closeIdx := findMatchingClose(html[loc[0]:], openTag, closeTag)
-		if closeIdx == -1 {
-			break
-		}
-		closeIdx += loc[0]
-		alertType := html[loc[2]:loc[3]]
-		b.WriteString(html[pos:loc[0]])
-		writeAlert(&b, alertType, processAlerts(html[loc[1]:closeIdx]))
-		pos = closeIdx + len(closeTag)
-	}
-	b.WriteString(html[pos:])
-	return b.String()
-}
-
-// writeAlert writes one converted alert. inner is the blockquote's content
-// after the [!TYPE] marker.
-func writeAlert(b *strings.Builder, alertType, inner string) {
-	style := alertTypes[alertType]
-
-	// Strip any leading newline/whitespace after the [!TYPE] marker.
-	inner = strings.TrimPrefix(inner, "\n")
-
-	// The pattern consumed the first paragraph's opening <p> along with the
-	// marker, so it must be restored — otherwise the first body paragraph
-	// ships as bare text with an orphaned </p>. When the marker had a
-	// paragraph to itself ("> [!TIP]" followed by a blank quote line), what
-	// remains starts with that paragraph's own </p>; dropping it is the
-	// counterpart move, since its <p> is gone the same way.
-	if rest, ok := strings.CutPrefix(inner, "</p>"); ok {
-		inner = strings.TrimPrefix(rest, "\n")
-	} else if inner != "" {
-		inner = "<p>" + inner
-	}
-
-	// Styling is by class only — see alertTypes.
-	b.WriteString("<div class=\"alert alert-")
-	b.WriteString(strings.ToLower(alertType))
-	b.WriteString("\">\n<p class=\"alert-title\">")
-	b.WriteString(style.icon)
-	b.WriteString(" ")
-	b.WriteString(style.label)
-	b.WriteString("</p>\n")
-	b.WriteString(inner)
-	b.WriteString("\n</div>")
 }
 
 // mermaidPattern matches <pre><code class="language-mermaid">...</code></pre>

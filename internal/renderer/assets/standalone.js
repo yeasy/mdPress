@@ -494,63 +494,39 @@
   }
 
   // ============================================================
-  // Callout boxes: convert specific blockquote formats to colored callouts
-  //
-  // Supported formats (in Markdown):
+  // Quotes that open with a bold label become alerts, as "> [!NOTE]" does:
   //   > **Note**: content
-  //   > **Warning**: content
-  //   > **Tip**: content
-  //   > **Important**: content
+  //   > **注意**：内容
   // ============================================================
-  var CALLOUT_MAP = {
-    'Note':      { type: 'note',      icon: 'ℹ️' },
-    'Warning':   { type: 'warning',   icon: '⚠️' },
-    'Tip':       { type: 'tip',       icon: '💡' },
-    'Important': { type: 'important', icon: '❗' },
-    'Danger':    { type: 'important', icon: '🚨' },
-    '注意':      { type: 'note',      icon: 'ℹ️' },
-    '警告':      { type: 'warning',   icon: '⚠️' },
-    '提示':      { type: 'tip',       icon: '💡' },
-    '重要':      { type: 'important', icon: '❗' },
+  var ALERT_ICONS = {}; // filled in by newStandaloneTemplate
+  var ALERT_LABELS = {
+    'Note': 'note', 'Warning': 'warning', 'Tip': 'tip', 'Important': 'important', 'Danger': 'caution',
+    '注意': 'note', '警告': 'warning', '提示': 'tip', '重要': 'important'
   };
 
   function transformCallouts() {
     document.querySelectorAll('.chapter-content blockquote').forEach(function(bq) {
-      var firstP = bq.querySelector('p:first-child');
-      if (!firstP) return;
+      var paragraph = bq.querySelector('p:first-child');
+      var label = paragraph && paragraph.querySelector('strong:first-child');
+      if (!label || paragraph.firstChild !== label) return;
+      var words = label.textContent.replace(/[:：]\s*$/, '').trim(), type = ALERT_LABELS[words];
+      if (!type) return;
 
-      var firstStrong = firstP.querySelector('strong:first-child');
-      if (!firstStrong) return;
+      var title = document.createElement('p');
+      title.className = 'alert-title';
+      title.innerHTML = ALERT_ICONS[type];
+      title.append(words);
 
-      var keyword = firstStrong.textContent.replace(/:$/, '').trim();
-      var info    = CALLOUT_MAP[keyword];
-      if (!info)  return;
+      label.remove();
+      var text = paragraph.firstChild;
+      if (text && text.nodeType === 3) text.textContent = text.textContent.replace(/^[:：\s]+/, '');
+      if (!paragraph.textContent.trim() && !paragraph.children.length) paragraph.remove();
 
-      // Build callout container
-      var callout = document.createElement('div');
-      callout.className = 'callout callout-' + info.type;
-
-      var icon = document.createElement('span');
-      icon.className = 'callout-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = info.icon;
-
-      var body = document.createElement('div');
-      body.className = 'callout-body';
-
-      // Clean up strong tag and following colons/spaces
-      firstStrong.remove();
-      var firstTextNode = firstP.firstChild;
-      if (firstTextNode && firstTextNode.nodeType === 3) {
-        firstTextNode.textContent = firstTextNode.textContent.replace(/^[:\s]+/, '');
-      }
-
-      // Move blockquote content into body
-      while (bq.firstChild) body.appendChild(bq.firstChild);
-
-      callout.appendChild(icon);
-      callout.appendChild(body);
-      bq.parentNode.replaceChild(callout, bq);
+      var alert = document.createElement('div');
+      alert.className = 'alert alert-' + type;
+      alert.append(title);
+      while (bq.firstChild) alert.appendChild(bq.firstChild);
+      bq.parentNode.replaceChild(alert, bq);
     });
   }
 

@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -153,6 +154,42 @@ func TestLookIsReadable(t *testing.T) {
 					if ratio := contrast(names[name], names[ground]); ratio < least {
 						t.Errorf("%s: %s on %s is %.2f:1, below %.1f:1", scheme, name, ground, ratio, least)
 					}
+				}
+			}
+		}
+	}
+}
+
+// TestAlertTitlesAreReadable: the titles of alerts have colors of their own,
+// on a thin tint over the page.
+func TestAlertTitlesAreReadable(t *testing.T) {
+	css := cssComment.ReplaceAllString(webassets.ContentCSS(), "")
+	plain, more, _ := strings.Cut(css, "@media screen and (prefers-contrast: more) {")
+	light, dark, warm := lookNames(t)
+	for _, kind := range []string{"note", "tip", "important", "warning", "caution"} {
+		for scheme, names := range map[string]map[string]string{"light": light, "warm": warm, "dark": dark} {
+			prefix := `\n\s*`
+			if scheme == "dark" {
+				prefix += `html\[data-theme="dark"\] `
+			}
+			tint := regexp.MustCompile(prefix + `\.alert-` + kind + ` \{ background: rgba\((\d+), (\d+), (\d+), ([.\d]+)\)`).FindStringSubmatch(plain)
+			if tint == nil {
+				t.Fatalf("%s: no tint for %s alerts", scheme, kind)
+			}
+			var c [3]int
+			for i := range c {
+				c[i], _ = strconv.Atoi(tint[i+1])
+			}
+			share, _ := strconv.ParseFloat(tint[4], 64)
+			ground := mix(fmt.Sprintf("#%02x%02x%02x", c[0], c[1], c[2]), names["reader-paper"], share)
+			title := regexp.MustCompile(prefix + `\.alert-` + kind + ` \.alert-title \{ color: (#[0-9a-f]{6});`)
+			for part, least := range map[string]float64{plain: 4.5, more: 7} {
+				color := title.FindStringSubmatch(part)
+				if color == nil {
+					t.Fatalf("%s: no title color for %s alerts", scheme, kind)
+				}
+				if ratio := contrast(color[1], ground); ratio < least {
+					t.Errorf("%s: the title of %s alerts, %s on %s, is %.2f:1, below %.1f:1", scheme, kind, color[1], ground, ratio, least)
 				}
 			}
 		}

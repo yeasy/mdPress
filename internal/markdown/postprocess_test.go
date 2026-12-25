@@ -12,7 +12,7 @@ import (
 func TestProcessAlertNote(t *testing.T) {
 	// goldmark renders > [!NOTE]\n> text as:
 	input := "<blockquote>\n<p>[!NOTE]\nThis is important.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if strings.Contains(result, "<blockquote>") {
 		t.Error("blockquote should be replaced by alert div")
@@ -20,7 +20,7 @@ func TestProcessAlertNote(t *testing.T) {
 	if !strings.Contains(result, "alert-note") {
 		t.Error("should have alert-note class")
 	}
-	if !strings.Contains(result, "ℹ️") {
+	if !strings.Contains(result, "alert-icon") {
 		t.Error("NOTE should have info icon")
 	}
 	if !strings.Contains(result, "Note") {
@@ -33,31 +33,31 @@ func TestProcessAlertNote(t *testing.T) {
 
 func TestProcessAlertTip(t *testing.T) {
 	input := "<blockquote>\n<p>[!TIP]\nHelpful advice.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "alert-tip") {
 		t.Error("should have alert-tip class")
 	}
-	if !strings.Contains(result, "💡") {
+	if !strings.Contains(result, "alert-icon") {
 		t.Error("TIP should have lightbulb icon")
 	}
 }
 
 func TestProcessAlertWarning(t *testing.T) {
 	input := "<blockquote>\n<p>[!WARNING]\nBe careful.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "alert-warning") {
 		t.Error("should have alert-warning class")
 	}
-	if !strings.Contains(result, "⚠️") {
+	if !strings.Contains(result, "alert-icon") {
 		t.Error("WARNING should have warning icon")
 	}
 }
 
 func TestProcessAlertCaution(t *testing.T) {
 	input := "<blockquote>\n<p>[!CAUTION]\nDangerous.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "alert-caution") {
 		t.Error("should have alert-caution class")
@@ -66,7 +66,7 @@ func TestProcessAlertCaution(t *testing.T) {
 
 func TestProcessAlertImportant(t *testing.T) {
 	input := "<blockquote>\n<p>[!IMPORTANT]\nKey info.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "alert-important") {
 		t.Error("should have alert-important class")
@@ -76,7 +76,7 @@ func TestProcessAlertImportant(t *testing.T) {
 func TestProcessAlertNormalBlockquote(t *testing.T) {
 	// Normal blockquotes without [!TYPE] should not be affected
 	input := "<blockquote>\n<p>Just a regular quote.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "<blockquote>") {
 		t.Error("normal blockquote should not be converted")
@@ -87,7 +87,7 @@ func TestProcessAlertMultiple(t *testing.T) {
 	input := "<blockquote>\n<p>[!NOTE]\nFirst.</p>\n</blockquote>\n" +
 		"<p>Middle text.</p>\n" +
 		"<blockquote>\n<p>[!WARNING]\nSecond.</p>\n</blockquote>"
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if strings.Count(result, "alert-note") != 1 {
 		t.Error("should have exactly one alert-note")
@@ -106,7 +106,7 @@ func TestProcessMermaidBasic(t *testing.T) {
 	input := `<pre><code class="language-mermaid">graph TD
     A--&gt;B
     B--&gt;C</code></pre>`
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if strings.Contains(result, "<pre>") {
 		t.Error("pre block should be replaced")
@@ -129,7 +129,7 @@ func TestProcessMermaidSequenceDiagram(t *testing.T) {
 	input := `<pre><code class="language-mermaid">sequenceDiagram
     Alice-&gt;&gt;Bob: Hello
     Bob-&gt;&gt;Alice: Hi</code></pre>`
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "Alice-&gt;&gt;Bob") {
 		t.Error("mermaid source should stay HTML-escaped in the markup")
@@ -145,7 +145,7 @@ func TestProcessMermaidClassDiagramAnnotation(t *testing.T) {
         &lt;&lt;interface&gt;&gt;
     }
     Source &lt;|.. LocalSource</code></pre>`
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "&lt;&lt;interface&gt;&gt;") {
 		t.Errorf("interface annotation did not survive escaping: %s", result)
@@ -160,7 +160,7 @@ func TestProcessMermaidClassDiagramAnnotation(t *testing.T) {
 
 func TestProcessMermaidPreservesOtherCode(t *testing.T) {
 	input := `<pre><code class="language-go">func main() {}</code></pre>`
-	result := postProcess(input)
+	result := postProcess(input, "en")
 
 	if !strings.Contains(result, "<pre>") {
 		t.Error("non-mermaid code blocks should be preserved")
@@ -567,7 +567,7 @@ func TestProcessAlertsEmitValidParagraphTags(t *testing.T) {
 			}
 			// Balanced paragraphs: equal counts of <p and </p>, and no stray
 			// closing tag on a line of bare text.
-			opens := strings.Count(html, "<p")
+			opens := strings.Count(html, "<p>") + strings.Count(html, "<p ")
 			closes := strings.Count(html, "</p>")
 			if opens != closes {
 				t.Errorf("unbalanced paragraph tags (%d open, %d close) in:\n%s", opens, closes, html)

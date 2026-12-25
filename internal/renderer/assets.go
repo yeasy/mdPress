@@ -2,9 +2,12 @@ package renderer
 
 import (
 	_ "embed" // the document templates and their stylesheets and scripts
+	"encoding/json"
 	"fmt"
 	"html/template"
+	"strings"
 
+	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/webassets"
 )
 
@@ -93,6 +96,17 @@ func newPDFTemplate(resolve func(string) string) (*template.Template, error) {
 		templatePartial{"content.css", webassets.ContentCSS()})
 }
 
+// alertIconsJSON maps an alert's class to its icon, for the script that makes
+// alerts of quotes that open with a bold label.
+func alertIconsJSON() string {
+	icons := map[string]string{}
+	for _, kind := range []string{"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"} {
+		icons[strings.ToLower(kind)] = markdown.AlertIcon(kind)
+	}
+	data, _ := json.Marshal(icons) //nolint:errcheck // strings always encode
+	return string(data)
+}
+
 // newStandaloneTemplate parses the single-page HTML document template.
 func newStandaloneTemplate(resolve func(string) string) (*template.Template, error) {
 	t := template.New("standalone").Funcs(template.FuncMap{
@@ -104,5 +118,5 @@ func newStandaloneTemplate(resolve func(string) string) (*template.Template, err
 		templatePartial{"tall.css", webassets.TallBlocksCSS()},
 		templatePartial{"reading.css", webassets.ReadingCSS()},
 		templatePartial{"common.js", webassets.CommonJS()},
-		templatePartial{"standalone.js", standaloneJS})
+		templatePartial{"standalone.js", strings.Replace(standaloneJS, "var ALERT_ICONS = {};", "var ALERT_ICONS = "+alertIconsJSON()+";", 1)})
 }
