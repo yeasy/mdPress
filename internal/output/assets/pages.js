@@ -34,7 +34,7 @@
   // one with fewer lines than this is turned before it is read.
   // Text the reader has made larger keeps the two pages it had, down to
   // smallest characters in a line.
-  var narrowest = 26, fewest = 12, smallest = 18;
+  var narrowest = 23, fewest = 11, smallest = 16;
 
   function room() {
     var style = getComputedStyle(section()), size = parseFloat(style.fontSize);

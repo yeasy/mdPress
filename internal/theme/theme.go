@@ -56,19 +56,21 @@ func (t *Theme) ResolvedFontSize() string {
 	return fmt.Sprintf("%dpt", t.FontSize)
 }
 
-// ScreenFontSizeCSS returns the body size the SITE should use. Theme sizes
-// are print points — the right unit for the PDF, where 11pt is a book — but
-// browsers map 11pt to 14.7px, two sizes below the 16px screen norm, so the
-// same number that reads correctly on paper reads cramped on screen. The
-// point value is rescaled anchored at 11pt→16px, preserving the themes'
-// relative intent (minimal < technical < elegant). An explicit
-// style.font_size override is returned verbatim: the author chose a unit on
-// purpose.
-func (t *Theme) ScreenFontSizeCSS() string {
+// ScreenTypeCSS returns the rules for the body size the SITE should use. Theme
+// sizes are print points: 11pt is a book on paper, but 14.7px in a browser,
+// which is far smaller than the same page held in the hand. On a screen 11pt
+// becomes 18px, and 17px on a phone, which is held closer and has short lines.
+// The other sizes are as many pixels apart as they are points.
+//
+// The size is also in --text-base, by which the column holds as many
+// characters at any size. An explicit style.font_size is used verbatim: the
+// author chose a unit on purpose, and it may be relative to the body.
+func (t *Theme) ScreenTypeCSS() string {
 	if t.FontSizeCSS != "" {
-		return t.FontSizeCSS
+		return "body { font-size: " + t.FontSizeCSS + "; }"
 	}
-	return fmt.Sprintf("%.4gpx", float64(t.FontSize)*16.0/11.0)
+	size := t.FontSize + 7
+	return fmt.Sprintf(":root { --text-base: %dpx; }\n@media (max-width: 768px) { :root { --text-base: %dpx; } }\nbody { font-size: var(--text-base); }", size, size-1)
 }
 
 // ApplyTypography overlays non-empty user typography onto the theme. Without

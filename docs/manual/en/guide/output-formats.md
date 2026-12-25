@@ -146,6 +146,8 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 ### Text size
 
+A site's text is 18px, or 17px on a phone, with the default theme; it is 1px larger with `elegant` and 1px smaller with `minimal`. Set another size for the book with `style.font_size`.
+
 Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 ⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
@@ -180,7 +182,7 @@ The first time the window has room for two pages, the header says so; click the 
 - When the window, the type or the line spacing changes, the pages are divided anew and you stay at the words you were reading.
 - In a preview you can edit, click the text to edit it in the pages; they turn when the caret goes to another one. The source of a whole chapter, or a code block much longer than a page, takes one column until you finish.
 
-Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, at the book's own text size, the chapter scrolls as usual until the window is wider. Larger text does not change that, unless a line would hold fewer than 18 Chinese characters. Single-file HTML, PDF and EPUB do not have this option.
+Where a page would hold less than about 23 Chinese characters or 36 letters in a line, or fewer than 11 lines, at the book's own text size, the chapter scrolls as usual until the window is wider. Larger text does not change that, unless a line would hold fewer than 16 Chinese characters. Single-file HTML, PDF and EPUB do not have this option.
 
 Chapters come from the book's contents: an entry and everything below it are one chapter. Where most of the entries below it have entries of their own, it is a part, and each of those entries is a chapter. In a chapter of more than 40 web pages, and in a site opened straight from disk, each section still starts on a page of its own.
 
