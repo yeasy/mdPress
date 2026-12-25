@@ -837,6 +837,9 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
+/* What the pointer has pressed shows no ring at the next key (site.js). */
+[data-pressed]:focus-visible { outline: none !important; }
+
 /* A heading or passage that a jump or the editor hands the focus to is not a
    control: the page has already scrolled to it, so it needs no ring. */
 .content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }

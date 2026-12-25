@@ -122,7 +122,7 @@
   /* Not while it is measured: another height would have the pages divided again and again. */
   html.two-pages #mdpress-leaves:not(.page-measure) tr.page-row > :is(td, th) { padding-top: calc(8px + var(--page-row)); }
   html.two-pages #mdpress-leaves :is(img, figure img) {
-    max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: auto !important; max-width: 100%; object-fit: contain;
+    max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: var(--page-wide, auto) !important; max-width: 100%; object-fit: contain;
   }
   html.two-pages #mdpress-leaves p > a:not(:only-child) > :is(img, svg) { max-height: 20px !important; }
   html.two-pages #mdpress-leaves :is(.mermaid, .mermaid-diagram, .plantuml-diagram) > svg {
@@ -185,8 +185,10 @@
     width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
     opacity: 0; transition: opacity var(--quick);
   }
-  .page-turn:is(:hover, :focus-visible) svg { opacity: 1; }
-  .page-turn:focus-visible { outline: 2px solid var(--reader-link); outline-offset: -4px; }
+  .page-turn:is(:hover, :focus-visible:not([data-pressed])) svg { opacity: 1; }
+  /* The margin is as high as the window: the ring goes around the arrow. */
+  .page-turn.page-turn:focus-visible { outline: none; }
+  .page-turn:focus-visible:not([data-pressed]) svg { outline: 2px solid var(--reader-link); outline-offset: 8px; border-radius: var(--corner-s); }
 
   /* The page outline is in the menu under the chapter's name, as in a narrow
      window (site.css). */

@@ -25,7 +25,12 @@ var (
 	siteImageTagPattern = regexp.MustCompile(`<img\b[^>]*>`)
 	// sizedImagePattern matches the attributes with which an author decides
 	// how large an image is. Such a tag is left as written.
-	sizedImagePattern = regexp.MustCompile(`(?i)\s(?:height|style|class|id|srcset|sizes)\s*=`)
+	sizedImagePattern = regexp.MustCompile(`(?i)\s(?:height|class|id|srcset|sizes)\s*=`)
+	imageStylePattern = regexp.MustCompile(`(?i)(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+	// plainImageStylePattern matches a style that says how wide an image is or
+	// where it stands. The height still follows from its proportions.
+	plainImageStylePattern = regexp.MustCompile(`(?i)^(?:\s*(?:(width)\s*:\s*[\d.]+(?:px|%)|zoom\s*:\s*[\d.]+%?|(?:margin(?:-[a-z]+)?|display|float|vertical-align)\s*:\s*[\w.% -]+)\s*(?:;|$))*\s*$`)
+	percentPattern         = regexp.MustCompile(`^\d+(?:\.\d+)?%$`)
 	// imageWidthPattern captures a width the author chose, in pixels.
 	imageWidthPattern = regexp.MustCompile(`(?i)\swidth\s*=\s*["']?([^\s"'>]*)`)
 	// cssImagePattern finds rules for images. A rule such as
@@ -58,8 +63,32 @@ func (a *assetExtractor) addImageSizes(html string) string {
 			return tag
 		}
 		size := known.(imageSize)
+		// A width that is a share of the column needs the proportions, which
+		// only a style can give. "auto" has the image's own win once it is there.
+		ratio := fmt.Sprintf("aspect-ratio:auto %d / %d", size.width, size.height)
+		if style := imageStylePattern.FindStringSubmatchIndex(tag); style != nil {
+			text := ""
+			for at := 4; at < 10; at += 2 {
+				if style[at] >= 0 {
+					text = tag[style[at]:style[at+1]]
+				}
+			}
+			own := plainImageStylePattern.FindStringSubmatch(text)
+			if own == nil {
+				return tag
+			}
+			if own[1] != "" {
+				return tag[:style[2]] + ` style="` + ratio + ";" + text + `"` + tag[style[1]:]
+			}
+		}
 		if width := imageWidthPattern.FindStringSubmatch(tag); width != nil {
 			// The height that goes with the author's width.
+			if percentPattern.MatchString(width[1]) {
+				if imageStylePattern.MatchString(tag) {
+					return tag
+				}
+				return `<img style="` + ratio + `"` + tag[len("<img"):]
+			}
 			pixels, err := strconv.Atoi(width[1])
 			if err != nil || pixels <= 0 {
 				return tag

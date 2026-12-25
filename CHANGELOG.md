@@ -12,6 +12,11 @@ All notable changes to this project will be documented in this file. The format 
 - The text of a site is larger: 18px, and 17px on a phone, where it was 16px. With the `minimal` theme it goes from 14.5px to 17px, and with `elegant` from 17.5px to 19px. A line holds as many characters as before on a wide screen, and two pages still fit in the same windows. `style.font_size` and a text size you have chosen still apply.
 - "Built with mdPress" is on the last page of a book only, not after every chapter. A site's footer now stands at the foot of the page: level with the page numbers in two pages, and at the foot of the window where a page is shorter than it. Your own `book.copyright` and `output.footer_html` are still on every page.
 
+### Fixed
+
+- Two pages stand still once they are turned to. A picture without a size of its own, such as `<img width="75%">`, was only fetched when its page came into view, and the whole chapter was then divided into pages again. Its place is now kept from the start, and the pictures of the next pages are fetched ahead. In two pages a picture also has the width you gave it, as it has when the page scrolls. Pages that scroll no longer jump at such pictures either.
+- The margin beside two pages no longer gets a blue frame when you click it and then press a key. With the Tab key, a small ring around the arrow shows where you are. The same goes for every link and button: only the keyboard brings up the ring.
+
 ---
 
 ## [0.40.0] - 2026-12-25

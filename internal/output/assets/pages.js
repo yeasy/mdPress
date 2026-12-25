@@ -134,6 +134,34 @@
     setPad(el, next, el.getBoundingClientRect().height);
   }
 
+  // An image that has not arrived is as large as it will be. Otherwise the
+  // chapter would be divided anew when a turn brings it into view. The largest
+  // height is that in pages.css.
+  function sizePictures() {
+    content.querySelectorAll('img').forEach(function(img) {
+      if (img.closest('table') || img.matches('p > a:not(:only-child) > img')) return;
+      var width = img.getAttribute('width') || '', height = img.getAttribute('height') || '';
+      var ratio = /^\d+$/.test(width) && /^\d+$/.test(height) ? [0, width, height] : /([\d.]+) \/ ([\d.]+)/.exec(img.style.aspectRatio);
+      if (/^\d+$/.test(width)) width += 'px';
+      width = img.style.width || width;
+      if (!ratio || !(ratio[2] > 0) || !/^[\d.]+(px|%)$/.test(width)) return;
+      img.style.setProperty('--page-wide', 'min(' + width + ', 100%, var(--page-shrink, var(--page-tall) * .75) * ' + (ratio[1] / ratio[2]).toFixed(4) + ')');
+    });
+  }
+  // The images of the next pages are there before the reader is, also those
+  // whose size is not known: what they move is not in view then.
+  var fetching = 0;
+  function fetchAhead() {
+    clearTimeout(fetching);
+    fetching = setTimeout(function() {
+      if (!active) return;
+      content.querySelectorAll('img[loading="lazy"]').forEach(function(img) {
+        var page = pageAt(img.getBoundingClientRect()) - spread * 2;
+        if (page >= 0 && page < 6) img.loading = 'eager';
+      });
+    }, 60);
+  }
+
   // A figure or table stands on one page with its caption and the short
   // paragraph that leads up to it. tied has the blocks that stay with the next
   // one. together has the figures that go on one page with their caption, and
@@ -495,6 +523,7 @@
       el.classList.remove('page-start', 'page-split', 'page-whole', 'page-narrow', 'page-narrowest', 'page-broken', 'page-hang', 'page-above', 'page-near');
       el.style.removeProperty('--page-pad');
       el.style.removeProperty('--page-shrink');
+      el.style.removeProperty('--page-wide');
       if (!el.className) el.removeAttribute('class');
       if (!el.getAttribute('style')) el.removeAttribute('style');
     });
@@ -532,6 +561,7 @@
     layAnew();
     root.classList.remove('one-page', 'page-next', 'page-full');
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
+    sizePictures();
     var all = blocksOf(), blocks = all.slice(), heights = settleHeights(blocks);
     content.classList.remove('page-measure');
     settleBreaks(blocks);
@@ -763,6 +793,7 @@
     spread = Math.max(0, Math.min(count - 1, to));
     content.scrollLeft = spread * step;
     number();
+    fetchAhead();
     if (!held) root.removeAttribute('data-pages-wait');
   }
 

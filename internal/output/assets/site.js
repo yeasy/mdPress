@@ -1932,6 +1932,18 @@
       e.target.closest?.('input, textarea, select, #reader-panel, .reader-selection-tools');
   }
 
+  // A browser rings the focus at the next key press, whatever the key, also on
+  // what the pointer has pressed. The ring is for those who move with Tab.
+  function forgetPressed() {
+    document.querySelectorAll('[data-pressed]').forEach(function(el) { el.removeAttribute('data-pressed'); });
+  }
+  document.addEventListener('pointerdown', function(e) {
+    forgetPressed();
+    var control = e.target.closest?.('a, button, summary');
+    if (control) control.setAttribute('data-pressed', '');
+  }, true);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Tab') forgetPressed(); }, true);
+
   // Where the page can be edited an arrow key moves the caret, and one press
   // too many must not turn the page. A published book keeps the bare arrows
   // its readers expect; the chord turns the page everywhere.
