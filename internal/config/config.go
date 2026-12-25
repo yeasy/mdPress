@@ -165,7 +165,8 @@ type BookMeta struct {
 	Description string    `yaml:"description"`
 	Cover       CoverMeta `yaml:"cover"`
 	// Favicon is the site icon: a project-relative image path, or an absolute
-	// URL. Empty keeps mdpress's built-in book emoji.
+	// URL. Empty cuts it from the book's cover or, without one, gives the book
+	// an emoji of its own.
 	Favicon string `yaml:"favicon"`
 	// Logo is an image shown above the title in the site sidebar: a
 	// project-relative image path, or an absolute URL. Empty shows no logo.

@@ -2,11 +2,14 @@ package output
 
 import (
 	"encoding/base64"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/bookicon"
 )
 
 // onePixelPNG is the smallest valid PNG, used as a stand-in favicon/logo.
@@ -80,9 +83,10 @@ func TestSiteDefaultBrandingKeepsFooterAndDropsThemeBadge(t *testing.T) {
 	if strings.Contains(page, "Clean, professional style") {
 		t.Error("mdPress's theme description must not appear on a published site")
 	}
-	// Falls back to the built-in emoji icon when no favicon is configured.
-	if !strings.Contains(page, `<link rel="icon" href="data:image/svg+xml,`) {
-		t.Error("expected the built-in emoji favicon by default")
+	// Without a favicon and a cover the icon is an emoji of the book's own.
+	icon := url.PathEscape(bookicon.Emoji("Test Book"))
+	if !strings.Contains(page, `<link rel="icon" href="data:image/svg+xml,`) || !strings.Contains(strings.ToUpper(page), icon) {
+		t.Errorf("expected the emoji %s as the icon", icon)
 	}
 }
 
@@ -213,5 +217,38 @@ func TestSiteBrandingIgnoresMissingImages(t *testing.T) {
 	}
 	if strings.Contains(page, `<img class="sidebar-logo"`) {
 		t.Error("a missing logo should render no logo element")
+	}
+}
+
+// The site icon is cut from the cover, unless the book has a favicon.
+func TestSiteIconFromTheCover(t *testing.T) {
+	root := brandingBookRoot(t, "cover.png", "icon.png")
+	meta := SiteMeta{Title: "Test Book", Language: "en-US", CoverFile: filepath.Join(root, "cover.png")}
+	dir := generateBrandedSite(t, meta, root)
+	icon := regexp.MustCompile(`<link rel="icon" href="((?:\.\./)?assets/favicon-[0-9a-f]+\.png)">`)
+	for _, page := range []string{"ch1.html", "part/ch2.html"} {
+		m := icon.FindStringSubmatch(readSitePage(t, dir, page))
+		if m == nil {
+			t.Fatalf("%s has no icon from the cover", page)
+		}
+		if _, err := os.Stat(filepath.Join(dir, filepath.Dir(page), m[1])); err != nil {
+			t.Errorf("%s: %v", page, err)
+		}
+	}
+	fromCover := icon.FindStringSubmatch(readSitePage(t, dir, "ch1.html"))[1]
+	meta.Favicon = "icon.png"
+	page := readSitePage(t, generateBrandedSite(t, meta, root), "ch1.html")
+	if m := icon.FindStringSubmatch(page); m == nil || m[1] == fromCover {
+		t.Errorf("the configured favicon does not come first: %v", m)
+	}
+
+	// A cover that is no picture leaves the emoji.
+	meta.Favicon = ""
+	meta.CoverFile = filepath.Join(root, "broken.png")
+	if err := os.WriteFile(meta.CoverFile, []byte("no picture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if page := readSitePage(t, generateBrandedSite(t, meta, root), "ch1.html"); !strings.Contains(page, `<link rel="icon" href="data:image/svg+xml,`) {
+		t.Error("a broken cover leaves the page without an icon")
 	}
 }

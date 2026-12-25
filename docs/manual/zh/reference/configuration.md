@@ -33,7 +33,7 @@
 | `description` | string | 用于 EPUB 和 HTML 的元数据。 |
 | `cover.image` | string | 封面图像路径。 |
 | `cover.background` | string | 未使用封面图像时的背景颜色。浅色背景（包括 `white` 以及颜色名/`rgb()` 形式）会自动使用深色封面文字。 |
-| `favicon` | string | `site` 格式的站点图标：项目相对的图片路径或绝对 URL。留空则使用 mdPress 内置的书本 emoji。 |
+| `favicon` | string | `site` 格式的站点图标：项目相对的图片路径或绝对 URL。留空时见[浏览器标签页图标](#浏览器标签页图标)。 |
 | `logo` | string | 站点侧边栏标题上方显示的图片：项目相对的图片路径或绝对 URL。留空则不显示 logo。 |
 | `copyright` | string | 渲染在每个站点页面页脚的简短声明，例如 `© 2026 Acme Inc.`。留空则不渲染。同时作为 EPUB 的版权声明（`dc:rights`）。 |
 | `publisher` | string | EPUB 出版者（`dc:publisher`）。 |
@@ -44,6 +44,16 @@
 使用 Chromium 生成 PDF 时，优先采用 `book.cover.image`、`book.cover.background` 指定的封面设置或插件提供的封面。设为 `output.cover: false` 可省略封面页。
 
 未指定封面时，如果首章是书稿根目录下的 `README.md`，mdPress 会将其中第一张符合条件的图片移到封面页。图片须为本地 PNG 或 JPEG 文件，替代文本须包含英文单词 `cover` 或中文「封面」。文件名去掉扩展名后应为 `cover` 或「封面」。使用其他文件名时，替代文本还须包含完整书名。没有符合条件的图片时，mdPress 按[所选主题](../themes/builtin-themes.md)生成文字封面。
+
+### 浏览器标签页图标
+
+未设置 `favicon` 时，mdPress 从封面上色彩最丰富的地方裁出一小块方形作图标。依次查找：
+
+1. `cover.image` 指定的封面；
+2. 书稿目录下名为 `cover` 的 PNG、JPEG 或 SVG 文件；
+3. 目录中 `README.md` 里标明是封面的图片，规则与上面 PDF 的封面相同。
+
+没有封面的书按书名分到一个 emoji，书名不变，图标就不变。单文件 HTML 也用同样的图标，但不读取 `favicon`。
 
 ## `chapters`
 

@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- The icon in the browser tab now stands for the book: a small square cut from its cover, around the most colorful part. The cover is the one in `book.cover.image`, a file called `cover` in the book's folder, or the picture that its README labels as the cover. A book without one gets a cute emoji, always the same for its title. Every book used to show the same 📚. The single-file HTML has the icon too, and `book.favicon` still comes first.
 - Callouts are titled in the book's language: a Chinese book shows 说明, 提示, 重要, 警告 and 当心 instead of Note, Tip, Important, Warning and Caution. Japanese, Korean and French books have their own words as well.
 - Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.
 - In the single-file HTML, a quote that opens with a bold label such as **Note** or **注意** looks like any other callout. It used to show two emoji over one another. A label in the middle of a sentence no longer makes a callout.

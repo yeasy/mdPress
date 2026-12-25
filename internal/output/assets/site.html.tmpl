@@ -16,7 +16,7 @@
 {{if .Author}}<meta name="author" content="{{.Author}}">{{end}}
 <title>{{.HeadTitle}}</title>
 {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
-{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else if not .ReadingShare}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
+{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else if not .ReadingShare}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text x='50' y='82' font-size='86' text-anchor='middle'>{{.IconEmoji}}</text></svg>">{{end}}
 {{if .SitemapLink}}<link rel="sitemap" type="application/xml" href="{{.SitemapLink}}">{{end}}
 <link rel="stylesheet" href="{{.StylesheetLink}}">
 {{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
