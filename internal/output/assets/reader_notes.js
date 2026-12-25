@@ -15,7 +15,10 @@
     const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
     const widgets = 'script,style,svg,math,.katex,button:not(.reader-preview-toggle),input,select,textarea,[contenteditable="true"]';
     // Every section on the page: its chapter's id and its paragraphs.
-    let shown = [], selected = null, frame = 0, settling = 0, pressed = false, volatile = false, reading = null, resized = false;
+    let shown = [], selected = null, frame = 0, settling = 0, pressed = false, volatile = false, reading = null;
+    // The highlight whose icons are shown, the one whose bubble is open, and
+    // the one that this press of the pointer closed.
+    let picked = null, noted = null, dismissed = null;
 
     function el(tag, cls, text) {
       const node = document.createElement(tag);
@@ -61,13 +64,13 @@
       } catch { volatile = true; }
       if (switching) document.dispatchEvent(new CustomEvent('reader-notes-change'));
     }
-    function persist(item, remove, message) {
+    function persist(item, remove, message, undo) {
       if (remove) items.delete(item.id); else items.set(item.id, item);
       try {
         if (remove) localStorage.removeItem(prefix + item.id);
         else localStorage.setItem(prefix + item.id, JSON.stringify(item));
       } catch { volatile = true; }
-      reader.notify(volatile ? t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。') : message);
+      reader.notify(volatile ? t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。') : message, undo);
       document.dispatchEvent(new CustomEvent('reader-notes-change'));
     }
     function sourceInfo(node) {
@@ -122,25 +125,15 @@
       const wrapped = mdpress.unwrapPhrases(p);
       for (const mark of p.querySelectorAll('mark.reader-mark[data-reader-note]')) mark.replaceWith(...mark.childNodes);
       p.normalize();
-      const margin = p.nextElementSibling?.matches('button.reader-margin-note[data-reader-generated]');
-      if (margin) p.nextElementSibling.remove();
       if (entries.length) markPassages(p, entries);
       if (wrapped) mdpress.wrapPhrases(p);
-      if (!!margin !== entries.some(x => x.item.body)) resized = true;
-    }
-    // A margin entry takes a line: two facing pages are divided anew, once the
-    // panel no longer stands over them.
-    function settle() {
-      if (!resized || !document.getElementById('reader-panel').hidden) return;
-      resized = false;
-      if (mdpress.pages.active) mdpress.pages.changed(false);
     }
     function markPassages(p, entries) {
       const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
       const nodes = [];
       for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
       let offset = 0;
-      const accessible = new Set();
+      const accessible = new Set(), ends = new Map();
       for (const node of nodes) {
         const value = node.data, end = offset + value.length;
         const hits = entries.filter(x => x.span.start < end && x.span.end > offset);
@@ -155,27 +148,41 @@
             // A link inside a highlighted passage still navigates to its target.
             if (!node.parentElement.closest(interactive)) {
               mark.setAttribute('role', 'button');
-              mark.setAttribute('aria-label', (item.body ? t('Open note: ', '打开笔记：') : t('Open highlight: ', '打开高亮：')) + item.quote);
+              mark.setAttribute('aria-label', (item.body ? t('Open note: ', '打开笔记：') : t('Highlight: ', '高亮：')) + item.quote);
               mark.tabIndex = accessible.has(item.id) ? -1 : 0; accessible.add(item.id);
             }
+            if (item.body) ends.set(item.id, mark);
             frag.append(mark); cursor = to;
           }
           frag.append(value.slice(cursor)); node.replaceWith(frag);
         }
         offset = end;
       }
-      const annotated = entries.map(x => x.item).filter(i => i.body);
-      if (annotated.length) {
-        const margin = button(t('Notes · ', '笔记 · ') + annotated.length,
-          () => annotated.length === 1 ? detail(annotated[0]) : list(annotated), 'reader-margin-note');
-        margin.dataset.readerGenerated = ''; p.after(margin);
-      }
+      // A dot where a note's passage ends, which takes no room in the line.
+      for (const mark of ends.values()) mark.classList.add('note-end');
     }
     function updateParagraph(item) {
       const target = locate(item);
       if (target) render(target.p, listFor(target.p));
-      settle();
     }
+    // The text of a passage as a range, whether or not it is marked.
+    function rangeOf(i) {
+      const place = locate(i); if (!place) return null;
+      const range = document.createRange(), walker = document.createTreeWalker(place.p, NodeFilter.SHOW_TEXT);
+      let offset = 0, started = false;
+      for (let n = walker.nextNode(); n; offset += n.length, n = walker.nextNode()) {
+        if (!started && place.start < offset + n.length) { range.setStart(n, place.start - offset); started = true; }
+        if (started && place.end <= offset + n.length) { range.setEnd(n, place.end - offset); return range; }
+      }
+      return null;
+    }
+    // Where a range shows on the page; nothing when it is out of sight.
+    function visibleRects(range) {
+      const view = mdpress.pages.active ? leaves.getBoundingClientRect() : {left: 0, right: innerWidth};
+      const rects = Array.from(range.getClientRects()).filter(r => r.width && r.height && r.right > view.left && r.left < view.right);
+      return !rects.length || rects.at(-1).bottom < 0 || rects[0].top > innerHeight ? [] : rects;
+    }
+    function markOf(i) { return Array.from(document.querySelectorAll('mark.reader-mark')).find(n => n.dataset.readerNote === i.id); }
 
     // A selection is saved as text offsets before focus moves to the toolbar.
     const tools = el('div', 'reader-selection-tools');
@@ -186,25 +193,34 @@
       copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
       done: 'm5 12.5 4.5 4.5L19 7.5',
       highlight: 'm9 15-4 4H3m6-4-1-4 9-8 4 4-8 9zM13 20h8',
+      remove: 'm9 15-4 4H3m6-4-1-4 9-8 4 4-8 9zM13 20h8M4 4l16 16',
+      trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5',
       note: 'M20 11v9H4V4h9m-4 11 1-4 8.5-8.5 3 3L13 14z',
       ask: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
     };
     function named(b, icon, label) {
+      if (b.getAttribute('aria-label') === label) return;
       b.title = label; b.setAttribute('aria-label', label);
       b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[icon] + '"/></svg>';
     }
     const actions = {};
     for (const [action, label] of [['copy', t('Copy', '复制')], ['highlight', t('Highlight', '高亮')], ['note', t('Add note', '写笔记')], ['ask', t('Ask about this', '问这段')]]) {
-      const b = actions[action] = button('', () => act(action), 'reader-selection-action');
+      const b = actions[action] = button('', e => act(action, !e.detail), 'reader-selection-action');
       b.dataset.action = action; named(b, action, label); tools.append(b);
     }
-    // Only ordinary text within one paragraph can be marked; any text can be copied.
+    // Only ordinary text within one paragraph can be marked; any text can be
+    // copied. A passage already highlighted offers to take that back.
     function offer() {
-      actions.highlight.hidden = actions.note.hidden = !selected?.quote;
+      const mark = selected?.mark;
+      actions.note.hidden = !selected?.quote && !mark;
+      actions.highlight.hidden = actions.note.hidden || !!mark?.body;
+      if (mark) named(actions.highlight, 'remove', t('Remove highlight', '取消高亮'));
+      else named(actions.highlight, 'highlight', t('Highlight', '高亮'));
+      named(actions.note, 'note', mark?.body ? t('Edit note', '编辑笔记') : t('Add note', '写笔记'));
       actions.ask.hidden = !selected?.quote || !reader.aiEnabled();
     }
     offer(); document.body.append(tools);
-    function hide() { clearTimeout(settling); settling = 0; tools.hidden = true; selected = null; }
+    function hide() { clearTimeout(settling); settling = 0; tools.hidden = true; selected = picked = null; }
     function clear() {
       hide();
       document.dispatchEvent(new Event('reader-selection-clear'));
@@ -212,7 +228,9 @@
     }
     function capture() {
       const sel = window.getSelection();
-      const range = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : window.__mdpressSelectionRange?.();
+      const chosen = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : window.__mdpressSelectionRange?.();
+      if (chosen) picked = null;
+      const range = chosen || (picked && rangeOf(picked));
       if (!range) { if (!tools.contains(document.activeElement)) hide(); return; }
       const element = n => n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
       const start = element(range.startContainer), finish = element(range.endContainer);
@@ -220,9 +238,8 @@
       // Code has a copy button of its own.
       const elsewhere = n => !n || !mdpress.sections.of(n) || n.closest('[contenteditable="true"], pre, .page-nav');
       if (!text || elsewhere(start) || elsewhere(finish)) { hide(); return; }
-      const view = mdpress.pages.active ? leaves.getBoundingClientRect() : {left: 0, right: innerWidth};
-      const rects = Array.from(range.getClientRects()).filter(r => r.width && r.height && r.right > view.left && r.left < view.right);
-      if (!rects.length || rects.at(-1).bottom < 0 || rects[0].top > innerHeight) { hide(); return; }
+      const rects = visibleRects(range);
+      if (!rects.length) { hide(); return; }
       const p = start.closest('p'), paragraphs = siblings(p);
       if (!p || p !== finish.closest('p') || !paragraphs.length || Array.from(p.querySelectorAll(widgets)).some(n => range.intersectsNode(n))) selected = {text};
       else {
@@ -231,7 +248,11 @@
         const heading = reader.headingFor(p);
         selected = {...sourceInfo(p), text, paragraph: paragraphs.indexOf(p), start: before.toString().length + raw.indexOf(quote),
           heading: heading?.label || '', sectionUrl: safeURL(heading?.url)?.href || '', quote};
+        if (!picked && p.querySelector('mark.reader-mark')) {
+          selected.mark = listFor(p).find(x => x.span.start === selected.start && x.span.end === selected.start + quote.length)?.item;
+        }
       }
+      if (picked) selected.mark = picked;
       if (tools.hidden) named(actions.copy, 'copy', t('Copy', '复制'));
       offer(); tools.hidden = false;
       place(rects, finish);
@@ -265,7 +286,12 @@
       clearTimeout(settling);
       settling = setTimeout(() => { settling = 0; if (!pressed) capture(); }, 300);
     }
-    function act(action) {
+    // A highlight without a note answers a click with the same icons.
+    function pick(i, byKeyboard) {
+      clear(); picked = i; capture();
+      if (byKeyboard && !tools.hidden) tools.querySelector('button').focus();
+    }
+    function act(action, byKeyboard) {
       if (action === 'copy') {
         if (selected) mdpress.copyText(selected.text, () => {
           named(actions.copy, 'done', t('Copied', '已复制'));
@@ -273,36 +299,51 @@
         });
         return;
       }
-      const target = selected; clear(); if (!target?.quote) return;
-      const p = paragraphsIn(target.chapter)[target.paragraph];
+      const target = selected; clear(); if (!target?.quote && !target?.mark) return;
+      const {mark, ...passage} = target;
+      const p = mark ? locate(mark)?.p : paragraphsIn(passage.chapter)[passage.paragraph];
       if (!p) return;
-      if (action === 'ask') { if (reader.aiEnabled()) reader.ask(target.quote, p); return; }
-      const existing = listFor(p).find(x => x.span.start < target.start + target.quote.length && x.span.end > target.start);
-      if (existing) {
-        if (existing.span.start === target.start && existing.item.quote === target.quote) {
-          if (action === 'note') edit(existing.item); else detail(existing.item);
-        } else reader.notify(t('The selection overlaps an existing mark. Open that mark or select a separate passage.', '选区与已有标记部分重叠。可打开原标记，或另选一段文字。'));
+      if (action === 'ask') { if (reader.aiEnabled()) reader.ask(passage.quote, p); return; }
+      if (mark) { if (action === 'note') openNote(mark, true); else remove(mark, byKeyboard); return; }
+      if (listFor(p).some(x => x.span.start < passage.start + passage.quote.length && x.span.end > passage.start)) {
+        reader.notify(t('The selection overlaps an existing mark. Click that mark or select a separate passage.', '选区与已有标记部分重叠。可点击原标记，或另选一段文字。'));
         return;
       }
       const id = 'n-' + (window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
-      const i = {...target, id, type:'mark', body:''};
-      if (action === 'note') edit(i);
-      else { persist(i, false, t('Highlight saved.', '高亮已保存。')); updateParagraph(i); }
+      const i = {...passage, id, type:'mark', body:''};
+      if (action === 'note') openNote(i, true);
+      else { persist(i, false, t('Highlight saved.', '高亮已保存。')); updateParagraph(i); relist(); }
+    }
+    // Takes a mark away at once, with its note; the message offers it back.
+    function remove(i, byKeyboard) {
+      const p = locate(i)?.p, edition = prefix;
+      drafts.delete(i.id);
+      persist(i, true, i.body ? t('Note deleted.', '笔记已删除。') : t('Highlight removed.', '已取消高亮。'), {label: t('Undo', '撤销'), run() {
+        if (prefix !== edition) return;
+        persist(i, false, i.body ? t('Note restored.', '笔记已恢复。') : t('Highlight restored.', '高亮已恢复。'));
+        updateParagraph(i); relist();
+      }});
+      if (p) render(p, listFor(p));
+      if (reading === i.id) stopReading();
+      relist();
+      // The mark had the focus. The place in the text stays.
+      if (p && byKeyboard) { byKey = true; p.focus({preventScroll:true}); byKey = false; }
     }
 
     function locationLabel(i) { return i.heading && i.heading !== i.title ? i.title + ' · ' + i.heading : i.title; }
     function quote(i) { return el('blockquote', 'reader-note-quote', i.quote); }
-    function edit(i) {
-      const pending = Array.from(drafts.values()).find(d => d.item.chapter === i.chapter &&
+    function draftOf(i) {
+      return Array.from(drafts.values()).find(d => d.item.chapter === i.chapter &&
         d.item.paragraph === i.paragraph && d.item.start === i.start && d.item.quote === i.quote);
-      if (pending) i = pending.item;
-      const panel = reader.openPanel(t('Write a note', '写笔记'));
+    }
+    // The field for a note with its buttons, in the bubble or in My notes.
+    function editor(i, done) {
       const field = el('textarea', 'reader-note-input');
-      field.id = 'mdpress-reader-note-text'; field.rows = 5; field.value = pending?.body ?? i.body;
-      const label = el('label', 'reader-note-label', t('Your note', '笔记内容')); label.htmlFor = field.id;
-      const submit = button(t('Save note', '保存笔记'), () => {
+      field.rows = 4; field.value = draftOf(i)?.body ?? i.body;
+      field.setAttribute('aria-label', t('Your note', '笔记内容')); field.placeholder = t('Write a note…', '写下想法…');
+      const submit = button(t('Save note', '保存笔记'), e => {
         const body = field.value.trim(); if (!body) return;
-        i.body = body; drafts.delete(i.id); persist(i, false, t('Note saved.', '笔记已保存。')); updateParagraph(i); detail(i);
+        i.body = body; drafts.delete(i.id); persist(i, false, t('Note saved.', '笔记已保存。')); updateParagraph(i); done(!e.detail);
       }, 'reader-primary');
       submit.disabled = !field.value.trim();
       field.addEventListener('input', () => {
@@ -311,20 +352,85 @@
         else drafts.delete(i.id);
       });
       field.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submit.click(); } });
-      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i), label, field, submit); field.focus();
+      const buttons = el('div', 'reader-note-actions');
+      buttons.append(button(t('Cancel', '取消'), e => { drafts.delete(i.id); done(!e.detail); }, 'reader-text-action'), submit);
+      return {field, buttons};
     }
-    function detail(i) {
-      const panel = reader.openPanel(i.body ? t('Note', '笔记') : t('Highlight', '高亮'));
-      const actions = el('div','reader-note-actions');
-      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i));
-      if (i.body) panel.append(el('p','reader-note-body',i.body));
-      actions.append(button(t('Go to passage', '回到原文'), () => jump(i), 'reader-primary'),
-        button(i.body ? t('Edit note', '编辑笔记') : t('Add note', '写笔记'), () => edit(i)),
-        button(t('Delete mark', '删除标记'), () => {
-          const place = locate(i); drafts.delete(i.id); persist(i, true, t('Mark deleted.', '标记已删除。'));
-          if (place) { render(place.p, listFor(place.p)); settle(); } if (reading === i.id) stopReading(); list();
-        }, 'reader-text-action'));
-      panel.append(actions);
+    // My notes edits in place of its list: the passage may be in another chapter.
+    function edit(i) {
+      i = draftOf(i)?.item || i;
+      const panel = reader.openPanel(i.body ? t('Edit note', '编辑笔记') : t('Write a note', '写笔记'), 'reader-notes');
+      const {field, buttons} = editor(i, () => list());
+      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i), field, buttons); field.focus();
+    }
+
+    // A note opens in a bubble at its passage, and is written there too. The
+    // text around it does not move.
+    const bubble = el('div', 'reader-note-bubble');
+    bubble.setAttribute('role', 'dialog'); bubble.tabIndex = -1; bubble.hidden = true; document.body.append(bubble);
+    // Its keys are not the page's shortcuts.
+    bubble.addEventListener('keydown', e => e.stopPropagation());
+    let above = false;
+    const writing = () => !!bubble.querySelector('.reader-note-input');
+    const unsaved = () => !!noted && writing() && drafts.has(noted.id);
+    function outline(range) {
+      if (!window.CSS?.highlights || typeof Highlight !== 'function') return;
+      if (range) CSS.highlights.set('reader-note-target', new Highlight(range)); else CSS.highlights.delete('reader-note-target');
+    }
+    function openNote(i, write = false, byKeyboard = false) {
+      closeNote(); clear();
+      i = draftOf(i)?.item || i;
+      const range = rangeOf(i); if (!range) { if (write) edit(i); return; }
+      noted = i; write = write || drafts.has(i.id);
+      bubble.setAttribute('aria-label', write ? t('Write a note', '写笔记') : t('Note', '笔记'));
+      if (write) {
+        const {field, buttons} = editor(i, byKey => { closeNote(); if (byKey) markOf(i)?.focus({preventScroll:true}); });
+        field.addEventListener('input', placeNote);
+        bubble.replaceChildren(field, buttons);
+        // A new note has no mark yet: its passage shows while it is written.
+        if (!items.has(i.id)) outline(range);
+      } else {
+        const row = el('div', 'reader-note-icons'), icon = (name, label, run) => {
+          const b = button('', run, 'reader-note-icon'); named(b, name, label); row.append(b); return b;
+        };
+        icon('note', t('Edit note', '编辑笔记'), () => openNote(i, true));
+        const copy = icon('copy', t('Copy note', '复制笔记'), () => mdpress.copyText(i.body, () => {
+          named(copy, 'done', t('Copied', '已复制')); setTimeout(() => named(copy, 'copy', t('Copy note', '复制笔记')), 900);
+        }));
+        icon('trash', t('Delete note', '删除笔记'), e => { closeNote(); remove(i, !e.detail); });
+        bubble.replaceChildren(el('div', 'reader-note-body', i.body), row);
+      }
+      bubble.hidden = false; bubble.scrollTop = 0;
+      const rects = visibleRects(range), height = bubble.offsetHeight;
+      above = !!rects.length && rects.at(-1).bottom + height + 14 > innerHeight && rects[0].top - height - 14 > 0;
+      placeNote();
+      if (write) { const field = bubble.querySelector('textarea'); field.focus({preventScroll:true}); field.setSelectionRange(field.value.length, field.value.length); }
+      else if (byKeyboard) bubble.querySelector('button').focus({preventScroll:true});
+    }
+    // An unfinished note stays with the reader's drafts.
+    function closeNote() {
+      if (!noted) return;
+      if (unsaved()) reader.notify(t('The unfinished note is kept in My notes.', '未写完的笔记已留在「我的笔记」中。'));
+      noted = null; bubble.hidden = true; bubble.replaceChildren(); outline(null);
+    }
+    // Below the passage, or above it near the foot of the window. On a phone
+    // the style sheet puts it at the foot of the screen.
+    function placeNote() {
+      if (!noted) return;
+      const range = rangeOf(noted), rects = range ? visibleRects(range) : [];
+      if (!rects.length) { if (!writing()) closeNote(); return; }
+      const width = bubble.offsetWidth, height = bubble.offsetHeight, line = above ? rects[0] : rects.at(-1);
+      const x = line.left + line.width / 2 - width / 2, y = above ? line.top - height - 8 : line.bottom + 8;
+      // Within the column of the text, where that is wide enough.
+      const column = Array.from(locate(noted).p.getClientRects()).find(r => line.left >= r.left - 1 && line.left < r.right);
+      const fits = column && column.width >= width, left = fits ? column.left : 12, right = fits ? column.right : innerWidth - 12;
+      bubble.style.left = Math.max(left, Math.min(right - width, x)) + 'px';
+      bubble.style.top = Math.max(12, Math.min(innerHeight - height - 12, y)) + 'px';
+    }
+    // After the sections on the page or their notes changed.
+    function keepNote() {
+      if (!noted) return;
+      if (writing() ? locate(noted) : items.get(noted.id) === noted) placeNote(); else closeNote();
     }
     // Of the section given, or of the one being read.
     function bookmarkID(section) { return 'b-' + reader.chapterOf(section).chapterId; }
@@ -427,43 +533,50 @@
       link.download = (book.replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'mdPress') + t('-notes','-笔记') + '.md'; link.href = href; document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
     }
-    function list(subset) {
-      clear();
-      const all = !Array.isArray(subset), records = all ? marks() : subset;
-      const panel = all ? reader.openPanel(t('My notes','我的笔记'),'reader-notes') : reader.openPanel(t('Notes on this paragraph','本段笔记'));
+    // Shows a change in My notes, where that is open.
+    function relist() {
+      const body = document.getElementById('reader-panel-body');
+      if (!body.querySelector('.reader-notes-list') || document.getElementById('reader-panel').hidden) return;
+      const top = body.scrollTop, focused = document.activeElement;
+      list(); body.scrollTop = top;
+      if (focused?.isConnected && focused !== document.body) focused.focus({preventScroll:true});
+    }
+    function list() {
+      closeNote(); clear();
+      const records = marks(), host = reader.openPanel(t('My notes','我的笔记'),'reader-notes'), panel = el('div','reader-notes-list');
+      host.append(panel);
       if (volatile) panel.append(el('p','reader-note-meta',t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。')));
-      if (all && items.size) {
+      if (items.size) {
         const actions = el('div','reader-note-actions reader-notes-actions');
         if (records.length) actions.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
         actions.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));
         panel.append(actions);
       }
-      if (all) {
-        for (const [id, d] of drafts) {
-          const card = el('article','reader-note-card');
-          card.append(el('p','reader-note-meta',t('Unsaved draft · ','本页草稿 · ') + locationLabel(d.item)), quote(d.item),
-            el('p','reader-note-body',d.body), button(t('Continue writing','继续写'), () => edit(d.item), 'reader-text-action'),
-            button(t('Discard draft','丢弃草稿'), () => { drafts.delete(id); list(); }, 'reader-text-action')); panel.append(card);
-        }
-        const bookmarks = Array.from(items.values()).filter(i => i.type === 'bookmark').sort((a,b) => a.order - b.order);
-        for (const i of bookmarks) {
-          const card = el('article','reader-note-card');
-          const a = el('a','reader-text-action',t('Read chapter','阅读本章')); a.href = i.url;
-          a.addEventListener('click', e => {
-            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-            if (window.__mdpressNavigate(a.href)) { e.preventDefault(); reader.closePanel(); }
-          });
-          card.append(el('p','reader-note-meta',t('Chapter bookmark','章节收藏')), el('strong','',i.title), a,
-            button(t('Remove bookmark','取消收藏'), () => { persist(i, true, t('Bookmark removed.','已取消本章收藏。')); list(); }, 'reader-text-action'));
-          panel.append(card);
-        }
+      for (const [id, d] of drafts) {
+        const card = el('article','reader-note-card');
+        card.append(el('p','reader-note-meta',t('Unsaved draft · ','本页草稿 · ') + locationLabel(d.item)), quote(d.item),
+          el('p','reader-note-body',d.body), button(t('Continue writing','继续写'), () => edit(d.item), 'reader-text-action'),
+          button(t('Discard draft','丢弃草稿'), () => { drafts.delete(id); list(); }, 'reader-text-action')); panel.append(card);
+      }
+      const bookmarks = Array.from(items.values()).filter(i => i.type === 'bookmark').sort((a,b) => a.order - b.order);
+      for (const i of bookmarks) {
+        const card = el('article','reader-note-card');
+        const a = el('a','reader-text-action',t('Read chapter','阅读本章')); a.href = i.url;
+        a.addEventListener('click', e => {
+          if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          if (window.__mdpressNavigate(a.href)) { e.preventDefault(); reader.closePanel(); }
+        });
+        card.append(el('p','reader-note-meta',t('Chapter bookmark','章节收藏')), el('strong','',i.title), a,
+          button(t('Remove bookmark','取消收藏'), () => { persist(i, true, t('Bookmark removed.','已取消本章收藏。')); list(); }, 'reader-text-action'));
+        panel.append(card);
       }
       for (const i of records) {
         const card = el('article','reader-note-card'), actions = el('div','reader-note-actions');
         card.append(el('p','reader-note-meta',(i.body ? t('Note · ','笔记 · ') : t('Highlight · ','高亮 · ')) + locationLabel(i)), quote(i));
         if (i.body) card.append(el('p','reader-note-body',i.body));
         actions.append(button(t('Go to passage','回到原文'), () => jump(i), 'reader-text-action'),
-          button(i.body ? t('View note','查看笔记') : t('View highlight','查看高亮'), () => detail(i), 'reader-text-action'));
+          button(i.body ? t('Edit note','编辑笔记') : t('Add note','写笔记'), () => edit(i), 'reader-text-action'),
+          button(i.body ? t('Delete note','删除笔记') : t('Remove highlight','取消高亮'), () => remove(i), 'reader-text-action'));
         card.append(actions); panel.append(card);
       }
       if (!panel.querySelector('.reader-note-card')) panel.append(el('p','reader-notes-empty',
@@ -472,7 +585,6 @@
     function refresh(restoreHash = true) {
       hide();
       scan();
-      settle();
       if (restoreHash) readHash();
     }
     // Finds the paragraphs of every section and shows what is marked in them.
@@ -489,6 +601,7 @@
         const entries = groups.get(p);
         if (entries || p.querySelector('mark.reader-mark')) render(p, (entries || []).sort((a,b) => a.span.start - b.span.start));
       }
+      keepNote();
     }
     function paragraphsOf(article) {
       const paragraphs = [];
@@ -512,17 +625,22 @@
 
     tools.addEventListener('pointerdown', e => { if (e.button === 0) e.preventDefault(); });
     tools.addEventListener('focusout', e => { if (e.relatedTarget && !tools.contains(e.relatedTarget) && !tools.hidden) clear(); });
-    document.addEventListener('pointerdown', e => { if (!tools.contains(e.target)) { pressed = e.button === 0; hide(); } });
+    document.addEventListener('pointerdown', e => {
+      if (tools.contains(e.target)) return;
+      dismissed = (picked || noted)?.id;
+      pressed = e.button === 0; hide();
+      // Text being written stays until it is saved or put away.
+      if (!bubble.contains(e.target) && !unsaved()) closeNote();
+    });
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (pressed) { pressed = false; schedule(); } }, true);
     document.addEventListener('selectionchange', schedule);
-    window.addEventListener('resize', () => { if (!tools.hidden) schedule(); });
-    document.addEventListener('scroll', () => { if (!tools.hidden) schedule(); }, {capture:true, passive:true});
+    window.addEventListener('resize', () => { if (!tools.hidden) schedule(); placeNote(); });
+    document.addEventListener('scroll', e => { if (!tools.hidden) schedule(); if (!bubble.contains(e.target)) placeNote(); }, {capture:true, passive:true});
     document.addEventListener('reader-ai-change', offer);
     // Every section already shows its own marks when the reader goes on to it.
     document.addEventListener('reader-page-change', e => { if (!e.detail?.beside) refresh(); });
     // Sections came or went. The pages are divided after this.
-    document.addEventListener('mdpress-chapter', () => { scan(); resized = false; });
-    document.addEventListener('reader-panel-close', settle);
+    document.addEventListener('mdpress-chapter', scan);
     document.addEventListener('mdpress-section-change', readHash);
     window.addEventListener('hashchange', readHash);
     window.addEventListener('storage', e => {
@@ -551,7 +669,11 @@
     function markFor(target) { return target.closest?.('mark.reader-mark[data-reader-note][role="button"]'); }
     document.addEventListener('click', e => {
       const mark = markFor(e.target);
-      if (mark && !window.getSelection()?.toString()) { const i = items.get(mark.dataset.readerNote); if (i) detail(i); }
+      if (!mark || window.getSelection()?.toString()) return;
+      const i = items.get(mark.dataset.readerNote), again = e.detail && dismissed === i?.id;
+      // A second click puts away what the first one showed.
+      if (!i || again) return;
+      if (i.body) openNote(i, false, !e.detail); else { closeNote(); pick(i, !e.detail); }
     });
     document.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -574,7 +696,16 @@
         schedule(); return;
       }
       if (e.key === 'Escape' && settling) clearTimeout(settling);
-      if (e.key === 'Escape' && !tools.hidden) { e.preventDefault(); clear(); return; }
+      if (e.key === 'Escape' && (!tools.hidden || noted)) {
+        e.preventDefault();
+        const last = (tools.hidden ? bubble : tools).contains(document.activeElement) && (tools.hidden ? noted : selected?.mark);
+        if (tools.hidden) closeNote(); else clear();
+        if (last) markOf(last)?.focus({preventScroll:true});
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey && noted && !bubble.contains(document.activeElement)) {
+        e.preventDefault(); bubble.querySelector('textarea,button').focus(); return;
+      }
       if (e.key === 'Tab' && !e.shiftKey && !tools.contains(document.activeElement)) {
         if (settling || frame) capture();
         if (selected && !tools.hidden) { e.preventDefault(); tools.querySelector('button').focus(); return; }

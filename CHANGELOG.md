@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- Highlights and notes on a site open where they are, and the side panel opens only for **My notes**. A click on a highlight brings up the small icons beside it, to copy, remove it or add a note. A note shows in a bubble at its passage, and is written and edited there too. Neither moves the text, and the line "Notes · 1" below the paragraph has become a small dot at the end of the passage. Removing a highlight or a note can be undone.
 - The icon in the browser tab now stands for the book: a small square cut from its cover, around the most colorful part. The cover is the one in `book.cover.image`, a file called `cover` in the book's folder, or the picture that its README labels as the cover. A book without one gets a cute emoji, always the same for its title. Every book used to show the same 📚. The single-file HTML has the icon too, and `book.favicon` still comes first.
 - Callouts are titled in the book's language: a Chinese book shows 说明, 提示, 重要, 警告 and 当心 instead of Note, Tip, Important, Warning and Caution. Japanese, Korean and French books have their own words as well.
 - Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.

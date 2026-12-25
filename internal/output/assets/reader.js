@@ -199,9 +199,17 @@
     show(el, how) { if (!mdpress.pages.show(el)) el.scrollIntoView(how); },
     aiEnabled: askEnabled,
     ask: (quote, el) => withAsk(ask => ask.open(quote,el)),
-    notify(message) {
+    // With an action, such as undo, the message waits longer, and while the
+    // pointer is on it.
+    notify(message, action) {
       clearTimeout(timer); status.hidden = false; status.textContent = message;
-      timer = setTimeout(() => { status.hidden = true; }, 3600);
+      if (action) {
+        const button = element('button','',action.label);
+        button.type = 'button'; button.addEventListener('click',() => { status.hidden = true; action.run(); });
+        status.append(button);
+      }
+      const wait = () => { if (status.matches(':hover,:focus-within')) timer = setTimeout(wait,1000); else status.hidden = true; };
+      timer = setTimeout(wait, action ? 8000 : 3600);
     }
   };
   const ask = action('reader-ask','ask',t('Ask this book','问这本书'),toggle('reader-ask',() => withAsk(tool => tool.open())));
