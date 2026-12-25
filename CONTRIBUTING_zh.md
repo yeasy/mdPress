@@ -44,7 +44,7 @@
 
 ### 前置要求
 
-- Go 1.26.0 或更高版本：即 `go.mod` 中的 `go` 行，CI 和安装指南也以此为准。在默认的 `GOTOOLCHAIN=auto` 下，go 命令会用 `go.mod` 中固定的 `toolchain` 版本构建本仓库，必要时自动下载
+- Go 1.26.7 或更高版本：即 `go.mod` 中的 `go` 行，CI 和安装指南也以此为准。在默认的 `GOTOOLCHAIN=auto` 下，go 命令会用 `go.mod` 中固定的 `toolchain` 版本构建本仓库，必要时自动下载
 - Chrome 或 Chromium 浏览器（用于 PDF 生成相关的测试）
 - GNU Make
 - （可选）[golangci-lint](https://golangci-lint.run/) 用于代码检查
