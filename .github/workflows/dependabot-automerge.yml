@@ -125,7 +125,7 @@ jobs:
             | "#\(.number) draft=\(.draft) \(.title)"' <<<"$prs"
           echo "checks=$(jq -c . .github/required-checks.json)" >> "$GITHUB_OUTPUT"
 
-      - uses: yeasy/AgentGo/.github/actions/dependency-automerge@e7de3b3d2684142cf17dffd2b6c8f99bccce8325
+      - uses: yeasy/AgentGo/.github/actions/dependency-automerge@f8bc297fe1b764b8ff42626ffee17edafa47f61d
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
