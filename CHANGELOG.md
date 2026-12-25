@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.39.0] - 2026-12-25
+
 ### Added
 
-- Readers of a site can change the size of the text alone, with ⌘+, ⌘− and ⌘0 (Ctrl on Windows and Linux) or under **More** (⋯) → **Text size**, from 90% to 140%. The lines break anew in the same column, pictures and controls keep their size, two pages stay two pages, and you stay at the words you were reading. The choice is remembered, and shared by every book previewed on this computer. ⌘0 also resets the browser's own zoom.
+- Readers of a site can change the size of the text alone, with ⌘+, ⌘− and ⌘0 (Ctrl on Windows and Linux) or under **More** (⋯) → **Text size**, from 90% to 140%. The lines break anew in the same column, pictures and controls keep their size, two pages stay two pages, and you stay at the words you were reading. The page says the size for a moment. The choice is remembered, and shared by every book previewed on this computer. ⌘0 also resets the browser's own zoom.
 
 ### Changed
 
@@ -2519,7 +2523,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.38.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/yeasy/mdpress/compare/v0.37.0...v0.37.1
