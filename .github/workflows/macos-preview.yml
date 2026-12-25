@@ -81,7 +81,7 @@ jobs:
           app="$verified/mdPress Preview/mdPress.app"
           engine="$app/Contents/Helpers/mdpress"
           editor="$app/Contents/Resources/LivePreview"
-          for resource in index.html editor.bundle.js look.css editor.css; do
+          for resource in index.html editor.bundle.js look.css alerts.css editor.css; do
             test -s "$editor/$resource"
           done
           test -s "$app/Contents/Resources/Licenses/LivePreview.txt"

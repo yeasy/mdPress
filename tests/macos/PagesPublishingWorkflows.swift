@@ -167,7 +167,7 @@ struct PagesPublishingWorkflows {
         let page = Bundle.main.resourceURL!.appendingPathComponent("LivePreview", isDirectory: true)
         guard !manager.fileExists(atPath: page.path) else { return {} }
         try manager.createDirectory(at: page, withIntermediateDirectories: false)
-        for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
+        for name in ["index.html", "look.css", "alerts.css", "editor.css", "editor.bundle.js"] {
             try manager.copyItem(at: assets.appendingPathComponent(name), to: page.appendingPathComponent(name))
         }
         return { try? manager.removeItem(at: page) }

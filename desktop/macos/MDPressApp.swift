@@ -7087,7 +7087,7 @@ func verifyUntitledLivePreviewWorkflow() async throws {
     try? FileManager.default.removeItem(at: page)
     try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: page) }
-    for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
+    for name in ["index.html", "look.css", "alerts.css", "editor.css", "editor.bundle.js"] {
         try FileManager.default.copyItem(at: sources.appendingPathComponent(name), to: page.appendingPathComponent(name))
     }
 

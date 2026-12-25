@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - A callout can have a title of its own, as in Obsidian: `> [!TIP] My view`. With nothing below that line it is the text, as before. The marker may be written in lower case too.
+- Live Preview in the Mac app draws callouts as the page does, with their icon, title and color. It used to show them as plain quotes. Click in one to edit it: the marks open beside the text, which stays where it is.
 
 ### Changed
 
