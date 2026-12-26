@@ -2769,20 +2769,23 @@
       // are not part of the text to find on the page.
       var terms = parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
       if (terms.length > 1) terms.unshift(terms.join(' '));
-      var ranges = [], first = null;
+      var ranges = [], limit = 400, foundAtTarget = false;
       var runs = mdpress.textRuns(content, { acceptNode: function(node) {
         var parent = node.parentElement;
         return !parent || parent.closest('script,style,textarea,button,.mdpress-inline-edit,.page-nav,.build-meta,.reader-preview-toggle,svg')
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       } });
-      for (var r = 0; r < runs.length && ranges.length < 400; r++) {
-        var node = runs[r].nodes[0].node, text = runs[r].text.toLowerCase();
+      // Start at the selected heading so earlier matches cannot exhaust
+      // the limit. Wrap once to fill any remaining slots in n/N order.
+      var start = 0;
+      while (start < runs.length &&
+          (target.compareDocumentPosition(runs[start].nodes[0].node) & Node.DOCUMENT_POSITION_PRECEDING)) start++;
+      for (var offset = 0; offset < runs.length && ranges.length < limit; offset++) {
+        var r = (start + offset) % runs.length, text = runs[r].text.toLowerCase();
         for (var i = 0; i < terms.length; i++) {
-          for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < 400; at = text.indexOf(terms[i], at + terms[i].length)) {
-            var range = mdpress.runRange(runs[r], at, at + terms[i].length);
-            ranges.push(range);
-            if (!first && (target === content || target.contains(node) ||
-                (target.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))) first = range;
+          for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < limit; at = text.indexOf(terms[i], at + terms[i].length)) {
+            ranges.push(mdpress.runRange(runs[r], at, at + terms[i].length));
+            if (r >= start) foundAtTarget = true;
           }
           if (i === 0 && ranges.length && terms.length > 1 && text.indexOf(terms[0]) >= 0) break; // the whole phrase covers its words
         }
@@ -2794,8 +2797,8 @@
       searchMatches = ranges;
       // The jump lands on the section's heading. When the match sits further
       // down than the screen shows, go to the match itself.
-      if (first) setTimeout(function() {
-        if (searchMatches === ranges) showSearchMatch(ranges.indexOf(first), true);
+      if (foundAtTarget) setTimeout(function() {
+        if (searchMatches === ranges) showSearchMatch(0, true);
       }, 350);
     }
     document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });

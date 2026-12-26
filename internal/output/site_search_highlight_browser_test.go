@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
@@ -58,6 +59,55 @@ func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 		); err != nil {
 			t.Fatalf("%q did not reach the matching phrase: %v", query, err)
 		}
+	}
+}
+
+func TestSiteSearchReachesSectionBeyondHighlightLimit(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "首页", Filename: "intro.html", Content: "<p>首页。</p>"})
+	// Before the chosen section, 索引 occurs 399 times and 数据库 400.
+	filler := strings.Repeat("<p>正文。</p>", 65)
+	gen.AddChapter(SiteChapter{Title: "手册", Filename: "guide.html",
+		Content: `<h2 id="first">概述</h2>` + strings.Repeat("<p>"+strings.Repeat("数据库索引，", 19)+"</p>", 21) + "<p>数据库。</p>" +
+			`<h2 id="second">原理</h2>` + filler + `<p id="second-hit">数据库索引。</p>` +
+			`<h2 id="third">实践</h2>` + filler + `<p id="third-hit">数据库。</p>` + filler,
+		Headings: []SiteNavHeading{{Title: "概述", ID: "first"}, {Title: "原理", ID: "second"}, {Title: "实践", ID: "third"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	visible := func(section string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](`(() => {
+			const matches = CSS.highlights.get('mdpress-search');
+			const range = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
+			if (!range || matches?.size !== 400 || !matches.has(range) ||
+				!document.getElementById('`+section+`-hit')?.contains(range.startContainer)) return false;
+			const box = range.getBoundingClientRect();
+			return box.top > document.querySelector('.page-header').getBoundingClientRect().bottom && box.bottom < innerHeight;
+		})()`, chromedp.WithPollingTimeout(8*time.Second))
+	}
+	for _, tc := range []struct{ page, query, section string }{
+		{"index.html", "索引", "second"},
+		{"guide.html", "数据库", "third"},
+		{"index.html", "数据库", "second"},
+	} {
+		runSearch(t, ctx, srv.URL+"/"+tc.page, tc.query)
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(`.search-result[href$="#`+tc.section+`"]`)),
+			visible(tc.section),
+		); err != nil {
+			t.Fatalf("%q did not reach %s from %s: %v", tc.query, tc.section, tc.page, err)
+		}
+	}
+	if err := chromedp.Do(ctx,
+		browsertest.Keys("n"), visible("third"),
+		browsertest.Keys("N"), visible("second"),
+	); err != nil {
+		t.Fatalf("stepping between sections: %v", err)
 	}
 }
 
