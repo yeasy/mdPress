@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.0] - 2026-12-26
+
 ### Changed
 
 - Books previewed on this computer share how you like to read, whichever port each one is on: the theme, line spacing and the width of the sidebar now, as well as the text size and two pages. A book that is already open takes over a change when you come back to its tab or window, and stays at the words you were reading; while you are editing, it waits until you are done. `mdpress serve` renews the settings whenever a page is opened, so that they do not expire.
@@ -2580,7 +2584,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
