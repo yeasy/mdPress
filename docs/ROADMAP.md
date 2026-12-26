@@ -114,6 +114,7 @@ v0.39.0  ███████████████████████�
 v0.40.0  █████████████████████████████████████████ released (2026-12-25)
 v0.41.0  █████████████████████████████████████████ released (2026-12-26)
 v0.41.1  █████████████████████████████████████████ released (2026-12-26)
+v0.41.2  █████████████████████████████████████████ released (2026-12-26)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1599,6 +1600,10 @@ A site can no longer be built over the manuscript, which could delete chapters. 
 ## v0.41.1 — Where you left off
 
 Two pages stay where you turned to when you come back from another window, and a search result is shown at its words in one step. On a touch screen the first screen moves less as a page opens. EPUB books pass EPUBCheck with diagrams that have a title and with function names as indexes.
+
+## v0.41.2 — Edits on the page sooner
+
+A saved chapter is on the page in under half a second, in a book in several languages too, because only the pages that change are made again. Chinese text stands still as a page opens, and a phone without scripts reaches the contents and the other languages.
 
 ## v1.0.0 - Stable Release
 

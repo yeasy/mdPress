@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.2] - 2026-12-26
+
 ### Changed
 
 - `mdpress serve` shows a saved chapter about twice as soon: it waits 0.15 instead of 0.5 seconds while a single file changes, and it makes only the pages that change, in a book in several languages too. A book of 1,024 chapters takes 0.4 instead of 0.9 seconds and much less memory.
@@ -2611,7 +2615,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.2...HEAD
+[0.41.2]: https://github.com/yeasy/mdpress/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/yeasy/mdpress/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
