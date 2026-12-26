@@ -9,6 +9,8 @@ import WebKit
 struct ReaderTwoPagesWorkflows {
     @MainActor
     static func main() {
+        // With a mouse, scroll bars take up room, and the text flows anew as one shows.
+        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "Always"], forName: UserDefaults.argumentDomain)
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task {
             do {

@@ -3551,6 +3551,7 @@
       var now = first.getBoundingClientRect();
       first = null;
       window.scrollBy({ top: now.top + part * now.height - from, behavior: 'instant' });
+      if (pages.settled) pages.settled();
     });
   })();
   function changeType(change) {

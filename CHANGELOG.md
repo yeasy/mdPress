@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Two pages that became one column in a narrow window come back at the words you were reading, also after the text size changed in between. They could open a page or two earlier.
+
 ---
 
 ## [0.41.0] - 2026-12-26
