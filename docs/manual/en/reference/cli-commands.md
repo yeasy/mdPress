@@ -32,6 +32,7 @@ Key flags:
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
+- A site is never written over the book: the build stops before writing anything if the output folder is, contains or lies among the folders of the manuscript, or if it holds Markdown files or pictures that mdPress did not put there. Use a folder of its own, such as `_book`.
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
 - `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
 - `--summary` loads chapters from a specific `SUMMARY.md`.
@@ -259,7 +260,7 @@ mdpress migrate [directory]
 mdpress migrate ./gitbook-project
 ```
 
-Git Sync projects retain their `.gitbook.yaml` content root and navigation. Legacy projects can convert `book.json` to `book.yaml`. The command rewrites supported GitBook tags in Markdown and backs up modified files as `.bak`. Use `--dry-run` to preview changes.
+Git Sync projects retain their `.gitbook.yaml` content root and navigation. Legacy projects can convert `book.json` to `book.yaml`. The command rewrites supported GitBook tags in Markdown and backs up modified files as `.bak`, or `.bak.1`, `.bak.2` and so on if there is one already. Use `--dry-run` to preview changes.
 
 ## import
 

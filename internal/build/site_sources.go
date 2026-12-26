@@ -1,12 +1,14 @@
 package build
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/output"
@@ -111,7 +113,9 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 		return nil
 	}
 	dir = filepath.Clean(dir)
-	owners := map[string]map[string]bool{}
+	type site struct{ copies map[string]bool }
+	owners := map[string]*site{}
+	readsHere := sync.OnceValue(func() bool { return bookUsesPictureIn(dir, cfg) })
 	return filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !output.PossibleSiteSource(entry.Name()) {
 			return err
@@ -119,19 +123,27 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 		if entry.Type().IsRegular() {
 			// A language can have a site of its own under the output root.
 			for parent := filepath.Dir(file); ; parent = filepath.Dir(parent) {
-				copies, ok := owners[parent]
+				owner, ok := owners[parent]
 				if !ok {
 					if previousSite(parent) {
-						copies = output.SiteCopies(parent)
+						owner = &site{output.SiteCopies(parent)}
 					}
-					owners[parent] = copies
+					owners[parent] = owner
 				}
-				if copies != nil {
+				if owner != nil {
 					rel, err := filepath.Rel(parent, file)
 					if err != nil {
 						return err
 					}
-					if output.IsSiteCopy(copies, file, rel, cfg.ResolvePath("static")) {
+					if output.IsSiteCopy(owner.copies, file, rel, cfg.ResolvePath("static")) {
+						return nil
+					}
+					// An earlier version left no record, and the original has
+					// changed since. Nothing in _book is read as a source. In
+					// any other folder static/ must still have the file, and
+					// the book must not use a picture from there.
+					if owner.copies == nil && utils.IsImageFilename(file) && (filepath.Base(dir) == "_book" ||
+						utils.FileExists(cfg.ResolvePath(filepath.Join("static", rel))) && !readsHere()) {
 						return nil
 					}
 				}
@@ -140,6 +152,46 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 				}
 			}
 		}
-		return fmt.Errorf("refusing to replace %s: it may be a book source; choose a separate --output directory", file)
+		return fmt.Errorf("refusing to replace %s: it may be a book source; choose a separate --output directory, or remove the file if an earlier site left it there", file)
 	})
+}
+
+// bookUsesPictureIn reports whether dir holds a picture the book shows, or
+// may hold one because a chapter cannot be read.
+func bookUsesPictureIn(dir string, cfg *config.BookConfig) bool {
+	dir = utils.EvalSymlinksAncestor(dir)
+	inside := func(path string) bool {
+		path, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return false
+		}
+		rel, err := filepath.Rel(dir, path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	for _, path := range []string{cfg.Book.Cover.Image, cfg.Book.Logo, cfg.Book.Favicon} {
+		if path != "" && inside(cfg.ResolvePath(path)) {
+			return true
+		}
+	}
+	parser := NewChapterParser(cfg, nil, nil)
+	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
+		if chapter.File == "" {
+			continue
+		}
+		file := cfg.ResolvePath(chapter.File)
+		images, err := parser.LocalImages(file)
+		if err != nil {
+			return true
+		}
+		// ![[name]] finds a picture anywhere in the project.
+		if source, err := os.ReadFile(file); err != nil || bytes.Contains(source, []byte("![[")) {
+			return true
+		}
+		for _, image := range images {
+			if inside(filepath.Join(filepath.Dir(file), image.Path)) || inside(cfg.ResolvePath(image.Path)) {
+				return true
+			}
+		}
+	}
+	return false
 }

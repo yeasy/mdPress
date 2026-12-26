@@ -16,7 +16,7 @@ mdpress migrate --dry-run
 mdpress migrate
 ```
 
-如果有 `book.json`，mdPress 会在同一目录生成 `book.yaml`，并保留原来的 JSON 文件。已有 `book.yaml` 时，默认跳过配置文件，正文仍可能被改写。只有在确实要替换 YAML 配置并已另存副本时，才使用 `--force`。每次改写 Markdown 文件之前，mdPress 都会把当时的原文存为同目录下的 `<文件名>.bak`，例如 `setup.md.bak`。这一备份只对应那篇文稿。
+如果有 `book.json`，mdPress 会在同一目录生成 `book.yaml`，并保留原来的 JSON 文件。已有 `book.yaml` 时，默认跳过配置文件，正文仍可能被改写。只有在确实要替换 YAML 配置并已另存副本时，才使用 `--force`。每次改写 Markdown 文件之前，mdPress 都会把当时的原文存为同目录下的 `<文件名>.bak`，例如 `setup.md.bak`。已有的备份不会被覆盖，后面的依次存为 `setup.md.bak.1`、`setup.md.bak.2`。这一备份只对应那篇文稿。
 
 ## 哪些内容需要核对
 

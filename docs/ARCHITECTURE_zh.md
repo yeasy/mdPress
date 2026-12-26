@@ -156,7 +156,8 @@ graph TD
 | `format_builders.go` | `formatBuilder` 注册表：html、site、pdf、epub、typst |
 | `site_output.go` | 章节到站点页面与输出路径的映射；站点目录的暂存 |
 | `preview_site.go`、`preview_math.go` | 供 `serve` 使用的 `BuildPreview` |
-| `markdown_options.go`、`markdown_scan.go`、`issues.go` | 解析选项、代码感知扫描、问题报告 |
+| `site_sources.go` | 拒绝与书稿源文件重叠的站点输出目录 |
+| `markdown_options.go`、`issues.go` | 解析选项、问题报告 |
 
 **主要 API：**
 

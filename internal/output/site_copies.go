@@ -35,12 +35,11 @@ func PossibleSiteSource(file string) bool {
 const staticCopiesStart = "<!-- mdpress:static "
 
 func writeStaticCopies(buf *strings.Builder, keys []string) {
-	if len(keys) > 0 {
-		slices.Sort(keys)
-		buf.WriteString(staticCopiesStart)
-		buf.WriteString(strings.Join(keys, " "))
-		buf.WriteString(" -->\n")
-	}
+	// Written even when empty: a site without it is from an earlier version.
+	slices.Sort(keys)
+	buf.WriteString(staticCopiesStart)
+	buf.WriteString(strings.Join(keys, " "))
+	buf.WriteString(" -->\n")
 }
 
 func staticCopyKey(rel string, digest []byte) string {
@@ -48,9 +47,10 @@ func staticCopyKey(rel string, digest []byte) string {
 	return hex.EncodeToString(id[:])
 }
 
-// SiteCopies reads the static file fingerprints from a previous build.
+// SiteCopies reads the static file fingerprints from a previous build. It is
+// nil for a site that has no record of them, as earlier versions wrote it.
 func SiteCopies(dir string) map[string]bool {
-	copies := make(map[string]bool)
+	var copies map[string]bool
 	path := filepath.Join(dir, "404.html")
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
@@ -62,6 +62,7 @@ func SiteCopies(dir string) map[string]bool {
 	}
 	_, list, found := strings.Cut(string(page), staticCopiesStart)
 	if found {
+		copies = make(map[string]bool)
 		list, _, _ = strings.Cut(list, " -->")
 		for key := range strings.FieldsSeq(list) {
 			copies[key] = true
@@ -99,7 +100,7 @@ func IsSiteCopy(copies map[string]bool, file, rel, static string) bool {
 	}
 	// Legacy sites did not record static copies. Require the original in
 	// static/ to still match, including its exact site-relative path.
-	if len(copies) == 0 {
+	if copies == nil {
 		src := filepath.Join(static, rel)
 		if info, err := os.Lstat(src); err == nil && info.Mode().IsRegular() {
 			return key == staticCopyKey(rel, fileDigest(src))

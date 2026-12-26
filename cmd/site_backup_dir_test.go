@@ -495,3 +495,80 @@ func TestSiteRebuildRecognizesOnlyUnchangedCopies(t *testing.T) {
 		t.Fatal("lost a modified file")
 	}
 }
+
+// A site from a version that kept no record of its static files is still
+// replaced after one of them changed or went away.
+func TestSiteRebuildAfterUpgradeWithChangedStatic(t *testing.T) {
+	for _, tc := range []struct {
+		name, out, use string
+		remove, refuse bool
+	}{
+		{name: "changed", out: "_book"},
+		{name: "removed", out: "_book", remove: true},
+		{name: "changed elsewhere", out: "dist"},
+		{name: "removed elsewhere", out: "dist", remove: true, refuse: true},
+		{name: "a picture of the book", out: "dist", use: "\n![](dist/social.png)\n", refuse: true},
+		{name: "a picture of the book by name", out: "dist", use: "\n![[social.png]]\n", refuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book := t.TempDir()
+			writeProject(t, book, map[string]string{"README.md": "# Book\n", "static/social.png": "first"})
+			out := filepath.Join(book, tc.out)
+			build := func() error {
+				rootCmd.SetArgs([]string{"build", book, "-f", "site", "-o", out + string(filepath.Separator)})
+				return rootCmd.Execute()
+			}
+			if err := build(); err != nil {
+				t.Fatal(err)
+			}
+			page := readProjectFile(t, out, "404.html")
+			old, _, found := strings.Cut(page, "<!-- mdpress:static ")
+			if !found {
+				t.Fatal("the site has no record of its static files")
+			}
+			writeTestFile(t, filepath.Join(out, "404.html"), old)
+			writeTestFile(t, filepath.Join(book, "README.md"), "# Book\n"+tc.use)
+			writeTestFile(t, filepath.Join(book, "static", "social.png"), "second")
+			if tc.remove {
+				if err := os.Remove(filepath.Join(book, "static", "social.png")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := build()
+			if tc.refuse {
+				if err == nil || !strings.Contains(err.Error(), "--output") || readProjectFile(t, out, "social.png") != "first" {
+					t.Fatalf("expected the picture to be protected, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(out, "social.png"))
+			if tc.remove != os.IsNotExist(err) || (!tc.remove && string(data) != "second") {
+				t.Fatalf("published picture is %q, %v", data, err)
+			}
+		})
+	}
+}
+
+// A picture dropped into a site that has a record is not one of its copies.
+func TestSiteRebuildProtectsAddedPicture(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeProject(t, book, map[string]string{"README.md": "# Book\n"})
+	for i := range 2 {
+		rootCmd.SetArgs([]string{"build", book, "-f", "site"})
+		err := rootCmd.Execute()
+		if i == 0 && err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 && (err == nil || readProjectFile(t, book, "_book/mine.png") != "mine") {
+			t.Fatalf("expected the added picture to be protected, got %v", err)
+		}
+		writeTestFile(t, filepath.Join(book, "_book", "mine.png"), "mine")
+	}
+}
