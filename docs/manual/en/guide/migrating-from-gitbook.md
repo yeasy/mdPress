@@ -16,7 +16,7 @@ Commit your current work or make a separate copy of the project. Once you have r
 mdpress migrate
 ```
 
-For a project with `book.json`, the command writes `book.yaml` alongside it and keeps the JSON file. It skips an existing `book.yaml` by default and can still rewrite Markdown. Use `--force` only if you intend to replace the YAML and have saved a copy of it. Each time mdPress rewrites a Markdown file, it saves the original beside it as `<filename>.bak`, for example `setup.md.bak`. This backup covers the Markdown file it accompanies.
+For a project with `book.json`, the command writes `book.yaml` alongside it and keeps the JSON file. It skips an existing `book.yaml` by default and can still rewrite Markdown. Use `--force` only if you intend to replace the YAML and have saved a copy of it. Each time mdPress rewrites a Markdown file, it saves the original beside it as `<filename>.bak`, for example `setup.md.bak`. An earlier backup is never overwritten: the next one is `setup.md.bak.1`, then `setup.md.bak.2`. This backup covers the Markdown file it accompanies.
 
 ## What to review
 

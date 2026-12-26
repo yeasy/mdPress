@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -544,8 +545,9 @@ func TestWriteMultilingualLandingPage_RootOutputUsesRelativeSlashNormalizedLinks
 			Dir:   "zh",
 			Title: "中文书",
 			Outputs: map[string]string{
-				"site": filepath.Join(rootDir, "zh", "site", "index.html"),
-				"pdf":  filepath.Join(rootDir, "zh", "book.pdf"),
+				"site":  filepath.Join(rootDir, "zh", "site", "index.html"),
+				"pdf":   filepath.Join(rootDir, "zh", "book.pdf"),
+				"typst": filepath.Join(rootDir, "zh", "book-typst.pdf"),
 			},
 		},
 	}
@@ -555,6 +557,11 @@ func TestWriteMultilingualLandingPage_RootOutputUsesRelativeSlashNormalizedLinks
 	}
 
 	landingPath := filepath.Join(rootDir, "index.html")
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(landingPath); err != nil || info.Mode().Perm() != 0o644 {
+			t.Fatalf("the language picker must be readable like the site pages: %v, %v", info, err)
+		}
+	}
 	content, err := os.ReadFile(landingPath)
 	if err != nil {
 		t.Fatalf("read landing page: %v", err)
@@ -566,6 +573,7 @@ func TestWriteMultilingualLandingPage_RootOutputUsesRelativeSlashNormalizedLinks
 		`href="en_site/index.html"`,
 		`href="zh/site/index.html"`,
 		`href="zh/book.pdf"`,
+		`href="zh/book-typst.pdf">PDF (Typst)</a>`,
 		// English has both a site and a single-file HTML; the landing page
 		// redirects to the site, the browsable edition, not the download.
 		`"href":"en_site/index.html"`,

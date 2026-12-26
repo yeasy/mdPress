@@ -276,8 +276,9 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 	quiet = true
 	root := t.TempDir()
 	var body strings.Builder
+	// The second one has many lines on both pages, whatever the fonts here.
 	for i := range 14 {
-		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", i%3+3))
+		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", []int{4, 7, 5}[i%3]))
 	}
 	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+body.String())
 	url := startBrowserPreview(t, root, true)
@@ -304,14 +305,21 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 		window.linesOf = `+lines+`;
 		const index = blocks.findIndex(block => { const own = linesOf(block); return own[0].x < innerWidth / 2 && own.at(-1).x > innerWidth / 2 && own.at(-1).x < innerWidth; });
 		const own = linesOf(window.passage = blocks[index]);
-		return {x: own[0].x + 40, y: own[0].y + 10, lines: own.length, index};
+		// In the middle of a character, wherever the font has it.
+		const at = document.createTreeWalker(passage, NodeFilter.SHOW_TEXT).nextNode(), range = document.createRange();
+		range.setStart(at, at.data.indexOf('段')); range.setEnd(at, at.data.indexOf('段') + 1);
+		const box = range.getBoundingClientRect();
+		return {x: box.left + box.width / 2, y: box.top + box.height / 2, lines: own.length, index};
 	})()`))
 	if err != nil || at.Lines < 3 {
 		t.Fatalf("no passage goes on over the page: %+v, %v", at, err)
 	}
 	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y), chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Sleep(80*time.Millisecond)); err != nil {
-		t.Fatal(err)
+		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`JSON.stringify([%v, %v, document.elementFromPoint(%v, %v)?.outerHTML.slice(0, 120),
+			document.activeElement.className, document.documentElement.className, passage.isConnected, passage.getClientRects().length,
+			getSelection().toString().length, document.querySelector('.mdpress-inline-edit')?.outerHTML.slice(0, 200)])`, at.X, at.Y, at.X, at.Y)))
+		t.Fatalf("a click opens no passage: %v %s", err, state)
 	}
 	line := func() int {
 		t.Helper()

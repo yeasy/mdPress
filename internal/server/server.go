@@ -339,8 +339,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 		s.registerPublishCheck(mux)
 	}
 
-	// Start file watching.
-	go s.watchFilesWithFsnotify(ctx)
+	// Register every directory before the first page is served. Otherwise
+	// an immediate edit in a late-registered directory is missed.
+	s.startWatching(ctx)
 
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
@@ -1108,20 +1109,20 @@ func (s *Server) addWatchDirRecursive(watcher *fsnotify.Watcher, root string) {
 	}
 }
 
-// watchFilesWithFsnotify uses fsnotify to watch for changes and trigger rebuilds.
-func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
+func (s *Server) startWatching(ctx context.Context) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		s.logger.Error("Failed to create fsnotify watcher, falling back to polling", slog.Any("error", err))
-		s.watchFilesPolling(ctx)
+		s.startPolling(ctx)
 		return
 	}
-	defer watcher.Close() //nolint:errcheck
-
-	// Recursively add watched directories.
 	s.addWatchDirRecursive(watcher, s.WatchDir)
-
 	s.logger.Info("fsnotify watcher started", slog.String("dir", s.WatchDir))
+	go s.watchFilesWithFsnotify(ctx, watcher)
+}
+
+func (s *Server) watchFilesWithFsnotify(ctx context.Context, watcher *fsnotify.Watcher) {
+	defer watcher.Close() //nolint:errcheck
 
 	// Stop any pending debounce timer when the watcher exits to prevent
 	// the callback from firing after the server has begun shutting down.
@@ -1203,11 +1204,14 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 	}
 }
 
-// watchFilesPolling polls for file changes as a fallback when fsnotify is unavailable.
-func (s *Server) watchFilesPolling(ctx context.Context) {
+// The polling fallback also needs a baseline before clients can start editing.
+func (s *Server) startPolling(ctx context.Context) {
 	lastModTimes := make(map[string]time.Time)
 	s.scanModTimes(lastModTimes)
+	go s.watchFilesPolling(ctx, lastModTimes)
+}
 
+func (s *Server) watchFilesPolling(ctx context.Context, lastModTimes map[string]time.Time) {
 	ticker := time.NewTicker(fileWatcherInterval)
 	defer ticker.Stop()
 

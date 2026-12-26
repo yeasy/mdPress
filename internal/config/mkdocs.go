@@ -153,7 +153,7 @@ func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup 
 			}
 			continue
 		}
-		if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" || !isChapterMarkdown(item.Value) || uriSchemePattern.MatchString(item.Value) {
+		if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" || !IsChapterMarkdown(item.Value) || uriSchemePattern.MatchString(item.Value) {
 			return fmt.Errorf("nav entry at line %d must refer to a local .md page", item.Line)
 		}
 		file := filepath.Clean(filepath.FromSlash(item.Value))

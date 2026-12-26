@@ -2,8 +2,8 @@
 
 [中文说明](ARCHITECTURE_zh.md)
 
-> Version: v0.40.0
-> Updated: 2026-12-25
+> Version: v0.41.0
+> Updated: 2026-12-26
 
 ## 1. System Overview
 
@@ -160,7 +160,8 @@ preview server's rebuilds run the same code.
 | `format_builders.go` | `formatBuilder` registry: html, site, pdf, epub, typst |
 | `site_output.go` | Map chapters to site pages and output paths; staging of the site directory |
 | `preview_site.go`, `preview_math.go` | `BuildPreview` for `serve` |
-| `markdown_options.go`, `markdown_scan.go`, `issues.go` | Parser options, code-aware scanning, issue reporting |
+| `site_sources.go` | Refuse a site output that overlaps the book's sources |
+| `markdown_options.go`, `issues.go` | Parser options, issue reporting |
 
 Main API:
 

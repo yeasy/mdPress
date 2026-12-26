@@ -17,7 +17,7 @@
   var column = 0, step = 0, tall = 0, line = 0;
   var place = null;                         // the text at the top of the spread the reader turned to
   var frame = null, measured = '', waiting = 0, resumes = 0;
-  var followed = false, moved = 0, following = 0; // whether place is where the reader is
+  var followed = false, moved = 0, put = -1, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
   var afresh = false;                       // whether the section is to be shown from its start
   var held = false;                         // whether the first page waits for the rest of its chapter
@@ -629,7 +629,7 @@
       var top = window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24;
       window.scrollTo({ top: from > 0 ? Math.max(0, top) : 0, behavior: 'instant' });
     }
-    moved = Date.now();
+    settled();
     document.dispatchEvent(new Event('mdpress-pages'));
   }
 
@@ -1011,13 +1011,20 @@
     var top = el.getBoundingClientRect().top;
     change();
     window.scrollBy({ top: el.getBoundingClientRect().top - top, behavior: 'instant' });
+    settled();
+  }
+
+  // The page was scrolled to keep the words where they are, not by the reader.
+  // A slow machine tells of it late, so the time alone does not show it.
+  function settled() {
     moved = Date.now();
+    put = window.scrollY;
   }
 
   // While one column is shown in place of two pages, the place changes only
   // when the reader scrolls: not when the text flows into another width.
   function followScroll() {
-    if (!wanted || active || Date.now() - moved < 150) return;
+    if (!wanted || active || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
     clearTimeout(following);
     following = setTimeout(function() { if (wanted && !active) remember(); }, 120);
   }
@@ -1033,6 +1040,7 @@
   mdpress.pages = {
     start: start,
     set: set,
+    settled: settled,
     get active() { return active; },
     // Whether two pages have room, and the chapter is long enough to gain from them.
     get inviting() {

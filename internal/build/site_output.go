@@ -201,7 +201,11 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		markdown.HighlightCSSGround(thm.CodeTheme) + "\n" +
 		customCSS)
 
-	pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames, links)
+	// Keep the standalone book's filename free even for a subsequent
+	// site-only build or preview in the same directory.
+	bookName := DeriveOutputFilename(cfg)
+	standalone := strings.TrimSuffix(bookName, filepath.Ext(bookName)) + ".html"
+	pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames, links, standalone)
 	if links != nil {
 		at := make(map[string]int, len(pageFilenames))
 		for i, name := range pageFilenames {
@@ -273,6 +277,8 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 		for _, def := range items {
 			data, ok := byFile[linkrewrite.NormalizePath(def.File)]
 			if !ok {
+				// An empty chapter has no page. Its descendants still do.
+				result = append(result, build(def.Sections)...)
 				continue
 			}
 			placed[data.index] = true
@@ -319,9 +325,9 @@ const siteGlossaryPageName = "glossary.html"
 // and re-points the glossary term links at it. Left alone, every linked term
 // on a published site was a link to nowhere: the anchor it names lives on the
 // glossary page, not on the chapter the reader is looking at.
-func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, pageFilenames []string, links *siteLinks) []string {
+func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, pageFilenames []string, links *siteLinks, standalone string) []string {
 	glossaryIdx := -1
-	taken := make(map[string]bool, len(pageFilenames))
+	taken := map[string]bool{strings.ToLower(standalone): true}
 	for i, ch := range chapters {
 		if i < len(pageFilenames) {
 			// Compared without case: on macOS and Windows disks GLOSSARY.html is glossary.html.
@@ -338,6 +344,14 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 	pages := slices.Clone(pageFilenames)
 	if !taken[strings.ToLower(siteGlossaryPageName)] {
 		pages[glossaryIdx] = siteGlossaryPageName
+	} else if strings.EqualFold(standalone, pages[glossaryIdx]) {
+		for n := 2; ; n++ {
+			name := fmt.Sprintf("glossary-%d.html", n)
+			if !taken[name] {
+				pages[glossaryIdx] = name
+				break
+			}
+		}
 	}
 	if links != nil && links.targets != nil {
 		for i := range links.glossaryPages {

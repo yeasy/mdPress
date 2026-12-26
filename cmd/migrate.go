@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -71,18 +72,19 @@ func init() {
 
 // gitBookConfig represents the structure of a GitBook book.json file.
 type gitBookConfig struct {
-	Title       string           `json:"title"`
-	Description string           `json:"description"`
-	Author      gitBookAuthor    `json:"author"`
-	Language    string           `json:"language"`
-	Version     string           `json:"version"`
-	Plugins     []string         `json:"plugins"`
-	GitBook     string           `json:"gitbook"`
-	Root        string           `json:"root"`
-	Structure   gitBookStructure `json:"structure"`
-	Links       map[string]any   `json:"links"`
-	Styles      map[string]any   `json:"styles"`
-	Variables   map[string]any   `json:"variables"`
+	layout      config.GitBookLayout // Validated paths shared by chapter discovery and conversion.
+	Title       string               `json:"title"`
+	Description string               `json:"description"`
+	Author      gitBookAuthor        `json:"author"`
+	Language    string               `json:"language"`
+	Version     string               `json:"version"`
+	Plugins     []string             `json:"plugins"`
+	GitBook     string               `json:"gitbook"`
+	Root        string               `json:"root"`
+	Structure   gitBookStructure     `json:"structure"`
+	Links       map[string]any       `json:"links"`
+	Styles      map[string]any       `json:"styles"`
+	Variables   map[string]any       `json:"variables"`
 }
 
 // gitBookStructure is book.json's `structure`, which renames the book's
@@ -202,9 +204,7 @@ func executeMigrate(dir string, dryRun, force bool) error {
 			}
 		}
 	}
-	hasSummary := utils.FileExists(summaryPath)
-
-	if !hasBookJSON && !hasSummary {
+	if !hasBookJSON && !utils.FileExists(summaryPath) {
 		return fmt.Errorf("no GitBook project detected in %s (expected .gitbook.yaml, book.json or SUMMARY.md)", absDir)
 	}
 
@@ -217,9 +217,10 @@ func executeMigrate(dir string, dryRun, force bool) error {
 		if err != nil {
 			return fmt.Errorf("migrate book.json: %w", err)
 		}
+		contentDir, summaryPath = gb.layout.Root, gb.layout.Summary
 	}
 
-	if hasSummary {
+	if utils.FileExists(summaryPath) {
 		report.addSkipped(filepath.Base(summaryPath) + " is already compatible with mdpress — no changes needed")
 	}
 
@@ -408,6 +409,7 @@ func gitBookChapters(gb *gitBookConfig, projectDir string, report *migrateReport
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.summary in book.json: %w", err)
 	}
+	gb.layout = config.GitBookLayout{Root: contentDir, Summary: summaryPath}
 	if contentDir == projectDir && summaryName == "SUMMARY.md" {
 		return nil, nil
 	}
@@ -585,6 +587,34 @@ func rewriteGitBookSyntax(content string) (string, bool) {
 	return content, content != original
 }
 
+// Never truncate a previous draft, even if another migration just created it.
+// A dry run previews the same naming sequence without creating any files.
+func backupMarkdown(path string, data []byte, mode fs.FileMode, dryRun bool) (string, error) {
+	for n := 0; ; n++ {
+		name := path + ".bak"
+		if n != 0 {
+			name += fmt.Sprintf(".%d", n)
+		}
+		if dryRun {
+			if _, err := os.Lstat(name); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", err
+			}
+			return name, nil
+		}
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(data)
+		return name, errors.Join(err, f.Close())
+	}
+}
+
 // migrateMarkdownFiles walks projectDir, rewrites GitBook syntax in .md files.
 func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport) error {
 	return filepath.WalkDir(projectDir, func(path string, d fs.DirEntry, err error) error {
@@ -619,12 +649,6 @@ func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport)
 		if err != nil {
 			relPath = path // fallback to absolute path
 		}
-		if dryRun {
-			fmt.Printf("[dry-run] Would rewrite GitBook tags in %s\n", relPath)
-			report.addModified(relPath + " (dry-run)")
-			return nil
-		}
-
 		info, err := d.Info()
 		if err != nil {
 			report.addWarning(fmt.Sprintf("cannot stat %s: %v", path, err))
@@ -633,11 +657,20 @@ func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport)
 		// migrate rewrites the user's own sources. Keep a copy: the conversion
 		// is heuristic, and without a backup an unexpected result is
 		// unrecoverable for anyone not working in a clean git tree.
-		if err := os.WriteFile(path+".bak", []byte(original), info.Mode()); err != nil {
+		backup, err := backupMarkdown(path, data, info.Mode(), dryRun)
+		if err != nil {
 			report.addWarning(fmt.Sprintf("failed to back up %s (skipping rewrite): %v", relPath, err))
 			return nil
 		}
-		if err := os.WriteFile(path, []byte(rewritten), info.Mode()); err != nil {
+		if backup != path+".bak" {
+			report.addNote(fmt.Sprintf("%s.bak already exists; using %s for this backup", relPath, relOrAbs(projectDir, backup)))
+		}
+		if dryRun {
+			fmt.Printf("[dry-run] Would rewrite GitBook tags in %s\n", relPath)
+			report.addModified(relPath + " (dry-run)")
+			return nil
+		}
+		if err := utils.WriteFileAtomic(path, []byte(rewritten), info.Mode().Perm()); err != nil {
 			report.addWarning(fmt.Sprintf("failed to write %s: %v", relPath, err))
 			return nil
 		}

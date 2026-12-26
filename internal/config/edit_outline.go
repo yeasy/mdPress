@@ -142,7 +142,7 @@ func readOutline(cfg *BookConfig, outlinePath string) (*outlineSource, error) {
 }
 
 func openCandidate(root *os.Root, file string) (*os.File, error) {
-	if !filepath.IsLocal(file) || !isChapterMarkdown(file) {
+	if !filepath.IsLocal(file) || !IsChapterMarkdown(file) {
 		return nil, errors.New("choose an unlisted Markdown file inside the project")
 	}
 	info, err := root.Lstat(filepath.FromSlash(file))

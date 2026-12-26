@@ -19,6 +19,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 	"github.com/yeasy/mdpress/internal/browsertest"
@@ -94,6 +95,21 @@ func TestTypingAcrossFocusChange(t *testing.T) {
 
 func TestServeInlineEditingBrowser(t *testing.T) {
 	browser := newServeBrowser(t)
+	// These cases deliberately reload a draft or leave a conflict open
+	// before navigating the same tab to the next fixture.
+	dialogs := chromedp.Events(browser, page.JavascriptDialogOpening)
+	go func() {
+		for dialog, err := range dialogs {
+			if err != nil {
+				return
+			}
+			if dialog.Type == page.DialogTypeBeforeunload {
+				if _, err := chromedp.Call(browser, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true}); err != nil && browser.Err() == nil {
+					t.Errorf("confirm leaving the draft: %v", err)
+				}
+			}
+		}
+	}()
 
 	restoreGlobalFlags(t)
 	quiet = true

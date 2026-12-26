@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
+	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -124,7 +125,7 @@ func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
 // removal. Ignore them only while the file still contains our exact save.
 // The source lock spans replacement and registration of its revision.
 func (e *SourceEditor) savedRevision(path string) bool {
-	if e == nil || !strings.EqualFold(filepath.Ext(path), ".md") {
+	if e == nil || !config.IsChapterMarkdown(path) {
 		return false
 	}
 	e.mu.Lock()
@@ -143,6 +144,10 @@ func (e *SourceEditor) savedRevision(path string) bool {
 	return false
 }
 
+func editableSource(rel string) bool {
+	return filepath.IsLocal(rel) && config.IsChapterMarkdown(rel)
+}
+
 var editorChapterMarker = regexp.MustCompile(`<span hidden data-reader-chapter="([^"]+)"`)
 
 // Keep the capability marker in the chapter body so the SPA router carries it
@@ -153,7 +158,7 @@ func (e *SourceEditor) markPage(page string) (string, bool) {
 		return page, false
 	}
 	e.mu.Lock()
-	editable := e.pages[html.UnescapeString(page[match[2]:match[3]])] != ""
+	editable := editableSource(e.pages[html.UnescapeString(page[match[2]:match[3]])])
 	project := revision([]byte(e.dir))
 	e.mu.Unlock()
 	attributes := ` data-mdpress-project="` + project + `"`
@@ -290,7 +295,7 @@ func (e *SourceEditor) serveTitle(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	rel := e.pages[edit.Page]
-	if rel == "" || !filepath.IsLocal(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") {
+	if !editableSource(rel) {
 		fail(http.StatusNotFound, "This page has no editable Markdown source.")
 		return
 	}
@@ -353,7 +358,7 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	rel := e.pages[query.Get("page")]
-	if rel == "" || !filepath.IsLocal(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") {
+	if !editableSource(rel) {
 		fail(http.StatusNotFound, "This page has no editable Markdown source.")
 		return
 	}

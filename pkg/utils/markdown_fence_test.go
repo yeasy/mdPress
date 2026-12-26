@@ -1,6 +1,9 @@
-package build
+package utils
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFenceTracker(t *testing.T) {
 	lines := []string{
@@ -37,27 +40,8 @@ func TestFenceTracker_NestedAndLongerFences(t *testing.T) {
 	}
 }
 
-func TestStripInlineCode(t *testing.T) {
-	in := "text `[fake](fake.md)` and [real](real.md)"
-	got := stripInlineCode(in)
-	if len(got) != len(in) {
-		t.Errorf("length changed: %d vs %d (offsets must stay valid)", len(got), len(in))
+func TestExtractTitleSkipsFencedExamples(t *testing.T) {
+	if got := ExtractTitle(strings.NewReader("~~~sh\n# comment\n~~~\n\n# Book\n")); got != "Book" {
+		t.Errorf("title = %q", got)
 	}
-	if want := "[real](real.md)"; !contains(got, want) {
-		t.Errorf("real link was stripped: %q", got)
-	}
-	if contains(got, "fake.md") {
-		t.Errorf("inline code span survived: %q", got)
-	}
-}
-
-func contains(haystack, needle string) bool {
-	return len(haystack) >= len(needle) && (func() bool {
-		for i := 0; i+len(needle) <= len(haystack); i++ {
-			if haystack[i:i+len(needle)] == needle {
-				return true
-			}
-		}
-		return false
-	})()
 }

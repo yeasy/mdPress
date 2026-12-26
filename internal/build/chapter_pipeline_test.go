@@ -1218,6 +1218,7 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 	for _, f := range []struct{ name, body string }{
 		{"first.md", "# File Heading\n\nFirst.\n\n## Shared Section\n\nMore.\n"},
 		{"second.md", "# File Heading\n\nSecond.\n"},
+		{"third.md", "Some context.\n\n## First\n\n## Second\n"},
 	} {
 		if err := os.WriteFile(filepath.Join(tmpDir, f.name), []byte(f.body), 0o644); err != nil {
 			t.Fatalf("write %s: %v", f.name, err)
@@ -1229,6 +1230,7 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 		Chapters: []config.ChapterDef{
 			{Title: "Getting Started", File: "first.md"},
 			{Title: "Going Further", File: "second.md"},
+			{Title: "Details", File: "third.md"},
 		},
 	}
 	cfg.SetBaseDir(tmpDir)
@@ -1246,6 +1248,9 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 		t.Fatalf("Pipeline process failed: %v", err)
 	}
 
+	if nav := result.Chapters[2].Headings; len(nav) != 2 || nav[0].Title != "First" || nav[1].Title != "Second" {
+		t.Fatalf("the first subsection must remain in navigation when the chapter has no h1: %+v", nav)
+	}
 	titles := make([]string, 0, len(result.AllHeadings))
 	idByTitle := make(map[string]string, len(result.AllHeadings))
 	for _, h := range result.AllHeadings {

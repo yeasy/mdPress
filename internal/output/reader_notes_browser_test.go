@@ -58,6 +58,8 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 				document.dispatchEvent(new Event('selectionchange'));
 				const tools = document.querySelector('.reader-selection-tools');
 				for (const end = performance.now() + 3000; tools.hidden && performance.now() < end;) await tick();
+				// Shown already for other words, it follows the selection a frame later.
+				await tick(); await tick();
 				assert(!tools.hidden, 'toolbar is hidden'); tools.querySelector('[data-action="'+action+'"]').click();
 			}
 		` + js + `

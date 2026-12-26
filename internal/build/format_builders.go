@@ -613,6 +613,9 @@ func (e *siteDirInUseError) Error() string {
 // kept (keepOthers). Only a directory with no trace of an mdPress site is
 // refused, so a mistyped --output cannot overwrite someone's own index.html.
 func PlanSiteOutput(dir string, cfg *config.BookConfig) (keepOthers bool, err error) {
+	if err := checkSiteSources(dir, cfg); err != nil {
+		return false, err
+	}
 	err = ensureReplaceableSiteDir(dir, cfg)
 	if err == nil {
 		return false, nil
@@ -804,6 +807,9 @@ func swapSiteDir(staging *SiteStaging, outputDir string, keepOthers bool, logger
 // the entry it replaces inside the staging area, and leaves every other entry
 // of outputDir alone.
 func (staging *SiteStaging) Overlay(outputDir string) error {
+	if err := output.KeepSiteCopies(outputDir, staging.Site); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(staging.Site)
 	if err != nil {
 		return fmt.Errorf("read staged site: %w", err)

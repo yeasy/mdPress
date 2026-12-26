@@ -53,14 +53,20 @@ func TestSourceEditorResolvesLinksFromTheSourceDirectory(t *testing.T) {
 }
 
 func TestSourceEditorRoundTrip(t *testing.T) {
+	for _, name := range []string{"chapter.md", "chapter.Markdown"} {
+		t.Run(name, func(t *testing.T) { sourceRoundTrip(t, name) })
+	}
+}
+
+func sourceRoundTrip(t *testing.T, name string) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "chapter.md")
+	file := filepath.Join(dir, name)
 	original := "# 交付\r\n\r\n## 预览 {#preview}\r\n\r\n校正一个错子。\r\n\r\n## 发布\r\n\r\n表格   |  原样\r\n"
 	if err := os.WriteFile(file, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	editor := new(SourceEditor)
-	editor.SetPages(dir, map[string]string{"chapter.html": "chapter.md"})
+	editor.SetPages(dir, map[string]string{"chapter.html": name})
 	call := func(method, page, section, origin string, body []byte) (int, sourceResponse) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:9000"+editorPath, bytes.NewReader(body))
@@ -260,7 +266,7 @@ func TestSourceEditorOnlyMarksEditablePreviewChapters(t *testing.T) {
 		t.Fatal("ordinary preview received authoring controls")
 	}
 	srv.Editor = new(SourceEditor)
-	srv.Editor.SetPages(dir, map[string]string{"intro.html": "source.md"})
+	srv.Editor.SetPages(dir, map[string]string{"intro.html": "source.markdown", "glossary.html": "data.json"})
 	if body := request("/intro.html"); !strings.Contains(body, editorAssets()) || !strings.Contains(body, "data-mdpress-editable") {
 		t.Fatal("editing preview did not receive authoring controls")
 	}

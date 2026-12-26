@@ -368,7 +368,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	// The text of the chapters no longer depends on each other: only on what
 	// was registered above.
 	if !p.Config.IsFilePreview() {
-		wiki.indexNotes()
+		wiki.indexNotes(nil)
 	}
 	bodies := make([]chapterBody, len(parsedChapters))
 	utils.ForEach(len(parsedChapters), func(i int) {
@@ -482,7 +482,9 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			SourceFile:    filepath.ToSlash(chDef.File),
 		})
 		bodyHeadings := headings
+		rootHeadingID := ""
 		if len(bodyHeadings) > 0 && (bodyHeadings[0].Level == 1 || body.titleAnchor != "") {
+			rootHeadingID = bodyHeadings[0].ID
 			bodyHeadings = bodyHeadings[1:]
 		}
 		for _, h := range bodyHeadings {
@@ -501,10 +503,6 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// share a title the second one's chapterID is "overview-2" while its
 		// heading is still "overview", and comparing the two left a stray
 		// "Overview" entry in its sidebar that linked to the first chapter.
-		rootHeadingID := ""
-		if len(headings) > 0 {
-			rootHeadingID = headings[0].ID
-		}
 		headingTree := BuildHeadingTree(headings, rootHeadingID)
 		numberNavHeadings(headingTree, numbers.headings[i])
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{

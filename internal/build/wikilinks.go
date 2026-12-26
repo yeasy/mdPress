@@ -41,7 +41,7 @@ func NewWikiLinkResolver(cfg *config.BookConfig, projectGraph bool) *WikiLinkRes
 // Notes lists the project's notes, walking its folder. partial reports that
 // the walk stopped early. Call it once.
 func (r *WikiLinkResolver) Notes() (notes []string, partial bool) {
-	r.indexNotes()
+	r.indexNotes(nil)
 	return r.notes, r.partial
 }
 
@@ -59,34 +59,9 @@ func (r *WikiLinkResolver) ResolverFor(file string) func(target string) (string,
 func (r *WikiLinkResolver) resolve(target string) (string, string) {
 	file, heading, hasHeading := strings.Cut(target, "#")
 	file, heading = strings.TrimSpace(file), strings.TrimSpace(heading)
-	path := r.current
-	if file != "" {
-		local := filepath.FromSlash(file)
-		isRelative := strings.HasPrefix(file, "./") || strings.HasPrefix(file, "../")
-		if isRelative {
-			local = filepath.Join(filepath.Dir(r.current), local)
-		}
-		if !filepath.IsLocal(local) || strings.Contains(file, "\\") {
-			return "", r.message("Note is outside this folder", "笔记在当前文件夹之外")
-		}
-		if r.paths == nil {
-			r.indexNotes()
-		}
-		explicitPath := isRelative || strings.Contains(file, "/")
-		matches := r.names[wikiKey(local)]
-		if explicitPath {
-			matches = r.paths[wikiKey(filepath.ToSlash(filepath.Clean(local)))]
-		}
-		switch {
-		case len(matches) > 1:
-			return "", r.message("Multiple notes match. Specify a path or extension.", "有多个同名笔记，请指定路径或扩展名。")
-		case r.partial && (!explicitPath || len(matches) == 0):
-			return "", r.message("Couldn’t check this link across the entire folder.", "无法在整个文件夹中核对这个链接。")
-		case len(matches) == 0:
-			return "", r.message("Note not found in this folder", "在当前文件夹中找不到这篇笔记")
-		default:
-			path = matches[0]
-		}
+	path, reason := r.notePath(r.current, file)
+	if reason != "" {
+		return "", reason
 	}
 
 	ref := url.URL{}
@@ -119,6 +94,146 @@ func (r *WikiLinkResolver) resolve(target string) (string, string) {
 	return ref.String(), ""
 }
 
+// notePath resolves the file independently from a link's section or label.
+func (r *WikiLinkResolver) notePath(current, file string) (string, string) {
+	if file == "" {
+		return current, ""
+	}
+
+	local := filepath.FromSlash(file)
+	isRelative := strings.HasPrefix(file, "./") || strings.HasPrefix(file, "../")
+	if isRelative {
+		local = filepath.Join(filepath.Dir(current), local)
+	}
+	if !filepath.IsLocal(local) || strings.Contains(file, "\\") {
+		return "", r.message("Note is outside this folder", "笔记在当前文件夹之外")
+	}
+	if r.paths == nil {
+		r.indexNotes(nil)
+	}
+	explicitPath := isRelative || strings.Contains(file, "/")
+	matches := r.names[wikiKey(local)]
+	if explicitPath {
+		matches = r.paths[wikiKey(filepath.ToSlash(filepath.Clean(local)))]
+	}
+	switch {
+	case len(matches) > 1:
+		return "", r.message("Multiple notes match. Specify a path or extension.", "有多个同名笔记，请指定路径或扩展名。")
+	case r.partial && (!explicitPath || len(matches) == 0):
+		return "", r.message("Couldn’t check this link across the entire folder.", "无法在整个文件夹中核对这个链接。")
+	case len(matches) == 0:
+		return "", r.message("Note not found in this folder", "在当前文件夹中找不到这篇笔记")
+	default:
+		return matches[0], ""
+	}
+}
+
+// NotesForMove collects notes in the open project and plans wiki references
+// against both sets of names. A published chapter resolves its links within
+// the book first, even when an unlisted file has the same name.
+func NotesForMove(project string, cfg *config.BookConfig, move func(string) string) ([]string, bool, func(string, string) (string, error)) {
+	prefix := ""
+	if rel, err := filepath.Rel(project, cfg.BaseDir()); err == nil && rel != "." {
+		prefix = filepath.ToSlash(rel) + "/"
+	}
+	chapters := make(map[string]bool)
+	dirs := make(map[string]bool)
+	published := &WikiLinkResolver{config: cfg, paths: make(map[string][]string), names: make(map[string][]string)}
+	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
+		file, err := filepath.Rel(project, cfg.ResolvePath(chapter.File))
+		if err != nil || !filepath.IsLocal(file) || chapter.File == "" {
+			continue
+		}
+		name := filepath.ToSlash(file)
+		published.addNote(name)
+		chapters[name] = true
+		for dir := filepath.Dir(file); dir != "." && !dirs[dir]; dir = filepath.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
+	notes := config.DefaultConfig()
+	notes.SetBaseDir(project)
+	r := NewWikiLinkResolver(notes, true)
+	r.indexNotes(func(dir string) bool {
+		rel, err := filepath.Rel(project, dir)
+		if err != nil || dirs[rel] {
+			return false
+		}
+		// Never edit an independent book's examples as if they were notes
+		// from the surrounding book.
+		return utils.FileExists(filepath.Join(dir, "book.yaml")) || utils.FileExists(filepath.Join(dir, "SUMMARY.md"))
+	})
+	after := &WikiLinkResolver{config: r.config, paths: make(map[string][]string), names: make(map[string][]string)}
+	for _, name := range r.notes {
+		after.addNote(move(name))
+	}
+	return r.notes, r.partial, func(source, name string) (string, error) {
+		old, reason := r.notePath(source, name)
+		rooted := strings.Contains(name, "/") && !strings.HasPrefix(name, "./") && !strings.HasPrefix(name, "../")
+		pathName := name
+		if chapters[source] {
+			// A GitBook or MkDocs content root may be below the project.
+			// Explicit, non-relative paths start at that content root.
+			if rooted {
+				pathName = prefix + name
+			}
+			if file, why := published.notePath(source, pathName); why == "" {
+				old, reason = file, ""
+			} else {
+				pathName = name
+			}
+		}
+		if reason != "" {
+			return name, nil // Don't guess what an unresolved link meant.
+		}
+		from, to := move(source), move(old)
+		if path, _ := after.notePath(from, pathName); path == to {
+			return name, nil
+		}
+		if strings.ContainsAny(to, "[]|#") {
+			return "", fmt.Errorf("%q cannot be represented in a wiki link", to)
+		}
+		// Keep the spelling short when it still identifies one note.
+		short := to
+		if !config.IsChapterMarkdown(name) {
+			short = strings.TrimSuffix(short, filepath.Ext(short))
+		}
+		if !strings.Contains(name, "/") {
+			base := filepath.Base(short)
+			if p, _ := after.notePath(from, base); p == to {
+				return base, nil
+			}
+		} else if rooted {
+			spelling := short
+			if pathName != name {
+				spelling = strings.TrimPrefix(short, prefix)
+			}
+			if p, _ := after.notePath(from, short); p == to && strings.Contains(spelling, "/") {
+				return spelling, nil
+			}
+		}
+		// An explicit relative path also disambiguates files with the same basename.
+		rel, err := filepath.Rel(filepath.Dir(from), to)
+		if err != nil {
+			return "", err
+		}
+		rel = filepath.ToSlash(rel)
+		if !strings.HasPrefix(rel, "../") {
+			rel = "./" + rel
+		}
+		if !config.IsChapterMarkdown(name) {
+			stem := strings.TrimSuffix(rel, filepath.Ext(rel))
+			if p, _ := after.notePath(from, stem); p == to {
+				return stem, nil
+			}
+		}
+		if p, _ := after.notePath(from, rel); p != to {
+			return "", fmt.Errorf("ambiguous wiki link to %s", to)
+		}
+		return rel, nil
+	}
+}
+
 func (r *WikiLinkResolver) message(english, chinese string) string {
 	if strings.HasPrefix(strings.ToLower(r.config.Book.Language), "zh") {
 		return chinese
@@ -130,7 +245,7 @@ func wikiKey(value string) string {
 	return strings.ToLower(norm.NFC.String(value))
 }
 
-func (r *WikiLinkResolver) indexNotes() {
+func (r *WikiLinkResolver) indexNotes(skip func(string) bool) {
 	r.paths, r.names = make(map[string][]string), make(map[string][]string)
 	if !r.projectGraph && !r.config.IsFilePreview() {
 		for _, chapter := range config.FlattenChapters(r.config.Chapters) {
@@ -157,7 +272,7 @@ func (r *WikiLinkResolver) indexNotes() {
 			case "_book", "node_modules", "vendor", "__MACOSX":
 				return filepath.SkipDir
 			}
-			if strings.HasPrefix(name, ".") {
+			if strings.HasPrefix(name, ".") || (skip != nil && skip(path)) {
 				return filepath.SkipDir
 			}
 		}

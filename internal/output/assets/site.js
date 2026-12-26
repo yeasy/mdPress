@@ -2750,8 +2750,9 @@
       CSS.highlights.set('mdpress-search-current', new Highlight(range));
       if (scroll && pages.show(range, true)) return;
       var box = range.getBoundingClientRect();
+      // The box of a word can be taller than its line, which is still in full view.
       var top = document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0;
-      if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top < top)) {
+      if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top + box.height / 4 < top)) {
         var way = box.top - window.innerHeight * 0.35;
         window.scrollBy({ top: way, behavior: scrollMotion(way) });
       }
@@ -3550,6 +3551,7 @@
       var now = first.getBoundingClientRect();
       first = null;
       window.scrollBy({ top: now.top + part * now.height - from, behavior: 'instant' });
+      if (pages.settled) pages.settled();
     });
   })();
   function changeType(change) {

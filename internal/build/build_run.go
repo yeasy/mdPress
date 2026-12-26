@@ -876,6 +876,9 @@ func formatOutputPath(format, baseName, siteDir string) string {
 func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {
 	html, site := paths["html"], paths["site"]
 	if site != "" {
+		if err := checkSiteSources(filepath.Dir(site), cfg); err != nil {
+			return err
+		}
 		if err := checkExistingHome(site, siteGenerator); err != nil {
 			return err
 		}
