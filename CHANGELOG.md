@@ -8,6 +8,56 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.40.0] - 2026-12-25
+
+### Added
+
+- Click a picture in a chapter to see it on its own, as large as the window allows; click it again to bring that spot closer. This works on sites, in `mdpress serve` and in the Mac app, also while editing. Only the single-file HTML could enlarge pictures before.
+- A callout can have a title of its own, as in Obsidian: `> [!TIP] My view`. With nothing below that line it is the text, as before. The marker may be written in lower case too.
+- Live Preview in the Mac app draws callouts as the page does, with their icon, title and color. It used to show them as plain quotes. Click in one to edit it: the marks open beside the text, which stays where it is.
+
+### Changed
+
+- Highlights and notes on a site open where they are, and the side panel opens only for **My notes**. A click on a highlight brings up the small icons beside it, to copy, remove it or add a note. A note shows in a bubble at its passage, and is written and edited there too. Neither moves the text, and the line "Notes · 1" below the paragraph has become a small dot at the end of the passage. Removing a highlight or a note can be undone.
+- The icon in the browser tab now stands for the book: a small square cut from its cover, around the most colorful part. The cover is the one in `book.cover.image`, a file called `cover` in the book's folder, or the picture that its README labels as the cover. A book without one gets a cute emoji, always the same for its title. Every book used to show the same 📚. The single-file HTML has the icon too, and `book.favicon` still comes first.
+- Callouts are titled in the book's language: a Chinese book shows 说明, 提示, 重要, 警告 and 当心 instead of Note, Tip, Important, Warning and Caution. Japanese, Korean and French books have their own words as well.
+- Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.
+- In the single-file HTML, a quote that opens with a bold label such as **Note** or **注意** looks like any other callout. It used to show two emoji over one another. A label in the middle of a sentence no longer makes a callout.
+
+### Fixed
+
+- The first paragraph of a callout can be edited in the page like any other text, in the Mac app and with `mdpress serve --edit`. A click on it did nothing before, and most callouts have just one paragraph.
+- Return in a callout or a quote starts a new paragraph inside it, and Backspace at its start joins the two again. In a callout the new paragraph used to fall outside the box.
+
+---
+
+## [0.39.0] - 2026-12-25
+
+### Added
+
+- Readers of a site can change the size of the text alone, with ⌘+, ⌘− and ⌘0 (Ctrl on Windows and Linux) or under **More** (⋯) → **Text size**, from 90% to 140%. The lines break anew in the same column, pictures and controls keep their size, two pages stay two pages, and you stay at the words you were reading. The page says the size for a moment. The choice is remembered, and shared by every book previewed on this computer. ⌘0 also resets the browser's own zoom.
+
+### Changed
+
+- In the Mac app, ⌘+ and ⌘− enlarge the text of a book instead of the whole page. The column and the pictures stay as they are, and so do two pages.
+- Exported notes read like notes. Highlights and notes stand under their chapter and section in reading order, each heading of a site's export links to its place, and the file carries the book's title. A note keeps the Markdown it was written in, and the book's text is no longer full of backslashes. Sites and the Mac app write the same layout; the Mac app used to list the newest first.
+
+### Fixed
+
+- An image written from the book's root folder is found from a chapter in any subfolder, in every format, when nothing by that name is beside the chapter. Docsify books write their images this way; each one was reported as missing and shown broken, although `mdpress validate` accepted it.
+- The choice of two facing pages holds for every book previewed on this computer. A second `mdpress serve` moves to the next free port, where the browser had forgotten the choice.
+- With two facing pages, a code block that starts or ends near the foot of a page stays still when you click it to edit. It used to break over the page at another line than when read.
+
+---
+
+## [0.38.1] - 2026-12-24
+
+### Fixed
+
+- The one-line install command works on a Mac again. In a terminal set to UTF-8, as they are by default, it stopped with `unbound variable` before it downloaded anything, since v0.36.3.
+
+---
+
 ## [0.38.0] - 2026-12-24
 
 ### Added
@@ -2496,7 +2546,10 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
+[0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
+[0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/yeasy/mdpress/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/yeasy/mdpress/compare/v0.36.3...v0.37.0

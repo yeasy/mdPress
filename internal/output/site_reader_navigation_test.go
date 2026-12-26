@@ -195,12 +195,12 @@ func TestSiteReaderToolsToggleTheirPanel(t *testing.T) {
 		expect("second click", "", false, false),
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			if (document.activeElement.id !== 'reader-notes') throw Error('closing moved the focus off the button');
-			window.mdpressNotes.list([]);
+			window.mdpressReader.openPanel('Another view');
 		})()`),
-		// The notes of one paragraph are another view: the button shows them all.
-		expect("notes of a paragraph", "Notes on this paragraph", false, false),
+		// A view that no button stands for: the button shows the notes.
+		expect("another view", "Another view", false, false),
 		notes,
-		expect("from the paragraph's notes", "My notes", true, false),
+		expect("from another view", "My notes", true, false),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('reader-settings').click()`),
 		// The assistant's own script arrives first.
 		chromedp.Poll[chromedp.Void](`document.getElementById('reader-settings').getAttribute('aria-expanded') === 'true'`, chromedp.WithPollingTimeout(8*time.Second)),

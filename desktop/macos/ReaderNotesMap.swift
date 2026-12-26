@@ -59,6 +59,27 @@ struct ReaderNotesMap: Equatable {
 
     var count: Int { chapters.reduce(0) { $0 + $1.count } }
 
+    /// The notes as Markdown: the chapters and their sections, with the passages
+    /// in reading order. A note stands below its passage as it was written.
+    var markdown: String {
+        func line(_ text: String) -> String {
+            ReaderNotes.literal(text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        }
+        var lines = ["# \(line(title)) · \(words("Reading Notes", "阅读笔记"))", ""]
+        for chapter in chapters {
+            lines += ["## \(line(chapter.title))", ""]
+            for section in chapter.sections {
+                if let heading = section.title { lines += ["### \(line(heading))", ""] }
+                for note in section.notes {
+                    lines += note.target.quote.components(separatedBy: .newlines).map { "> " + ReaderNotes.literal($0) } + [""]
+                    let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !body.isEmpty { lines += [body, ""] }
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// The map as OPML, which XMind, MindNode and outliners import as a tree.
     var opml: String {
         func escaped(_ text: String) -> String {
@@ -147,7 +168,7 @@ struct ReaderNotesMapView: View {
         let panel = NSSavePanel()
         panel.title = words("Export Notes Mind Map", "导出笔记脑图")
         panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
-        panel.nameFieldStringValue = "\(map.title)-notes.opml"
+        panel.nameFieldStringValue = "\(map.title)\(words("-notes", "-笔记")).opml"
         guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
             try map.opml.write(to: file, atomically: true, encoding: .utf8)

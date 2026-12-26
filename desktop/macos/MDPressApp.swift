@@ -1798,14 +1798,14 @@ private final class Workspace: ObservableObject {
     }
 
     func exportReaderNotes() {
-        guard canUseBookmarks, !readerNotes.isEmpty else { return }
+        guard canUseBookmarks, let map = readerNotesMap else { return }
         let panel = NSSavePanel()
         panel.title = words("Export Reading Notes", "导出阅读笔记")
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-        panel.nameFieldStringValue = "\(manuscriptName)-notes.md"
+        panel.nameFieldStringValue = "\(map.title)\(words("-notes", "-笔记")).md"
         guard panel.runModal() == .OK, let file = panel.url else { return }
         do {
-            try ReaderNotes.markdown(readerNotes, title: manuscriptName).write(to: file, atomically: true, encoding: .utf8)
+            try map.markdown.write(to: file, atomically: true, encoding: .utf8)
             showBookmarkFeedback(words("Reading notes exported", "已导出阅读笔记"))
         } catch {
             showBookmarkFeedback(words("Couldn’t export notes here. Choose another location.", "无法在此处导出笔记，请选择其他位置。"), isError: true)
@@ -7087,7 +7087,7 @@ func verifyUntitledLivePreviewWorkflow() async throws {
     try? FileManager.default.removeItem(at: page)
     try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: page) }
-    for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
+    for name in ["index.html", "look.css", "alerts.css", "editor.css", "editor.bundle.js"] {
         try FileManager.default.copyItem(at: sources.appendingPathComponent(name), to: page.appendingPathComponent(name))
     }
 

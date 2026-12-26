@@ -138,6 +138,8 @@ func (r installRelease) run(t *testing.T) (string, error) {
 	cmd := exec.CommandContext(t.Context(), "sh")
 	cmd.Stdin = script
 	cmd.Env = append(os.Environ(),
+		// As in a terminal: the bash of macOS reads names differently there.
+		"LC_ALL=en_US.UTF-8",
 		"PATH="+r.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"INSTALL_TEST_ASSETS="+r.assets,
 		"MDPRESS_INSTALL_DIR="+r.folder,

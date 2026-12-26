@@ -34,7 +34,7 @@ written to. Use it before assuming a setting did not take effect.
 | `description` | string | Metadata for EPUB and HTML. |
 | `cover.image` | string | Path to the cover image. |
 | `cover.background` | string | Background color when no cover image is used. Light backgrounds (including `white` and named/`rgb()` colors) automatically get dark cover text. |
-| `favicon` | string | Site icon for the `site` format: a project-relative image path or an absolute URL. Empty keeps mdPress's built-in book emoji. |
+| `favicon` | string | Site icon for the `site` format: a project-relative image path or an absolute URL. When empty, see [the icon in the browser tab](#the-icon-in-the-browser-tab). |
 | `logo` | string | Image shown above the title in the site sidebar: a project-relative image path or an absolute URL. Empty shows no logo. |
 | `copyright` | string | Short notice rendered in each site page's footer, e.g. `© 2026 Acme Inc.`. Empty renders no notice. Also the EPUB's rights statement (`dc:rights`). |
 | `publisher` | string | EPUB publisher (`dc:publisher`). |
@@ -45,6 +45,16 @@ written to. Use it before assuming a setting did not take effect.
 For Chromium PDF output, `book.cover.image`, `book.cover.background` and a cover supplied by a plugin take precedence over artwork in the manuscript. Set `output.cover: false` to omit the cover page.
 
 Otherwise, if the first chapter is `README.md` in the book root, mdPress moves the first qualifying image to the cover page. The image must be a local PNG or JPEG. Its alt text must contain the word `cover` or `封面`. Use the filename `cover` or `封面` before the extension, or include the full book title in the alt text. If no image qualifies, mdPress generates a [title page in the selected theme](../themes/builtin-themes.md).
+
+### The icon in the browser tab
+
+Without a `favicon`, mdPress cuts a small square out of the cover, around its most colorful part. It takes the first of these:
+
+1. the cover in `cover.image`;
+2. a PNG, JPEG or SVG file named `cover` in the book's folder;
+3. the picture that the folder's `README.md` labels as the cover, by the same rule as for the PDF above.
+
+A book without a cover gets an emoji chosen by its title, so it stays the same as long as the title does. The single-file HTML has the same icon, but does not read `favicon`.
 
 ## `chapters`
 

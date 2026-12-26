@@ -2004,6 +2004,7 @@
       if (pages.active) list.push([__ui.keyTurnPage, ['\u2190', '\u2192', 'j', 'k']]);
       else list.push([__ui.keyScroll, ['j', 'k']], [__ui.keyHalfPage, ['d', 'u']]);
       list.push([__ui.keyTopBottom, ['g g', 'G']]);
+      if (document.querySelector('.text-size')) list.push([__ui.textSize, mac ? ['\u2318 +', '\u2318 \u2212', '\u2318 0'] : ['Ctrl +', 'Ctrl \u2212', 'Ctrl 0']]);
       if (window.CSS && CSS.highlights && CSS.highlights.has('mdpress-search')) list.push([__ui.keyMatches, ['n', 'N']]);
       // The editor of a local preview adds the keys it owns.
       return list.concat(window.__mdpressShortcuts ? window.__mdpressShortcuts(mac) : [], [[__ui.shortcuts, ['?']]]);
@@ -2350,6 +2351,91 @@
       toggleSidebar(usesSidebarDrawer() || desktopBook ? false : true);
     });
   }
+
+  // ===== A picture on its own =====
+  // A click on a picture shows it as large as the window allows. Another click
+  // brings that spot closer. A linked picture follows its link.
+  (function() {
+    var view, shown, close, from, near = false, dragged = false;
+
+    function build() {
+      view = document.createElement('dialog');
+      view.className = 'picture-view';
+      view.setAttribute('aria-label', __ui.imagePreview);
+      shown = document.createElement('img');
+      shown.draggable = false;
+      close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'picture-close';
+      close.title = __ui.close;
+      close.setAttribute('aria-label', __ui.close);
+      close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      view.append(shown, close);
+      document.body.append(view);
+
+      view.addEventListener('click', function(e) {
+        // The second click of a double click on the page lands here.
+        if (e.detail > 1 || dragged) { dragged = false; return; }
+        if (e.target !== shown) { view.close(); return; }
+        var box = shown.getBoundingClientRect();
+        var x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+        near = !near;
+        size();
+        box = shown.getBoundingClientRect();
+        view.scrollBy(box.left + x * box.width - e.clientX, box.top + y * box.height - e.clientY);
+      });
+      // A mouse has no sideways scrolling, so the picture can be dragged.
+      view.addEventListener('pointerdown', function() { dragged = false; });
+      view.addEventListener('pointermove', function(e) {
+        if (!near || e.pointerType !== 'mouse' || e.buttons !== 1) return;
+        if (Math.abs(e.movementX) + Math.abs(e.movementY) > 1) dragged = true;
+        view.scrollBy(-e.movementX, -e.movementY);
+      });
+      // The page behind stays where it is, and its keys rest.
+      view.addEventListener('wheel', function(e) { if (!near && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+      view.addEventListener('keydown', function(e) {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); view.close(); }
+      });
+      view.addEventListener('close', function() { shown.removeAttribute('src'); });
+      window.addEventListener('resize', function() { if (view.open) size(); });
+      window.addEventListener('popstate', function() { view.close(); });
+    }
+
+    function size() {
+      var room = window.innerWidth < 600 ? 12 : 48;
+      var fit = Math.min(view.clientWidth - 2 * room, (view.clientHeight - 2 * room) * from.ratio);
+      // Beyond twice its own size a photo only gets coarse; a drawing does not.
+      if (!from.drawing) fit = Math.min(fit, Math.max(from.width, from.natural * 2));
+      shown.style.width = Math.max(1, near ? Math.max(fit * 2.5, from.drawing ? 0 : from.natural) : fit) + 'px';
+      shown.style.aspectRatio = String(from.ratio);
+      view.classList.toggle('near', near);
+    }
+
+    // Ahead of the editors, which take a click on the page as well.
+    document.addEventListener('click', function(e) {
+      var picture = e.target;
+      if (e.button || e.detail > 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !picture.matches('.content img') ||
+          picture.closest('a, button, summary, label, .mdpress-inline-edit, [contenteditable="true"]')) return;
+      var box = picture.getBoundingClientRect();
+      if (!box.width || !box.height || window.getSelection()?.isCollapsed === false) return;
+      e.preventDefault();
+      if (!view) build();
+      var address = picture.currentSrc || picture.src;
+      from = { ratio: box.width / box.height, width: box.width, natural: picture.naturalWidth,
+               drawing: /^data:image\/svg|\.svg(?:[?#]|$)/i.test(address) };
+      near = false;
+      shown.src = address;
+      shown.alt = picture.alt;
+      view.showModal();
+      size();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var to = shown.getBoundingClientRect();
+      shown.animate([{ transform: 'translate(' + (box.left + box.width / 2 - to.left - to.width / 2) + 'px,' +
+        (box.top + box.height / 2 - to.top - to.height / 2) + 'px) scale(' + box.width / to.width + ')' }, { transform: 'none' }],
+        { duration: 180, easing: 'ease-out' });
+    }, true);
+  })();
 
   // Escape dismisses only the frontmost control.
   document.addEventListener('keydown', function(e) {
@@ -3307,6 +3393,100 @@
     };
   })();
 
+  /* ===== The reading place while the type changes ===== */
+  // The words at the top of the window stay there. Two pages see to it themselves.
+  // The Mac app sends both events around its own changes.
+  (function() {
+    var first = null, part = 0, from = 0;
+    function edge() {
+      var header = document.querySelector('.page-header');
+      return header ? header.getBoundingClientRect().bottom : 0;
+    }
+    document.addEventListener('mdpress-typography-start', function() {
+      first = null;
+      if (pages.active || !mainContent || window.scrollY <= 0) return;
+      var top = edge();
+      // Where text is edited, the place is there.
+      var edited = mainContent.contains(document.activeElement) && document.activeElement.closest('.mdpress-inline-edit, [contenteditable="true"]');
+      var shown = edited && edited.getBoundingClientRect();
+      first = shown && shown.bottom > top && shown.top < window.innerHeight ? edited : Array.from(mainContent.querySelectorAll('p, li, h1, h2, h3, h4, pre, table')).find(function(el) {
+        return el.getBoundingClientRect().bottom > top;
+      }) || null;
+      if (!first) return;
+      var box = first.getBoundingClientRect();
+      part = box.top < top ? (top - box.top) / box.height : 0;
+      from = box.top + part * box.height;
+    });
+    document.addEventListener('mdpress-typography', function() {
+      if (!first) return;
+      // Chinese lines are set for one size of text. Until they are set anew
+      // the page is of another height.
+      if (mdpress.setPhraseLines) mdpress.setPhraseLines();
+      var now = first.getBoundingClientRect();
+      first = null;
+      window.scrollBy({ top: now.top + part * now.height - from, behavior: 'instant' });
+    });
+  })();
+  // Keeps a choice for the next page. The previews on this computer's other
+  // ports read the cookie in the page's head.
+  function keepChoice(key, value, cookie) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        document.cookie = key + '=' + cookie + '; path=/; max-age=31536000; samesite=lax';
+      }
+    } catch (e) { /* Kept for this page only. */ }
+  }
+  function changeType(change) {
+    document.dispatchEvent(new Event('mdpress-typography-start'));
+    change();
+    document.dispatchEvent(new Event('mdpress-typography'));
+  }
+
+  /* ===== Text size ===== */
+  // Command or Control with + and - changes the size of the text alone, where
+  // a browser would enlarge the whole page. With 0 the browser resets its own
+  // zoom as well. The Mac app has these keys in its menu.
+  if (!readingPreview && !readingShare) (function() {
+    var key = 'mdpress-text-size', sizes = [90, 100, 110, 120, 130, 140], root = document.documentElement;
+    var group = document.querySelector('.text-size');
+    if (!group) return;
+    var now = group.querySelector('.text-size-now');
+    function size() { return parseInt(root.getAttribute('data-text-size'), 10) || 100; }
+    function mark() {
+      var at = size();
+      now.textContent = at + '%';
+      group.querySelector('[data-text-step="-1"]').setAttribute('aria-disabled', String(at === sizes[0]));
+      group.querySelector('[data-text-step="1"]').setAttribute('aria-disabled', String(at === sizes[sizes.length - 1]));
+    }
+    function step(by) {
+      var at = by ? sizes[Math.max(0, Math.min(sizes.length - 1, sizes.indexOf(size()) + by))] : 100;
+      if (at === size()) return;
+      changeType(function() {
+        if (at === 100) root.removeAttribute('data-text-size');
+        else root.setAttribute('data-text-size', at);
+      });
+      mark();
+      keepChoice(key, at === 100 ? null : at, at);
+    }
+    group.addEventListener('click', function(e) {
+      var button = e.target.closest('button');
+      if (button) step(+button.getAttribute('data-text-step'));
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.altKey || (/Mac|iPhone|iPad/.test(navigator.platform) ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return;
+      var by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null;
+      if (by === null) return;
+      if (by) e.preventDefault();
+      var before = size();
+      step(by);
+      // With the menu closed nothing else tells the size, or that it is the last.
+      if ((by || before !== size()) && window.mdpressReader) window.mdpressReader.notify(__ui.textSize + ' ' + size() + '%');
+    });
+    mark();
+  })();
+
   /* ===== Space between lines ===== */
   // The Mac app has a setting of its own for this.
   if (!readingPreview && !readingShare) (function() {
@@ -3325,24 +3505,15 @@
       var button = e.target.closest('button');
       if (!button) return;
       var choice = button.getAttribute('data-spacing');
-      // The line at the top of the window stays there. Two pages see to it themselves.
-      var header = document.querySelector('.page-header'), edge = header ? header.getBoundingClientRect().bottom : 0;
-      var first = !pages.active && mainContent && Array.from(mainContent.querySelectorAll('p, li, h1, h2, h3, h4, pre, table')).find(function(el) {
-        return el.getBoundingClientRect().bottom > edge;
+      changeType(function() {
+        if (choice === 'standard') root.removeAttribute('data-spacing');
+        else root.setAttribute('data-spacing', choice);
       });
-      var box = first && first.getBoundingClientRect(), part = box && box.top < edge ? (edge - box.top) / box.height : 0;
-      if (choice === 'standard') root.removeAttribute('data-spacing');
-      else root.setAttribute('data-spacing', choice);
       try {
         if (choice === 'standard') localStorage.removeItem(key);
         else localStorage.setItem(key, choice);
       } catch (e) { /* Kept for this page only. */ }
       mark();
-      if (box && window.scrollY > 0) {
-        var now = first.getBoundingClientRect();
-        window.scrollBy({ top: now.top + part * now.height - (box.top + part * box.height), behavior: 'instant' });
-      }
-      document.dispatchEvent(new Event('mdpress-typography'));
     });
     mark();
   })();
@@ -3365,10 +3536,7 @@
         choose(!wanted);
         // The arrow keys that follow are for the pages.
         if (e.detail) document.activeElement.blur();
-        try {
-          if (wanted) localStorage.setItem(key, '2');
-          else localStorage.removeItem(key);
-        } catch (e) { /* Kept for this page only. */ }
+        keepChoice(key, wanted ? '2' : null, wanted ? 2 : 1);
       });
     }
     window.__setPages = choose;

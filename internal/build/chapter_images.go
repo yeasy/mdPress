@@ -76,6 +76,7 @@ func imageRoot(cfg *config.BookConfig) string {
 // Chapters without a source file (the glossary appendix) are left alone.
 func rewriteChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, options utils.ImageProcessingOptions, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
 	options.ContainmentRoot = imageRoot(cfg)
+	options.BookDir = cfg.BaseDir()
 	options.Context = ctx
 	options.Logger = logger
 	// The chapter pipeline already reported every image it could not find;

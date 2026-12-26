@@ -36,18 +36,6 @@
       --color-cover-ink: #f6f8fc;
 
       /* Callout Boxes */
-      --callout-note-bg:        #dbeafe;
-      --callout-note-border:    #2563eb;
-      --callout-note-color:     #1e40af;
-      --callout-warning-bg:     #fef3c7;
-      --callout-warning-border: #d97706;
-      --callout-warning-color:  #92400e;
-      --callout-tip-bg:         #dcfce7;
-      --callout-tip-border:     #16a34a;
-      --callout-tip-color:      #15803d;
-      --callout-important-bg:   #fee2e2;
-      --callout-important-border: #dc2626;
-      --callout-important-color: #9f1239;
 
       /* Progress Bar */
       --color-progress: var(--color-accent, #1C5A9E);
@@ -95,18 +83,6 @@
       --color-cover-bg:  #102a43;
 
       /* Callout Boxes */
-      --callout-note-bg:        #0f2d4d;
-      --callout-note-border:    #0969da;
-      --callout-note-color:     #79c0ff;
-      --callout-warning-bg:     #3d2817;
-      --callout-warning-border: #d29922;
-      --callout-warning-color:  #d29922;
-      --callout-tip-bg:         #0f3d1f;
-      --callout-tip-border:     #3fb950;
-      --callout-tip-color:      #3fb950;
-      --callout-important-bg:   #3d1f1a;
-      --callout-important-border: #da3633;
-      --callout-important-color: #f85149;
 
       /* Progress Bar */
       --color-progress: var(--color-accent, #58a6ff);
@@ -707,74 +683,6 @@
     }
 
     /* ============================================================
-       Callout Boxes (note, warning, tip, important)
-       ============================================================ */
-    .callout {
-      margin: 1rem 0;
-      padding: 1rem 1rem 1rem 3rem;
-      border-left: 3px solid;
-      border-radius: 8px;
-      background-color: var(--color-bg-alt);
-      position: relative;
-    }
-
-    .callout::before {
-      position: absolute;
-      left: 1rem;
-      top: 1rem;
-      font-size: 1.25rem;
-      width: 1.5rem;
-      height: 1.5rem;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .callout-note {
-      border-color: var(--callout-note-border);
-      background-color: var(--callout-note-bg);
-      color: var(--callout-note-color);
-    }
-
-    .callout-note::before {
-      content: "ℹ️";
-    }
-
-    .callout-warning {
-      border-color: var(--callout-warning-border);
-      background-color: var(--callout-warning-bg);
-      color: var(--callout-warning-color);
-    }
-
-    .callout-warning::before {
-      content: "⚠️";
-    }
-
-    .callout-tip {
-      border-color: var(--callout-tip-border);
-      background-color: var(--callout-tip-bg);
-      color: var(--callout-tip-color);
-    }
-
-    .callout-tip::before {
-      content: "💡";
-    }
-
-    .callout-important {
-      border-color: var(--callout-important-border);
-      background-color: var(--callout-important-bg);
-      color: var(--callout-important-color);
-    }
-
-    .callout-important::before {
-      content: "🔴";
-    }
-
-    .callout p {
-      margin: 0.5rem 0;
-    }
-
-    /* ============================================================
        Images
        ============================================================ */
     img {
@@ -1110,39 +1018,6 @@
       color: var(--color-code-lang);
       text-transform: uppercase;
       letter-spacing: 0.05em;
-    }
-
-    /* ============================================================
-       Callout Box Content Components
-       ============================================================ */
-    .callout-icon {
-      position: absolute;
-      left: 1rem;
-      top: 1rem;
-      font-size: 1.25rem;
-      width: 1.5rem;
-      height: 1.5rem;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
-    .callout-body {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .callout-body p {
-      margin: 0.5rem 0;
-    }
-
-    .callout-body p:first-child {
-      margin-top: 0;
-    }
-
-    .callout-body p:last-child {
-      margin-bottom: 0;
     }
 
     /* ============================================================

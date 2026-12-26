@@ -106,7 +106,7 @@ func TestRewriteTypstImagePaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := rewriteTypstImagePaths(tt.in, chapterDir, root, nil); got != tt.want {
+			if got := rewriteTypstImagePaths(tt.in, chapterDir, root, root, nil); got != tt.want {
 				t.Errorf("rewriteTypstImagePaths(%q)\n got: %q\nwant: %q", tt.in, got, tt.want)
 			}
 		})
@@ -117,7 +117,7 @@ func TestRewriteTypstImagePaths(t *testing.T) {
 // disk, relative to the Typst root.
 func TestRewriteTypstImagePathsConvertsToTypstPath(t *testing.T) {
 	root, chapterDir := typstImageBook(t)
-	md := rewriteTypstImagePaths(`![chart](../images/my%20pic.png "Chart")`, chapterDir, root, nil)
+	md := rewriteTypstImagePaths(`![chart](../images/my%20pic.png "Chart")`, chapterDir, root, root, nil)
 	got := (&typst.MarkdownToTypstConverter{}).Convert(md)
 	if want := `#image("/images/my pic.png", alt: "chart")`; got != want {
 		t.Errorf("converted = %q, want %q", got, want)
@@ -136,7 +136,7 @@ func TestRewriteTypstImagePathsRejectsSymlinkOutsideRoot(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(chapterDir, "link.png")); err != nil {
 		t.Fatal(err)
 	}
-	got := rewriteTypstImagePaths("![s](link.png)", chapterDir, root, nil)
+	got := rewriteTypstImagePaths("![s](link.png)", chapterDir, root, root, nil)
 	if strings.Contains(got, "link.png") {
 		t.Errorf("symlink escaping the root was kept: %q", got)
 	}

@@ -723,7 +723,7 @@
   }
 
   function proseParagraph(block) {
-    return block?.matches('p[data-mdpress-inline]') && !block.closest('blockquote, li');
+    return block?.matches('p[data-mdpress-inline]') && !block.closest('blockquote, li, .alert');
   }
 
   function headingBlock(block) {
@@ -743,7 +743,9 @@
     const taken = new Set(covered);
     return covered.map(block => {
       let element = block;
-      while (element.parentElement.matches('li, ul, ol, blockquote') &&
+      while ((element.parentElement.matches('li, ul, ol, blockquote') ||
+          // An alert's title is taken only by a span that starts above it.
+          element.parentElement.matches('.alert') && !element.parentElement.contains(covered[0])) &&
           [...element.parentElement.querySelectorAll(blockSelector)].every(inner => taken.has(inner))) {
         element = element.parentElement;
       }

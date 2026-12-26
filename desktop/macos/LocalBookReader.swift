@@ -79,8 +79,6 @@ final class ReaderActions: ObservableObject {
         }
         guard let spare else { return }
         let pages = ReaderPages(directory)
-        let zoom = UserDefaults.standard.object(forKey: "readerZoom") as? Double ?? ReadingZoom.normal
-        if spare.view.pageZoom != zoom { spare.view.pageZoom = zoom }
         spare.load(pages.chapter(at: position) ?? pages.cover, of: pages)
         // A new web view has a process to start first, which takes longer.
         guard spare.view.window != nil else { return }
@@ -322,8 +320,10 @@ struct LocalBookReader: NSViewRepresentable {
         // The next book may have the web page already.
         guard let view = context.coordinator.page?.view else { return }
         context.coordinator.update(self)
-        if view.pageZoom != zoom { view.pageZoom = zoom }
-        context.coordinator.updateTypography(typography.value, in: view)
+        // The text alone is enlarged; its margins and pictures stay as they are.
+        var type = typography.value
+        type.textScale = ReadingZoom.levels.contains(zoom) ? zoom : ReadingZoom.normal
+        context.coordinator.updateTypography(type, in: view)
         context.coordinator.updateAppearance(appearance, accent: accent, twoPages: twoPages, in: view)
         context.coordinator.updateSearch(searchRequest, in: view)
         context.coordinator.updateNotes(notes, in: view)

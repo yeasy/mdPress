@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/bookicon"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -492,30 +493,7 @@ func skippedTopLevelDocs(root string) []string {
 }
 
 // detectCoverImage looks for common cover image file names.
-func detectCoverImage(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	existing := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		existing[entry.Name()] = struct{}{}
-	}
-
-	candidates := []string{
-		"cover.png", "cover.jpg", "cover.jpeg", "cover.svg",
-		"Cover.png", "Cover.jpg", "Cover.jpeg",
-	}
-	for _, name := range candidates {
-		if _, ok := existing[name]; ok {
-			return name
-		}
-	}
-	return ""
-}
+func detectCoverImage(dir string) string { return bookicon.CoverFile(dir) }
 
 // generateBookYAMLWithMeta generates book.yaml using full metadata from initAnswers.
 // When files is nil, chapters section is omitted (SUMMARY.md mode).

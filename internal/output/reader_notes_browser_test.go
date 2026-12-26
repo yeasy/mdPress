@@ -9,6 +9,9 @@ import (
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // Exercise the emitted scripts and real DOM, including a first chapter also
@@ -46,7 +49,7 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 			const assert = (v, msg) => { if (!v) throw Error(msg); };
 			const tick = () => new Promise(requestAnimationFrame);
 			const click = text => {
-				const b = [...document.querySelectorAll('#reader-panel-body button')].find(b => b.textContent === text);
+				const b = [...document.querySelectorAll('.reader-note-bubble button, #reader-panel-body button')].find(b => b.textContent === text);
 				assert(b, 'missing button: ' + text); b.click();
 			};
 			async function select(selector,action) {
@@ -81,7 +84,7 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		assert(document.querySelector('#one strong') === strong && document.querySelector('#one a') === link, 'authored inline nodes replaced');
 		assert(link.href.endsWith('#install') && !link.querySelector('[role=button]'), 'marked link no longer navigates');
 		assert(document.querySelector('#one').textContent === 'Start with this line.', 'body text changed');
-		assert(document.querySelector('.reader-margin-note'), 'missing margin entry');
+		assert(document.querySelector('#one mark.note-end') && document.querySelector('.reader-note-bubble').hidden && document.querySelector('#reader-panel').hidden, 'the note did not close on its passage');
 		assert(window.mdpressNotes.bookmark(), 'could not bookmark chapter');
 		await tick();
 	`)
@@ -101,7 +104,9 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		click('Export Markdown');
 		const md = await download.text();
 		assert(md.includes('Start with this line.') && md.includes('Carry this annotation.') && md.includes('guide/first.html#install') && md.includes('Chapter bookmark'), 'incomplete Markdown export: '+md);
-		assert(decodeURI(md).includes('deep/第二 章.html#second') && !md.includes('Second ·') && !md.includes('Continue later.'), 'wrong title or draft exported: '+md);
+		assert(md.includes('\n> Start with this line.\n\nCarry this annotation.\n'), 'the note does not follow its passage: '+md);
+		assert(md.indexOf('\n## [First]') < md.indexOf('\n### [Install]') && md.indexOf('\n### [Install]') < md.indexOf('\n## [Second]'), 'not in chapters and sections: '+md);
+		assert(decodeURI(md).includes('deep/第二 章.html>)') && !md.includes('Second ·') && !md.includes('Continue later.'), 'wrong title or draft exported: '+md);
 	`)
 	clickToChapter("#reader-panel-body button.reader-primary", `document.activeElement.matches('#one mark')`)
 	probe(`
@@ -113,8 +118,10 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		assert(document.querySelector('.reader-reread-progress').textContent === 'Highlight 2 / 2', 'incorrect next highlight');
 		document.querySelectorAll('.reader-reread-bar button')[2].click();
 		assert(document.querySelector('.reader-reread-bar').hidden, 'reread mode did not end');
-		document.querySelector('#two mark').click(); click('Delete mark');
-		assert(!document.querySelector('#two mark'), 'deleted highlight retained');
+		document.querySelector('#two mark').click();
+		document.querySelector('.reader-selection-tools [data-action=highlight]').click();
+		assert(!document.querySelector('#two mark') && document.querySelector('#reader-panel').hidden, 'removed highlight retained');
+		window.mdpressNotes.list();
 		click('Continue writing');
 		assert(document.querySelector('.reader-note-input').value === 'Continue later.', 'rereading lost the draft');
 		window.mdpressNotes.list();
@@ -293,4 +300,156 @@ func TestSiteSelectionToolsStayQuiet(t *testing.T) {
 	if got != "" {
 		t.Error(got)
 	}
+}
+
+// A click on a highlight shows its icons, and one on a note opens it in a
+// bubble at the passage. Neither opens the side panel or moves the text.
+func TestSiteMarksOpenInPlace(t *testing.T) {
+	dir := t.TempDir()
+	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "en-US"})
+	long := strings.Repeat("Enough words to fill several lines of the column. ", 12)
+	g.AddChapter(SiteChapter{Title: "First", Filename: "first.html", Content: `<h1>First</h1><p id="first">` + long + `</p><p id="second">` + long + `</p>` +
+		strings.Repeat(`<p>`+long+`</p>`, 12)})
+	if err := g.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	ctx := newBrowser(t)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1400, 900), chromedp.Navigate(srv.URL+"/first.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		chromedp.Evaluate[chromedp.Void](`
+			window.$ = selector => document.querySelector(selector);
+			window.wait = ms => new Promise(done => setTimeout(done, ms));
+			window.tools = $('.reader-selection-tools'); window.bubble = $('.reader-note-bubble');
+			window.action = name => tools.querySelector('[data-action=' + name + ']');
+			window.stored = () => Object.keys(localStorage).filter(key => key.startsWith('mdpress:reader-notes')).map(key => JSON.parse(localStorage.getItem(key)));
+			window.lines = () => ['first', 'second'].map(id => {
+				const text = document.createRange(); text.selectNodeContents(document.getElementById(id));
+				const all = [...text.getClientRects()], bottom = Math.max(...all.map(r => r.bottom));
+				return [all[0].left, all[0].top, bottom].map(Math.round).join();
+			}).join(' ');
+			window.choose = async (id, from, to) => {
+				const range = document.createRange(), walker = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT);
+				let at = 0;
+				for (let n = walker.nextNode(); n; at += n.length, n = walker.nextNode()) {
+					if (from >= at && from < at + n.length) range.setStart(n, from - at);
+					if (to > at && to <= at + n.length) range.setEnd(n, to - at);
+				}
+				getSelection().removeAllRanges(); getSelection().addRange(range); await wait(500);
+			};
+			window.start = lines();
+			window.quiet = what => { if (!$('#reader-panel').hidden || lines() !== start) throw Error(what + ' opened the panel or moved the text'); };`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	probe := func(name, js string) {
+		t.Helper()
+		var got string
+		if err := chromedp.Do(ctx, evalInto(`(async () => {
+			const assert = (v, msg) => { if (!v) throw Error(msg); };
+			`+js+`
+			return 'ok';
+		})()`, &got, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) })); err != nil || got != "ok" {
+			t.Fatalf("%s: %q, %v", name, got, err)
+		}
+	}
+	// A real click, which first presses the pointer.
+	click := func(selector string) {
+		t.Helper()
+		at, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](`(() => { const r = document.querySelector('`+selector+`').getClientRects()[0]; return [r.left + r.width / 2, r.top + r.height / 2]; })()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Apart from the last click, or the two make a double click.
+		if err := chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond), chromedp.MouseClickXY(at[0], at[1]), chromedp.Sleep(500*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press := func(keys string) {
+		t.Helper()
+		if err := chromedp.Do(ctx, browsertest.Keys(keys), chromedp.Sleep(100*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	probe("highlight", `await choose('first', 7, 12); action('highlight').click(); assert($('#first mark').textContent === 'words', 'no highlight');`)
+	click("#first mark")
+	probe("click on a highlight", `
+		assert(!tools.hidden && action('highlight').title === 'Remove highlight' && action('note').title === 'Add note', 'offers ' + action('highlight').title);
+		assert(bubble.hidden && !getSelection().toString(), 'more than the icons'); quiet('a highlight');`)
+	click("#first mark")
+	probe("second click", `assert(tools.hidden, 'the icons stay after a second click');`)
+	click("#first mark")
+	press(kb.Escape)
+	probe("Escape", `assert(tools.hidden, 'the icons stay after Escape');
+		await choose('first', 7, 12); assert(!tools.hidden && action('highlight').title === 'Remove highlight', 'selected again it offers ' + action('highlight').title);
+		await choose('first', 20, 24); assert(action('highlight').title === 'Highlight', 'other text offers ' + action('highlight').title);
+		getSelection().removeAllRanges(); await wait(400); assert(tools.hidden, 'the icons stay without a selection');`)
+	click("#first mark")
+	click(".reader-selection-tools [data-action=highlight]")
+	probe("remove", `assert(!$('#first mark') && !stored().length && tools.hidden, 'not removed'); quiet('removing');`)
+	click("#reader-status button")
+	probe("undo", `assert($('#first mark').textContent === 'words' && stored().length === 1, 'not restored'); quiet('undo');`)
+
+	// Writing a note in place.
+	click("#first mark")
+	click(".reader-selection-tools [data-action=note]")
+	probe("write", `
+		assert(!bubble.hidden && document.activeElement.matches('.reader-note-bubble textarea'), 'no field');
+		const box = bubble.getBoundingClientRect(), mark = $('#first mark').getBoundingClientRect();
+		assert(box.top >= mark.bottom && box.top < mark.bottom + 16 && box.left >= $('#first').getBoundingClientRect().left - 1 && box.left <= mark.left && box.right >= mark.right, 'the bubble stands elsewhere'); quiet('writing');`)
+	press("Why these?")
+	click("#second")
+	probe("click beside unsaved text", `assert(!bubble.hidden && $('.reader-note-bubble textarea').value === 'Why these?', 'the text is gone');`)
+	press(kb.Escape)
+	probe("put away", `assert(bubble.hidden && $('#reader-status').textContent.includes('kept in My notes'), 'silent about the draft');`)
+	click("#first mark")
+	probe("icons with a draft", `assert(!tools.hidden, 'no icons');`)
+	click(".reader-selection-tools [data-action=note]")
+	probe("draft", `
+		assert($('.reader-note-bubble textarea').value === 'Why these?', 'the draft is lost');
+		[...bubble.querySelectorAll('button')].find(b => b.textContent === 'Save note').click();
+		assert(bubble.hidden && stored()[0].body === 'Why these?' && $('#first mark.has-note.note-end'), 'not saved'); quiet('saving');`)
+	click("#first mark")
+	probe("read", `
+		assert(!bubble.hidden && tools.hidden && $('.reader-note-bubble .reader-note-body').textContent === 'Why these?', 'the note does not show'); quiet('a note');
+		scrollBy({top: 60, behavior: 'instant'}); await wait(100);
+		const box = bubble.getBoundingClientRect(), mark = $('#first mark').getBoundingClientRect();
+		assert(!bubble.hidden && Math.abs(box.top - mark.bottom - 8) < 2, 'the bubble does not follow the text');
+		scrollTo({top: 3000, behavior: 'instant'}); await wait(100);
+		assert(bubble.hidden, 'the bubble stays without its passage');
+		scrollTo({top: 0, behavior: 'instant'}); await wait(100);`)
+	click("#first mark")
+	click("#second")
+	probe("click beside", `assert(bubble.hidden, 'the bubble stays after a click beside it');`)
+
+	// The keyboard.
+	probe("focus", `$('#first mark').focus();`)
+	press(kb.Enter)
+	probe("Enter", `assert(!bubble.hidden && bubble.contains(document.activeElement), 'the focus is at ' + document.activeElement.className);`)
+	press(kb.Escape)
+	probe("Escape in the bubble", `assert(bubble.hidden && document.activeElement === $('#first mark'), 'the focus is at ' + document.activeElement.tagName);`)
+	click("#first mark")
+	click(`.reader-note-bubble [aria-label="Delete note"]`)
+	probe("delete", `assert(bubble.hidden && !$('#first mark') && !stored().length, 'not deleted'); quiet('deleting');`)
+	click("#reader-status button")
+	probe("undo a deletion", `assert(stored()[0].body === 'Why these?' && $('#first mark.has-note'), 'the note is lost');`)
+
+	// My notes follows what happens in the text.
+	probe("My notes", `
+		mdpressNotes.list(); assert($('.reader-note-card'), 'no card');
+		[...document.querySelectorAll('.reader-note-card button')].find(b => b.textContent === 'Delete note').click();
+		assert(!$('.reader-note-card') && $('.reader-notes-empty') && !$('#first mark'), 'the list is stale');
+		$('#reader-status button').click(); assert($('.reader-note-card') && $('#first mark'), 'the list misses the note');
+		mdpressReader.closePanel();`)
+
+	// On a phone it is a card at the foot of the screen.
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 800), chromedp.Sleep(300*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	click("#first mark")
+	probe("phone", `
+		const box = bubble.getBoundingClientRect();
+		assert(!bubble.hidden && $('#reader-panel').hidden && box.left === 8 && box.right === innerWidth - 8 && box.bottom === innerHeight - 8, 'stands at ' + JSON.stringify(box));`)
 }

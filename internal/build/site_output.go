@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/bookicon"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -162,6 +163,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		SidebarHTML:      cfg.Output.SidebarHTML,
 		MenuHTML:         cfg.Output.MenuHTML,
 		Cover:            cfg.Book.Cover.Image,
+		CoverFile:        bookicon.Cover(cfg.BaseDir(), imageRoot(cfg), cfg.Book.Cover.Image, cfg.Book.Title),
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()

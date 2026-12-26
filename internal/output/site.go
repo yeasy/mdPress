@@ -4,6 +4,8 @@ package output
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/yeasy/mdpress/internal/bookicon"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
@@ -96,7 +99,7 @@ type SiteMeta struct {
 	EditBase string
 
 	// Branding. Each of these was previously unconfigurable: the favicon was
-	// always mdPress's book emoji, there was no way to show a project logo,
+	// always the same emoji, there was no way to show a project logo,
 	// and the footer and theme badge could only be removed with a CSS hack.
 	//
 	// Favicon and Logo are either a path relative to BookRoot (copied into the
@@ -118,6 +121,9 @@ type SiteMeta struct {
 	// Cover is the book's cover picture, given like Logo. It stands for the
 	// book in site.json and, without a logo, on social cards.
 	Cover string
+	// CoverFile is the file that the site icon is cut from when Favicon is
+	// empty: the one of Cover, or a cover found beside the book.
+	CoverFile string
 }
 
 // SiteGenerator generates the static site.
@@ -828,7 +834,8 @@ type pageData struct {
 	ShowTitle    bool // true when Content lacks an <h1>, so the template should insert one.
 
 	// Branding, resolved to hrefs relative to this page.
-	FaviconHref string // empty falls back to the built-in emoji icon
+	FaviconHref string // empty falls back to IconEmoji
+	IconEmoji   string
 	LogoHref    string // empty renders no sidebar logo
 	Copyright   string
 	// FooterHTML is a custom footer line, emitted as raw HTML. When empty,
@@ -1053,10 +1060,33 @@ type siteBranding struct {
 // directory, so pages can reference real files.
 func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 	return siteBranding{
-		favicon: assets.BrandingAsset(g.BookRoot, g.Meta.Favicon, "favicon"),
+		favicon: g.iconAsset(assets),
 		logo:    assets.BrandingAsset(g.BookRoot, g.Meta.Logo, "logo"),
 		cover:   g.coverAsset(assets),
 	}
+}
+
+// iconAsset publishes the site icon: the configured one, or a piece of the
+// book's cover. Without either, the page has the emoji of its title.
+func (g *SiteGenerator) iconAsset(assets *assetExtractor) string {
+	if icon := assets.BrandingAsset(g.BookRoot, g.Meta.Favicon, "favicon"); icon != "" {
+		return icon
+	}
+	if g.Meta.CoverFile == "" || g.ReadingPreview || g.readingShare {
+		return ""
+	}
+	icon, err := bookicon.FromFile(g.Meta.CoverFile)
+	if err != nil {
+		slog.Debug("no site icon from the cover", slog.String("cover", g.Meta.CoverFile), slog.Any("error", err))
+		return ""
+	}
+	sum := sha256.Sum256(icon.Data)
+	name := "favicon-" + hex.EncodeToString(sum[:])[:16] + icon.Ext
+	if _, err := assets.images.get(name, func() (string, error) { return name, assets.write(name, icon.Data, "") }); err != nil {
+		slog.Warn("cannot write the site icon; ignoring it", slog.Any("error", err))
+		return ""
+	}
+	return siteAssetDir + "/" + name
 }
 
 // applyBranding fills the branding fields of one page's data.
@@ -1066,6 +1096,7 @@ func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename 
 	d.NativeSidebar = g.ReadingPreview && g.NativeSidebar
 	d.ReadingFile = g.ReadingFile
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
+	d.IconEmoji = bookicon.Emoji(g.Meta.Title)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
 	d.OGImageURL = g.ogImageURL(firstNonEmpty(b.logo, b.cover))
 	if !g.readingShare && !g.ReadingPreview {

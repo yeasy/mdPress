@@ -256,7 +256,7 @@ func TestBookImagePath(t *testing.T) {
 		{"a%20b/c%23d.png#frag", "/a%20b/c%23d.png"},
 	}
 	for _, tt := range ok {
-		if got, err := BookImagePath(tt.dest, root, root); err != nil || got != tt.want {
+		if got, err := BookImagePath(tt.dest, root, "", root); err != nil || got != tt.want {
 			t.Errorf("BookImagePath(%q) = %q, %v; want %q", tt.dest, got, err, tt.want)
 		}
 	}
@@ -270,15 +270,19 @@ func TestBookImagePath(t *testing.T) {
 		{"mailto:x@y", ErrImageScheme},
 	}
 	for _, tt := range bad {
-		if _, err := BookImagePath(tt.dest, root, root); !errors.Is(err, tt.want) {
+		if _, err := BookImagePath(tt.dest, root, "", root); !errors.Is(err, tt.want) {
 			t.Errorf("BookImagePath(%q) error = %v, want %v", tt.dest, err, tt.want)
 		}
+	}
+	// From the book's directory, when the chapter's has no such file.
+	if got, err := BookImagePath("a%20b/c%23d.png", filepath.Join(root, "part"), root, root); err != nil || got != "/a%20b/c%23d.png" {
+		t.Errorf("image written from the book's directory = %q, %v", got, err)
 	}
 	outside := filepath.Join(t.TempDir(), "o.png")
 	if err := os.WriteFile(outside, []byte("png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BookImagePath(outside, root, root); !errors.Is(err, ErrImageOutsideRoot) {
+	if _, err := BookImagePath(outside, root, "", root); !errors.Is(err, ErrImageOutsideRoot) {
 		t.Errorf("image outside root: error = %v, want ErrImageOutsideRoot", err)
 	}
 }

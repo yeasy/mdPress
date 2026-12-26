@@ -57,7 +57,7 @@ chapters:
 		"Alice -> Bob",
 		"```",
 	}, "\n")))
-	writeShareFixture(t, root, "manuscript/two.markdown", []byte("# Chapter two\n\nThis is the second chapter."))
+	writeShareFixture(t, root, "manuscript/two.markdown", []byte("# Chapter two\n\nThis is the second chapter.\n\n![Plan](pictures/plan.png)\n\n![Plan again](pictures/plan.png)"))
 	writeShareFixture(t, root, "manuscript/handout.pdf", []byte("PRIVATE_ATTACHMENT"))
 	writeShareFixture(t, root, "unlisted-draft.md", []byte("PRIVATE_DRAFT"))
 	writeShareFixture(t, root, "static/private.txt", []byte("PRIVATE_STATIC"))
@@ -68,6 +68,8 @@ chapters:
 	}
 	img.WriteString("PRIVATE_IMAGE_METADATA")
 	writeShareFixture(t, root, "manuscript/chart.png", img.Bytes())
+	// Written from the book's own directory rather than the chapter's.
+	writeShareFixture(t, root, "pictures/plan.png", img.Bytes())
 
 	destination := filepath.Join(t.TempDir(), "snapshot.zip")
 	cmd := newDesktopShareSnapshotCommand()
@@ -119,7 +121,7 @@ chapters:
 		"image.invalid", "reference.invalid", "edit.invalid", "diagram.invalid",
 		"handout.pdf", "manuscript/", "data-reader-source", "data-reading-preview",
 	})
-	checkText("second chapter", files["chapter-002.html"], []string{"This is the second chapter."}, nil)
+	checkText("second chapter", files["chapter-002.html"], []string{"This is the second chapter.", `.png" alt="Plan"`, `.png" alt="Plan again"`}, nil)
 	checkText("index", files["search-index.json"], []string{"Search this unique phrase", "chapter-002.html"}, []string{"manuscript/"})
 	var imageCount, scriptCount, fontCount int
 	for key, data := range files {

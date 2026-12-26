@@ -258,7 +258,7 @@ inlined SVG before it reaches the book.
 
 ## Callouts (GFM Alerts)
 
-Begin a blockquote with one of the five GitHub alert markers. In the site, single-file HTML, Chromium PDF and EPUB, each type has its own styling.
+Begin a blockquote with one of the five GitHub alert markers. In the site, single-file HTML, EPUB and both kinds of PDF, each type has its own styling.
 
 ```markdown
 > [!NOTE]
@@ -277,10 +277,22 @@ Begin a blockquote with one of the five GitHub alert markers. In the site, singl
 > This can go wrong in a way that costs data.
 ```
 
-Each type gets its own icon, label, and accent color. The marker may share the
-first paragraph (`> [!NOTE]` followed directly by `> text`) or stand on its own
+Each type gets its own icon, title, and accent color (a PDF made with Typst has
+no icons). The title is in the book's language. The marker may be written in
+either case. It may share the first paragraph (`> [!NOTE]` followed directly by `> text`) or stand on its own
 line with the body in the following quote paragraphs. A blockquote without a
 marker stays an ordinary blockquote.
+
+Go on writing after the marker to give the callout a title of your own:
+
+```markdown
+> [!TIP] My view
+> Fine-tuning fits a model to one task with data from its field.
+```
+
+With nothing below it, that line is the text and the title is the usual one.
+Obsidian reads custom titles the same way; GitHub does not, and shows such a
+callout as an ordinary blockquote.
 
 `mdpress migrate` converts GitBook `{% hint %}` blocks to these callouts
 automatically (`info` → NOTE, `success` → TIP, `warning` → WARNING,

@@ -10,6 +10,9 @@
 # release for this computer's chip and checks it against the release's
 # checksums.txt before touching what is installed.
 #
+# Write ${name} before anything but ASCII: in a UTF-8 terminal the bash of macOS
+# takes the first byte of … or 。 for a part of the name.
+#
 # Env: MDPRESS_INSTALL_DIR replaces the folder; MDPRESS_NO_OPEN=1 leaves the
 # Mac app closed.
 set -eu
@@ -45,7 +48,7 @@ download() {
   staging="$(mktemp -d "$folder/.mdpress-install.XXXXXX")"
   trap 'rm -rf "${staging:?}"' EXIT
   trap 'exit 1' HUP INT TERM
-  say "Downloading mdPress $version…" "正在下载 mdPress $version……"
+  say "Downloading mdPress ${version}…" "正在下载 mdPress ${version}……"
   { fetch --progress-bar -o "$staging/$1" "$repo/releases/download/v$version/$1" &&
     fetch -sS -o "$staging/checksums.txt" "$repo/releases/download/v$version/checksums.txt"; } ||
     fail "The download failed. Check the connection and try again." "下载失败。请检查网络后重试。"
@@ -87,9 +90,9 @@ install_mac_app() {
   if [ -e "$app" ]; then mv "$app" "$staging/old.app"; fi
   if ! mv "$staging/new/mdPress.app" "$app"; then
     [ ! -e "$staging/old.app" ] || mv "$staging/old.app" "$app"
-    fail "Could not write to $folder." "无法写入 $folder。"
+    fail "Could not write to $folder." "无法写入 ${folder}。"
   fi
-  say "Installed mdPress $version in $folder." "mdPress $version 已安装到 $folder。"
+  say "Installed mdPress $version in $folder." "mdPress $version 已安装到 ${folder}。"
   [ -n "${MDPRESS_NO_OPEN:-}" ] || open "$app"
 }
 
@@ -108,7 +111,7 @@ install_linux_command() {
     fail "The downloaded command does not run here, so nothing was installed." "下载的命令无法在这台电脑上运行，没有安装。"
   mv -f "$staging/mdpress" "$folder/mdpress"
 
-  say "Installed mdPress $version in $folder." "mdPress $version 已安装到 $folder。"
+  say "Installed mdPress $version in $folder." "mdPress $version 已安装到 ${folder}。"
   case ":$PATH:" in
     *":$folder:"*) say "Start with: mdpress quickstart my-book" "先试试：mdpress quickstart my-book" ;;
     *) say "Start with: $folder/mdpress quickstart my-book (add $folder to PATH to type just mdpress)" \

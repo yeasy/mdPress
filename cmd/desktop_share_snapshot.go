@@ -83,7 +83,7 @@ func buildDesktopShareSnapshot(ctx context.Context, source, destination string) 
 	if err != nil {
 		return err
 	}
-	parser := markdown.NewParser(markdown.WithAllowHTML(false), markdown.WithDiagramsAsCode(), markdown.WithCodeTheme(builtin.CodeTheme))
+	var parser *markdown.Parser
 	catalog := newShareChapterRenderer(root, staging, targets)
 	var manuscriptBytes int
 	var languageSample strings.Builder
@@ -107,6 +107,14 @@ func buildDesktopShareSnapshot(ctx context.Context, source, destination string) 
 		manuscriptBytes += len(raw)
 		if manuscriptBytes > maxShareManuscript {
 			return errors.New("the book is too large to share")
+		}
+		if parser == nil {
+			language := book.Language
+			if language == "" {
+				language = config.DetectContentLanguage(languageSample.String())
+			}
+			parser = markdown.NewParser(markdown.WithAllowHTML(false), markdown.WithDiagramsAsCode(),
+				markdown.WithCodeTheme(builtin.CodeTheme), markdown.WithLanguage(language))
 		}
 		content, headings, err := parser.Parse(raw)
 		if err != nil {

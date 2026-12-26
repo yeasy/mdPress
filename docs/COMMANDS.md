@@ -164,7 +164,7 @@ Each margin is unset by default and inherits `style.margin` (which the active th
 | `output.sidebar_html` | unset | Raw HTML shown above the book's title in the site sidebar. |
 | `output.menu_html` | unset | Raw HTML added at the head of the tools in the toolbar's **More** menu. |
 | `output.show_theme_badge` | `false` | Render the theme name as a badge in the site sidebar. |
-| `book.favicon` | unset | Site icon: a project-relative image path or an absolute URL. Unset keeps the built-in book emoji. |
+| `book.favicon` | unset | Site icon: a project-relative image path or an absolute URL. Unset cuts the icon from the cover, or gives a book without one an emoji of its own. |
 | `book.logo` | unset | Image above the title in the site sidebar. |
 | `book.copyright` | unset | Short notice rendered in each site page's footer, e.g. `© 2026 Acme Inc.`. |
 

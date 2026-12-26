@@ -157,6 +157,7 @@ async function testWebKit() {
     await testDoubleClicks(browser);
     await testOutsideChange(browser);
     await testHeadingFolds(browser);
+    await testAlerts(browser);
     await testMermaid(browser);
     await testVim(browser);
     await testCandidateKeys(browser);
@@ -888,6 +889,58 @@ async function testHeadingFolds(browser) {
   assert.equal(await page.locator(".md-fold").count(), 0);
   await page.close();
   console.log("WebKit heading fold checks passed.");
+}
+
+// An alert is drawn as on the page, and a click in it moves nothing.
+async function testAlerts(browser) {
+  const text = ["开头一段。", "", "> [!NOTE]", "> 补充信息。", "", "> [!tip] 个人**思考**", "> 一段正文。", "> " + fence, "> code", "> " + fence, "",
+    "> [!WARNING] 只有一行。", "", "> 普通引用。", "", "> [!TIP](next.md) 链接。", ""].join("\n");
+  const page = await startPage(browser, text, { language: "zh-Hans", appearance: "light" });
+  const alerts = page.locator(".md-alert-first");
+  assert.deepEqual(await alerts.allInnerTexts(), ["说明", "个人思考", "警告\n只有一行。"]);
+  assert.equal(await page.locator(".md-alert").count(), 8);
+  assert.equal(await page.locator(".md-alert.md-code-line").nth(1).innerText(), "code");
+  assert.equal(await page.locator(".md-alert-icon").count(), 3);
+  assert.equal(await alerts.first().locator(".md-alert-title").evaluate(title => getComputedStyle(title).color), "rgb(8, 91, 189)");
+
+  const places = () => page.evaluate(() => Array.from(document.querySelectorAll(".cm-line"), line => {
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node?.parentElement.closest(".md-syntax")) node = walker.nextNode();
+    const range = document.createRange();
+    if (node) range.selectNodeContents(node);
+    return [line.getBoundingClientRect().top, node ? range.getBoundingClientRect().left : 0].map(Math.round);
+  }));
+  const before = await places();
+  for (const words of ["补充信息", "一段正文", "只有一行"]) {
+    await page.locator(".cm-line").filter({ hasText: words }).click({ position: { x: 60, y: 12 } });
+    await page.waitForFunction(words => Array.from(document.querySelectorAll(".md-alert-mark"),
+      mark => mark.closest(".cm-line").textContent).some(line => line.includes(words)), words);
+    assert.deepEqual(await places(), before, words);
+  }
+  // On the marker's line, the marker opens beside its icon.
+  await page.locator(".cm-line").filter({ hasText: "个人" }).click({ position: { x: 60, y: 24 } });
+  await page.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("[!tip]"));
+  assert.equal(await page.locator(".md-alert-icon").count(), 3);
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), text);
+
+  // Written from nothing: the line is the title as soon as there is a line below.
+  await page.evaluate(() => mdpressEditor.open("", { language: "zh-Hans" }));
+  await page.locator(".cm-line").first().click();
+  await page.keyboard.type("> [!TIP] ");
+  await page.keyboard.insertText("想法");
+  assert.equal(await page.locator(".md-alert-above").innerText(), "提示");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(".md-alert-above").count(), 0);
+  await page.keyboard.insertText("正文");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "> [!TIP] 想法\n> 正文");
+  assert.deepEqual(await page.locator(".md-alert").allInnerTexts(), ["想法", "> 正文"]);
+
+  // Titles follow the language of the text, not of the app.
+  await page.evaluate(() => mdpressEditor.open("Some English prose.\n\n> [!NOTE]\n> Text.", { language: "zh-Hans" }));
+  assert.equal(await page.locator(".md-alert-first").innerText(), "Note");
+  await page.close();
+  console.log("WebKit alert checks passed.");
 }
 
 // A Mermaid fence shows its diagram. With the caret in the fence its code

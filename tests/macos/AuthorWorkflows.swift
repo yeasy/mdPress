@@ -186,6 +186,11 @@ struct AuthorWorkflows {
         let second = project.appendingPathComponent("second.md")
         try "First".write(to: first, atomically: true, encoding: .utf8)
         try "Second".write(to: second, atomically: true, encoding: .utf8)
+        for (path, text) in [("parts/third.md", "Third"), ("parts/near.png", "1"), ("near.png", "2"), ("Image/far.png", "3")] {
+            let file = project.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
         var state = FolderResumeState()
         let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
                                     autosaveEnabled: false) { state = $0 }
@@ -216,6 +221,12 @@ struct AuthorWorkflows {
         let savedFirst = try String(contentsOf: first, encoding: .utf8)
         let savedSecond = try String(contentsOf: second, encoding: .utf8)
         precondition(savedFirst == "First draft" && savedSecond == "Second draft")
+        // An image is looked for beside the chapter, then from the book's folder.
+        precondition(reopened.openFile(reopened.snapshot!.item(at: "parts/third.md")!))
+        try await waitForDraft(reopened, "Third")
+        precondition(reopened.resolveLiveImage("near.png")?.path.hasSuffix("/parts/near.png") == true)
+        precondition(reopened.resolveLiveImage("Image/far.png")?.path.hasSuffix("/Open chapters/Image/far.png") == true)
+        precondition(reopened.resolveLiveImage("Image/none.png") == nil && reopened.resolveLiveImage("../../far.png") == nil)
         reopened.close()
     }
 

@@ -144,6 +144,18 @@ The file can set anything under `book` and `output`. In a multi-language project
 }
 ```
 
+### Text size
+
+Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
+
+⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
+
+### Look at a picture up close
+
+Click a picture in the text to see it on its own, as large as the window allows. Click it again to bring that spot closer, drag or scroll to see the rest, and click once more to go back to the whole picture. Press Esc, or click beside the picture or on ×, to return to the page where you left it. A photo is enlarged to twice its own size at most, so that it stays sharp; an SVG has no such limit. A picture with a link still opens the link.
+
+This works on sites, in `mdpress serve` and in the Mac app, also while you edit a book. In the single-file HTML a click enlarges a picture too, and ← and → go to the previous and the next one.
+
 ### Line spacing
 
 Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
@@ -156,7 +168,7 @@ When the system asks for more contrast (**Increase contrast** on a Mac), the sit
 
 ### Two facing pages
 
-On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice.
+On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
 
 The first time the window has room for two pages, the header says so; click the hint to switch. Left alone, it goes away after a few seconds and never returns. It takes only free space in the header, so it neither covers nor moves the text.
 
@@ -168,7 +180,7 @@ The first time the window has room for two pages, the header says so; click the 
 - When the window, the type or the line spacing changes, the pages are divided anew and you stay at the words you were reading.
 - In a preview you can edit, click the text to edit it in the pages; they turn when the caret goes to another one. The source of a whole chapter, or a code block much longer than a page, takes one column until you finish.
 
-Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, the chapter scrolls as usual until the window is wider. Single-file HTML, PDF and EPUB do not have this option.
+Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, at the book's own text size, the chapter scrolls as usual until the window is wider. Larger text does not change that, unless a line would hold fewer than 18 Chinese characters. Single-file HTML, PDF and EPUB do not have this option.
 
 Chapters come from the book's contents: an entry and everything below it are one chapter. Where most of the entries below it have entries of their own, it is a part, and each of those entries is a chapter. In a chapter of more than 40 web pages, and in a site opened straight from disk, each section still starts on a page of its own.
 
@@ -178,9 +190,9 @@ Chapters come from the book's contents: an entry and everything below it are one
 
 In a reading site, hover over an internal link for about a second to preview the passage and a nearby example. On a touch screen, tap the preview icon beside the link. With a keyboard, Tab to the preview button and press Enter. Click the original link or the title in the preview to jump to the passage. Press Escape to dismiss the preview. Answer citations also offer previews.
 
-Open the generated site over HTTP, for example with `mdpress serve --open`. Select text and let go: a few faint icons come up in the margin beside it, to copy, highlight or add a note, and to ask about it once the reading assistant is on. They turn clear when the pointer comes near. Highlights and notes need text within one paragraph; text in lists and tables can be copied. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown. Click **My notes** again to close the panel.
+Open the generated site over HTTP, for example with `mdpress serve --open`. Select text and let go: a few faint icons come up in the margin beside it, to copy, highlight or add a note, and to ask about it once the reading assistant is on. They turn clear when the pointer comes near. Highlights and notes need text within one paragraph; text in lists and tables can be copied. Click a highlight to get the same icons, to remove it or add a note. A passage with a note has a dotted line under it and a small dot at its end: click it to read the note in a bubble beside the text, where you can also edit, copy or delete it. Notes are written in that bubble as well. Click elsewhere or press Esc to put it away. After you remove a highlight or delete a note, **Undo** in the message brings it back. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. **Export Markdown** in the same panel saves highlights, notes and bookmarks as one file named after the book, by chapter and section in reading order, with links back to the site. Click **My notes** again to close the panel.
 
-The browser keeps saved notes and bookmarks for this book and version. Export them before clearing site data. You can continue a draft note as you move between chapters in the same tab. Choose **Save note** before reloading or closing the tab.
+The browser keeps saved notes and bookmarks for this book and version. Export them before clearing site data. An unfinished note is kept in **My notes**: you can continue it as you move between chapters in the same tab. Choose **Save note** before reloading or closing the tab.
 
 After following a link to another chapter or section, use the browser’s Back and Forward buttons to return to the passage you were reading.
 

@@ -279,6 +279,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	if imageOptions.ContainmentRoot == "" {
 		imageOptions.ContainmentRoot = imageRoot(p.Config)
 	}
+	imageOptions.BookDir = p.Config.BaseDir()
 	if imageOptions.Logger == nil {
 		imageOptions.Logger = p.Logger
 	}
