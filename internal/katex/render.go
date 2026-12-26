@@ -103,8 +103,13 @@ func (r *Renderer) renderWith(tex string, displayMode, throwOnError bool) (strin
 	if err != nil {
 		return "", katexError(err)
 	}
-	return res.String(), nil
+	return functionNames.ReplaceAllString(res.String(), "<mrow>$1</mrow>"), nil
 }
+
+// functionNames matches the name of a function, such as the max of
+// \sigma_\max, with the sign for applying it. KaTeX writes the two side by
+// side, also where MathML allows a single element: as an index, for one.
+var functionNames = regexp.MustCompile("(<mi(?: [^>]*)?>[^<]*</mi><mo>\u2061</mo>)")
 
 // katexError unwraps a thrown KaTeX ParseError into its message, so a warning
 // reads "Undefined control sequence: \fracc" instead of a goja stack trace.

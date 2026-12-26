@@ -42,6 +42,20 @@ func TestRenderProducesVisualAndMathML(t *testing.T) {
 // TestRenderReportsBadLatex: a typo in a formula must not fail the build — the
 // browser-side renderer has always drawn KaTeX's inline error instead — but it
 // must be reported so the author hears about it.
+// An index of MathML is one element, so a function's name and the sign for
+// applying it must share one. EPUB readers and validators reject the rest.
+func TestFunctionNameAsIndex(t *testing.T) {
+	out, errs := RenderMathSpans(`<span class="math math-inline">$\sigma_{\max} + \frac{x_{\min}^2}{\log}$</span>`)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	for _, name := range []string{"max", "min", "log"} {
+		if !strings.Contains(out, "<mrow><mi>"+name+"</mi><mo>\u2061</mo></mrow>") {
+			t.Errorf("%s is not one element: %s", name, out)
+		}
+	}
+}
+
 func TestRenderReportsBadLatex(t *testing.T) {
 	r, err := NewRenderer()
 	if err != nil {
@@ -133,13 +147,14 @@ func TestDocumentReusesOnlySuccessfulFormulas(t *testing.T) {
 // change to what any formula looks like must come with a new OutputVersion or
 // readers keep the old markup.
 func TestOutputVersion(t *testing.T) {
-	const wantVersion, wantDigest = "1", "9c02b0de23820e5cf6779e9e884188658fcd13955052ed4ef92ccc0b60707fe2"
+	const wantVersion, wantDigest = "2", "c5c6478472f86771b5f016efdb81353ed26ead621d29127c724731a373c3e18b"
 	var in strings.Builder
 	for _, tex := range []string{
 		`E = mc^2`, `a &lt; b`, `\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}`,
 		`\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}`, `\sum_{i=1}^{n} \binom{n}{i} \hat{y}_i`,
 		`\underbrace{\mathbf{W}x + b}_{\text{线性 layer}}`, `\left\{\begin{aligned} x &amp;= 1 \\ y &amp;= 2 \end{aligned}\right.`,
 		`\color{red}{\overrightarrow{AB}} \xrightarrow[k]{n} \mathcal{L}\,\mathbb{R}\,\mathfrak{g}`,
+		`\sigma_{\max}(W)`,
 	} {
 		in.WriteString(`<span class="math math-inline">$` + tex + `$</span>`)
 		in.WriteString(`<span class="math math-display">$$` + tex + `$$</span>`)
