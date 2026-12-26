@@ -426,7 +426,7 @@ The `Server` type:
 - Watches `.md`, `.yaml`, `.yml`, and `.css` files using `fsnotify`
 - Injects live-reload JavaScript into HTML responses
 - Maintains a WebSocket hub for push notifications to connected clients
-- Debounces file changes (500ms) to avoid repeated rebuilds
+- Debounces file changes to avoid repeated rebuilds: 150ms while a single file changes, 500ms once there are more or a file is missing (`quietTime`)
 - Supports CSS-only updates (reload stylesheets) vs. full page reloads
 - Falls back to polling if `fsnotify` is unavailable
 
@@ -540,7 +540,7 @@ The parsed-chapter cache (`internal/build/chapter_cache.go`) lets an unchanged c
 - Typeset formulas (`math_cache.go`) share this directory and its limits. Their key is the formulas and `katex.OutputVersion`, not the executable, so they outlive an update of mdPress.
 - The Mac app keeps the last preview of each book under `reader-previews/` (`desktop/macos/SavedPreview.swift`) and shows it before anything is built. The key is the book's folder, the engine and the interface language. A digest of the size, dates and identity of every file the pages can depend on then decides, in the background, whether they still stand. A file changed while the engine ran, a link to a folder outside the project, a remote image that did not download or a diagram that was not drawn (`provisional` in `reader-contents.json`) all mean a new build. Limits: 20 books, 30 days, 512 MB.
 - The indexes behind the Book Assistant (`BookPassageIndex`) and Section Relations (`BookSectionGraph`) are files beside a preview's pages, read through `mmap` so they add almost nothing to the app's memory (`desktop/macos/BookIndexFile.swift`). Each is bound to the digest of `search-index.json`, checked against its own checksum when opened, and kept with the saved preview. After a save, sections whose title and text are unchanged take their word counts from the previous index; the result is byte for byte what a new build makes (`tests/macos/BookIndexTests.swift`). Raise `BookIndexFile.format` when the layout or the way text is split into words changes.
-- When a Mac app preview replaces another (`MDPRESS_PREVIOUS_PREVIEW`), pages that would come out the same are taken from it (`internal/output/page_reuse.go`). `reader-pages.json` in the preview records what each page was made from: a key for everything pages share, the chapter's text, and the images it shows, which are read again every time. A new title or setting changes the shared key, so every page is made again; so are pages with downloads or inline images, and always the first page. Anything a page newly depends on must be part of a key: `TestPreviewAfterEditsMatchesAFreshOne` edits a book at random and compares each preview, byte by byte, with one built from nothing.
+- When a Mac app preview replaces another (`MDPRESS_PREVIOUS_PREVIEW`), pages that would come out the same are taken from it (`internal/output/page_reuse.go`). `reader-pages.json` in the preview records what each page was made from: a key for everything pages share, the chapter's text, and the images it shows, which are read again every time. A new title or setting changes the shared key, so every page is made again; so are pages with downloads or inline images, and always the first page. Anything a page newly depends on must be part of a key: `TestPreviewAfterEditsMatchesAFreshOne` edits a book at random and compares each preview, byte by byte, with one built from nothing. `serve` does the same for a book in one language, but keeps the records in memory (`PageMemory`), because people publish the site it writes.
 - `mdpress cache` inspects or clears the cache; `--no-cache` (or `MDPRESS_DISABLE_CACHE`) bypasses it.
 
 ## 5. Extension Points
@@ -689,7 +689,7 @@ graph LR
     end
 
     FS[file system *.md] -->|file changes| Watcher
-    Watcher -->|debounce 500ms| Builder
+    Watcher -->|debounce| Builder
     Builder -->|rebuild| Server
     Builder -->|notify| WS
     WS -->|reload message| Browser[browser]

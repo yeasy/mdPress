@@ -118,6 +118,7 @@ type siteOutputMode struct {
 	readingPreview  bool
 	provisional     bool
 	readingFile     bool
+	pages           *output.PageMemory
 }
 
 // generateBookSite writes the multi-page site for a book's chapters into
@@ -182,6 +183,9 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		siteGen.AttachmentIssue = func(source string, err error) {
 			slog.Warn("A linked file is left out of the preview", slog.String("chapter", source), slog.String("reason", err.Error()))
 		}
+	}
+	if !utils.CacheDisabled() {
+		siteGen.Memory = mode.pages
 	}
 	siteGen.MathCache = newMathCache()
 	if mode.readingPreview {

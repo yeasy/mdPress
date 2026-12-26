@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,10 +16,10 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// The desktop reader builds the whole book after every save, though nearly
-// always one chapter changed. A page whose every ingredient is the same as in
-// the preview before is therefore taken from there instead of being made
-// again. Its ingredients are:
+// The desktop reader and mdpress serve build the whole book after every save,
+// though nearly always one chapter changed. A page whose every ingredient is
+// the same as in the preview before is therefore taken from there instead of
+// being made again. Its ingredients are:
 //
 //   - what all pages share (siteKey): the engine, the settings, the
 //     stylesheet, the contents with every title and heading, and where links
@@ -32,9 +32,20 @@ import (
 // Pages with inline images or downloads are always made again, and so is the
 // first page, which the home page repeats.
 // TestPreviewAfterEditsMatchesAFreshOne holds this to a build from nothing.
+//
+// Each desktop preview is a process of its own and leaves its records beside
+// the pages. The pages of mdpress serve are an ordinary site, which people
+// publish, so its records stay in memory (PageMemory).
 
 // pageRecordFile lists what the pages of a desktop preview were made from.
 const pageRecordFile = "reader-pages.json"
+
+// PageMemory is what a running preview knows about the site it built last.
+type PageMemory struct {
+	// Dir is where that site is now. A build into Dir itself makes every page.
+	Dir     string
+	records []byte
+}
 
 type pageRecords struct {
 	Engine string `json:"engine"`
@@ -56,13 +67,67 @@ type pageRecord struct {
 	From int `json:"from"`
 	To   int `json:"to"`
 
-	html, search []byte
+	search []byte
 }
 
 // recordsPages reports whether the output is a preview the next one can take
 // pages from.
 func (g *SiteGenerator) recordsPages() bool {
-	return g.ReadingPreview && g.NativeSidebar && !g.ReadingFile
+	return g.Memory != nil || g.ReadingPreview && g.NativeSidebar && !g.ReadingFile
+}
+
+// previousSite opens the preview this one replaces, nil when there is none.
+func (g *SiteGenerator) previousSite(outputDir string) *os.Root {
+	dir := ""
+	switch {
+	case g.Memory != nil:
+		if g.Memory.records != nil && filepath.Clean(g.Memory.Dir) != filepath.Clean(outputDir) {
+			dir = g.Memory.Dir
+		}
+	case g.recordsPages():
+		dir = g.PreviousPreview
+	}
+	if dir == "" {
+		return nil
+	}
+	// A canceled or superseded preview may already be gone.
+	previous, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	return previous
+}
+
+// engine names what made the records. Those in memory are this process's own.
+func (g *SiteGenerator) engine() string {
+	if g.Memory != nil {
+		return "this process"
+	}
+	return engineIdentity()
+}
+
+// previousRecords reads the records of the preview this one replaces.
+func (g *SiteGenerator) previousRecords(previous *os.Root) ([]byte, error) {
+	if g.Memory != nil {
+		return g.Memory.records, nil
+	}
+	return readPrevious(previous, pageRecordFile)
+}
+
+// keepRecords leaves the records for the next preview.
+func (g *SiteGenerator) keepRecords(assets *assetExtractor, records pageRecords) error {
+	data, err := json.Marshal(records)
+	if err != nil {
+		return fmt.Errorf("failed to marshal page records: %w", err)
+	}
+	if g.Memory != nil {
+		g.Memory.records = data
+		return nil
+	}
+	if err := assets.writeFile(filepath.Join(assets.outputDir, pageRecordFile), data); err != nil {
+		return fmt.Errorf("failed to write %s: %w", pageRecordFile, err)
+	}
+	return nil
 }
 
 // engineIdentity tells this mdPress from any other build of it.
@@ -105,15 +170,15 @@ func pageKey(siteKey string, page SiteChapter) string {
 	return utils.StableHash(siteKey, page.Filename, page.Content, page.Markdown)
 }
 
-// reusedPages returns, by page, what the previous preview has of it, or nil
-// for a page that has to be made.
+// reusedPages takes over the pages that stay the same. It returns, by page,
+// what the previous preview has of it, or nil for a page that has to be made.
 func (g *SiteGenerator) reusedPages(assets *assetExtractor, pages []SiteChapter, keys []string, engine string) []*pageRecord {
 	reused := make([]*pageRecord, len(pages))
 	if assets.previous == nil || engine == "" || !uniquePageFiles(pages) {
 		return reused
 	}
 	var records pageRecords
-	data, err := readPrevious(assets.previous, pageRecordFile)
+	data, err := g.previousRecords(assets.previous)
 	if err != nil || json.Unmarshal(data, &records) != nil || records.Engine != engine {
 		return reused
 	}
@@ -137,11 +202,10 @@ func (g *SiteGenerator) reusedPages(assets *assetExtractor, pages []SiteChapter,
 				return
 			}
 		}
-		html, err := readPrevious(assets.previous, pages[i].Filename)
-		if err != nil || contentHash(html) != record.Page {
+		if !assets.takeOverPage(pages[i].Filename, record.Page) {
 			return
 		}
-		record.html, record.search = html, index[record.From:record.To]
+		record.search = index[record.From:record.To]
 		reused[i] = record
 	})
 	return reused
@@ -153,7 +217,39 @@ func readPrevious(previous *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck
-	return io.ReadAll(f)
+	return readWhole(f)
+}
+
+func readWhole(f *os.File) ([]byte, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// Read says the file has ended when there is room for more.
+	data := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
+	_, err = data.ReadFrom(f)
+	return data.Bytes(), err
+}
+
+// takeOverPage copies a page from the previous preview if it still has the
+// hash it was written with. It writes the page at once, because a long book's
+// pages would take a lot of memory together. After a failure the page is made
+// again, which meets the same error and reports it.
+func (a *assetExtractor) takeOverPage(name, hash string) bool {
+	f, err := a.previous.Open(filepath.FromSlash(name))
+	if err != nil {
+		return false
+	}
+	defer f.Close() //nolint:errcheck
+	html, err := readWhole(f)
+	if err != nil || contentHash(html) != hash {
+		return false
+	}
+	dest := filepath.Join(a.outputDir, name)
+	if utils.EnsureDir(filepath.Dir(dest)) != nil {
+		return false
+	}
+	return cloneOpened(f, dest) || os.WriteFile(dest, html, 0o644) == nil //nolint:gosec // G306: published pages must be world-readable
 }
 
 func contentHash(data []byte) string {

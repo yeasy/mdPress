@@ -19,6 +19,7 @@ import (
 	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/mermaid"
+	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -229,7 +230,10 @@ type Resources struct {
 	printDiagrams *mermaid.PrintLayout
 	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
 	// one started per PDF. The caller owns it.
-	PDFBrowser       *pdf.Browser
+	PDFBrowser *pdf.Browser
+	// Pages, when set, lets a rebuilt preview take over the pages that stay
+	// the same. The caller keeps it from one build to the next.
+	Pages            *output.PageMemory
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust TrustPolicy

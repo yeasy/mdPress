@@ -344,9 +344,11 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string, re
 		return published, nil
 	}
 	if a.tolerant {
-		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
+		published := attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
 			report.unpublished = append(report.unpublished, err)
-		}), nil
+		})
+		report.ownFiles = report.ownFiles || published != body || len(report.unpublished) > 0
+		return published, nil
 	}
 	body, err = attachment.Rewrite(body, root, dir, "site", publish)
 	if err != nil {
@@ -573,7 +575,7 @@ func (a *assetExtractor) copyStaticFile(source, target, rel string) error {
 	return errors.Join(err, out.Close())
 }
 
-// writeFile reuses identical data only in fresh desktop preview directories.
+// writeFile reuses identical data only in fresh preview directories.
 // Never hard-link: a later overwrite must leave the visible book unchanged.
 func (a *assetExtractor) writeFile(dest string, data []byte) error {
 	if a.previous != nil {

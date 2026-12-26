@@ -15,6 +15,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/output"
 )
 
 // previewBook is a book on disk that a test edits at random.
@@ -27,6 +30,7 @@ type previewBook struct {
 	bodies   map[string][]string
 	terms    []string
 	added    int
+	live     *output.PageMemory // Set when mdpress serve builds the book.
 }
 
 func newPreviewBook(t *testing.T, seed uint64) *previewBook {
@@ -155,7 +159,8 @@ func (b *previewBook) edit(step int) string {
 	case 17:
 		return add("![one](../part0/one.png) ![never](never.png)")
 	case 18:
-		return add("[The data](../part1/data.csv) and ![dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=)")
+		return add([]string{"[The data](../part1/data.csv).", "[Not there](../part1/lost.csv).",
+			"![dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=)"}[b.random.IntN(3)])
 	case 19:
 		b.write("part1/data.csv", fmt.Sprintf("a,b\n1,%d\n", step))
 		return "other data"
@@ -179,6 +184,13 @@ func (b *previewBook) edit(step int) string {
 		b.chapters[i], b.chapters[j] = b.chapters[j], b.chapters[i]
 		return "another order"
 	default:
+		if b.live != nil {
+			b.write("static/data.csv", fmt.Sprintf("static,%d\n", step))
+			b.write("part2/setting.svg", fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="9"/>`, 9+step))
+			b.write("book.yaml", fmt.Sprintf("book:\n  title: Random book\n  copyright: Someone %d\n  logo: part2/setting.svg\noutput:\n  site_url: https://example.com/%d\n  head_html: <meta name=\"step\" content=\"%d\">\n",
+				b.random.IntN(3), b.random.IntN(2), b.random.IntN(2)))
+			return "other site settings"
+		}
 		b.write("book.yaml", fmt.Sprintf("book:\n  title: Random book\n  version: 1.0.%d\n  author: Someone\n  language: %s\n",
 			b.random.IntN(3), []string{"en", "zh-CN"}[b.random.IntN(2)]))
 		return "other settings"
@@ -189,11 +201,30 @@ func (b *previewBook) edit(step int) string {
 // folder and how many pages it took from the previous one.
 func (b *previewBook) preview(previous string) (string, int) {
 	b.t.Helper()
-	b.t.Setenv("MDPRESS_PREVIOUS_PREVIEW", previous)
 	out := filepath.Join(b.t.TempDir(), "site")
 	counter := &reuseCounter{Handler: slog.DiscardHandler}
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(counter))
+	if b.live != nil {
+		memory := &output.PageMemory{}
+		if previous != "" {
+			memory = b.live
+			memory.Dir = previous
+		}
+		cfg, err := config.Discover(b.t.Context(), b.dir)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		if _, err := BuildPreview(b.t.Context(), cfg, Resources{Trust: LocalTrust(), Pages: memory}, out, slog.New(slog.DiscardHandler), true); err != nil {
+			b.t.Fatal(err)
+		}
+		if b.live.Dir == "" {
+			*b.live = *memory // The first preview.
+			b.live.Dir = out
+		}
+		return out, counter.pages
+	}
+	b.t.Setenv("MDPRESS_PREVIOUS_PREVIEW", previous)
 	err := Build(context.Background(), Options{Source: b.dir, Formats: "site", Output: out,
 		Run: RunSettings{Quiet: true, ReadingPreview: true}}, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -272,10 +303,14 @@ func TestPreviewAfterEditsMatchesAFreshOne(t *testing.T) {
 	if testing.Short() {
 		steps = 10
 	}
-	for seed := range uint64(3) {
-		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+	for seed := range uint64(6) {
+		live := seed >= 3
+		t.Run(fmt.Sprintf("seed %d, live %t", seed, live), func(t *testing.T) {
 			previewEnvironment(t)
 			book := newPreviewBook(t, seed)
+			if live {
+				book.live = &output.PageMemory{}
+			}
 			previous, _ := book.preview("")
 			var edits []string
 			total := 0
@@ -302,8 +337,17 @@ func TestPreviewAfterEditsMatchesAFreshOne(t *testing.T) {
 // TestPreviewMakesOnlyTheChangedPage: how much is made again does not depend
 // on how long the book is.
 func TestPreviewMakesOnlyTheChangedPage(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live %t", live), func(t *testing.T) { checkPagesMadeAgain(t, live) })
+	}
+}
+
+func checkPagesMadeAgain(t *testing.T, live bool) {
 	previewEnvironment(t)
 	book := newPreviewBook(t, 1)
+	if live {
+		book.live = &output.PageMemory{}
+	}
 	pages := len(book.chapters) + 2 // The first page and the glossary.
 	previous, _ := book.preview("")
 
@@ -324,6 +368,14 @@ func TestPreviewMakesOnlyTheChangedPage(t *testing.T) {
 	expect("an added picture", 2)
 	book.picture("shared/two.png", 9)
 	expect("a changed picture", 2)
+	book.bodies["part1/c4.md"] = append(book.bodies["part1/c4.md"], "[data](data.csv)")
+	book.save()
+	expect("an added download", 2)
+	book.write("part1/data.csv", "a,b\n3,4\n")
+	expect("a changed download", 2)
+	book.bodies["part1/c4.md"] = book.bodies["part1/c4.md"][:len(book.bodies["part1/c4.md"])-1]
+	book.save()
+	expect("no download any more", 2)
 	book.titles["part1/c4.md"] = "Another title"
 	book.save()
 	expect("a new title", pages)
@@ -337,4 +389,20 @@ func TestPreviewMakesOnlyTheChangedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("a damaged index", pages)
+
+	if live {
+		if _, err := os.Stat(filepath.Join(previous, "reader-pages.json")); err == nil {
+			t.Error("the site has the preview's records in it")
+		}
+		// A rebuild in place has nothing to fall back on, so it makes everything.
+		cfg, err := config.Discover(t.Context(), book.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		book.live.Dir = previous
+		if _, err := BuildPreview(t.Context(), cfg, Resources{Trust: LocalTrust(), Pages: book.live}, previous, slog.New(slog.DiscardHandler), true); err != nil {
+			t.Fatal(err)
+		}
+		expect("a save after a rebuild in place", 1)
+	}
 }

@@ -48,5 +48,13 @@ func cloneIdentical(f *os.File, dest string, data []byte) bool {
 		}
 		data = data[size:]
 	}
+	return cloneOpened(f, dest)
+}
+
+// cloneOpened makes dest a copy of f that shares its disk space.
+func cloneOpened(f *os.File, dest string) bool {
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o644 {
+		return false
+	}
 	return unix.Fclonefileat(int(f.Fd()), unix.AT_FDCWD, dest, 0) == nil
 }

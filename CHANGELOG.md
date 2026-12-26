@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- `mdpress serve` shows a saved chapter about twice as soon: it waits 0.15 instead of 0.5 seconds while a single file changes, and in a book in one language it makes only the pages that change. A book of 1,024 chapters takes 0.4 instead of 0.9 seconds and much less memory.
+
 ### Fixed
 
 - Text that another program changed fades in without a flash on a busy computer. It could show in full for one frame first.

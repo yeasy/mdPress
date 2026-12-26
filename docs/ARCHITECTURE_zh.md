@@ -406,7 +406,7 @@ type wsClient struct {
 - 使用 fsnotify 监听 `.md`、`.yaml`、`.yml` 和 `.css` 文件变更
 - 注入 WebSocket 客户端脚本到生成的 HTML 页面
 - 维护 WebSocket 连接池，向已连接的客户端推送通知
-- 文件变更防抖（500ms），避免重复构建
+- 文件变更防抖，避免重复构建：只有一个文件在变时等 150ms，多个文件在变或文件暂时不在时等 500ms（`quietTime`）
 - 支持仅 CSS 更新（重新加载样式表）与全页面刷新
 - 当 fsnotify 不可用时回退到轮询模式
 
@@ -515,7 +515,7 @@ chapter.md (原始 Markdown)
 - 排好的公式（`math_cache.go`）使用同一目录和同样的上限。它的键由公式和 `katex.OutputVersion` 组成，不含可执行文件，因此更新 mdPress 后仍然有效。
 - Mac 应用把每本书最近一次的预览存放在 `reader-previews/`（`desktop/macos/SavedPreview.swift`），打开时不等构建就先显示。键由书的文件夹、引擎和界面语言组成。随后在后台根据页面可能依赖的每个文件的大小、时间和标识计算摘要，判断页面是否仍然有效。引擎运行期间有文件改动、链接指向项目外的文件夹、远程图片没有下载成功、图表没有画出来（`reader-contents.json` 中的 `provisional`），都会重新构建。上限为 20 本书、30 天、512 MB。
 - 问书助手（`BookPassageIndex`）和章节关联（`BookSectionGraph`）的索引是放在预览页面旁边的文件，通过 `mmap` 读取，几乎不增加应用内存（`desktop/macos/BookIndexFile.swift`）。每个索引都绑定 `search-index.json` 的摘要，打开时核对自身的校验和，并随保存的预览一起保留。保存文件后，标题和正文都没变的小节直接沿用上一份索引里的词频，结果与全新构建逐字节相同（`tests/macos/BookIndexTests.swift`）。改动文件布局或分词方式时，要提高 `BookIndexFile.format`。
-- Mac 应用用新预览替换旧预览时（`MDPRESS_PREVIOUS_PREVIEW`），结果不会变的页面直接沿用旧预览里的（`internal/output/page_reuse.go`）。预览中的 `reader-pages.json` 记录每一页由什么生成：各页共用内容的键、本章正文，以及用到的图片（每次都会重新读取）。标题或设置变化会改变共用的键，所有页面都重新生成；带下载文件或内嵌图片的页面，以及第一页，每次都重新生成。页面若新增依赖，必须计入键中：`TestPreviewAfterEditsMatchesAFreshOne` 随机修改一本书，并把每次的预览与全新构建逐字节比较。
+- Mac 应用用新预览替换旧预览时（`MDPRESS_PREVIOUS_PREVIEW`），结果不会变的页面直接沿用旧预览里的（`internal/output/page_reuse.go`）。预览中的 `reader-pages.json` 记录每一页由什么生成：各页共用内容的键、本章正文，以及用到的图片（每次都会重新读取）。标题或设置变化会改变共用的键，所有页面都重新生成；带下载文件或内嵌图片的页面，以及第一页，每次都重新生成。页面若新增依赖，必须计入键中：`TestPreviewAfterEditsMatchesAFreshOne` 随机修改一本书，并把每次的预览与全新构建逐字节比较。`serve` 预览单语书时也这样做，但记录只放在内存里（`PageMemory`），因为它写出的站点会被拿去发布。
 - `mdpress cache` 查看或清理缓存；`--no-cache`（或 `MDPRESS_DISABLE_CACHE`）可绕过缓存。
 
 ## 5. 扩展点
@@ -666,7 +666,7 @@ graph LR
     end
 
     FS[文件系统 *.md] -->|变更事件| Watcher
-    Watcher -->|防抖 500ms| Builder
+    Watcher -->|防抖| Builder
     Builder -->|重新构建| Server
     Builder -->|通知| WS
     WS -->|reload 消息| Browser[浏览器]

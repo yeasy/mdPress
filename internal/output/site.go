@@ -156,13 +156,15 @@ type SiteGenerator struct {
 	// stay the same share its disk space, and pages that do are not made
 	// again (see page_reuse.go).
 	PreviousPreview string
-	MathCache       katex.SpanCache
+	// Memory does the same for the previews one running mdpress serve builds.
+	Memory    *PageMemory
+	MathCache katex.SpanCache
 	// LinkContent, when set, points the links in a page's Content at the
 	// site's pages. It is called for the pages that are made, several at a
 	// time. LinkKey stands for everything it depends on besides the content.
 	LinkContent func(page, content string) string
 	LinkKey     string
-	// ReusedPages counts the pages Generate took from PreviousPreview.
+	// ReusedPages counts the pages Generate took from the previous preview.
 	ReusedPages int
 	// ReadingFile renders a single Markdown file within the desktop folder browser.
 	ReadingFile bool
@@ -330,12 +332,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	assets.readingPreview = g.ReadingPreview
 	assets.tolerant = g.AttachmentIssue != nil
 	assets.imagesStyled = cssImagePattern.MatchString(g.CSS)
-	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
-		// A canceled or superseded preview may already be gone.
-		if previous, err := os.OpenRoot(g.PreviousPreview); err == nil {
-			defer previous.Close() //nolint:errcheck
-			assets.previous = previous
-		}
+	if previous := g.previousSite(outputDir); previous != nil {
+		defer previous.Close() //nolint:errcheck
+		assets.previous = previous
 	}
 
 	// A project's static/ directory is copied verbatim into the site root, so
@@ -367,7 +366,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// From here on only the pages that changed cost anything.
 	reused, keys, engine := make([]*pageRecord, len(flatPages)), make([]string, len(flatPages)), ""
 	if g.recordsPages() {
-		engine = engineIdentity()
+		engine = g.engine()
 		key, err := g.siteKey(engine, flatPages, branding.favicon, branding.logo, branding.cover, shared.stylesheet, shared.script, contentsScript, hasSitemap)
 		if err != nil {
 			return fmt.Errorf("failed to describe the site: %w", err)
@@ -436,7 +435,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		page := flatPages[i]
 		if reused[i] != nil {
 			pageHashes[i] = reused[i].Page
-			return assets.writePage(page.Filename, reused[i].html)
+			return nil
 		}
 		pageContent := extracted[i]
 		// Formulas are left out of the search index: KaTeX markup is the
@@ -732,12 +731,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				records.Pages = append(records.Pages, pageRecord{File: page.Filename, Key: keys[i], Page: pageHashes[i], Images: images,
 					Math: math.classes[i], From: from[i], To: from[i] + len(parts[i].json)})
 			}
-			data, err := json.Marshal(records)
-			if err != nil {
-				return fmt.Errorf("failed to marshal page records: %w", err)
-			}
-			if err := assets.writeFile(filepath.Join(outputDir, pageRecordFile), data); err != nil {
-				return fmt.Errorf("failed to write %s: %w", pageRecordFile, err)
+			if err := g.keepRecords(assets, records); err != nil {
+				return err
 			}
 		}
 	}

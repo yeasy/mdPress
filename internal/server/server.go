@@ -38,6 +38,7 @@ const (
 	msgTypeBuildErr       = "build-error"
 	shutdownTimeout       = 5 * time.Second
 	debounceInterval      = 500 * time.Millisecond
+	oneFileInterval       = 150 * time.Millisecond // While a single file changes; see quietTime.
 	fileWatcherInterval   = 1 * time.Second
 	browserOpenDelay      = 500 * time.Millisecond
 	browserOpenTimeout    = 10 * time.Second
@@ -156,6 +157,10 @@ type Server struct {
 	// least one change other than a stylesheet, so the browser needs a full
 	// reload rather than a CSS hot-swap. Guarded by debounceMu.
 	pendingFullReload bool
+	// pendingFile is the first file that changed in the window, and
+	// pendingFiles is set once there is another. Guarded by debounceMu.
+	pendingFile  string
+	pendingFiles bool
 
 	// watchedDirs remembers every directory added to the fsnotify watcher.
 	// A removed path can no longer be stat'ed, so this is how a Remove or
@@ -884,12 +889,30 @@ func (s *Server) stopDebounceTimer() {
 }
 
 // debouncedRebuild resets the debounce timer and schedules a rebuild after
-// debounceInterval. triggerFile is the file that changed (used for logging).
+// quietTime. triggerFile is the file that changed (used for logging).
 // ext is the lowercased file extension of the trigger (e.g. ".css", ".md", or
 // "" for a directory). Only when every change in the window is a stylesheet is
 // a CSS-only update sent; any other change makes it a full page reload.
 func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) {
-	s.scheduleRebuild(ctx, triggerFile, ext, debounceInterval)
+	s.scheduleRebuild(ctx, triggerFile, ext, s.quietTime(triggerFile))
+}
+
+// quietTime is how long nothing may change before a rebuild. Somebody who saves
+// a chapter is waiting for the page. A checkout or a sync touches many files,
+// and an editor may take a file away before it puts the new one there: those
+// get more time, or the preview shows a book that is half changed.
+func (s *Server) quietTime(file string) time.Duration {
+	s.debounceMu.Lock()
+	defer s.debounceMu.Unlock()
+	if s.debounceTimer == nil {
+		s.pendingFile, s.pendingFiles = file, false
+	} else if s.pendingFile != file {
+		s.pendingFiles = true
+	}
+	if info, err := os.Stat(file); s.pendingFiles || err != nil || !info.Mode().IsRegular() {
+		return debounceInterval
+	}
+	return oneFileInterval
 }
 
 func (s *Server) scheduleRebuild(ctx context.Context, triggerFile, ext string, delay time.Duration) {
@@ -1231,7 +1254,8 @@ func (s *Server) watchFilesPolling(ctx context.Context, lastModTimes map[string]
 			changed, changedFile := s.checkForChanges(lastModTimes)
 			if changed {
 				ext := strings.ToLower(filepath.Ext(changedFile))
-				s.debouncedRebuild(ctx, changedFile, ext)
+				// Others may have changed with it.
+				s.scheduleRebuild(ctx, changedFile, ext, debounceInterval)
 			}
 		}
 	}

@@ -44,7 +44,9 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 					cfg.Book.Language = planned.Book.Language
 				}
 				var err error
-				if root, err = buildSiteForServe(ctx, cfg, shared.Trust, siteDir, logger, editable); err != nil {
+				// Its pages get their links to the other languages later,
+				// so none is taken over from the preview before.
+				if root, err = buildSiteForServe(ctx, cfg, Resources{Trust: shared.Trust}, siteDir, logger, editable); err != nil {
 					return err
 				}
 				return root.below(outputDir, siteDir)
@@ -52,7 +54,7 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 			return root, err
 		}
 	}
-	return buildSiteForServe(ctx, cfg, shared.Trust, outputDir, logger, editable)
+	return buildSiteForServe(ctx, cfg, shared, outputDir, logger, editable)
 }
 
 // StandaloneRender renders the single-file standalone.html the preview offers
@@ -96,12 +98,12 @@ type PreviewPages map[string]string
 // the whole book on every save even though the site itself does not need it.
 // It is returned as a function instead, so the caller can produce it off the
 // save-to-reload path.
-func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, trust TrustPolicy, outputDir string, logger *slog.Logger, editable bool) (PreviewBuild, error) {
+func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resources, outputDir string, logger *slog.Logger, editable bool) (PreviewBuild, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, trust, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, shared.Trust, logger)
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to create build orchestrator: %w", err)
 	}
@@ -115,7 +117,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, trust TrustP
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true})
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.Pages})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}
