@@ -32,7 +32,9 @@ try{if(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))[['theme','s
 {{if not .ReadingPreview}}try{var s=localStorage.getItem('mdpress-spacing');if(s==='compact'||s==='relaxed')d.setAttribute('data-spacing',s)}catch(e){}
 /* The size of the text, before the first of it shows. */
 try{var z=localStorage.getItem('mdpress-text-size');if(/^(90|1[1-4]0)$/.test(z))d.setAttribute('data-text-size',z)}catch(e){}
-{{end}}/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
+{{end}}/* On a touch screen a button follows each link to a chapter. Its room is kept until the page's script adds it. */
+d.setAttribute('data-previews-wait','');addEventListener('load',function(){d.removeAttribute('data-previews-wait')});
+/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
 try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttribute('data-pages-wait','');setTimeout(function(){d.removeAttribute('data-pages-wait')},2000)}}catch(e){}})();
 </script>{{end}}
 {{with .StructuredData}}{{safeHTML .}}

@@ -959,9 +959,16 @@
     if (Math.abs(content.scrollLeft - near * step) < 2 && near === spread) return;
     go(near);
   }
+  // The window gives the focus back to what had it. The reader may have turned
+  // on since, and comes back to the pages that were open.
+  var left = null;
+  function onLeave() { left = document.activeElement; }
+  function onReturn() { setTimeout(function() { left = null; }); }
+
   function onFocus(e) {
     if (!active || !content.contains(e.target)) return;
     if (e.target.closest(editing)) { later(); return; }
+    if (e.target === left) return;
     // A passage that is partly on these pages is in view.
     var shown = Array.from(e.target.getClientRects()).some(function(box) { return Math.floor(pageAt(box) / 2) === spread; });
     if (!shown) go(spreadAt(e.target));
@@ -979,6 +986,8 @@
     content.addEventListener('touchcancel', onTouchEnd);
     content.addEventListener('scroll', onScroll);
     content.addEventListener('focusin', onFocus);
+    window.addEventListener('blur', onLeave);
+    window.addEventListener('focus', onReturn);
     content.addEventListener('load', later, true);
     document.addEventListener('mdpress-typography', function() { if (wanted) layout(); });
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);

@@ -112,6 +112,16 @@ func namespaceIDs(root *html.Node, canonical string) {
 					}
 					continue
 				}
+				if a.Key == "aria-labelledby" || a.Key == "aria-describedby" {
+					ids := strings.Fields(a.Val)
+					for j, id := range ids {
+						if to, ok := renamed[id]; ok {
+							ids[j] = to
+						}
+					}
+					n.Attr[i].Val = strings.Join(ids, " ")
+					continue
+				}
 				n.Attr[i].Val = rewriteURLs(a.Val)
 			}
 		}

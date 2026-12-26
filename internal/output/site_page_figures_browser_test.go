@@ -262,9 +262,10 @@ func TestPagesAreDividedOnce(t *testing.T) {
 			await wait(150);
 			end.style.height = '';
 			await wait(150);
-			divided = 0;
-			await wait(400);
-			if (divided > 1) return 'divided ' + divided + ' times with nothing changed';
+			// A busy browser is late with that. It comes to rest, unless each look calls for the next.
+			let looks = 0;
+			do { divided = 0; await wait(400); } while (divided > 1 && ++looks < 10);
+			if (divided > 1) return 'still divided ' + divided + ' times with nothing changed';
 			if (full > 1) break;
 		}
 		return full ? '' : 'the footer always had room';

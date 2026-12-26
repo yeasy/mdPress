@@ -63,7 +63,7 @@ func License() []byte { return license }
 
 const (
 	// cacheVersion invalidates cached diagrams when post-processing changes.
-	cacheVersion = "mermaid-v1"
+	cacheVersion = "mermaid-v2"
 	// defaultDiagramTimeout caps one diagram so a pathological source cannot
 	// hang a build whose context has no deadline.
 	defaultDiagramTimeout = 30 * time.Second

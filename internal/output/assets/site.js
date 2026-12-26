@@ -2742,7 +2742,7 @@
       }
     }
     // n and N walk the matches, as in a pager.
-    function showSearchMatch(index, scroll) {
+    function showSearchMatch(index, scroll, atOnce) {
       var range = searchMatches[index];
       if (!range) return;
       mdpress.reveal(range.startContainer);
@@ -2754,7 +2754,7 @@
       var top = document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0;
       if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top + box.height / 4 < top)) {
         var way = box.top - window.innerHeight * 0.35;
-        window.scrollBy({ top: way, behavior: scrollMotion(way) });
+        window.scrollBy({ top: way, behavior: atOnce ? 'instant' : scrollMotion(way) });
       }
     }
     window.__mdpressSearchMatch = function(step) {
@@ -2797,9 +2797,18 @@
       CSS.highlights.set('mdpress-search', highlight);
       searchMatches = ranges;
       // The jump lands on the section's heading. When the match sits further
-      // down than the screen shows, go to the match itself.
-      if (foundAtTarget) setTimeout(function() {
-        if (searchMatches === ranges) showSearchMatch(0, true);
+      // down than the screen shows, go to the match itself, in the same step.
+      if (!foundAtTarget) return;
+      if (!pages.active && location.hash) target.scrollIntoView({ behavior: 'instant', block: 'start' });
+      showSearchMatch(0, true, true);
+      // What arrives late, such as a font, can move the match. Go after it
+      // unless the reader has gone on.
+      var stay = true, inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+      function leave() { stay = false; }
+      inputs.forEach(function(type) { document.addEventListener(type, leave, { capture: true, passive: true }); });
+      setTimeout(function() {
+        inputs.forEach(function(type) { document.removeEventListener(type, leave, true); });
+        if (stay && searchMatches === ranges) showSearchMatch(0, true, true);
       }, 350);
     }
     document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });
@@ -2817,28 +2826,23 @@
         if (!content) return;
         var target = location.hash ? hashTarget(location.hash) : content;
         if (!target) return;
+        // Let the next Tab continue from the section the reader selected. The
+        // focus turns two pages to its heading, so the match comes after it.
+        if (document.activeElement === document.body || document.activeElement === headerSearchBtn) {
+          if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+        }
         markSearchMatches(query, content, target);
         var notice = document.createElement('span');
         notice.className = 'search-jump-notice';
         notice.textContent = __ui.searchMatched.replace('%s', query);
         notice.setAttribute('role', 'status');
-        var observer = new IntersectionObserver(function(entries) {
-          if (!entries[0].isIntersecting || !target.isConnected) return;
-          observer.disconnect();
-          // Let the next Tab continue from the passage the reader selected.
-          if (document.activeElement === document.body || document.activeElement === headerSearchBtn) {
-            if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
-            target.focus({ preventScroll: true });
-          }
-          var host = chapterLocation?.getClientRects().length ? chapterLocation : document.querySelector('.page-breadcrumb');
-          if (host) {
-            host.querySelector('.search-jump-notice')?.remove();
-            host.appendChild(notice);
-          }
-          setTimeout(function() { notice.remove(); }, 2400);
-        });
-        observer.observe(target);
-        setTimeout(function() { observer.disconnect(); }, 3000);
+        var host = chapterLocation?.getClientRects().length ? chapterLocation : document.querySelector('.page-breadcrumb');
+        if (host) {
+          host.querySelector('.search-jump-notice')?.remove();
+          host.appendChild(notice);
+        }
+        setTimeout(function() { notice.remove(); }, 2400);
       } catch (e) {}
     }
 

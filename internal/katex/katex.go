@@ -29,7 +29,7 @@ const Version = "0.19.1"
 // Typeset formulas are cached under it across mdPress updates, so raise it
 // whenever the same formula comes out differently; TestOutputVersion fails
 // when that happens.
-const OutputVersion = "1"
+const OutputVersion = "2"
 
 //go:embed assets
 var assets embed.FS
