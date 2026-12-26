@@ -41,9 +41,7 @@ final class FolderSession: ObservableObject {
     @Published private(set) var isIndexing = false
     @Published private(set) var document: Document = .none
     @Published private(set) var selected: FolderProjectItem? {
-        didSet {
-            if selected?.id != oldValue?.id { selectedRevision = selected.flatMap(currentRevision(of:)) }
-        }
+        didSet { selectedRevision = selected.flatMap(currentRevision(of:)) }
     }
     /// The open file as last read or written, to find it again after a move.
     private var selectedRevision: ReaderSourceMonitor.Revision?
@@ -97,6 +95,7 @@ final class FolderSession: ObservableObject {
     private let save: (FolderResumeState) -> Void
     private let executable: URL
     private let recovery: MarkdownDraftRecovery
+    private var keptInlineFiles = Set<String>()
     private var parkedDrafts: [String: ChapterDraft] = [:]
     private var pendingRecovery: [String: MarkdownDraft] = [:]
     private var recoveryTask: Task<Void, Never>?
@@ -222,8 +221,8 @@ final class FolderSession: ObservableObject {
 
     func restoreFile() {
         if let selected {
-            if case .none = document, markdownDraft?.isDirty != true,
-               markdownDraft == nil || recovery.hasOwnDraft(selected.id) {
+            if case .none = document, selectedRevision != currentRevision(of: selected) ||
+               (markdownDraft?.isDirty != true && (markdownDraft == nil || recovery.hasOwnDraft(selected.id))) {
                 openFile(selected)
             }
             return
@@ -526,6 +525,7 @@ final class FolderSession: ObservableObject {
         guard let snapshot, let url = snapshot.fileURL(for: file) else { throw MarkdownDraft.Issue.changedOnDisk }
         let revision = try draft.save(to: url, replacing: reviewed)
         if selected?.id == file, let revision { selectedRevision = revision }
+        keptInlineFiles.remove(file)
         pendingRecovery[file] = nil
         do { try recovery.remove(file) }
         catch { pendingRecovery[file] = draft }
@@ -811,10 +811,22 @@ final class FolderSession: ObservableObject {
         LocalHistory.keepBeforeLosing(text, of: root.appendingPathComponent(file), origin: origin)
     }
 
+    /// Inline edits can leave a newer draft beside a clean, hidden source editor.
+    /// A pending undo, however, supersedes the old recovery file until it is removed.
+    private func pendingDraft(_ file: String) -> MarkdownDraft? {
+        if selected?.id == file, let draft = markdownDraft, draft.isDirty { return draft }
+        return parkedDrafts[file]?.draft ?? pendingRecovery[file]
+    }
+
+    private func unsavedDraft(_ file: String) -> MarkdownDraft? {
+        if let pending = pendingDraft(file) { return pending.isDirty ? pending : nil }
+        return recovery.loadOwn(file)
+    }
+
     /// The text of a Markdown file as mdPress shows it, unsaved changes included.
     func currentText(of file: String) -> String? {
-        if selected?.id == file, let draft = markdownDraft { return draft.text }
-        return (parkedDrafts[file]?.draft ?? recovery.loadOwn(file) ?? readSource(file))?.text
+        if let draft = unsavedDraft(file) { return draft.text }
+        return readSource(file)?.text
     }
 
     /// Puts an earlier version back into the file. What it replaces, saved or
@@ -829,23 +841,25 @@ final class FolderSession: ObservableObject {
         }
         do {
             var contents = try MarkdownDraft(contentsOf: url)
-            let draft = isOpen ? markdownDraft : parkedDrafts[file]?.draft ?? recovery.loadOwn(file)
-            if let draft, draft.isDirty, !draft.matchesDisk(contents),
-               !keepBeforeLosing(draft.text, of: file, origin: .discarded) { return false }
+            if let draft = unsavedDraft(file) {
+                guard let history = LocalHistory.shared, try history.keepDraftForRestore(draft.text, of: url) else { return false }
+            } else if pendingDraft(file) == nil && recovery.hasOwnDraft(file) {
+                // An unreadable recovery file may hold the writer's only copy.
+                return false
+            }
             guard keepBeforeLosing(contents.text, of: file, origin: .restored) else { return false }
             contents.text = text
             let revision = try contents.save(to: url)
             let restored = try MarkdownDraft(contentsOf: url)
             parkedDrafts[file] = parkedDrafts[file].map { ChapterDraft(draft: nil, source: $0.source) }
+            keptInlineFiles.remove(file)
             pendingRecovery[file] = nil
             pausedAutosaveFiles.remove(file)
             // The file is restored by now; a draft that can't be removed is tried again later.
             do { try recovery.remove(file) }
             catch { pendingRecovery[file] = restored }
             if isOpen, markdownDraft != nil {
-                // The draft was kept above; the reload only shows the new text.
-                markdownDraft = restored
-                _ = reloadFromDisk(restored, file: file, discardDraft: true)
+                _ = reloadFromDisk(restored, file: file, discardDraft: false)
             } else if isOpen, let selected {
                 openFile(selected, rendered: true)
             }
@@ -962,12 +976,28 @@ final class FolderSession: ObservableObject {
             reportUnsynchronizedEditor()
             return false
         }
-        return saveAutomatically()
+        return saveAutomatically() && flushRecovery()
+    }
+
+    /// Include a draft kept in the reader in Save All, even for a chapter whose
+    /// source was never opened. The writer has already chosen to keep it on close.
+    func keptInlineDraft(_ file: String) {
+        pendingRecovery[file] = nil
+        keptInlineFiles.insert(file)
+        if !openChapters.contains(where: { $0.id == file }) {
+            openChapters.append(snapshot?.item(at: file) ?? .missingDraft(at: file))
+            saveOpenChapters()
+        } else {
+            objectWillChange.send()
+        }
     }
 
     func isChapterDirty(_ file: String) -> Bool {
-        if selected?.id == file, let draft = markdownDraft { return draft.isDirty }
-        if let parked = parkedDrafts[file] { return parked.draft?.isDirty == true }
+        if let draft = pendingDraft(file) { return draft.isDirty }
+        if keptInlineFiles.contains(file) { return true }
+        // A passage still being edited has its own close prompt. Its recovery
+        // file must not be mistaken for a second edit in the hidden source tab.
+        if selected?.id == file && markdownDraft != nil || parkedDrafts[file] != nil { return false }
         return recovery.hasOwnDraft(file)
     }
 
@@ -979,6 +1009,7 @@ final class FolderSession: ObservableObject {
         guard !isComposingMarkdown, openChapters.contains(where: { $0.id == chapter.id }) else { return }
         let active = selected?.id == chapter.id
         guard resolveClosingChapter(chapter, active: active) else { return }
+        keptInlineFiles.remove(chapter.id)
         pausedAutosaveFiles.remove(chapter.id)
         parkedDrafts[chapter.id] = nil
         // Looked up only now: the save alert runs a nested event loop, and a
@@ -1011,7 +1042,7 @@ final class FolderSession: ObservableObject {
         guard !isComposingMarkdown else { return false }
         if approvedToClose { return true }
         _ = saveAutomatically()
-        let changed = openChapters.filter { isChapterDirty($0.id) }
+        let changed = openChapters.filter { !keptInlineFiles.contains($0.id) && isChapterDirty($0.id) }
         guard !changed.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = words("Save changes before closing?", "关闭前保存修改？")
@@ -1045,8 +1076,8 @@ final class FolderSession: ObservableObject {
         switch alert.runModal() {
         case .alertFirstButtonReturn: return saveChapter(chapter, active: active)
         case .alertThirdButtonReturn:
-            let draft = active ? markdownDraft : parkedDrafts[chapter.id]?.draft ?? recovery.loadOwn(chapter.id)
-            if let draft, !keepBeforeLosing(draft.text, of: chapter.id, origin: .discarded) { return false }
+            guard let draft = unsavedDraft(chapter.id),
+                  keepBeforeLosing(draft.text, of: chapter.id, origin: .discarded) else { return false }
             do {
                 try recovery.remove(chapter.id)
                 pendingRecovery[chapter.id] = nil
@@ -1060,11 +1091,15 @@ final class FolderSession: ObservableObject {
     }
 
     private func saveChapter(_ chapter: FolderProjectItem, active: Bool) -> Bool {
-        if active, markdownDraft != nil { return saveMarkdown() }
-        guard var draft = parkedDrafts[chapter.id]?.draft ?? recovery.load(chapter.id) else { return false }
+        if active, hasActiveChanges { return saveMarkdown() }
+        guard var draft = unsavedDraft(chapter.id) else { return false }
         do {
             try saveDraft(&draft, at: chapter.id)
-            parkedDrafts[chapter.id] = ChapterDraft(draft: nil, source: parkedDrafts[chapter.id]?.source ?? false)
+            if active, markdownDraft != nil {
+                _ = reloadFromDisk(draft, file: chapter.id, discardDraft: false)
+            } else {
+                parkedDrafts[chapter.id] = ChapterDraft(draft: nil, source: parkedDrafts[chapter.id]?.source ?? false)
+            }
             pausedAutosaveFiles.remove(chapter.id)
             return true
         } catch {
@@ -1195,7 +1230,8 @@ final class FolderSession: ObservableObject {
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, let draft = markdownDraft, !rendered,
+        // A hidden editor may have missed a change while another chapter was watched.
+        if selected?.id == item.id, let draft = markdownDraft, !rendered, selectedRevision == currentRevision(of: item),
            draft.isDirty || !recovery.hasOwnDraft(item.id) {
             if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
@@ -1274,6 +1310,7 @@ final class FolderSession: ObservableObject {
                         switch result {
                         case .success(let recovered):
                             let draft = recovered.draft
+                            keptInlineFiles.remove(item.id)
                             usesNativeMarkdownEditor = !draft.supportsLivePreview
                             showsMarkdownSource = usesNativeMarkdownEditor || (sourceMode ?? previous?.source ?? false)
                             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
@@ -1438,6 +1475,8 @@ final class FolderSession: ObservableObject {
     func close() {
         stopAutosaveTimer()
         _ = saveAutomatically()
+        onMarkdownSaved = nil
+        onAutomaticSave = nil
         sourceRefreshTask?.cancel()
         flushRecovery()
         caretSaveTask?.cancel()

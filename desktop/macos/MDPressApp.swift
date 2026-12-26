@@ -310,7 +310,6 @@ private final class Workspace: ObservableObject {
             openingIdentity = source
             openStandalone(epubURL: source, epubPosition: position)
         case .project(let project):
-            recoveryOwner = MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: false)
             openManuscript(project.root, selecting: project.file, restoring: project, asDuplicate: true)
         case .sample(let sample, let position): openSampleHere(sample, position: position)
         }
@@ -470,7 +469,7 @@ private final class Workspace: ObservableObject {
     }()
     /// Opens a passage the Book Assistant found in the book open in another tab.
     var revealInOtherBook: ((UUID, BookPassageIndex.Match) -> Bool)?
-    @Published var readerNoteDraft: ReaderNote?
+    @Published var readerNoteDraft: ReaderNoteDraft?
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
     @Published private(set) var hasOpenedKnowledgeMap = false
@@ -495,6 +494,8 @@ private final class Workspace: ObservableObject {
     private let bookmarkStore = ReaderBookmarks()
     private let readerNoteStore = ReaderNotes()
     private var openReaderNoteStore: ReaderNotes?
+    private static let noteChanges = PassthroughSubject<(book: FolderIdentity, notes: [ReaderNote]), Never>()
+    private var noteSubscription: AnyCancellable?
     private var openBookBookmarkStore: ReaderBookmarks?
     private var bookmarkFeedbackTimer: Task<Void, Never>?
     private var knowledgeMapTask: Task<Void, Never>?
@@ -529,7 +530,7 @@ private final class Workspace: ObservableObject {
     let epubActions = EPUBReaderActions()
     let standaloneActions = StandaloneReaderActions()
     private(set) var inlineEdits: ReaderInlineEditSession?
-    private var recoveryOwner = MarkdownDraftRecovery.Owner()
+    private var recoveryOwner: MarkdownDraftRecovery.Owner?
     private let sourceMonitor = ReaderSourceMonitor()
     private let projectMonitor = ProjectTreeMonitor()
     private var watchedSource: URL?
@@ -881,7 +882,10 @@ private final class Workspace: ObservableObject {
             guard self.folder === folder, folder.hasUnsavedMarkdown else { return }
             let wasReading = projectView == .reading
             if folder.saveAllMarkdown() {
-                if wasReading, preview == nil { prepareProjectBook(folder) }
+                if wasReading {
+                    if preview == nil { prepareProjectBook(folder) }
+                    else { refreshInlinePreview() }
+                }
             } else if !showsFileDocument {
                 revealProjectSidebar()
                 if let dirty = folder.openChapters.first(where: { folder.isChapterDirty($0.id) }) {
@@ -930,6 +934,7 @@ private final class Workspace: ObservableObject {
             defer { isChangingProjectView = false }
             if !showsKnowledgeMap, !(await saveCurrentPosition()) { return }
             guard folder?.isComposingMarkdown != true else { return }
+            if showsFileDocument { checkWatchedSource() }
             let rebuild = self.preview == nil || previewNeedsRefresh ? folder : nil
             guard self.preview == preview || rebuild != nil else { return }
             if !fromHistory, let readingPosition, !readingPosition.isSameLocation(as: position) {
@@ -1372,9 +1377,15 @@ private final class Workspace: ObservableObject {
 
     private func sourceChangedExternally(_ url: URL, revision: ReaderSourceMonitor.Revision?) {
         guard observedSource?.standardizedFileURL == url else { return }
-        if showsFileDocument, let folder, folder.selected?.kind == .markdown {
+        // The editor and the rendered book can both hold this chapter, even
+        // though only one is visible. The project monitor skips this path.
+        if let folder, let item = folder.selected, item.kind == .markdown,
+           folder.root.appendingPathComponent(item.relativePath).standardizedFileURL == url {
             folder.fileDidChangeExternally(url)
-            return
+            if showsFileDocument {
+                invalidateProjectBook()
+                return
+            }
         }
         let before = externalChanges[url]?.before ?? sourceText
         externalChanges[url] = SourceChange(source: url, revision: revision, before: before, after: nil)
@@ -1660,11 +1671,11 @@ private final class Workspace: ObservableObject {
                 showBookmarkFeedback(words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。"), isError: true)
                 return
             }
-            let existing = readerNotes.first { $0.target.matches(target) }
+            guard let draft = noteDraft(for: target) else { return }
             if addNote {
-                readerNoteDraft = existing ?? ReaderNote(target: target)
-            } else if existing == nil {
-                _ = saveReaderNote(ReaderNote(target: target), text: "")
+                readerNoteDraft = draft
+            } else if draft.original == nil {
+                _ = saveReaderNote(draft, text: "")
             } else {
                 showBookmarkFeedback(words("This passage is already highlighted.", "这段文字已有高亮。"))
             }
@@ -1694,11 +1705,8 @@ private final class Workspace: ObservableObject {
                                            "请在同一段落或列表项中选中文字，再保存笔记。"), isError: true)
                 return
             }
-            if let existing = readerNotes.first(where: { $0.target.matches(target) }) {
-                _ = saveReaderNote(existing, text: existing.body.isEmpty ? body : existing.body + "\n\n" + body)
-            } else {
-                _ = saveReaderNote(ReaderNote(target: target), text: body)
-            }
+            guard let draft = noteDraft(for: target) else { return }
+            guard saveReaderNote(draft, text: draft.body.isEmpty ? body : draft.body + "\n\n" + body) == nil else { return }
             showsReaderNotes = true
             showsBookmarks = false
             showsBookAssistant = false
@@ -1707,22 +1715,38 @@ private final class Workspace: ObservableObject {
     }
 
     func editReaderNote(_ note: ReaderNote) {
-        guard canUseBookmarks else { return }
-        readerNoteDraft = note
+        guard canUseBookmarks, let draft = noteDraft(for: note.target) else { return }
+        readerNoteDraft = draft
     }
 
-    func saveReaderNote(_ original: ReaderNote, text: String) -> Bool {
-        guard let manuscript, let store = openReaderNoteStore else { return false }
-        var note = original
-        note.body = text
-        note.updatedAt = Date()
+    private func noteDraft(for target: ReaderNoteTarget) -> ReaderNoteDraft? {
+        guard refreshReaderNotes() else { return nil }
+        return ReaderNoteDraft(target: target, original: readerNotes.first { $0.target.matches(target) })
+    }
+
+    private func publishReaderNotes(_ notes: [ReaderNote], in manuscript: URL) {
+        readerNotes = notes
+        if let book = try? readerFolderIdentity(manuscript) { Self.noteChanges.send((book, notes)) }
+    }
+
+    /// Keep the sheet's original version and the writer's text intact on conflict.
+    func saveReaderNote(_ draft: ReaderNoteDraft, text: String) -> String? {
+        let failure = words("Couldn’t save this annotation. Please try again.", "无法保存标记，请重试。")
+        guard let manuscript, let store = openReaderNoteStore else { return failure }
         do {
-            readerNotes = try store.save(note, for: manuscript)
+            let saved = try store.save(draft.note(with: text), for: manuscript, replacing: draft.original)
+            publishReaderNotes(saved, in: manuscript)
             showBookmarkFeedback(text.isEmpty ? words("Highlight saved", "已保存高亮") : words("Note saved", "已保存笔记"))
-            return true
+            return nil
+        } catch is ReaderNotes.Conflict {
+            refreshReaderNotes()
+            let message = words("This annotation changed elsewhere. Copy your text and reopen the note to review the latest version.",
+                                "这处标记已在别处变更。请复制你写的内容，再打开笔记查看最新版本。")
+            showBookmarkFeedback(message, isError: true)
+            return message
         } catch {
-            showBookmarkFeedback(words("Couldn’t save this annotation. Please try again.", "无法保存标记，请重试。"), isError: true)
-            return false
+            showBookmarkFeedback(failure, isError: true)
+            return failure
         }
     }
 
@@ -1760,8 +1784,13 @@ private final class Workspace: ObservableObject {
     func removeReaderNote(_ note: ReaderNote) {
         guard canUseBookmarks, let manuscript, let store = openReaderNoteStore else { return }
         do {
-            readerNotes = try store.remove(note.id, from: manuscript)
+            let saved = try store.remove(note, from: manuscript)
+            publishReaderNotes(saved, in: manuscript)
             showBookmarkFeedback(words("Annotation removed", "已删除标记"))
+        } catch is ReaderNotes.Conflict {
+            refreshReaderNotes()
+            showBookmarkFeedback(words("This annotation changed elsewhere. Review it before deleting.",
+                                       "这处标记已在别处变更，请查看后再删除。"), isError: true)
         } catch {
             showBookmarkFeedback(words("Couldn’t remove this annotation. Please try again.", "无法删除标记，请重试。"), isError: true)
         }
@@ -1798,12 +1827,12 @@ private final class Workspace: ObservableObject {
     }
 
     func exportReaderNotes() {
-        guard canUseBookmarks, let map = readerNotesMap else { return }
+        guard canUseBookmarks, let title = readerNotesMap?.title else { return }
         let panel = NSSavePanel()
         panel.title = words("Export Reading Notes", "导出阅读笔记")
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-        panel.nameFieldStringValue = "\(map.title)\(words("-notes", "-笔记")).md"
-        guard panel.runModal() == .OK, let file = panel.url else { return }
+        panel.nameFieldStringValue = "\(title)\(words("-notes", "-笔记")).md"
+        guard panel.runModal() == .OK, let file = panel.url, refreshReaderNotes(), let map = readerNotesMap else { return }
         do {
             try map.markdown.write(to: file, atomically: true, encoding: .utf8)
             showBookmarkFeedback(words("Reading notes exported", "已导出阅读笔记"))
@@ -2669,9 +2698,12 @@ private final class Workspace: ObservableObject {
                                           in: window)
             guard preview == before else { throw CancellationError() }
         }
+        // Reloading the same project keeps its own drafts, even in a duplicate tab.
+        // Changing books must release the old book's drafts for other windows.
+        let owner = manuscript == root && isDuplicatedProject == asDuplicate ? recoveryOwner : nil
         if manuscript != root { resetPublicationRoutes() }
         clearWorkspace(keepLocalShare: manuscript == root)
-        if isDuplicatedProject, !asDuplicate { recoveryOwner = MarkdownDraftRecovery.Owner() }
+        recoveryOwner = owner ?? MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: !asDuplicate)
         isDuplicatedProject = asDuplicate
 
         let bookmarksRelinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
@@ -2692,8 +2724,8 @@ private final class Workspace: ObservableObject {
             history.saveFolder(state, for: bookID)
         }
         self.folder = folder
-        folder.onMarkdownSaved = { [weak self] source, revision in
-            guard let self else { return }
+        folder.onMarkdownSaved = { [weak self, weak folder] source, revision in
+            guard let self, let folder, self.folder === folder else { return }
             acknowledgeSourceSave(source, revision: revision)
             if let relative = folder.snapshot?.relativePath(of: source) {
                 knowledgeBase.applyChanges(ProjectTreeMonitor.Change(paths: [relative], structural: false))
@@ -3204,6 +3236,7 @@ private final class Workspace: ObservableObject {
             defer { isChangingProjectView = false }
             if !showsKnowledgeMap, !(await folder.flushAutosave()) { return }
             guard self.folder === folder, !folder.isComposingMarkdown else { return }
+            checkWatchedSource()
             showsKnowledgeMap = false
             if preview == nil || previewNeedsRefresh {
                 prepareProjectBook(folder)
@@ -3428,6 +3461,7 @@ private final class Workspace: ObservableObject {
                                                   requestedSourceReload = externalChanges[source]
                                                   invalidateProjectBook()
                                               },
+                                              didKeepDraft: { [weak folder] in folder?.keptInlineDraft($0) },
                                               // A click may open the next passage at once.
                                               didFinish: { [weak self] in self?.refreshInlinePreview(after: .milliseconds(40)) }) { [weak self, weak folder] file, revision in
             guard let self, let folder, self.folder === folder else { return }
@@ -3497,7 +3531,9 @@ private final class Workspace: ObservableObject {
         folder?.close()
         projectMonitor.setRoot(nil)
         folderChanges = nil
+        folderReaderChanges = nil
         folder = nil
+        recoveryOwner = nil
         manuscriptIdentity = nil
         forgetsCurrentDocument = false
         projectSidebarState = FolderProjectView.SidebarState()
@@ -3544,6 +3580,7 @@ private final class Workspace: ObservableObject {
         bookAssistant.reset()
         knowledgeBase.detach()
         knowledgeBaseChanges = nil
+        noteSubscription = nil
         openReaderNoteStore = nil
     }
 
@@ -3735,11 +3772,30 @@ private final class Workspace: ObservableObject {
         return relinked
     }
 
+    @discardableResult
+    func refreshReaderNotes() -> Bool {
+        guard let manuscript, let store = openReaderNoteStore else { return false }
+        do {
+            let latest = try store.notes(for: manuscript)
+            if latest != readerNotes { readerNotes = latest }
+            return true
+        } catch {
+            showBookmarkFeedback(words("Couldn’t load this book’s reading notes.", "无法读取这本书的阅读笔记。"), isError: true)
+            return false
+        }
+    }
+
     private func loadReaderNotes(for manuscript: URL, remember: Bool, relinking recent: RecentBook?) -> Bool {
         let store = remember ? readerNoteStore : ReaderNotes(
             file: manuscript.deletingLastPathComponent().appendingPathComponent("ReaderNotes.json")
         )
         openReaderNoteStore = store
+        // Use the same identity as the notes file. Two paths can name one book.
+        let book = try? readerFolderIdentity(manuscript)
+        noteSubscription = Self.noteChanges.sink { [weak self] change in
+            guard book?.matches(change.book) == true, self?.readerNotes != change.notes else { return }
+            self?.readerNotes = change.notes
+        }
         var relinked = true
         if let recent {
             do {
@@ -3897,6 +3953,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         entry.value.workspace?.bookAssistant.refreshOpenBooks()
         if let workspace = entry.value.workspace { rememberActiveDocument(workspace) }
         entry.value.workspace?.checkWatchedSource()
+        entry.value.workspace?.refreshReaderNotes()
         entry.value.workspace?.folder?.refreshRecoverableDrafts()
         entry.value.workspace?.refreshInlinePreview()
         let otherTabs = window.tabGroup?.windows ?? []
@@ -6657,9 +6714,61 @@ extension Workspace {
             return await page(workspace).contains("Sixth paragraph 60")
         }
         try await wait("the restyled book to settle") { settled(workspace) }
+
+        // A duplicate tab sees new annotations immediately. A sheet already
+        // being edited keeps its original for the coordinated write check.
+        let other = Workspace()
+        other.manuscript = book
+        // Use the sample store beside this temporary book, never the user's notes.
+        _ = workspace.loadReaderNotes(for: book, remember: false, relinking: nil)
+        _ = other.loadReaderNotes(for: book, remember: false, relinking: nil)
+        let target = ReaderNoteTarget(position: ReadingPosition(chapter: "two.html"), source: "two.md",
+                                      quote: "Sixth paragraph 1.", before: "", after: "", paragraph: 0, start: 0)
+        let another = ReaderNoteTarget(position: target.position, source: target.source,
+                                       quote: "Sixth paragraph 2.", before: "", after: "", paragraph: 1, start: 0)
+        let new = workspace.noteDraft(for: target)!
+        precondition(workspace.saveReaderNote(workspace.noteDraft(for: another)!, text: "Other passage") == nil)
+        precondition(other.saveReaderNote(other.noteDraft(for: target)!, text: "First") == nil)
+        precondition(workspace.readerNotes.map(\.body) == ["First", "Other passage"] && workspace.readerNotes == other.readerNotes)
+        precondition(workspace.saveReaderNote(new, text: "Stale new note") != nil)
+        let editing = workspace.noteDraft(for: target)!
+        precondition(other.saveReaderNote(other.noteDraft(for: target)!, text: "Second") == nil)
+        precondition(workspace.saveReaderNote(editing, text: "Stale edit") != nil)
+        precondition(workspace.readerNotes.first?.body == "Second" && workspace.readerNotes == other.readerNotes)
+        workspace.removeReaderNote(workspace.readerNotes[0])
+        precondition(other.readerNotes.map(\.body) == ["Other passage"])
+        workspace.removeReaderNote(workspace.readerNotes[0])
+        precondition(other.readerNotes.isEmpty)
+        other.clearWorkspace()
+
+        // Both views have now held the same chapter. An external write in
+        // either view must be visible after switching to the other one.
+        func sourceReady(_ word: String) -> Bool {
+            guard let folder = workspace.folder else { return false }
+            return workspace.showsMarkdownSource && workspace.canShowProjectBook &&
+                (folder.usesNativeMarkdownEditor || folder.liveActions.isReady) &&
+                folder.markdownDraft?.text == text(word)
+        }
+        try await wait("the chapter source") { await workspace.readerActions.captureMarkdownSource() == "two.md" }
+        workspace.toggleMarkdownMode()
+        try await wait("the first source editor") { sourceReady("Sixth") }
+        workspace.showProjectBook()
+        try await wait("the chapter after editing") { await page(workspace).contains("Sixth paragraph 60") }
+        try text("Seventh").write(to: chapter, atomically: true, encoding: .utf8)
+        try await wait("an outside change while reading") { await page(workspace).contains("Seventh paragraph 60") }
+        workspace.toggleMarkdownMode()
+        try await wait("the newer chapter in the editor") { sourceReady("Seventh") }
+        try text("Eighth").write(to: chapter, atomically: true, encoding: .utf8)
+        try await wait("an outside change while editing") { sourceReady("Eighth") }
+        workspace.showProjectBook()
+        try await wait("the newer chapter back in the reader") { await page(workspace).contains("Eighth paragraph 60") }
         try files.removeItem(at: book.appendingPathComponent("book.yaml"))
         try files.removeItem(at: book.appendingPathComponent("look.css"))
+        let released = { [weak session = workspace.folder, weak owner = workspace.recoveryOwner] in
+            session == nil && owner == nil
+        }
         close(workspace)
+        try await wait("the closed book to release its drafts") { released() }
 
         // A book that no longer builds must not go on showing old pages.
         let config = book.appendingPathComponent("book.yaml")

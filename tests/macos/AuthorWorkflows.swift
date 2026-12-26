@@ -560,19 +560,25 @@ struct AuthorWorkflows {
             var draft = try MarkdownDraft(contentsOf: source.resolvingSymlinksInPath())
             draft.text = text
             try recovery.write(draft, for: first.id)
+            session.keptInlineDraft(first.id)
         }
 
+        try keepInlineDraft("Saved before opening the source")
+        precondition(session.selected == nil && session.hasUnsavedMarkdown)
+        precondition(session.saveAllMarkdown() && !recovery.hasOwnDraft(first.id))
         precondition(session.openFile(first))
-        try await waitForDraft(session, "First")
+        try await waitForDraft(session, "Saved before opening the source")
         precondition(session.openFile(second))
         try await waitForDraft(session, "Second")
         try keepInlineDraft("Parked chapter inline draft")
+        precondition(session.currentText(of: first.id) == "Parked chapter inline draft" && session.isChapterDirty(first.id))
         precondition(session.openFile(first, editing: true))
         try await waitForDraft(session, "Parked chapter inline draft")
         precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == "Parked chapter inline draft")
         precondition(session.saveMarkdown())
 
         try keepInlineDraft("Current chapter inline draft")
+        precondition(session.currentText(of: first.id) == "Current chapter inline draft" && session.hasUnsavedMarkdown)
         precondition(session.openFile(first, editing: true))
         try await waitForDraft(session, "Current chapter inline draft")
         precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == "Current chapter inline draft")
@@ -582,6 +588,36 @@ struct AuthorWorkflows {
         session.restoreFile()
         try await waitForDraft(session, "Inline draft recovered by restoring the file")
         precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == session.markdownDraft?.text)
+        precondition(session.saveMarkdown())
+
+        // A kept passage is newer than the clean editor left behind by the reader.
+        try keepInlineDraft("Keep this version")
+        precondition(session.currentText(of: first.id) == "Keep this version" && recovery.hasOwnDraft(first.id))
+        precondition(session.finishEditing(), "Do not ask a second time after Keep Draft")
+        let directory = root.appendingPathComponent("Inline history")
+        defer { LocalHistory.shared = nil }
+        LocalHistory.shared = LocalHistory(directory: directory, isEnabled: { false })
+        let unsafe = await session.restoreVersion("Earlier", of: first.id)
+        precondition(!unsafe && recovery.loadOwn(first.id)?.text == "Keep this version")
+        let history = LocalHistory(directory: directory, isEnabled: { true })
+        LocalHistory.shared = history
+        let restored = await session.restoreVersion("Earlier", of: first.id)
+        precondition(restored && session.markdownDraft?.text == "Earlier" && !recovery.hasOwnDraft(first.id))
+        precondition(history.versions(of: source).contains { history.text(of: $0) == "Keep this version" })
+        try keepInlineDraft("Kept for Save All")
+        precondition(session.saveAllMarkdown() && !session.hasUnsavedMarkdown)
+        let saved = try String(contentsOf: source, encoding: .utf8)
+        precondition(saved == "Kept for Save All" && session.markdownDraft?.text == saved)
+
+        // A return to a file which wasn't being watched must check its disk version.
+        try "From elsewhere".write(to: source, atomically: true, encoding: .utf8)
+        precondition(session.openFile(first, editing: true))
+        try await waitForDraft(session, "From elsewhere")
+        session.updateMarkdown("Don't drop this draft")
+        try "From elsewhere again".write(to: source, atomically: true, encoding: .utf8)
+        session.restoreFile()
+        try await waitForAutosave { session.hasDiskConflict }
+        precondition(session.markdownDraft?.text == "Don't drop this draft")
     }
 
     @MainActor

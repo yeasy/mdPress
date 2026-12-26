@@ -135,9 +135,13 @@ struct LocalHistoryTests {
             .max { $0.lastPathComponent < $1.lastPathComponent }!
         try Data("damaged".utf8).write(to: newest)
         precondition(history.versions(of: file).map { history.text(of: $0) != nil } == [false, true, true])
+        let verified = try history.keepDraftForRestore(String(repeating: "4", count: 300), of: file)
+        precondition(!verified, "The right filename is not proof that a draft can be recovered")
         clock.date += LocalHistory.lifetime + 200
         history.prune()
         precondition(texts(history, file).isEmpty)
+        let keptEmpty = try history.keepDraftForRestore("", of: file)
+        precondition(keptEmpty && texts(history, file) == [""], "An intentionally blank draft must also survive restore")
         try history.keep(Data("kept".utf8), of: file, origin: .external)
         try history.removeAll()
         precondition(history.versions(of: file).isEmpty)
