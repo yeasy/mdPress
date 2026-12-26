@@ -1029,7 +1029,7 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 		}
 		md = typstPlantUML(ctx, bc.Config, bc.Trust, md, bc.Logger)
 		md = typstMermaid(ctx, diagrams, md, MermaidScope(i, file), bc.Logger)
-		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
+		md = rewriteTypstImagePaths(md, chapterDir, bc.Config.BaseDir(), root, bc.Logger)
 		chapters = append(chapters, typst.Chapter{
 			File: file, Title: ch.Title, Markdown: md,
 			// The PDF numbers and nests headings as the book's other
@@ -1062,18 +1062,18 @@ func navHeadingNumbers(headings []renderer.NavHeading, numbers map[string]string
 // so an image is rewritten exactly when it will be rendered: examples inside
 // code blocks and code spans are left alone, and a destination's title, angle
 // brackets, escapes and percent-encoding are understood rather than taken as
-// part of the file name. Each local image is resolved relative to chapterDir
-// (see typst.BookImagePath) and rewritten to a root-relative path; one that is
+// part of the file name. Each local image is resolved relative to chapterDir,
+// then bookDir (see typst.BookImagePath) and rewritten to a root-relative path; one that is
 // missing or outside the root is replaced with its alt text, so a single
 // broken image does not abort the whole PDF build; the chapter pipeline has
 // reported it. Remote and data:
 // images are left for the Typst generator, which downloads or decodes them.
-func rewriteTypstImagePaths(md, chapterDir, root string, logger *slog.Logger) string {
+func rewriteTypstImagePaths(md, chapterDir, bookDir, root string, logger *slog.Logger) string {
 	if md == "" {
 		return md
 	}
 	return typst.RewriteImages(md, func(dest string) (string, bool) {
-		path, err := typst.BookImagePath(dest, chapterDir, root)
+		path, err := typst.BookImagePath(dest, chapterDir, bookDir, root)
 		if err != nil {
 			if logger != nil {
 				// The chapter pipeline has already reported a missing image

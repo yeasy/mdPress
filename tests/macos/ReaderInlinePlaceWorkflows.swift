@@ -13,6 +13,9 @@ struct ReaderInlinePlaceWorkflows {
         "1. **先看清修复改了什么**。用 `git show 5be71d0` 查看原修复的差异，分清哪些是修复本身，哪些是主干上的其他改动。如果两边代码相差太大，或修复牵连过多前置改动，就用 `git cherry-pick --abort` 放弃这次拣选，改为在旧版上实现等效修复。",
         "- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
         "团队把服务部署到Kubernetes集群，用Prometheus采集指标，再由Grafana展示趋势。告警经Alertmanager分派给值班工程师，处理完毕后在Jira补充记录，方便下次Review时查阅，也便于新人了解SLO与Error Budget的由来。",
+        // Two marks of punctuation side by side are closed up, and a long path breaks after a slash.
+        "**一成不变**（Nothing Changes）：选好版本后不再主动升级（也不修补），遇到必须修补的漏洞（或重大变更）时，才手动迁移到《升级指南》（第二版）。迁移前先核对账本（ledger）、钱包（wallet），再通知各个站点。",
+        "站点在欧洲的两次升级都须由合规负责人加签，避开 `sites/site-eu/release/calendar.yaml` 中的冻结时段，每次全站放量完成后至少观察两天，再按 `sites/site-apac/release/deploy.lock.yaml` 的记录继续推进到下一个站点。",
         "Plain English prose keeps its lines as well, with `inline code`, **bold words** and a [link](https://example.com/address) that the page shows without its address, over two lines or more.",
         "## 先修主干再向后移植",
         "![图](p.png)\n\n*图 2-5 同一处入账缺陷*",
@@ -21,6 +24,10 @@ struct ReaderInlinePlaceWorkflows {
         "必须移植的缺陷不能自行放弃，应交由对应的批准人决定，见图 2-5，再按灰度发布的办法逐步扩大范围，发现问题就立即停下来。[^1]",
         "按 <kbd>Ctrl</kbd> 与 <kbd>C</kbd> 停止运行，此时质量与能量满足 $E = mc^2$，这个公式与文字混排，前后的文字也应当留在原位不动。",
         "- [x] 已经完成的任务，见图 2-5",
+        // The text of an alert, below its marker and on the marker's own line.
+        "> [!NOTE]\n> 补丁分支只能够接收**已经合入主干**的修复，见图 2-5；从旧版分支直接修改的内容，下一个版本会丢失，读者很容易忽略这一点，所以每次拣选后都要核对来源。",
+        "> [!tip] 个人思考\n> 先修主干，再向后移植，顺序反过来就容易漏掉一边。",
+        "> [!WARNING] 冻结时段内不要放量，发现问题就立即停下来，再联系值班的工程师。",
         "```go\npackage main\n\nfunc main() {\n\tprintln(\"hello\", 42)\n}\n```",
     ]
 
@@ -204,6 +211,30 @@ struct ReaderInlinePlaceWorkflows {
             (try? await javascript(view, "return !!block.querySelector('.cm-content')?.innerText.includes('**无须新建发布分支**');")) as? Bool == true
         }
         try require(await actions.finishInlineEditing(), "Close the passage with open marks")
+
+        // A click on a picture enlarges it and opens no editor; Escape goes back.
+        let picture = try await javascript(view, """
+            const image = document.querySelector("#main-content img");
+            image.scrollIntoView({ block: "center", behavior: "instant" });
+            const box = image.getBoundingClientRect();
+            return [box.left + box.width / 2, box.top + box.height / 2];
+            """) as? [Double]
+        guard let picture else { throw Failure("Missing picture") }
+        click(picture, in: view, window: window)
+        try await wait("the picture on its own") {
+            (try? await javascript(view, "return !!document.querySelector('.picture-view[open] img')?.naturalWidth;")) as? Bool == true
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        try require(!actions.hasInlineEdit, "A click on a picture opened the editor")
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            view.window?.makeFirstResponder(view)
+            window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                              charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        }
+        try await wait("Escape to close the picture") {
+            (try? await javascript(view, "return !document.querySelector('.picture-view[open]');")) as? Bool == true
+        }
         return moves
     }
 

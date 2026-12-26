@@ -169,7 +169,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 	startBuiltLinks := func(t *testing.T, edit bool) (context.Context, string, string) {
 		t.Helper()
 		root := t.TempDir()
-		text := "# Chapter\n\n先看表 1-1，再谈 Lantern 的用法。\n\n*表1-1 示例数据*\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"
+		text := "# Chapter\n\n先看表 1-1，再谈 Lantern 的用法。\n\n数据如下。\n\n*表1-1 示例数据*\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"
 		writeTestFile(t, filepath.Join(root, "chapter.md"), text)
 		writeTestFile(t, filepath.Join(root, "GLOSSARY.md"), "# Glossary\n\n## Lantern\n\nA light to carry.\n")
 		writeTestFile(t, filepath.Join(root, "book.yaml"), "book:\n  title: Built links\n  language: zh-CN\nchapters:\n  - title: Chapter\n    file: chapter.md\n")

@@ -38,7 +38,7 @@ Line two
 
 You can also wrap Chinese or Japanese sentences over several lines of the source. No space appears where the lines meet, in every output format, when a line ends or the next one starts with a pause or stop such as ，or 。, or when a line of at least 30 Chinese characters runs on into the next. A shorter line, or one that is only a bold term, keeps the space that sets it apart from the next line. End it with a backslash to give it a line of its own.
 
-On web pages and in mdPress Desktop, Chinese lines end between words, so 数据 is never split over two lines. Paragraphs are justified: the breaks are chosen for the paragraph as a whole, and the space left in a line is spread between its characters. Where Chinese meets a Latin word or a number without a space, the page leaves a thin gap; copied text stays as you wrote it. See [Adjust Chinese line breaks and line length](../themes/custom-css.md#adjust-chinese-line-breaks-and-line-length).
+On web pages and in mdPress Desktop, Chinese lines end between words, so 数据 is never split over two lines. Paragraphs are justified: the breaks are chosen for the paragraph as a whole, and the space left in a line is spread between its characters. Where Chinese meets a Latin word or a number without a space, the page leaves a thin gap; copied text stays as you wrote it. See [Adjust Chinese line breaks and line length](../themes/custom-css.md#adjust-chinese-line-breaks-and-line-length). Two marks of punctuation side by side, such as `）：`, are closed up. On a phone the lines are left uneven instead: they hold too few characters to spread the space between. Table cells with more than a short label break between words too, so a table fits the page where it can.
 
 ### Emphasis and Strong Text
 
@@ -216,7 +216,7 @@ Set `style.code_theme` in `book.yaml` to choose a syntax theme, such as `github`
 
 ## Images
 
-Describe the image for a reader who cannot see it. This example looks for `images/setup.png` relative to the chapter file.
+Describe the image for a reader who cannot see it. This example looks for `images/setup.png` relative to the chapter file. If there is no such file, mdPress looks from the book's root folder, so books written for Docsify need no changes.
 
 ```markdown
 ![Setup screen with English selected](images/setup.png)
@@ -234,7 +234,7 @@ Markdown has no caption syntax of its own. Start the paragraph after an image, d
 
 Chinese books use `图 1` and `表 2` the same way.
 
-To refer to a numbered figure or table, just write “see Figure 1-2” in the text. In web output and the live preview, mdPress turns the mention into a link: select it to jump to the figure, or hover for about a second to preview the figure in place. A figure in another chapter works too, as long as only one caption in the book uses that number.
+To refer to a numbered figure or table, just write “see Figure 1-2” in the text. In web output and the live preview, mdPress turns the mention into a link: select it to jump to the figure, or hover for about a second to preview the figure in place. A figure in another chapter works too, as long as only one caption in the book uses that number. In the paragraph right before or after the figure the mention stays plain text, since the figure is already in view.
 
 ### Lazy Loading
 

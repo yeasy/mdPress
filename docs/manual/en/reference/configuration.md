@@ -34,7 +34,7 @@ written to. Use it before assuming a setting did not take effect.
 | `description` | string | Metadata for EPUB and HTML. |
 | `cover.image` | string | Path to the cover image. |
 | `cover.background` | string | Background color when no cover image is used. Light backgrounds (including `white` and named/`rgb()` colors) automatically get dark cover text. |
-| `favicon` | string | Site icon for the `site` format: a project-relative image path or an absolute URL. Empty keeps mdPress's built-in book emoji. |
+| `favicon` | string | Site icon for the `site` format: a project-relative image path or an absolute URL. When empty, see [the icon in the browser tab](#the-icon-in-the-browser-tab). |
 | `logo` | string | Image shown above the title in the site sidebar: a project-relative image path or an absolute URL. Empty shows no logo. |
 | `copyright` | string | Short notice rendered in each site page's footer, e.g. `© 2026 Acme Inc.`. Empty renders no notice. Also the EPUB's rights statement (`dc:rights`). |
 | `publisher` | string | EPUB publisher (`dc:publisher`). |
@@ -45,6 +45,16 @@ written to. Use it before assuming a setting did not take effect.
 For Chromium PDF output, `book.cover.image`, `book.cover.background` and a cover supplied by a plugin take precedence over artwork in the manuscript. Set `output.cover: false` to omit the cover page.
 
 Otherwise, if the first chapter is `README.md` in the book root, mdPress moves the first qualifying image to the cover page. The image must be a local PNG or JPEG. Its alt text must contain the word `cover` or `封面`. Use the filename `cover` or `封面` before the extension, or include the full book title in the alt text. If no image qualifies, mdPress generates a [title page in the selected theme](../themes/builtin-themes.md).
+
+### The icon in the browser tab
+
+Without a `favicon`, mdPress cuts a small square out of the cover, around its most colorful part. It takes the first of these:
+
+1. the cover in `cover.image`;
+2. a PNG, JPEG or SVG file named `cover` in the book's folder;
+3. the picture that the folder's `README.md` labels as the cover, by the same rule as for the PDF above.
+
+A book without a cover gets an emoji chosen by its title, so it stays the same as long as the title does. The single-file HTML has the same icon, but does not read `favicon`.
 
 ## `chapters`
 
@@ -84,7 +94,7 @@ chapters:
 
 - `theme`: a built-in theme (`technical`, `elegant`, `minimal`), the name of a custom theme defined at `themes/<name>.yaml` (or `.yml`) in the project, or a path to a YAML theme file (e.g. `theme: mytheme.yaml`, relative to `book.yaml`). A `themes/<name>.yaml` file also overrides the built-in theme of the same name. See the theme file schema in [Built-in Themes](../themes/builtin-themes.md).
 - `page_size`: `A4`, `A5`, `Letter`, `Legal`, or `B5`.
-- `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output.
+- `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output. Readers of a multi-page site can [change the line spacing](../guide/output-formats.md#line-spacing) from there.
 - `margin` sets top, bottom, left, and right margins in millimeters.
 - `header` and `footer` override the default PDF layout. Body pages show the book title on the left and the chapter title on the right when space permits. The page number is centered in the footer. Each setting accepts `left`, `center` and `right` strings with [template tokens](template-variables.md) such as `{title}`, `{author}`, `{page}` and `{pages}`. See [Headers and Footers](../themes/headers-footers.md).
 - `custom_css` points to an extra CSS file.
@@ -119,7 +129,7 @@ chapters:
 | `footer_html` | string | Replaces the site's default "Built with mdPress" footer line. Unset keeps the default; an explicit empty string (`footer_html: ""`) removes the line entirely. The value is emitted as raw HTML, on the same trust footing as raw HTML in your Markdown. |
 | `head_html` | string | Added at the end of every site page's `<head>`, such as a stylesheet or a script for visit statistics. Raw HTML, like `footer_html`. Write addresses in full or from the server's root (`/style.css`), because pages sit at different depths. |
 | `sidebar_html` | string | Shown above the book's title in the site sidebar, such as a link back to your list of books. Raw HTML. |
-| `menu_html` | string | Added at the top of the toolbar's **More** (⋯) menu. A `<button>` or `<a>` looks like the menu's own entries. Raw HTML. |
+| `menu_html` | string | Added at the head of the tools in the toolbar's **More** (⋯) menu. A `<button>` or `<a>` looks like the menu's own entries. Raw HTML. |
 | `show_theme_badge` | bool | Render the theme name as a badge in the site sidebar (default `false`). |
 
 `style.margin` and the `output.margin_*` fields are separate. Use `style.margin` for general layout settings and `output.margin_*` for PDF or Typst overrides.

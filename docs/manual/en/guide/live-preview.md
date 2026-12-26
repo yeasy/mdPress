@@ -86,7 +86,7 @@ Publish check works when `mdpress serve` previews a local book on the loopback a
 - referenced assets such as images and styles
 - creating, renaming, moving or deleting files and chapter directories
 
-Stylesheet-only changes update the CSS in place. Other changes refresh the preview. If the inline editor is open when an external change arrives, you can finish your draft before the preview refreshes. Check rebuild progress under **Dev** in the lower-right corner. A failed build shows a dismissible card with details and keeps the last successful preview visible.
+Stylesheet-only changes update the CSS in place. Other changes refresh the preview: text that changed fades over to its new state, what it pushes away glides to its new place, and the rest of the page stays as it is. Your own edits on the page are on screen already and do not fade, and neither does anything when the system asks for reduced motion. If the inline editor is open when an external change arrives, you can finish your draft before the preview refreshes. Check rebuild progress under **Dev** in the lower-right corner. A failed build shows a dismissible card with details and keeps the last successful preview visible.
 
 ## Host Check
 

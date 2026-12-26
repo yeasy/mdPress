@@ -39,13 +39,15 @@ struct ReaderTypography: Equatable {
     /// Chinese characters in a full line. Latin text, whose letters are
     /// narrower, is given lines in proportion: 58, 64 and 70 zeros wide.
     static let lineLengths = [40, 44, 48]
-    static let defaultLineLength = 48
+    static let defaultLineLength = 44
 
     let family: String
     let size: Int
     let lineHeight: Double
     var lineLength = defaultLineLength
     var editorScale = 1.0
+    /// Enlarges the text of a book over the size in the settings.
+    var textScale = 1.0
     var limitsLineLength = true
 
     @MainActor var font: NSFont {
@@ -70,9 +72,12 @@ struct ReaderTypography: Equatable {
         let prose = "font-family: \(cssFamily); font-size: \(size)px; line-height: \(lineHeight);"
         switch page {
         case .manuscript:
+            // The column stays as wide as it was and holds fewer characters.
+            let size = Double(size) * textScale
+            let measure = textScale == 1 ? lineLength : Int((Double(lineLength) / textScale).rounded(.down))
             return """
-            html:has(> body[data-reading-preview]) { --reader-measure: \(lineLength); --reader-text: \(size)px; }
-            body[data-reading-preview] :is(.content, .prose-ruler) { \(prose) }
+            html:has(> body[data-reading-preview]) { --reader-measure: \(measure); --reader-text: \(size)px; --text-scale: \(textScale); }
+            body[data-reading-preview] :is(.content, .prose-ruler) { font-family: \(cssFamily); font-size: \(size)px; line-height: \(lineHeight); }
             body[data-reading-preview] .content > h1 { font-size: 2em; }
             body[data-reading-preview] .content > h2 { font-size: 1.4em; }
             """
@@ -105,6 +110,8 @@ struct ReaderTypography: Equatable {
         view.callAsyncJavaScript("""
             if (!document.head) return;
             const style = globalThis.__mdpressTypographySheet ??= document.createElement('style');
+            // The page keeps its place between the two events.
+            document.dispatchEvent(new Event("mdpress-typography-start"));
             if (style.textContent !== css) style.textContent = css;
             if (!style.isConnected) document.head.appendChild(style);
             document.dispatchEvent(new Event("mdpress-typography"));

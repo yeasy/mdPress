@@ -166,6 +166,62 @@ func TestServeEditStaysInTwoPages(t *testing.T) {
 	}
 }
 
+// Code breaks over the page at the same line when it is open for editing,
+// wherever on the page it stands: the height of the window moves it.
+func TestServeEditBreaksCodeWhereThePageDoes(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Repeat("一行文字。\n\n", 14)+
+		"```go\nfunc alpha() int { return 1 }\n\n"+strings.Repeat("var x = 1 // a line\n", 12)+"```\n\n"+strings.Repeat("一行文字。\n\n", 30))
+	if err := chromedp.Do(ctx, openTwoPages(t, startBrowserPreview(t, root, true))); err != nil {
+		t.Fatal(err)
+	}
+	divided := 0
+	for height := int64(620); height <= 1040; height += 28 {
+		type click struct {
+			X, Y    float64
+			Divided bool
+		}
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, height), chromedp.Sleep(400*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := chromedp.Run(ctx, chromedp.Evaluate[int](pagesSetup)); err != nil {
+			t.Fatal(err)
+		}
+		at, err := chromedp.Run(ctx, chromedp.Evaluate[click](`(() => {
+			const block = blocks.find(block => block.textContent.includes('func alpha'));
+			note();
+			const own = before.filter(place => block.contains(place.block) || place.block === block);
+			return {x: own[6].x + 3, y: own[6].y + 8, divided: own[0].x !== own.at(-1).x && own[0].y > own.at(-1).y};
+		})()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at.Divided {
+			divided++
+		}
+		if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y),
+			chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)), chromedp.Sleep(80*time.Millisecond)); err != nil {
+			t.Fatalf("%d high: %v", height, err)
+		}
+		opened, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+		if opened != "" {
+			t.Errorf("%d high (divided %v): opening the code moved %s", height, at.Divided, opened)
+		}
+	}
+	if divided == 0 {
+		t.Error("the code goes on over no page")
+	}
+}
+
 // Selected text is painted where it stands on the two pages, once the pointer
 // is released too, and nothing moves.
 func TestServeSelectionOnTwoPages(t *testing.T) {

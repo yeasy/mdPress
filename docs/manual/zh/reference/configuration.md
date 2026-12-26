@@ -33,7 +33,7 @@
 | `description` | string | 用于 EPUB 和 HTML 的元数据。 |
 | `cover.image` | string | 封面图像路径。 |
 | `cover.background` | string | 未使用封面图像时的背景颜色。浅色背景（包括 `white` 以及颜色名/`rgb()` 形式）会自动使用深色封面文字。 |
-| `favicon` | string | `site` 格式的站点图标：项目相对的图片路径或绝对 URL。留空则使用 mdPress 内置的书本 emoji。 |
+| `favicon` | string | `site` 格式的站点图标：项目相对的图片路径或绝对 URL。留空时见[浏览器标签页图标](#浏览器标签页图标)。 |
 | `logo` | string | 站点侧边栏标题上方显示的图片：项目相对的图片路径或绝对 URL。留空则不显示 logo。 |
 | `copyright` | string | 渲染在每个站点页面页脚的简短声明，例如 `© 2026 Acme Inc.`。留空则不渲染。同时作为 EPUB 的版权声明（`dc:rights`）。 |
 | `publisher` | string | EPUB 出版者（`dc:publisher`）。 |
@@ -44,6 +44,16 @@
 使用 Chromium 生成 PDF 时，优先采用 `book.cover.image`、`book.cover.background` 指定的封面设置或插件提供的封面。设为 `output.cover: false` 可省略封面页。
 
 未指定封面时，如果首章是书稿根目录下的 `README.md`，mdPress 会将其中第一张符合条件的图片移到封面页。图片须为本地 PNG 或 JPEG 文件，替代文本须包含英文单词 `cover` 或中文「封面」。文件名去掉扩展名后应为 `cover` 或「封面」。使用其他文件名时，替代文本还须包含完整书名。没有符合条件的图片时，mdPress 按[所选主题](../themes/builtin-themes.md)生成文字封面。
+
+### 浏览器标签页图标
+
+未设置 `favicon` 时，mdPress 从封面上色彩最丰富的地方裁出一小块方形作图标。依次查找：
+
+1. `cover.image` 指定的封面；
+2. 书稿目录下名为 `cover` 的 PNG、JPEG 或 SVG 文件；
+3. 目录中 `README.md` 里标明是封面的图片，规则与上面 PDF 的封面相同。
+
+没有封面的书按书名分到一个 emoji，书名不变，图标就不变。单文件 HTML 也用同样的图标，但不读取 `favicon`。
 
 ## `chapters`
 
@@ -83,7 +93,7 @@ chapters:
 
 - `theme`：内置主题（`technical`、`elegant`、`minimal`）、项目内 `themes/<name>.yaml`（或 `.yml`）定义的自定义主题名，或指向 YAML 主题文件的路径（如 `theme: mytheme.yaml`，相对于 `book.yaml`）。`themes/<name>.yaml` 文件也可以覆盖同名的内置主题。主题文件的字段说明见[内置主题](../themes/builtin-themes.md)。
 - `page_size`：`A4`、`A5`、`Letter`、`Legal` 或 `B5`。
-- `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。
+- `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。多页站点的读者可以在此基础上[调整行距](../guide/output-formats.md#行距)。
 - `margin` 设置上、下、左、右页边距，单位为毫米。
 - `header` 和 `footer` 分别用于自定义 PDF 页眉和页脚。空间足够时，默认正文页眉左侧显示书名，右侧显示章名。默认页脚居中显示页码。两项均可设置 `left`、`center` 和 `right`，支持 `{title}`、`{author}`、`{page}`、`{pages}` 等[占位符](template-variables.md)。示例见[页眉和页脚](../themes/headers-footers.md)。
 - `custom_css` 指向额外的 CSS 文件。
@@ -118,7 +128,7 @@ chapters:
 | `footer_html` | string | 替换站点页脚默认的 "Built with mdPress" 一行。不设置则保留默认值；显式设为空字符串（`footer_html: ""`）会彻底移除这一行。它的取值按原始 HTML 输出，信任级别与 Markdown 中的原始 HTML 相同。 |
 | `head_html` | string | 加在每个站点页面 `<head>` 的末尾，例如样式表或访问统计脚本。与 `footer_html` 一样是原始 HTML。各页面的目录深度不同，地址要写完整，或从网站根目录写起（`/style.css`）。 |
 | `sidebar_html` | string | 显示在站点侧边栏的书名上方，例如返回书架的链接。原始 HTML。 |
-| `menu_html` | string | 加在工具栏**更多**（⋯）菜单的顶部。`<button>` 和 `<a>` 的外观与菜单自带的条目一致。原始 HTML。 |
+| `menu_html` | string | 加在工具栏**更多**（⋯）菜单里工具一组的开头。`<button>` 和 `<a>` 的外观与菜单自带的条目一致。原始 HTML。 |
 | `show_theme_badge` | bool | 在站点侧边栏中把主题名渲染成一个徽章（默认 `false`）。 |
 
 `style.margin` 与 `output.margin_*` 字段是相互独立的。用 `style.margin` 做通用布局设置，用 `output.margin_*` 做 PDF 或 Typst 的覆盖。

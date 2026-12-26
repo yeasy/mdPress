@@ -53,7 +53,7 @@ plutil -replace CFBundleVersion -string "$short_version" "$share_bundle/Contents
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")"
 cp "$root"/LICENSE* "$root"/internal/pdf/fonts/OFL-*.txt "$contents/Resources/Licenses/"
 mkdir "$contents/Resources/LivePreview"
-cp "$desktop/live-preview/"{index.html,look.css,editor.css,editor.bundle.js} "$contents/Resources/LivePreview/"
+cp "$desktop/live-preview/"{index.html,look.css,alerts.css,editor.css,editor.bundle.js} "$contents/Resources/LivePreview/"
 cp "$desktop/live-preview/THIRD-PARTY-NOTICES.txt" "$contents/Resources/Licenses/LivePreview.txt"
 # Live Preview draws Mermaid diagrams with the same release the CLI embeds.
 cp "$root/internal/mermaid/assets/mermaid.min.js" "$contents/Resources/LivePreview/"

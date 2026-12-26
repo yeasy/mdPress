@@ -81,7 +81,7 @@ jobs:
           app="$verified/mdPress Preview/mdPress.app"
           engine="$app/Contents/Helpers/mdpress"
           editor="$app/Contents/Resources/LivePreview"
-          for resource in index.html editor.bundle.js look.css editor.css; do
+          for resource in index.html editor.bundle.js look.css alerts.css editor.css; do
             test -s "$editor/$resource"
           done
           test -s "$app/Contents/Resources/Licenses/LivePreview.txt"
@@ -164,7 +164,7 @@ jobs:
   # Run the desktop checks at the same time, against an engine built for this runner.
   checks:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out the preview revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,7 +280,7 @@ jobs:
           "$RUNNER_TEMP/reader-startup-behavior"
 
       - name: Verify the author, knowledge, publishing, notes, EPUB and reader workflows
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/KnowledgeGraphViewport.swift" \
@@ -294,16 +294,20 @@ jobs:
             -j "$(sysctl -n hw.ncpu)" \
             -emit-module -emit-module-path "$core/MDPressCore.swiftmodule" -emit-library -static \
             "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
+          # One look at the log is to show everything that fails, so go on after a failure.
+          failed=""
           for check in Author ReaderNavigation KnowledgeReview KnowledgeHome PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink ReaderTurn ReaderTwoPages ReaderInlinePlace ReaderTableEdit SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview; do
             echo "::group::$check workflows"
             swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
               -Xfrontend -testable-import-module -Xfrontend MDPressCore \
               "$GITHUB_WORKSPACE/tests/macos/${check}Workflows.swift" -o "$RUNNER_TEMP/$check-workflows"
-            "$RUNNER_TEMP/$check-workflows" "$engine"
+            perl -e 'alarm 240; exec @ARGV' "$RUNNER_TEMP/$check-workflows" "$engine" || failed="$failed $check"
             echo "::endgroup::"
           done
+          [[ -z "$failed" ]] || { echo "::error::Failed:$failed"; exit 1; }
 
       - name: Verify the reading, AI and update workflows
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -345,6 +349,7 @@ jobs:
           "$RUNNER_TEMP/reader-inline-workflows"
 
       - name: Verify native reader tabs
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -353,6 +358,7 @@ jobs:
           "$RUNNER_TEMP/reader-tab-workflows"
 
       - name: Verify modifier-key shortcut hints
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -361,6 +367,7 @@ jobs:
           "$RUNNER_TEMP/reader-shortcut-hints"
 
       - name: Verify printing
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: |
           set -euo pipefail

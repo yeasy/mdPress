@@ -5,7 +5,7 @@
    #main-content is the section being read, and in two pages the other sections
    of the chapter stand before and after it. */
 #mdpress-leaves { display: contents; }
-#mdpress-leaves > .content:not([id=main-content]) { display: none; }
+#mdpress-leaves > .content:not([id=main-content]), #mdpress-leaves .page-room { display: none; }
 @media screen {
   /* Until the pages are laid out, the scrolling page would show for a moment. */
   html[data-pages-wait] .main-body { visibility: hidden; }
@@ -38,6 +38,9 @@
   html.two-pages #mdpress-leaves > .content > * { max-width: 100%; line-height: var(--page-line); margin-block: 0 var(--page-pad, 0px); }
   html.two-pages #mdpress-leaves > .content > :is(pre, .code-wrapper, table, .table-scroll, div[data-mdpress-inline]) { width: 100%; min-width: 0; }
   html.two-pages #mdpress-leaves > .content > :not(p, ul, ol, dl, :first-child) { margin-top: var(--page-line); }
+  /* A picture has that line above it, too, in place of its own space. */
+  html.two-pages #mdpress-leaves > .content > :where(p:has(> img:only-child, > a:only-child > img:only-child)):not(:first-child) { margin-top: var(--page-line); }
+  html.two-pages #mdpress-leaves > .content > p > img:only-child, html.two-pages #mdpress-leaves > .content > p > a:only-child > img { margin-block: 0; }
   html.two-pages #mdpress-leaves > .content > :is(h1, h2, h3, h4, h5, h6) + :is(*, h2, h3, h4, h5, h6) { margin-top: 0; }
   html.two-pages #mdpress-leaves > .content > .page-start { break-before: column; margin-top: 0; }
   html.two-pages #mdpress-leaves > .content.page-start { break-before: column; }
@@ -45,11 +48,24 @@
      below the one before, or at the top of a page. Its title is larger than
      a line of the page; the space below brings the text back to the lines. */
   html.two-pages #mdpress-leaves > .content > h1 { margin-top: calc(2 * var(--page-line)); line-height: 1.3; }
+  /* Headings and captions stand a little nearer to what they belong to. They
+     are only drawn there: no line moves. */
+  html.two-pages #mdpress-leaves > .content > .page-near { position: relative; top: calc(var(--page-line) * -.2); }
+  html.two-pages #mdpress-leaves > .content > p.caption.page-near { top: calc(var(--page-line) * -.35); }
+  html.two-pages #mdpress-leaves > .content > p.caption.page-near.page-above { top: calc(var(--page-line) * .35); }
   html.two-pages #mdpress-leaves > .content + .content > :is(h1, .reader-bookmark-slot) { margin-top: calc(2 * var(--page-line)); }
   html.two-pages #mdpress-leaves > .content + .content.page-start > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
   /* The bookmark floats beside the title, and must not reach the first line. */
   html.two-pages #mdpress-leaves > .content > .reader-bookmark-slot { margin-bottom: 0; }
   html.two-pages #mdpress-leaves :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }
+
+  /* A figure the text goes past is drawn where a block keeps its place. */
+  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-afloat.page-afloat {
+    position: absolute; top: var(--page-y); left: var(--page-x); box-sizing: border-box; width: var(--page-column); margin: 0;
+  }
+  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-room { display: block; }
+
+  html.two-pages #mdpress-leaves .page-later { display: none !important; }
 
   /* Where a page may end. */
   html.two-pages #mdpress-leaves :is(p, li, dd) { orphans: 2; widows: 2; }
@@ -72,6 +88,9 @@
 
   /* Paragraphs as in a book: told apart by the first line, not by space. */
   html.two-pages #mdpress-leaves :is(li, li > p, dd, dt) { margin-block: 0; }
+  html.two-pages #mdpress-leaves > .content > :is(ul, ol) { padding-inline-start: 2em; }
+  html.two-pages #mdpress-leaves > .content > blockquote { padding-block: 0; }
+  html.two-pages #mdpress-leaves > .content > blockquote p { margin-block: 0; }
   html.two-pages #mdpress-leaves > .content > p { text-indent: 1.5em; }
   html:is(:lang(zh), :lang(ja)).two-pages #mdpress-leaves > .content > p { text-indent: 2em; }
   html.two-pages #mdpress-leaves > .content > p:is(.caption, :has(> :is(img, a > img):only-child)) { text-indent: 0; }
@@ -84,9 +103,16 @@
   html.two-pages #mdpress-leaves .page-narrow table { width: 100%; }
   /* Lines of the block itself, not blocks of one line, are kept together. */
   html.two-pages #mdpress-leaves pre .line:not(.hl, :has(.ln)) { display: inline !important; }
+  /* A line of code that goes on below is set in, so it looks like no new one. */
+  html.two-pages #mdpress-leaves .page-hang .line:not(.hl, :has(.ln)) { display: block !important; padding-inline-start: 2ch; text-indent: -2ch; }
   html.two-pages #mdpress-leaves .page-narrow :is(td, th, td *, th *) { white-space: normal; }
-  html.two-pages #mdpress-leaves .page-narrow :is(td, th) { padding-inline: 8px; font-size: var(--size-12); }
-  html.two-pages #mdpress-leaves .page-narrowest :is(td, th, code) { overflow-wrap: anywhere; }
+  html.two-pages #mdpress-leaves .page-narrow :is(td, th) { padding-inline: 8px; font-size: calc(var(--size-12) * var(--text-scale, 1)); }
+  html.two-pages #mdpress-leaves .page-narrowest code { overflow-wrap: anywhere; }
+  html.two-pages #mdpress-leaves .page-broken :is(td, th) { min-width: 5em; overflow-wrap: anywhere; }
+  /* Safari would cut a row's lines in two at the end of a page. */
+  html.two-pages #mdpress-leaves tr.page-row, html.two-pages #mdpress-leaves tr.page-row > :is(td, th) { background: none; }
+  /* Not while it is measured: another height would have the pages divided again and again. */
+  html.two-pages #mdpress-leaves:not(.page-measure) tr.page-row > :is(td, th) { padding-top: calc(8px + var(--page-row)); }
   html.two-pages #mdpress-leaves :is(img, figure img) {
     max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: auto !important; max-width: 100%; object-fit: contain;
   }
@@ -115,6 +141,16 @@
   .mdpress-divided.mdpress-divided.mdpress-divided .cm-line::selection,
   .mdpress-divided.mdpress-divided.mdpress-divided .cm-line ::selection { background-color: color-mix(in srgb, var(--reader-link) 29%, transparent) !important; }
   html.two-pages #mdpress-leaves .mdpress-inline-code .cm-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Each line of open code is a block of its own, which orphans and widows do
+     not count. Three stay together at either end, as on the page, and the
+     hidden fences with them. */
+  html.two-pages #mdpress-leaves .mdpress-inline-code .cm-line { orphans: 3; widows: 3; }
+  html.two-pages #mdpress-leaves .mdpress-fence-open .cm-line:first-child,
+  html.two-pages #mdpress-leaves .mdpress-fence-closed .cm-line:last-child { break-inside: avoid; }
+  html.two-pages #mdpress-leaves .mdpress-inline-code .cm-line:nth-child(-n+2),
+  html.two-pages #mdpress-leaves .mdpress-fence-open .cm-line:nth-child(3) { break-after: avoid; }
+  html.two-pages #mdpress-leaves .mdpress-inline-code .cm-line:nth-last-child(-n+2),
+  html.two-pages #mdpress-leaves .mdpress-fence-closed .cm-line:nth-last-child(3) { break-before: avoid; }
 
   /* The fold between the pages, their numbers, and the margins that turn them. */
   .page-frame { display: none; }
@@ -173,10 +209,6 @@
   html.two-pages .chapter-menu .page-toc-nav a { padding-left: 0; border-left: 0; margin-left: 0; }
   html.two-pages .chapter-menu .page-toc-nav a.toc-depth-2 { padding-left: 12px; }
   html.two-pages .chapter-menu .page-toc-nav a.toc-depth-3 { padding-left: 24px; }
-}
-.page-header .header-more-menu > #mdpress-pages[aria-pressed=true]::after {
-  content: ""; width: 5px; height: 9px; margin-inline-start: auto; margin-inline-end: 3px;
-  border: solid var(--reader-link); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
 /* Said once, in the free space of the header beside the tools. */
 .page-header .header-right:has(> .pages-hint) { position: relative; }

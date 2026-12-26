@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif" // Register the decoder for the poster frame.
@@ -213,33 +214,48 @@ func (c *shareChapterRenderer) publishImage(source, raw string) (string, error) 
 	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.User != nil || ref.Opaque != "" {
 		return "", nil
 	}
-	name := shareLinkedPath(source, ref.Path)
+	shared, found, err := c.publishImageFile(shareLinkedPath(source, ref.Path))
+	if err != nil || found {
+		return shared, err
+	}
+	// Not beside the chapter: some books write image paths from their root.
+	shared, _, err = c.publishImageFile(shareLinkedPath("", ref.Path))
+	return shared, err
+}
+
+// publishImageFile publishes one file of the book, and reports whether there
+// is one of that name. The published name is empty for a file that is not
+// shared, whose alt text stays.
+func (c *shareChapterRenderer) publishImageFile(name string) (shared string, found bool, err error) {
 	if name == "" || containsShareHiddenPath(name, true) {
-		return "", nil
+		return "", false, nil
 	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".jpg", ".jpeg", ".png", ".gif":
 	default:
-		return "", nil
+		return "", true, nil
 	}
 	if shared, ok := c.bySource[name]; ok {
-		return shared, nil
+		return shared, true, nil
 	}
 	data, err := config.ReadShareFile(c.root, name, maxShareImageInput)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
 		c.bySource[name] = ""
-		return "", nil // Keep alt text for unreadable or outside-book resources.
+		return "", true, nil // Keep alt text for unreadable or outside-book resources.
 	}
 	pixels, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || pixels.Width < 1 || pixels.Height < 1 || pixels.Width > maxShareImagePixels/pixels.Height ||
 		(format != "png" && format != "jpeg" && format != "gif") {
 		c.bySource[name] = ""
-		return "", nil
+		return "", true, nil
 	}
 	picture, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		c.bySource[name] = ""
-		return "", nil
+		return "", true, nil
 	}
 	var encoded bytes.Buffer
 	ext := ".png"
@@ -251,26 +267,26 @@ func (c *shareChapterRenderer) publishImage(source, raw string) (string, error) 
 	}
 	if err != nil || encoded.Len() > maxShareImageOutput {
 		c.bySource[name] = ""
-		return "", nil
+		return "", true, nil
 	}
 	sum := sha256.Sum256(encoded.Bytes())
-	shared := "assets/img-" + hex.EncodeToString(sum[:8]) + ext
+	shared = "assets/img-" + hex.EncodeToString(sum[:8]) + ext
 	if !c.written[shared] {
 		if c.size+encoded.Len() > maxShareImageTotal {
-			return "", fmt.Errorf("the book has too many large images to share")
+			return "", true, fmt.Errorf("the book has too many large images to share")
 		}
 		path := filepath.Join(c.output, filepath.FromSlash(shared))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return "", err
+			return "", true, err
 		}
 		if err := os.WriteFile(path, encoded.Bytes(), 0o600); err != nil {
-			return "", err
+			return "", true, err
 		}
 		c.size += encoded.Len()
 		c.written[shared] = true
 	}
 	c.bySource[name] = shared
-	return shared, nil
+	return shared, true, nil
 }
 
 func containsShareHiddenPath(name string, gitBookAssets bool) bool {

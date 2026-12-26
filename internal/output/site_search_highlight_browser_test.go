@@ -152,7 +152,7 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			if (!document.activeElement.matches('.sidebar-close') || !document.querySelector('main').inert ||
 				getComputedStyle(document.querySelector('.sidebar-toggle')).visibility !== 'hidden' ||
-				!document.querySelector('.sidebar .theme-toggle')) throw Error("drawer obscured or unfocused");
+				!document.querySelector('.header-more-menu > .theme-toggle')) throw Error("drawer obscured or unfocused");
 		})()`),
 		chromedp.Poll[chromedp.Void](`document.querySelector('.sidebar').getBoundingClientRect().left === 0`),
 		chromedp.Click(chromedp.CSS(".sidebar-close")),

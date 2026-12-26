@@ -8,6 +8,105 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.40.0] - 2026-12-25
+
+### Added
+
+- Click a picture in a chapter to see it on its own, as large as the window allows; click it again to bring that spot closer. This works on sites, in `mdpress serve` and in the Mac app, also while editing. Only the single-file HTML could enlarge pictures before.
+- A callout can have a title of its own, as in Obsidian: `> [!TIP] My view`. With nothing below that line it is the text, as before. The marker may be written in lower case too.
+- Live Preview in the Mac app draws callouts as the page does, with their icon, title and color. It used to show them as plain quotes. Click in one to edit it: the marks open beside the text, which stays where it is.
+
+### Changed
+
+- Highlights and notes on a site open where they are, and the side panel opens only for **My notes**. A click on a highlight brings up the small icons beside it, to copy, remove it or add a note. A note shows in a bubble at its passage, and is written and edited there too. Neither moves the text, and the line "Notes · 1" below the paragraph has become a small dot at the end of the passage. Removing a highlight or a note can be undone.
+- The icon in the browser tab now stands for the book: a small square cut from its cover, around the most colorful part. The cover is the one in `book.cover.image`, a file called `cover` in the book's folder, or the picture that its README labels as the cover. A book without one gets a cute emoji, always the same for its title. Every book used to show the same 📚. The single-file HTML has the icon too, and `book.favicon` still comes first.
+- Callouts are titled in the book's language: a Chinese book shows 说明, 提示, 重要, 警告 and 当心 instead of Note, Tip, Important, Warning and Caution. Japanese, Korean and French books have their own words as well.
+- Callouts are quieter. Icons drawn in the color of the title take the place of emoji, which looked different on every system, and a thin tint takes the place of the bright boxes. Titles can be read in the soft green scheme too, and follow the system's increased contrast.
+- In the single-file HTML, a quote that opens with a bold label such as **Note** or **注意** looks like any other callout. It used to show two emoji over one another. A label in the middle of a sentence no longer makes a callout.
+
+### Fixed
+
+- The first paragraph of a callout can be edited in the page like any other text, in the Mac app and with `mdpress serve --edit`. A click on it did nothing before, and most callouts have just one paragraph.
+- Return in a callout or a quote starts a new paragraph inside it, and Backspace at its start joins the two again. In a callout the new paragraph used to fall outside the box.
+
+---
+
+## [0.39.0] - 2026-12-25
+
+### Added
+
+- Readers of a site can change the size of the text alone, with ⌘+, ⌘− and ⌘0 (Ctrl on Windows and Linux) or under **More** (⋯) → **Text size**, from 90% to 140%. The lines break anew in the same column, pictures and controls keep their size, two pages stay two pages, and you stay at the words you were reading. The page says the size for a moment. The choice is remembered, and shared by every book previewed on this computer. ⌘0 also resets the browser's own zoom.
+
+### Changed
+
+- In the Mac app, ⌘+ and ⌘− enlarge the text of a book instead of the whole page. The column and the pictures stay as they are, and so do two pages.
+- Exported notes read like notes. Highlights and notes stand under their chapter and section in reading order, each heading of a site's export links to its place, and the file carries the book's title. A note keeps the Markdown it was written in, and the book's text is no longer full of backslashes. Sites and the Mac app write the same layout; the Mac app used to list the newest first.
+
+### Fixed
+
+- An image written from the book's root folder is found from a chapter in any subfolder, in every format, when nothing by that name is beside the chapter. Docsify books write their images this way; each one was reported as missing and shown broken, although `mdpress validate` accepted it.
+- The choice of two facing pages holds for every book previewed on this computer. A second `mdpress serve` moves to the next free port, where the browser had forgotten the choice.
+- With two facing pages, a code block that starts or ends near the foot of a page stays still when you click it to edit. It used to break over the page at another line than when read.
+
+---
+
+## [0.38.1] - 2026-12-24
+
+### Fixed
+
+- The one-line install command works on a Mac again. In a terminal set to UTF-8, as they are by default, it stopped with `unbound variable` before it downloaded anything, since v0.36.3.
+
+---
+
+## [0.38.0] - 2026-12-24
+
+### Added
+
+- When the system asks for more contrast, sites and the Mac app's live editor draw text, icons and rules in stronger colors, in all three color schemes. They take the place of the colors of the book's theme.
+- Readers of a site can choose compact, standard or relaxed line spacing under **More** (⋯). Standard is the book's own spacing; the choice is remembered, and the page stays at the words being read.
+
+### Changed
+
+- The **More** (⋯) menu of a site has two groups: how the page looks (theme, line spacing, two pages), then what to do with it (print, assistant settings). On phones the theme is there too, instead of in the sidebar.
+- The Mac app's **View** menu is shorter and in groups. Moving between pages, chapters and tabs, and adding a bookmark, are in a new **Go** menu; line numbers, Vim mode and line width under **View → Editor**; **Suggest Links** and **Check Book** under **File → Organize**; and **Show Reading Notes** moved from Edit to View, beside the bookmarks. Shortcuts are the same.
+- The Mac app's settings have an **Editing** page for autosave, line width, line numbers, Vim mode and version history. The default export format is under **General**. **Page Zoom** is no longer in the settings: use ⌘+, ⌘− and ⌘0.
+- Chinese, Japanese and Korean text has 44 characters to a line instead of 48, on sites and in the Mac app, so the start of the next line is easier to find. In the Mac app, Latin text narrows in proportion, and a length you chose under **Settings → Reading → Line Length** stays. On a site, set `--prose-measure` in custom CSS for longer lines.
+- On phones and tablets the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points, as Apple advises. The icons are as large as before.
+- On sites and in the Mac app, tables have rules between their rows only: no lines between columns, no frame, and no tint on every other row. Code in a table has no background, and in running text a lighter one.
+- With two facing pages, a line stays free after a list. The text after it used to follow without any space.
+- In the sidebar the page being read is the boldest entry, not the chapter titles.
+- When another program saves a file you are reading, in `mdpress serve` or on a book's pages in the Mac app, the new text fades in over the old, and what it pushes away glides to its new place, all in a quarter of a second. It used to change all at once. The rest of the page stays still, your own edits on the page do not fade, and with reduced motion the new text shows at once.
+- When another program or tab saves the Markdown file open in the Mac app's live editor, only the lines that differ change, in the same way. The line you are writing stays where it is on screen. The editor used to load again, which lost the selection, folded sections and the undo history. Undo still takes back only what you typed.
+- With two facing pages, a figure or table stays on one page with its caption. One that does not fit on the rest of a page no longer leaves up to half of it empty: the text after it fills the page, as in a printed book, and the figure stands on the facing page or the next one, larger than before because it is not squeezed in. A table is divided only when one page has no room for it all, or when most of a page would stay empty. In a PDF, too, the paragraph before a figure with a caption is kept with it.
+- The two pages change at once. They used to slide, which stuttered in long chapters.
+- A mention of a figure or table (“see Table 3-2”) in the paragraph right before or after it is no longer a link. Mentions further away still are.
+- Pages are easier on the eyes. Captions stand close to their figure and away from the next paragraph, also with two facing pages, where headings no longer sit right on the text below; the lines of facing pages stay level. Lines with a note or inline code are no taller than the others. English text has about 78 letters to a line instead of 90.
+- On a phone, Chinese text is no longer justified, which spread the few characters of a line unevenly.
+- With two facing pages, a table is divided between rows, its caption stays with the last row, and a line of code that goes on below is set in. A large table no longer leaves most of a page empty before it.
+
+### Fixed
+
+- The **More** (⋯) menu of a site offered **Two pages** on phones and in narrow windows, where they have no room and choosing it did nothing.
+- Clicking the bookmark at the top of a chapter did nothing: the title lay over it.
+- On a touch screen, a line with links could run out of the text by the width of their preview buttons, and the page then moved sideways.
+- A short command in Chinese text, such as `go list -m all`, goes to the next line whole instead of being cut in two, unless the line before it would be spread far.
+- With two facing pages, the text below a picture stood half a line lower than the text on the other page.
+- With two facing pages, a table that went on over the page drew an empty box down to the foot of the page.
+- Clicking a paragraph on a site and then pressing a key, to copy for example, no longer draws a colored frame around it. The frame still shows where you are when you move between paragraphs with Tab or the arrow keys.
+- In Safari and the Mac app, tables with Chinese sentences ran out of the page, and the last column was cut off. Their cells now break between words.
+- In Safari and the Mac app, two marks of punctuation side by side, such as `）：`, no longer leave a wide gap.
+- Reading on into a long chapter with two facing pages could freeze the page for ten seconds or more, and some chapters were divided into pages again and again, which made turning stutter.
+- A line of Chinese that cannot be filled is no longer both spread out and short, and a long path in it may break after a slash. A paragraph of English with a word of Chinese in it is no longer justified.
+- Chinese titles in the sidebar break between words.
+- One swipe on a trackpad no longer turns the two facing pages twice.
+- With two facing pages, a picture drawn smaller to fit could have the pages divided again and again, which slowed down reading.
+
+### Security
+
+- The Docker images are built with Go 1.27.5, which fixes five vulnerabilities in the standard library's HTTP and JSON code. The other downloads are built with Go 1.26.12, which `govulncheck` finds free of them.
+
+---
+
 ## [0.37.1] - 2026-12-23
 
 ### Changed
@@ -2447,7 +2546,11 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.37.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
+[0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
+[0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1
+[0.38.0]: https://github.com/yeasy/mdpress/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/yeasy/mdpress/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/yeasy/mdpress/compare/v0.36.3...v0.37.0
 [0.36.3]: https://github.com/yeasy/mdpress/compare/v0.36.2...v0.36.3

@@ -489,7 +489,9 @@ final class FolderSession: ObservableObject {
     func resolveLiveImage(_ target: String) -> URL? {
         guard let current = selected, let snapshot,
               let link = URLComponents(string: target), link.scheme == nil, link.host == nil, !link.path.isEmpty,
-              let item = snapshot.resolveLink(link.path, from: current.relativePath) else { return nil }
+              // Some books write image paths from their root, as a build also accepts.
+              let item = snapshot.resolveLink(link.path, from: current.relativePath) ?? snapshot.resolveLink("/" + link.path, from: current.relativePath)
+        else { return nil }
         return snapshot.fileURL(for: item.relativePath)
     }
 
@@ -677,6 +679,14 @@ final class FolderSession: ObservableObject {
         sourceRefreshTask = Task { [weak self] in
             guard let self else { return }
             let synchronized = await synchronizeActiveEditor()
+            if synchronized, !openingFile, selected?.id == pending.file,
+               await showNewerFile(pending.file, change: (pendingSourceRefresh ?? pending).change) {
+                sourceRefreshTask = nil
+                // Another change, or typing, may have come in meanwhile.
+                refreshRecoverableDrafts()
+                scheduleAutosave()
+                return
+            }
             sourceRefreshTask = nil
             guard synchronized, !openingFile, selected?.id == pending.file else {
                 guard !Task.isCancelled else { return }
@@ -693,6 +703,35 @@ final class FolderSession: ObservableObject {
             reconcileSourceChange(current.change, file: current.file)
             scheduleAutosave()
         }
+    }
+
+    /// Puts a newer file into the live editor where it is open, so the caret,
+    /// the place on screen and the undo history stay. False leaves everything
+    /// as it was, for `reconcileSourceChange` to deal with.
+    private func showNewerFile(_ file: String, change: SourceChange) async -> Bool {
+        guard !usesNativeMarkdownEditor, liveActions.isReady, let draft = markdownDraft, !draft.isDirty,
+              let disk = readSource(file), disk.supportsLivePreview, !draft.hasSameRevision(as: disk) else { return false }
+        return await liveActions.reload(from: draft.liveText, to: disk.liveText) { [weak self] in
+            guard let self, selected?.id == file else { return }
+            keepOutsideChange(change, of: file, before: draft, after: disk)
+            markdownDraft = disk
+            didShowDiskVersion(of: file)
+        }
+    }
+
+    /// The index holds only smaller files, so the open one is kept from here too.
+    private func keepOutsideChange(_ change: SourceChange, of file: String, before: MarkdownDraft?, after: MarkdownDraft?) {
+        guard case .external = change, let before else { return }
+        LocalHistory.shared?.projectChanged([.init(path: file, before: before.savedVersion, after: after?.savedVersion)],
+                                            created: [:], in: root)
+    }
+
+    private func didShowDiskVersion(of file: String) {
+        pausedAutosaveFiles.remove(file)
+        hasDiskConflict = false
+        diskVersionMissing = false
+        markdownEditorIssue = nil
+        if let selected, selected.id == file { selectedRevision = currentRevision(of: selected) }
     }
 
     private func reconcileSourceChange(_ change: SourceChange, file: String) {
@@ -712,11 +751,7 @@ final class FolderSession: ObservableObject {
             }
             return
         }
-        // The index holds only smaller files, so the open one is kept from here too.
-        if case .external = change, let shown = (markdownDraft ?? renderedSource)?.savedVersion {
-            LocalHistory.shared?.projectChanged([.init(path: file, before: shown, after: disk?.savedVersion)],
-                                                created: [:], in: root)
-        }
+        keepOutsideChange(change, of: file, before: markdownDraft ?? renderedSource, after: disk)
         // Without unsaved changes there is nothing to lose, so the newer file
         // simply replaces what is shown, wherever it was written. Only a draft
         // that differs from the new file asks which version to keep.
@@ -840,12 +875,8 @@ final class FolderSession: ObservableObject {
             }
             pendingRecovery[file] = nil
         }
-        pausedAutosaveFiles.remove(file)
-        hasDiskConflict = false
-        diskVersionMissing = false
-        markdownEditorIssue = nil
         replaceEditorDraft(disk)
-        if let selected, selected.id == file { selectedRevision = currentRevision(of: selected) }
+        didShowDiskVersion(of: file)
         refreshRecoverableDrafts()
         return true
     }

@@ -79,8 +79,6 @@ final class ReaderActions: ObservableObject {
         }
         guard let spare else { return }
         let pages = ReaderPages(directory)
-        let zoom = UserDefaults.standard.object(forKey: "readerZoom") as? Double ?? ReadingZoom.normal
-        if spare.view.pageZoom != zoom { spare.view.pageZoom = zoom }
         spare.load(pages.chapter(at: position) ?? pages.cover, of: pages)
         // A new web view has a process to start first, which takes longer.
         guard spare.view.window != nil else { return }
@@ -322,8 +320,10 @@ struct LocalBookReader: NSViewRepresentable {
         // The next book may have the web page already.
         guard let view = context.coordinator.page?.view else { return }
         context.coordinator.update(self)
-        if view.pageZoom != zoom { view.pageZoom = zoom }
-        context.coordinator.updateTypography(typography.value, in: view)
+        // The text alone is enlarged; its margins and pictures stay as they are.
+        var type = typography.value
+        type.textScale = ReadingZoom.levels.contains(zoom) ? zoom : ReadingZoom.normal
+        context.coordinator.updateTypography(type, in: view)
         context.coordinator.updateAppearance(appearance, accent: accent, twoPages: twoPages, in: view)
         context.coordinator.updateSearch(searchRequest, in: view)
         context.coordinator.updateNotes(notes, in: view)
@@ -1308,13 +1308,13 @@ struct ReaderSettings: View {
     @ObservedObject var updates: DesktopUpdates
 
     private enum Pane: String, CaseIterable {
-        case general, reading, export, ai, shortcuts, diagnostics
+        case general, reading, editing, ai, shortcuts, diagnostics
 
         var title: String {
             switch self {
             case .general: words("General", "通用")
             case .reading: words("Reading", "阅读")
-            case .export: words("Export", "导出")
+            case .editing: words("Editing", "编辑")
             case .ai: words("AI", "AI")
             case .shortcuts: words("Shortcuts", "快捷键")
             case .diagnostics: words("Diagnostics", "诊断")
@@ -1325,7 +1325,7 @@ struct ReaderSettings: View {
             switch self {
             case .general: "gearshape"
             case .reading: "book"
-            case .export: "square.and.arrow.up"
+            case .editing: "square.and.pencil"
             case .ai: "sparkles"
             case .shortcuts: "keyboard"
             case .diagnostics: "stethoscope"
@@ -1338,12 +1338,12 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
-    @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     private var typography = ReaderTypographyPreferences()
     @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage(MarkdownDraft.vimModePreference) private var usesVim = false
+    @AppStorage("markdownReadableWidth") private var limitsLineLength = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
     @AppStorage(BookKnowledgePreparation.preference) private var preparesBookKnowledge = true
     @AppStorage(UnderstandingCheckSuggestion.preference) private var suggestsUnderstandingCheck = true
@@ -1375,7 +1375,7 @@ struct ReaderSettings: View {
                     switch pane {
                     case .general: general
                     case .reading: reading
-                    case .export: export
+                    case .editing: editing
                     case .ai: AISettingsView()
                     case .shortcuts: shortcuts
                     case .diagnostics: DiagnosticsSettingsView()
@@ -1407,12 +1407,31 @@ struct ReaderSettings: View {
                     }
                 }
             }
-            Section(words("Editing", "编辑")) {
+            Section(words("Export", "导出")) {
+                Picker(words("Default Format", "默认导出格式"), selection: $defaultExportFormat) {
+                    ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
+                }
+                Text(defaultExportFormat.explanation)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if updates.installedVersion != nil {
+                Section(words("Updates", "更新")) {
+                    Toggle(words("Automatically Check for Updates", "自动检查更新"), isOn: $updates.automaticallyChecks)
+                }
+            }
+        }
+    }
+
+    private var editing: some View {
+        Group {
+            Section(words("Markdown", "Markdown")) {
                 Toggle(words("Automatically Save Markdown", "自动保存 Markdown"), isOn: $markdownAutosave)
                 Text(words("Saves shortly after you stop typing. Press ⌘S to save immediately.",
                            "停笔片刻后保存到原文件。按 ⌘S 可立即保存。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                Toggle(words("Readable Line Width in Live Preview", "实时预览使用舒适行宽"), isOn: $limitsLineLength)
                 Toggle(words("Show Line Numbers in Markdown Source", "在 Markdown 源码中显示行号"), isOn: $showsLineNumbers)
                 Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
                 Text(words("Vim keys in the Markdown editor. :w saves. In Normal mode the keyboard switches to an English layout and back for Insert mode.",
@@ -1421,11 +1440,6 @@ struct ReaderSettings: View {
                     .foregroundStyle(.secondary)
             }
             VersionHistorySettings()
-            if updates.installedVersion != nil {
-                Section(words("Updates", "更新")) {
-                    Toggle(words("Automatically Check for Updates", "自动检查更新"), isOn: $updates.automaticallyChecks)
-                }
-            }
         }
     }
 
@@ -1472,11 +1486,6 @@ struct ReaderSettings: View {
                     Text(preset.title).tag(preset)
                 }
             }
-            Picker(words("Page Zoom", "阅读缩放"), selection: $zoom) {
-                ForEach(ReadingZoom.levels, id: \.self) { level in
-                    Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
-                }
-            }
         }
         Section(words("Book Knowledge", "知识整理")) {
             Toggle(words("Prepare book knowledge in the background", "在后台整理本书的知识"),
@@ -1509,17 +1518,6 @@ struct ReaderSettings: View {
             .padding(10)
             .background(.background, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
             .accessibilityLabel(words("Reading appearance preview", "阅读排版预览"))
-    }
-
-    private var export: some View {
-        Section {
-            Picker(words("Default Format", "默认导出格式"), selection: $defaultExportFormat) {
-                ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
-            }
-            Text(defaultExportFormat.explanation)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
     }
 
     private var shortcuts: some View {

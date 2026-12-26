@@ -105,25 +105,11 @@ struct ReaderNotes {
         }
     }
 
-    static func markdown(_ notes: [ReaderNote], title: String) -> String {
-        var lines = ["# \(words("Reading Notes", "阅读笔记")) — \(literal(title))", ""]
-        for note in notes {
-            let type = note.body.isEmpty ? words("Highlight", "高亮") : words("Note", "笔记")
-            lines.append("## \(type) · \(literal(note.target.chapterTitle))")
-            if let section = note.target.position.sectionTitle, section != note.target.chapterTitle {
-                lines.append("\n\(literal(section))")
-            }
-            if let source = note.target.source { lines.append("\n\(words("Source", "原稿")) · \(literal(source))") }
-            lines.append("")
-            lines += note.target.quote.components(separatedBy: .newlines).map { "> " + literal($0) }
-            if !note.body.isEmpty { lines += ["", literal(note.body)] }
-            lines.append("")
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    fileprivate static func literal(_ text: String) -> String {
-        text.replacingOccurrences(of: #"([\\`*{}\[\]()#!<>_~&|.+-])"#, with: #"\\$1"#, options: .regularExpression)
+    /// Text of the book as Markdown that reads the same: only what Markdown
+    /// would take for its own marks is escaped.
+    static func literal(_ text: String) -> String {
+        [(#"[\\`*_\[\]<]|~(?=~)|&(?=#?\w+;)"#, #"\\$0"#), (#"(?m)^(\s*)([#>+=-])"#, #"$1\\$2"#), (#"(?m)^(\s*\d+)([.)])(?=\s|$)"#, #"$1\\$2"#)]
+            .reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }
     }
 }
 
@@ -238,7 +224,8 @@ struct ReaderProjectNotes {
             .map { "#" + $0 } ?? ""
         let quote = note.target.quote.components(separatedBy: .newlines).map { "> " + ReaderNotes.literal($0) }
         var lines = ["# \(title)", ""]
-        if !note.body.isEmpty { lines += [ReaderNotes.literal(note.body), ""] }
+        let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty { lines += [body, ""] }
         lines += quote
         lines += ["", "[\(words("Open original", "打开原文"))](<../\(path)\(anchor)>)", ""]
         return lines.joined(separator: "\n")

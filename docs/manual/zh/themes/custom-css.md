@@ -45,7 +45,7 @@ html[data-theme="dark"] {
 ```css
 #main-content p {
   font-family: Georgia, serif;
-  font-size: 1.125rem;
+  font-size: 1.125em;
   line-height: 1.7;
 }
 
@@ -62,12 +62,12 @@ html[data-theme="dark"] {
 }
 ```
 
-窄屏可以使用不同的字号。下面的规则在浏览器窗口不超过 600 像素宽时，将段落字号从 `1.125rem` 调整为 `1rem`。
+窄屏可以使用不同的字号。下面的规则在浏览器窗口不超过 600 像素宽时，将段落字号从 `1.125em` 调整为 `1em`。字号用 `em`，读者[调整字号](../guide/output-formats.md#字号)时段落才会跟着变。
 
 ```css
 @media (max-width: 600px) {
   #main-content p {
-    font-size: 1rem;
+    font-size: 1em;
   }
 }
 ```
@@ -76,7 +76,7 @@ html[data-theme="dark"] {
 
 ## 调整中文换行和行宽
 
-中文网页默认在词与词之间换行，段落两端对齐，多页网站的正文每行最多 48 个字。要改成左对齐、恢复逐字换行，或让宽屏上的行更长，加入对应的规则：
+中文网页默认在词与词之间换行，段落两端对齐，多页网站的正文每行最多 44 个字。要改成左对齐、恢复逐字换行，或让宽屏上的行更长，加入对应的规则：
 
 ```css
 /* 左对齐，字间距不变 */

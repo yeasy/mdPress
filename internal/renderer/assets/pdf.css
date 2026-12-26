@@ -212,7 +212,11 @@
       overflow-wrap: anywhere;
     }
 
-    .chapter-content > :has(+ p.caption) {
+    {{- /* A figure stays with its caption, below or above, and with the
+       paragraph that leads up to it. */}}
+    .chapter-content > :has(+ p.caption),
+    .chapter-content > p.caption:has(+ :is(table, .table-scroll, pre, figure, div, p:has(> img))),
+    .chapter-content > p:has(+ :is(table, .table-scroll, pre, figure, div, p:has(> img)) + p.caption) {
       break-after: avoid-page;
     }
 

@@ -41,6 +41,10 @@ struct ReadingWorkflows {
         precondition(map.chapters[0].sections.map(\.title) == [nil, "Opening"])
         precondition(map.chapters[0].sections[1].notes.map(\.target.quote) == ["first", "second <in> \"A\" & B"])
         precondition(map.chapters[1].sections.map(\.title) == ["Early", "Later"])
+        let markdown = map.markdown
+        precondition(markdown.hasPrefix("# Book & Co · "))
+        precondition(markdown.contains("## First\n\n> intro\n\n### Opening\n\n> first\n\n> second \\<in> \"A\" & B\n\nwhy\nnow\n\n## Second\n\n### Early\n"), markdown)
+        precondition(ReaderNotes.literal("1. a_b (c) - d.") == "1\\. a\\_b (c) - d.")
         let opml = map.opml
         precondition(opml.contains("<title>Book &amp; Co</title>"))
         precondition(opml.contains("<outline text=\"second &lt;in&gt; &quot;A&quot; &amp; B\">"))
@@ -119,7 +123,7 @@ struct ReadingWorkflows {
         precondition(repeated == [note], "A duplicate highlight must preserve the existing note")
         let unrelated = try ReaderNotes(file: file).notes(for: other)
         precondition(unrelated.isEmpty)
-        let output = ReaderNotes.markdown(first, title: "Travel")
+        let output = ReaderNotesMap(title: "Travel", notes: first).markdown
         precondition(output.contains(#"> A \*quiet\* river"#))
         precondition(output.contains("Remember the bridge"))
 
@@ -367,7 +371,16 @@ struct ReadingWorkflows {
         """)
         precondition(typography as? Bool == true)
         let measure = try await page.evaluate("return getComputedStyle(document.documentElement).getPropertyValue('--reader-measure').trim();")
-        precondition(measure as? String == "48")
+        precondition(measure as? String == "44")
+        // Enlarged text is given the same column, which holds fewer characters.
+        var larger = ReaderTypography(family: "", size: 20, lineHeight: 1.8)
+        larger.textScale = 1.3
+        larger.apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
+        let enlarged = try await page.evaluate("""
+        return getComputedStyle(document.querySelector("#a")).fontSize
+            + " " + getComputedStyle(document.documentElement).getPropertyValue("--reader-measure").trim();
+        """)
+        precondition(enlarged as? String == "26px 33", "Enlarged text: \(enlarged ?? "nothing")")
         ReaderTypography(family: "", size: 17, lineHeight: 1.8, lineLength: 40)
             .apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
         let reset = try await page.evaluate("""

@@ -26,6 +26,10 @@ const columnFitsFont = `(() => {
 	return wide === !!document.documentElement.style.getPropertyValue('--reader-character');
 })()`
 
+// fading tells whether text that changed on its own is fading in or out.
+const fading = `(!!document.querySelector('.mdpress-fade') || document.querySelector('#main-content').getAnimations({subtree:true})
+	.some(a => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)))`
+
 // steadyWatch notes, on every frame, where the text after the edited block is
 // and whether the typed word is on screen.
 const steadyWatch = `(() => {
@@ -37,6 +41,7 @@ const steadyWatch = `(() => {
 		const frame = Math.round(tail().getBoundingClientRect().top) + (
 			[...article.querySelectorAll('p, h2, li, td, pre, .cm-line')].some(shown) ? ' new' : ' old');
 		if (steady.frames.at(-1) !== frame) steady.frames.push(frame);
+		steady.faded ||= ` + fading + `;
 		requestAnimationFrame(note);
 	};
 	note();
@@ -143,6 +148,9 @@ func TestServeEditLeavesThePageStill(t *testing.T) {
 					(steady.picture.isConnected ? 0 : 100)`))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if faded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`steady.faded`)); err != nil || faded {
+					t.Errorf("an edit made on the page faded in again (%v)", err)
 				}
 				if replaced != 1 {
 					t.Errorf("one edit replaced %d blocks, want 1 (100 stands for the picture)", replaced)
@@ -279,7 +287,7 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 		}
 		return out;
 	})`
-	for _, width := range []int64{360, 390, 397, 430, 1280} {
+	for _, width := range []int64{360, 397, 500, 540, 1280} {
 		for _, block := range []string{"#main-content p", "#main-content li", "#main-content blockquote p"} {
 			t.Run(fmt.Sprintf("%s/%d", block, width), func(t *testing.T) {
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
@@ -323,8 +331,8 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 					t.Errorf("the block does not wrap: %q", read)
 				}
 				if chosen, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(
-					`!!document.querySelector(%q).parentElement.querySelector('.phrase-set')`, block))); err != nil || !chosen && width < 500 {
-					t.Errorf("the lines of the block were not chosen: %v", err)
+					`!!document.querySelector(%q).parentElement.querySelector('.phrase-set')`, block))); err != nil || chosen == (width <= 480) && width < 600 {
+					t.Errorf("lines are chosen for a page, but not on a phone: %v, %v", chosen, err)
 				}
 				if opened != read {
 					t.Errorf("opening the block moved its lines\n read %q\n open %q", read, opened)
@@ -347,8 +355,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "p.png"), string(steadyPicture(t)))
 	passages := []string{
-		// 48 characters, which fill the column of 48 to the last pixel.
-		"如果修复可以直接随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
+		// 44 characters, which fill the column of 44 to the last pixel.
+		"如果修复随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
 		"主干随时可以发布，例如内部 Web 服务，从主干生成 `rc` 制品并部署即可，**无须新建发布分支**，见[官方文档](https://example.com/a/long/address)。",
 		"**解冲突**。先手工解决冲突，用 `git add` 标记已解决的文件，再执行 `git cherry-pick --continue`，最后用 `git log -1 --format=%B` 核对来源记录。新版 Git 在 `--continue` 后通常会自动保留这行记录。",
 		"变量未定义时，Compose 会显示警告并将其替换为空字符串。可以用 `${MONGO_VERSION:-8.0}` 指定默认值，或用 `${MONGO_VERSION:?未设置 MONGO_VERSION}` 在变量缺失时报错退出。",
@@ -386,7 +394,7 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 				for (let i = 0; i < node.length; i++) {
 					range.setStart(node, i); range.setEnd(node, i + 1);
 					const box = range.getBoundingClientRect();
-					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top, drawn]);
+					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top, drawn, box.right]);
 				}
 			}
 			return out;
@@ -394,7 +402,8 @@ func TestServeEditKeepsTheTextInPlace(t *testing.T) {
 		window.moved = () => {
 			const now = places(block), text = list => list.map(at => at[0]).join('');
 			if (text(now) !== text(before)) return 'shows ' + text(now);
-			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
+			// A letter's box can hold the gap before it, which the page has as a margin.
+			const at = now.findIndex((place, i) => Math.min(Math.abs(place[1] - before[i][1]), Math.abs(place[4] - before[i][4])) > 1 || Math.abs(place[2] - before[i][2]) > 1.5);
 			if (at >= 0) return text(now.slice(at, at + 8)) + ' by ' + (now[at][1] - before[at][1]).toFixed(1) + ', ' + (now[at][2] - before[at][2]).toFixed(1);
 			const other = now.findIndex((place, i) => place[3] !== before[i][3]);
 			if (other >= 0) return text(now.slice(other, other + 8)) + ' as ' + now[other][3] + ', not ' + before[other][3];

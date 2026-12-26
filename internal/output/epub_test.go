@@ -2313,7 +2313,7 @@ func TestImageAssetKeyMatchesBuiltKey(t *testing.T) {
 		"./img/../img/my pic.png",
 		"data:image/png;base64,iVBORw0KGgo=",
 	} {
-		key, asset, err := buildImageAssetFromSource(t.Context(), src, dir, dir, "", 0)
+		key, asset, err := buildImageAssetFromSource(t.Context(), src, dir, "", dir, "", 0)
 		if err != nil || asset == nil {
 			t.Fatalf("%s: build gave %v, %v", src, asset, err)
 		}
@@ -2331,7 +2331,7 @@ func TestAssetForSourceReusesCachedAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &epubAssetCollector{ctx: t.Context(), cache: map[string]*epubAsset{}, failedRemote: map[string]bool{}}
-	first, created, err := c.assetForSource("pic.png", dir, dir, "")
+	first, created, err := c.assetForSource("pic.png", dir, "", dir, "")
 	if err != nil || first == nil || !created {
 		t.Fatalf("first reference: %v, %v, %v", first, created, err)
 	}
@@ -2339,7 +2339,7 @@ func TestAssetForSourceReusesCachedAsset(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := c.assetForSource("./pic.png", dir, dir, "")
+	again, created, err := c.assetForSource("./pic.png", dir, "", dir, "")
 	if err != nil || again != first || created {
 		t.Fatalf("repeat reference: %v, %v, %v; want the cached asset", again, created, err)
 	}

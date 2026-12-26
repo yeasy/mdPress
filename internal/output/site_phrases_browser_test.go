@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -350,17 +352,17 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 			// Beside Latin, Chrome puts the space of two gaps in one.
 			if last := i == len(lines)-1; last && line.Spread > .05 || line.Spread > .45 {
 				t.Errorf("%s: line %d is spread too far: %+v", name, i, line)
-			} else if i < ends && line.Short > .15 && line.Spread < .2 {
-				t.Errorf("%s: line %d ends short of the edge: %+v", name, i, line)
+			} else if i < ends && line.Short > .15 && line.Spread > .15 {
+				t.Errorf("%s: line %d is spread and still ends short of the edge: %+v", name, i, line)
 			}
 		}
 	}
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(420, 900), chromedp.Navigate(srv.URL+"/guide.html"),
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(540, 900), chromedp.Navigate(srv.URL+"/guide.html"),
 		chromedp.WaitReady(chromedp.CSS("#plain.phrase-set"))); err != nil {
 		t.Fatal(err)
 	}
 	// The same page at other widths: the lines have to be chosen again.
-	for _, width := range []int64{420, 390, 360, 330, 900, 375} {
+	for _, width := range []int64{540, 520, 500, 490, 900, 510} {
 		var plain, short, broken, noted []line
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900),
 			chromedp.Evaluate[chromedp.Void](`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise),
@@ -376,6 +378,29 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 		if len(short) != 1 && width > 400 || short[len(short)-1].Spread > .05 {
 			t.Errorf("%dpx: a line of its own is spread: %+v", width, short)
 		}
+	}
+
+	// A phone's lines hold too few characters to share out what is left.
+	var phone struct {
+		Chosen int
+		Lines  []line
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 900),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('#plain.phrase-set')`),
+		evalInto(`document.querySelectorAll('#plain .phrase-line').length`, &phone.Chosen),
+		evalInto(measure+`(document.getElementById('plain'))`, &phone.Lines)); err != nil {
+		t.Fatal(err)
+	}
+	if phone.Chosen != 0 || len(phone.Lines) < 3 {
+		t.Errorf("a phone's lines: %+v", phone)
+	}
+	for i, line := range phone.Lines {
+		if line.Spread > .15 { // A gap beside Latin, and rounding.
+			t.Errorf("line %d on a phone is spread: %+v", i, line)
+		}
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(900, 900), chromedp.WaitReady(chromedp.CSS("#plain.phrase-set"))); err != nil {
+		t.Fatal(err)
 	}
 
 	// A book that does not want its text justified gets the browser's lines.
@@ -434,7 +459,7 @@ func TestSiteLongChineseCaptionsStayCentered(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(width, 1000),
 			chromedp.Navigate(srv.URL+"/flags.html"),
-			chromedp.WaitReady(chromedp.CSS("#text.phrase-set")),
+			chromedp.WaitReady(chromedp.CSS("#text.phrase-wrapped")),
 			evalInto(`(() => {
 				const text = document.getElementById('text').getBoundingClientRect(), found = [];
 				for (const caption of document.querySelectorAll('p.caption')) {
@@ -460,5 +485,35 @@ func TestSiteLongChineseCaptionsStayCentered(t *testing.T) {
 		if faults != "" {
 			t.Errorf("%dpx: %s", width, faults)
 		}
+	}
+}
+
+// A short command goes to the next line whole, unless the line it leaves would
+// be spread far.
+func TestSiteShortCommandsStayWhole(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	var b strings.Builder
+	for width := 30; width <= 48; width++ {
+		for lead := range 6 {
+			fmt.Fprintf(&b, `<p style="width: %dem">%s没有对应的机制，可由机器人统一升级各仓的核心库，再由流水线用<code>go list -m all</code>核对实际选中的版本，并固定核心库版本，其余依赖仍由各仓自行决定。</p>`, width, strings.Repeat("它", lead))
+		}
+	}
+	gen.AddChapter(SiteChapter{Title: "命令", Filename: "commands.html", Content: `<h1>命令</h1>` + b.String()})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	var cut string
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1400, 900), chromedp.Navigate(srv.URL+"/commands.html"),
+		chromedp.WaitReady(chromedp.CSS("p.phrase-set")), chromedp.Sleep(300*time.Millisecond),
+		evalInto(`String([...document.querySelectorAll('#main-content code')].filter(code => code.getClientRects().length > 1).length)`, &cut)); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s of 114 commands are cut in two", cut)
+	if n, err := strconv.Atoi(cut); err != nil || n > 2 {
+		t.Errorf("%s of 114 commands are cut in two", cut)
 	}
 }

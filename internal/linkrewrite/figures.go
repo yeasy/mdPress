@@ -81,15 +81,18 @@ func nameCaptions(content string) (string, map[string]bool) {
 // Link gives the numbered captions of chapter i an anchor and turns the
 // mentions of one in running text ("see Figure 2-4") into links, so a reader
 // can jump to the figure or preview it. A mention resolves to a caption in
-// its own chapter first, then to the one other chapter that has it.
+// its own chapter first, then to the one other chapter that has it. Next to
+// the figure itself a mention stays plain text.
 func (f *Figures) Link(i int, content string) string {
 	if len(f.owners) == 0 {
 		return content
 	}
+	var beside map[int][]string
 	if len(f.anchors[i]) > 0 {
 		content, _ = nameCaptions(content)
+		beside = besideFigures(content)
 	}
-	return linkFigureMentions(content, func(kind, number string) string {
+	return linkFigureMentions(content, beside, func(kind, number string) string {
 		id := figureAnchor(kind, number)
 		if f.anchors[i][id] {
 			return "#" + id
@@ -122,7 +125,7 @@ var figureSkip = map[string]bool{
 	"textarea": true, "select": true, "summary": true, "nav": true,
 }
 
-func linkFigureMentions(content string, resolve func(kind, number string) string) string {
+func linkFigureMentions(content string, beside map[int][]string, resolve func(kind, number string) string) string {
 	if !figureLabel.MatchString(content) {
 		return content
 	}
@@ -131,12 +134,18 @@ func linkFigureMentions(content string, resolve func(kind, number string) string
 	z := html.NewTokenizer(strings.NewReader(content))
 	var skipped []string // open elements whose text is left alone
 	changed := false
+	offset := 0
+	var inView []string // anchors of the figures next to this paragraph
 	for {
 		kind := z.Next()
 		if kind == html.ErrorToken {
 			break
 		}
 		raw := z.Raw()
+		if anchors, ok := beside[offset]; ok {
+			inView = anchors
+		}
+		offset += len(raw)
 		switch kind {
 		case html.StartTagToken:
 			name, hasAttr := z.TagName()
@@ -153,8 +162,11 @@ func linkFigureMentions(content string, resolve func(kind, number string) string
 			b.Write(raw)
 		case html.EndTagToken:
 			name, _ := z.TagName()
+			tag := string(name)
+			if tag == "p" {
+				inView = nil
+			}
 			if n := len(skipped); n > 0 {
-				tag := string(name)
 				for j := n - 1; j >= 0; j-- {
 					if skipped[j] == tag {
 						skipped = skipped[:j]
@@ -177,6 +189,9 @@ func linkFigureMentions(content string, resolve func(kind, number string) string
 					continue
 				}
 				if m[1] < len(text) && (isWordByte(text[m[1]]) && text[m[1]] < 0x80) {
+					continue
+				}
+				if slices.Contains(inView, figureAnchor(word, number)) {
 					continue
 				}
 				href := resolve(word, number)

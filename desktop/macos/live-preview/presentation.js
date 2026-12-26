@@ -2,6 +2,7 @@ import { Annotation, EditorSelection, Facet, MapMode, Prec, StateEffect, StateFi
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
+import { alertIcon, alertLabel, alertMarksBelow, alertOf, textLanguage } from "./alerts.js";
 import { FenceLabel, fenceLanguage, noteDefinition, pageColors, pageShows, shownIn } from "./page.js";
 
 export const interaction = StateEffect.define();
@@ -138,6 +139,9 @@ const pageWords = StateField.define({
 // characters the page sets off from a Latin word or number beside them: the
 // browser's own gaps (text-autospace) are not quite where the page has them.
 const gapOnPage = /^(?:\p{Script=Han}[\p{Script=Latin}\p{Script=Greek}\p{Nd}]|[\p{Script=Latin}\p{Script=Greek}\p{Nd}]\p{Script=Han})$/u;
+// Two marks of punctuation that the page closes up (phrase-pair in phrases.js).
+const pairOnPage = globalThis.CSS?.supports("text-spacing-trim", "trim-start") ? /$^/ :
+  /^(?:[，。、；：）》」』】〕〉][，。、；：）》」』】〕〉（《「『【〔〈]|[（《「『【〔〈][（《「『【〔〈])$/;
 // With compactSoftBreaks only a hard break ends a line of the page by itself.
 function pageLineEnds(markdown, lines, compactSoftBreaks) {
   const rows = Array.from(markdown.matchAll(compactSoftBreaks ? /(?<= {2}|\\)\n/g : /\n/g), match => match.index);
@@ -176,7 +180,10 @@ function pageLineEnds(markdown, lines, compactSoftBreaks) {
   const gaps = [];
   // The browser sets the gaps itself where the page has none of its own.
   for (let i = lines.plain ? lines.text.length : 1; i < lines.text.length; i++) {
-    if (starts.has(i) || !gapOnPage.test(lines.text.slice(i - 1, i + 1))) continue;
+    if (starts.has(i)) continue;
+    const beside = lines.text.slice(i - 1, i + 1);
+    if (pairOnPage.test(beside)) gaps.push({ at: shown.get(i).from, pair: true });
+    if (!gapOnPage.test(beside)) continue;
     const after = /\p{Script=Han}/u.test(lines.text[i - 1]);
     gaps.push({ at: shown.get(after ? i - 1 : i).from, after });
   }
@@ -360,6 +367,29 @@ class InlineWidget extends WidgetType {
       };
       image.src = address.href;
     }
+    return element;
+  }
+}
+
+// The icon before the title of an alert, and the title when it has none of its own.
+class AlertWidget extends WidgetType {
+  constructor(kind, label, above) {
+    super();
+    this.kind = kind;
+    this.label = label;
+    this.above = above;
+  }
+  eq(other) {
+    return this.kind === other.kind && this.label === other.label && this.above === other.above;
+  }
+  // A click on the title puts the caret on its line.
+  ignoreEvent() {
+    return false;
+  }
+  toDOM() {
+    const element = document.createElement("span");
+    element.className = "md-alert-title" + (this.above ? " md-alert-above" : "");
+    element.append(alertIcon(this.kind), this.label);
     return element;
   }
 }
@@ -763,6 +793,21 @@ function presentation(state, patch) {
 
   const tree = syntaxTree(state);
   const { targets: references, key: referenceKey } = referenceTargets(doc, tree, metadataEnd);
+  const alerts = [];
+  const alertLines = new Map();
+  let language;
+  // The marks of a line belong to the quotes around it, outermost first. Those
+  // of an alert are hidden: its box shows what is in it.
+  const alertMark = (from, to) => {
+    const line = doc.lineAt(from);
+    const before = doc.sliceString(line.from, from);
+    const depth = before.split(">").length - 1;
+    if (!alerts.some(alert => alert.depth === depth && from >= alert.from && from < alert.to)) return false;
+    const end = to + (doc.sliceString(to, to + 1) === " " ? 1 : 0);
+    if (!isActive(line.from, line.to)) hide(from, end);
+    else mark(from, end, before.trim() ? "md-syntax" : "md-syntax md-alert-mark");
+    return true;
+  };
   tree.iterate({
     from: patch?.from, to: patch?.to,
     enter(ref) {
@@ -804,6 +849,7 @@ function presentation(state, patch) {
           for (let number = first; number <= last; number++) {
             decorations.push(Decoration.line({ class: "md-code-line" }).range(doc.line(number).from));
           }
+          if (alerts.length) node.cursor().iterate(child => { if (child.name === "QuoteMark") alertMark(child.from, child.to); });
           if (diagram && endsLine) {
             decorations.push(Decoration.widget({ widget: new MermaidWidget(diagram, true), block: true, side: 1 }).range(to));
           }
@@ -828,6 +874,33 @@ function presentation(state, patch) {
           mark(from, to, "md-open");
         }
         return false;
+      }
+
+      if (name === "Blockquote") {
+        // On the page, the box is there already.
+        const alert = inPassage ? null : alertOf(doc, node, active);
+        if (!alert) return;
+        alerts.push(alert);
+        const kind = " alert-" + alert.kind.toLowerCase();
+        const last = doc.lineAt(to).number;
+        for (let number = doc.lineAt(from).number; number <= last; number++) {
+          const line = doc.line(number);
+          alertLines.set(line.from, "md-alert" + kind + (line.from <= from ? " md-alert-first" : "") + (number === last ? " md-alert-last" : ""));
+        }
+        const { marker, text } = alert;
+        const open = isActive(alert.line.from, alert.line.to);
+        const label = alert.titled || open && alert.below ? "" : alertLabel(language ??= textLanguage(doc), alert.kind);
+        const widget = new AlertWidget(alert.kind, label, !alert.below && text.from < text.to);
+        if (open || widget.above) {
+          const at = widget.above ? alert.line.from : marker.from;
+          decorations.push(Decoration.widget({ widget, side: -1 }).range(at));
+          if (open) mark(marker.from, marker.to, "md-syntax");
+          else hide(marker.from, marker.to);
+        } else {
+          inline(marker.from, marker.to, widget);
+        }
+        if (alert.titled) mark(text.from, text.to, "md-alert-title");
+        return;
       }
 
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(name)) {
@@ -918,6 +991,7 @@ function presentation(state, patch) {
 
       if (name === "ListMark" || name === "TaskMarker" || name === "QuoteMark") {
         if (name === "QuoteMark") {
+          if (alertMark(from, to)) return;
           decorations.push(Decoration.line({ class: "md-quote" }).range(doc.lineAt(from).from));
         }
         if (inPassage) {
@@ -948,6 +1022,7 @@ function presentation(state, patch) {
       }
     },
   });
+  for (const [at, style] of alertLines) decorations.push(Decoration.line({ class: style }).range(at));
   if (shows) {
     for (const { from, to, className, title, target } of shows.links) {
       mark(from, to, "md-link " + className, { ...(title && { title }), "data-link-target": target }, "a");
@@ -962,6 +1037,11 @@ function presentation(state, patch) {
     if (definition) {
       if (lines.length && state.selection.ranges.some(range => range.from < definition)) mark(0, definition, "md-syntax");
       else hide(0, definition);
+    }
+    const marks = alertMarksBelow.exec(doc.sliceString(0, Math.min(doc.length, 300)))?.[0].length;
+    if (marks) {
+      if (lines.length && state.selection.ranges.some(range => range.from < marks)) mark(0, marks, "md-syntax");
+      else hide(0, marks);
     }
     if (shows.number) decorations.push(Decoration.widget({ widget: shows.number, side: -1 }).range(0));
     if (shows.back) decorations.push(Decoration.widget({ widget: shows.back, side: 1 }).range(doc.length));
@@ -1033,6 +1113,7 @@ const liveDecorations = StateField.define({
 const passageResized = StateEffect.define();
 const gapBefore = Decoration.mark({ class: "md-gap-before" });
 const gapAfter = Decoration.mark({ class: "md-gap-after" });
+const pairAfter = Decoration.mark({ class: "md-pair" });
 const pageLines = StateField.define({
   create: () => null,
   update: (ends, transaction) => transaction.docChanged || transaction.effects.some(effect => effect.is(passageResized)) ? null : ends,
@@ -1047,7 +1128,7 @@ const pageLines = StateField.define({
       return false;
     });
     if (open) return Decoration.none;
-    const decorations = lines.gaps.map(({ at, after }) => (after ? gapAfter : gapBefore).range(at, at + 1));
+    const decorations = lines.gaps.map(({ at, after, pair }) => (pair ? pairAfter : after ? gapAfter : gapBefore).range(at, at + 1));
     for (const { from, to, short, last } of lines.ends) {
       const widget = new LineEndWidget(short, last);
       decorations.push(from < to ? Decoration.replace({ widget }).range(from, to)
@@ -1075,6 +1156,7 @@ const passageMarkers = EditorView.baseTheme({
   "& .md-page-line, & .md-page-line :not(code)": { textAutospace: "no-autospace !important" },
   "& .md-gap-before": { marginInlineStart: ".125em" },
   "& .md-gap-after": { marginInlineEnd: ".125em" },
+  "& .md-pair": { marginInlineStart: "-.5em" },
   "& .md-page-line > *": { textAlignLast: "auto" },
   // Justification would add space beside the editor's own empty images. Out of
   // the line, they still tell the editor where the caret goes.

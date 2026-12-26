@@ -1,6 +1,6 @@
 /* Reader controls share the site's theme, but keep annotations distinct from search results. */
 .reader-action, .reader-bookmark, .reader-primary, .reader-secondary, .reader-text-action,
-.reader-ask-citation, .reader-margin-note, .reader-panel-head button {
+.reader-ask-citation, .reader-panel-head button {
   display: inline-flex; align-items: center; justify-content: center; gap: .38rem;
   box-sizing: border-box; min-height: 32px; padding: .35rem .6rem; margin: 0;
   font-family: inherit; font-size: var(--size-13); font-weight: 550; line-height: 1.35;
@@ -26,18 +26,19 @@
 }
 :is(.reader-secondary,.reader-text-action,.reader-panel-head button):hover { background: var(--reader-soft); border-color: var(--reader-link); }
 .reader-primary:hover { filter: brightness(.92); }
-#reader-panel button:disabled { opacity: .5; cursor: default; }
+:is(#reader-panel,.reader-note-bubble) button:disabled { opacity: .5; cursor: default; }
 .reader-action[hidden], #reader-panel[hidden], #reader-panel [hidden], .reader-scrim[hidden], #reader-status[hidden],
-.reader-selection-tools[hidden], .reader-selection-tools button[hidden] { display: none; }
-:is(.reader-action,.reader-bookmark,.reader-margin-note,.reader-mark,.reader-selection-tools button,#reader-panel :is(a,button,input,textarea,select,summary)):focus-visible {
+.reader-selection-tools[hidden], .reader-selection-tools button[hidden], .reader-note-bubble[hidden] { display: none; }
+:is(.reader-action,.reader-bookmark,.reader-mark,:is(.reader-selection-tools,.reader-note-bubble,#reader-status) button,#reader-panel :is(a,button,input,textarea,select,summary)):focus-visible {
   outline: 2px solid var(--reader-link); outline-offset: 3px;
 }
 body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadcrumb {
   min-width: 0; white-space: nowrap; overflow: hidden;
 }
 body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadcrumb a { overflow: hidden; text-overflow: ellipsis; }
-/* A fixed footprint keeps the chapter still while reader state loads. */
-.reader-bookmark-slot { float: right; width: 36px; height: 36px; margin-inline-start: .5rem; }
+/* A fixed footprint keeps the chapter still while reader state loads. It stands
+   above the title, whose box is as wide as the text and would take the click. */
+.reader-bookmark-slot { position: relative; z-index: 1; float: right; width: 36px; height: 36px; margin-inline-start: .5rem; }
 .reader-bookmark-slot .reader-bookmark { width: 100%; height: 100%; padding: 0; }
 .reader-bookmark-slot .reader-bookmark span { display: none; }
 .reader-bookmark[aria-pressed="true"] svg { fill: currentColor; }
@@ -90,7 +91,8 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   border: 1px solid var(--reader-line); border-radius: var(--corner-l); background: var(--reader-paper);
   box-shadow: 0 8px 24px var(--reader-shade);
 }
-.header-more-menu[hidden], .header-more-menu > [hidden] { display: none; }
+/* Over the ids below, which outrank any class. */
+.header-more-menu[hidden], .header-more-menu > [hidden] { display: none !important; }
 .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) {
   display: flex; align-items: center; justify-content: flex-start; gap: .65rem;
   box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; padding: 0 .6rem;
@@ -104,20 +106,29 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) svg {
   flex: none; width: 17px; height: 17px; color: var(--reader-tool);
 }
-.page-header .header-more-menu > .theme-toggle {
-  display: flex; align-items: center; gap: 2px; height: auto; margin: 0 0 4px; padding: 2px 2px 7px .6rem;
-  border: 0; border-bottom: 1px solid var(--reader-line); border-radius: 0; background: transparent;
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) {
+  display: flex; align-items: center; gap: 2px; height: auto; margin: 0; padding: 2px 2px 2px .6rem;
+  border: 0; border-radius: 0; background: transparent;
 }
-.header-more-menu > .theme-toggle::before {
+/* Two pages is a choice about the look too: its icon stands under theirs. */
+.page-header .header-more-menu > #mdpress-pages { flex-direction: row-reverse; justify-content: space-between; padding-inline-end: 2px; }
+.page-header .header-more-menu > #mdpress-pages svg { box-sizing: border-box; width: 32px; height: 30px; padding: 7px 8px; border-radius: var(--corner-m); }
+.page-header .header-more-menu > #mdpress-pages[aria-pressed="true"] svg { background: var(--reader-soft); color: var(--reader-link); }
+/* Between how the page looks and what to do with it. */
+.header-more-menu > hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--reader-line); }
+.header-more-menu > hr:not(:has(~ :not([hidden]))) { display: none; }
+.header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size)::before {
   content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem;
   color: var(--reader-ink); font-size: var(--size-14); white-space: nowrap;
 }
-.page-header .header-more-menu > .theme-toggle button {
-  display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0;
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button {
+  display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; cursor: pointer;
   border-radius: var(--corner-m); background: transparent; box-shadow: none; color: var(--reader-tool);
 }
-.page-header .header-more-menu > .theme-toggle button:hover { background: var(--reader-soft); color: var(--reader-ink); }
-.page-header .header-more-menu > .theme-toggle button.active { background: var(--reader-soft); color: var(--reader-link); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button:hover { background: var(--reader-soft); color: var(--reader-ink); }
+.page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button.active { background: var(--reader-soft); color: var(--reader-link); }
+.page-header .header-more-menu > .text-size .text-size-now { font-family: inherit; font-size: var(--size-12); font-variant-numeric: tabular-nums; }
+.page-header .header-more-menu > .text-size button[aria-disabled="true"] { opacity: .35; cursor: default; background: transparent; }
 .header-more-menu :is(button,.header-more-btn):focus-visible, .header-more-btn:focus-visible {
   outline: 2px solid var(--reader-link); outline-offset: 1px;
 }
@@ -166,6 +177,7 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .reader-note-body, .reader-ask-answer { white-space: pre-wrap; }
 .reader-note-meta, .reader-ask-status, #reader-panel-body small { font-size: var(--size-12); color: var(--reader-muted); }
 .reader-note-actions, .reader-ask-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .55rem; }
+.reader-notes-actions { margin: 0 0 .85rem; }
 .reader-note-input { margin-bottom: .55rem; }
 .reader-ask-citation { min-height: 26px; padding: .15rem .4rem; background: var(--reader-soft); }
 .reader-ask-sources { margin-block: .65rem; }
@@ -178,11 +190,30 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
   background: var(--reader-soft); outline: 2px solid var(--reader-link); outline-offset: 4px;
   border-radius: var(--corner-s); scroll-margin-top: calc(var(--header-h, 64px) + 12px);
 }
-.content .reader-margin-note {
-  display: flex; width: max-content; margin: -.35rem 0 .7rem auto; padding: .15rem .45rem;
-  min-height: 26px; background: var(--reader-mark); border-color: var(--reader-mark-line);
-  color: var(--reader-mark-ink); font-size: var(--size-12);
+/* Where the passage of a note ends. It stands over the line and takes no room. */
+.content mark.reader-mark.note-end::after {
+  content: ""; position: absolute; width: 5px; height: 5px; margin: -1px 0 0 -2px;
+  border-radius: 50%; background: var(--reader-mark-line);
 }
+::highlight(reader-note-target) { background-color: var(--reader-mark); color: var(--reader-mark-ink); }
+/* A note at its passage. */
+.reader-note-bubble {
+  position: fixed; z-index: 325; box-sizing: border-box; width: max-content; min-width: 9rem; max-width: min(22rem, calc(100vw - 24px));
+  max-height: min(20rem, calc(100dvh - 24px)); display: flex; flex-direction: column; padding: .65rem .75rem .4rem;
+  border: 1px solid var(--reader-line); border-radius: var(--corner-m); box-shadow: 0 4px 14px var(--reader-shade);
+  background: var(--reader-paper); color: var(--reader-ink); font-size: var(--size-14); line-height: 1.6; overflow-wrap: anywhere;
+  animation: reader-selection-tools var(--slow);
+}
+.reader-note-bubble:focus { outline: none; }
+.reader-note-bubble .reader-note-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.reader-note-bubble:has(textarea) { width: 22rem; padding-bottom: .65rem; }
+.reader-note-bubble textarea {
+  box-sizing: border-box; width: 100%; min-height: 5.5rem; max-height: 14rem; margin: 0; padding: 0; field-sizing: content; resize: none;
+  border: 0; outline: none; background: none; color: inherit; font: inherit;
+}
+.reader-note-bubble textarea::placeholder { color: var(--reader-muted); }
+.reader-note-bubble .reader-note-actions { flex: none; justify-content: flex-end; margin-top: .4rem; }
+.reader-note-icons { flex: none; display: flex; justify-content: flex-end; gap: 2px; margin: .2rem -.35rem 0 0; }
 .reader-selection-tools {
   position: fixed; z-index: 325; display: flex; gap: 2px; padding: 3px;
   border: 1px solid var(--reader-line); border-radius: var(--corner-m); background: var(--reader-paper);
@@ -193,13 +224,14 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .reader-selection-tools.beside { flex-direction: column; border-color: transparent; background: none; opacity: .5; transition: opacity var(--quick); }
 .reader-selection-tools.beside::before { content: ""; position: absolute; inset: -14px -4px -14px 0; z-index: -1; }
 .reader-selection-tools.beside:is(:hover, :focus-within) { opacity: 1; }
-.reader-selection-tools button {
+:is(.reader-selection-tools,.reader-note-icons) button {
   display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--corner-m);
   background: none; color: var(--reader-muted); cursor: pointer;
 }
-.reader-selection-tools svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.reader-selection-tools button:hover { background: var(--reader-hover); color: var(--reader-link); }
-@media (hover: none) { .reader-selection-tools button { width: 40px; height: 40px; } }
+:is(.reader-selection-tools,.reader-note-icons) svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+:is(.reader-selection-tools,.reader-note-icons) button:hover { background: var(--reader-hover); color: var(--reader-link); }
+@media (hover: none) { :is(.reader-selection-tools,.reader-note-icons) button { width: 44px; height: 44px; } }
+@media (prefers-contrast: more) { .reader-selection-tools.beside { opacity: 1; } }
 .reader-reread-bar {
   position: fixed; z-index: 220; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
   transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: .4rem;
@@ -215,6 +247,10 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   max-width: calc(100vw - 24px); width: max-content; padding: .45rem .85rem;
   border-radius: var(--corner-m); background: var(--reader-ink); color: var(--reader-paper); font-size: var(--size-14);
   pointer-events: none;
+}
+#reader-status button {
+  margin: -.2rem -.3rem -.2rem .5rem; padding: .2rem .4rem; border: 0; border-radius: var(--corner-s); background: none;
+  color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; pointer-events: auto;
 }
 .reader-scrim { display: none; }
 
@@ -241,6 +277,11 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   #reader-panel-body :is(textarea,input,select) { font-size: var(--size-16); }
 }
 @media (max-width: 600px) {
+  .reader-note-bubble, .reader-note-bubble:has(textarea) {
+    inset: auto 8px max(8px, env(safe-area-inset-bottom)) !important; width: auto; max-width: none; max-height: 50dvh;
+  }
+  .reader-note-bubble textarea { font-size: var(--size-16); }
+  body:has(.reader-note-bubble:not([hidden])) #reader-status { top: calc(var(--header-h, 64px) + 8px); bottom: auto; }
   .header-language { display: none; }
   .header-languages > * { padding: .55rem .6rem; }
   body:not([data-reading-preview], [data-reading-share]) .page-header { gap: 5px; padding-right: 7px; }
@@ -264,11 +305,35 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .page-header .header-right > .header-author-tools { flex: 0 1 auto; min-width: 0; gap: 3px; }
   .header-author-tools::before { margin-inline: 1px; }
 }
+/* A finger needs about 44px. Small buttons look the same and answer around
+   themselves; those that stand side by side in a menu are larger. */
+@media (pointer: coarse) {
+  body:not([data-reading-preview], [data-reading-share]) .page-header .header-right { gap: 8px; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn),
+  .page-header .header-more-btn { width: 36px; min-width: 36px; height: 36px; }
+  .header-language { min-width: 36px; height: 36px; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn,.header-language), .header-author-tools > button,
+  .header-more-btn, .chapter-location, .reader-bookmark, .reader-panel-head button, .search-esc, .sidebar-close, .nav-toggle { position: relative; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn,.header-language)::after, .header-author-tools > button::after,
+  .header-more-btn::after, .chapter-location::before, .reader-bookmark::after, .reader-panel-head button::after, .search-esc::after,
+  .sidebar-close::after, .sidebar-toggle::after, .nav-toggle::after { content: ""; position: absolute; inset: -4px; }
+  /* From inside a border of 1px. */
+  .page-header .header-right > :is(.reader-action,.header-search-btn)::after, .header-more-btn::after, .reader-bookmark::after { inset: -5px; }
+  .header-author-tools > button::after { inset-inline: -1.5px; }
+  .search-esc::after { inset-block: -6px; }
+  .sidebar-close::after { inset: -7px; }
+  .nav-toggle::after { inset: -7px -4px -7px -10px; } /* its row, from the edge of the sidebar */
+  .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 44px; }
+  .page-header .header-more-menu > :is(.theme-toggle,.spacing-toggle,.text-size) button { width: 44px; height: 44px; }
+  .page-header .header-more-menu > #mdpress-pages svg { width: 44px; height: 44px; padding: 14px; }
+  .header-languages > * { padding-block: .8rem; }
+}
 @media print {
-  .reader-action, .header-more, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,
+  .reader-action, .header-more, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-note-bubble,
   .reader-scrim, .reader-reread-bar, #reader-status { display: none !important; }
   .main-body:has(> #reader-panel:not([hidden])) { display: block; }
   .content mark.reader-mark { color: inherit; background: transparent; text-decoration: none; }
+  .content mark.reader-mark.note-end::after { display: none; }
   .content .reader-ask-target { background: transparent; outline: 0; }
 }
 @media (forced-colors: active) {
@@ -280,7 +345,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
 /* The desktop window hosts navigation and appearance controls. */
 @media screen {
   /* The app sets the size of the text and the length of a line over these. */
-  html:has(> body[data-reading-preview]) { scroll-behavior: auto; --reader-text: 1.0625rem; --reader-measure: 48; }
+  html:has(> body[data-reading-preview]) { scroll-behavior: auto; --reader-text: 1.0625rem; --reader-measure: 44; }
   body[data-reading-preview] {
     --header-h: 0px;
     --reader-gutter: clamp(1rem, 4vw, 3rem);
@@ -296,7 +361,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   }
   body[data-reading-preview] .content {
     width: 100%;
-    /* 70 Latin zeros where a Chinese line has 48 characters. */
+    /* 70 Latin zeros where a Chinese line has 48 characters, 64 where it has 44. */
     max-width: calc(var(--reader-measure) / 48 * 70ch + 2 * var(--reader-gutter));
     padding: clamp(2.45rem, 5.8vw, 4.4rem) var(--reader-gutter) 4.5rem;
     font-size: var(--reader-text);

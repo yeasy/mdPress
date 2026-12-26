@@ -1,7 +1,7 @@
 // Package assets resolves the local files a book's chapters reference, such
 // as images, under the rule every output format shares: a reference is
-// relative to the chapter that wrote it and may not leave the book's root,
-// not even through a symbolic link.
+// relative to the chapter that wrote it, or else to the book's own directory,
+// and may not leave the book's root, not even through a symbolic link.
 //
 // The chapter pipeline reports each reference it cannot resolve, once, with
 // the chapter it is in. The formats resolve the same references again when
@@ -37,10 +37,29 @@ var (
 // root. root bounds what a chapter may read: the file must lie inside it both
 // as spelled and with symbolic links followed. An empty root is chapterDir.
 //
+// bookDir, the directory of the book, is where a reference is looked up when
+// nothing exists beside the chapter: Docsify books, among others, write every
+// image path from there. Empty means there is no second place to look.
+//
 // src is a file path, already percent-decoded (see Decode). The result keeps
-// the spelling of chapterDir joined with src, so a caller can derive a
+// the spelling of the directory joined with src, so a caller can derive a
 // relative URL from it; it exists, but may be a directory.
-func Resolve(root, chapterDir, src string) (string, error) {
+func Resolve(root, bookDir, chapterDir, src string) (string, error) {
+	path, err := resolveIn(root, chapterDir, src)
+	if bookDir == "" || !errors.Is(err, ErrNotFound) {
+		return path, err
+	}
+	if root == "" {
+		root = chapterDir
+	}
+	if path, bookErr := resolveIn(root, bookDir, src); bookErr == nil {
+		return path, nil
+	}
+	return "", err
+}
+
+// resolveIn resolves src against one directory; see Resolve.
+func resolveIn(root, chapterDir, src string) (string, error) {
 	if IsRooted(src) {
 		return "", ErrRooted
 	}

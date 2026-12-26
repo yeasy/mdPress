@@ -41,6 +41,7 @@ type Parser struct {
 	wikiLinks      bool
 	readerRanges   bool
 	diagramsAsCode bool
+	language       string
 }
 
 // WithReaderEditRanges records the source positions of editable preview blocks.
@@ -51,6 +52,12 @@ func WithReaderEditRanges() ParserOption {
 // WithDiagramsAsCode keeps diagrams as source text for network-independent reading.
 func WithDiagramsAsCode() ParserOption {
 	return func(p *Parser) { p.diagramsAsCode = true }
+}
+
+// WithLanguage sets the book's language, such as "zh-CN", for the words mdPress
+// puts into a chapter: the titles of alerts. The default is English.
+func WithLanguage(language string) ParserOption {
+	return func(p *Parser) { p.language = language }
 }
 
 // NewParser creates and returns a new Markdown parser instance.
@@ -199,9 +206,9 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	// Post-process: GFM Alerts, Mermaid code blocks, etc.
 	var htmlResult string
 	if p.diagramsAsCode {
-		htmlResult = postProcessWithDiagrams(buf.String(), false)
+		htmlResult = postProcessWithDiagrams(buf.String(), p.language, false)
 	} else {
-		htmlResult = postProcess(buf.String())
+		htmlResult = postProcess(buf.String(), p.language)
 	}
 
 	// Restore math placeholders to KaTeX-recognizable HTML span elements.

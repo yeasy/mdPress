@@ -60,7 +60,7 @@ func openJoinedChapter(t *testing.T, width int64) (context.Context, func(string)
 			const reading = () => mdpressReader.chapterId.replace(/^.*\/|\.html$/g, '');
 			const panel = $('#reader-panel'), body = $('#reader-panel-body');
 			const click = text => {
-				const b = [...body.querySelectorAll('button')].find(b => b.textContent === text);
+				const b = [...document.querySelectorAll('.reader-note-bubble button, #reader-panel-body button')].find(b => b.textContent === text);
 				assert(b, 'missing button: ' + text); b.click();
 			};
 			const turn = async key => { document.body.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})); await wait(450); };
@@ -72,7 +72,7 @@ func openJoinedChapter(t *testing.T, width int64) (context.Context, func(string)
 			// Where every line of the chapter stands.
 			const lines = () => {
 				const box = $('#mdpress-leaves'), left = box.scrollLeft - box.getBoundingClientRect().left;
-				return [...box.querySelectorAll(':scope > .content > :is(h1, h2, p, .reader-bookmark-slot, .reader-margin-note)')].map((el, i) => {
+				return [...box.querySelectorAll(':scope > .content > :is(h1, h2, p, .reader-bookmark-slot)')].map((el, i) => {
 					const text = document.createRange(); text.selectNodeContents(el);
 					return i + ' ' + el.tagName + ' ' + [...text.getClientRects()].map(r => [r.left + left, r.top, r.width].map(Math.round)).join(' ');
 				}).join('\n');
@@ -100,7 +100,7 @@ var reloadJoinedChapter = chromedp.Steps(
 	browsertest.ReloadUntil(`document.readyState === 'complete' && !window.wasHere && mdpress.sections.all.length === 3 && !document.documentElement.hasAttribute('data-pages-wait')`),
 	chromedp.Sleep(300*time.Millisecond))
 
-// Marks, notes and their margin entries show in every section of the chapter,
+// Marks and notes show in every section of the chapter,
 // and each is kept under the section it is in.
 func TestReaderNotesInJoinedSections(t *testing.T) {
 	ctx, probe := openJoinedChapter(t, 1900)
@@ -135,13 +135,17 @@ func TestReaderNotesInJoinedSections(t *testing.T) {
 		assert(getSelection().toString() === 'The opening', 'selected ' + getSelection());
 		const box = tools.getBoundingClientRect(), line = getSelection().getRangeAt(0).getBoundingClientRect(), column = $('#two-first').getClientRects()[0];
 		assert(box.left >= column.right && box.left < column.right + 20 && Math.abs(box.top - Math.min(line.top + line.height / 2 - 19, innerHeight - box.height - 6)) < 3, 'the tools stand elsewhere: ' + box.left + ', ' + box.top);
+		// A mark divides the text of its line, not the box of its paragraph.
+		const boxes = () => [...document.querySelectorAll('#mdpress-leaves p')].map(p => [...p.getClientRects()].map(r => [r.left, r.top, r.width, r.height].map(Math.round)).join(' ')).join('\n');
+		const before = boxes();
 		tools.querySelector('[data-action=note]').click();
 		const field = $('.reader-note-input'); field.value = 'About two.'; field.dispatchEvent(new Event('input'));
-		click('Save note'); mdpressReader.closePanel(); await wait(300);
+		click('Save note'); await wait(300);
+		assert($('.reader-note-bubble').hidden && panel.hidden && boxes() === before, 'the text moved for a note');
 		const note = stored().find(i => i.body), mark = stored().find(i => i.chapter === 'guide/one.html');
 		assert(note.chapter === 'guide/two.html' && note.title === 'Two' && new URL(note.url).pathname === '/guide/two.html' && note.sectionUrl.endsWith('/guide/two.html#two'), 'stored as ' + JSON.stringify(note));
 		assert(mark && mark.sectionUrl.endsWith('/guide/one.html#one'), 'the first mark is stored as ' + JSON.stringify(mark));
-		assert($('#one-first mark') && $('#two-first mark') && $('#two-first + .reader-margin-note'), 'not all marks are shown');
+		assert($('#one-first mark') && $('#two-first mark') && $('#two-first mark.note-end'), 'not all marks are shown');
 		// A heading whose id another section has too.
 		await select('#three-2', 'highlight');
 		assert(stored().find(i => i.chapter === 'guide/three.html')?.sectionUrl.endsWith('/guide/three.html#same'), 'lost the heading of a section beside');
@@ -151,14 +155,15 @@ func TestReaderNotesInJoinedSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe(`
-		assert($('#one-first mark') && $('#two-first mark') && $('#two-first + .reader-margin-note') && $('#three-2 mark'), 'not all marks are back');
+		assert($('#one-first mark') && $('#two-first mark') && $('#two-first mark.note-end') && $('#three-2 mark'), 'not all marks are back');
 		// Removing one in a section beside.
 		mdpress.sections.enter($('#one')); assert(reading() === 'one', 'could not go to the first section');
-		$('#two-first mark').click(); click('Delete mark');
-		assert(!$('#two-first mark') && !$('#two-first + .reader-margin-note') && $('#one-first mark') && $('#three-2 mark'), 'removed the wrong mark');
+		$('#two-first mark').click(); $('.reader-note-bubble [aria-label="Delete note"]').click();
+		assert(!$('#two-first mark') && !$('#two-first mark.note-end') && $('#one-first mark') && $('#three-2 mark'), 'removed the wrong mark');
 		assert(stored().map(i => i.chapter).sort().join() === 'guide/one.html,guide/three.html', 'left in store: ' + JSON.stringify(stored()));
 
 		// Going back to a passage and rereading, across sections.
+		mdpressNotes.list();
 		const text = $('#three'), jumps = [...body.querySelectorAll('button')].filter(b => b.textContent === 'Go to passage');
 		jumps.at(-1).click();
 		await until(() => document.activeElement.matches('#three-2 mark'), 'the passage in another section');

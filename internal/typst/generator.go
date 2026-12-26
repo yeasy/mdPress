@@ -230,7 +230,7 @@ func (g *Generator) GenerateBook(ctx context.Context, chapters []Chapter, output
 	}
 
 	// Convert Markdown to Typst syntax
-	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve, References: g.references}
+	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve, References: g.references, Language: g.language}
 	typstContent := converter.ConvertBook(chapters)
 
 	// Get page dimensions in Typst format

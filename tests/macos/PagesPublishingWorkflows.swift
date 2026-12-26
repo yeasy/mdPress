@@ -67,6 +67,7 @@ struct PagesPublishingWorkflows {
         try await verifyImport(engine: engine, scratch: scratch)
         try verifyImageInsertion(scratch: scratch)
         try await verifyImagePaste(scratch: scratch)
+        try await verifyOutsideChange(engine: engine, scratch: scratch)
         try verifyBuild(plan, engine: engine, scratch: scratch)
         try verifyDeploymentGate(plan, scratch: scratch)
 
@@ -157,23 +158,98 @@ struct PagesPublishingWorkflows {
         precondition(!manager.fileExists(atPath: scratch.appendingPathComponent(links[1].file.lastPathComponent).path))
     }
 
+    /// Puts the live editor's page where the app would have it. Returns what
+    /// takes it away again.
+    private static func stageLiveEditor() throws -> () -> Void {
+        let manager = FileManager.default
+        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview")
+        let page = Bundle.main.resourceURL!.appendingPathComponent("LivePreview", isDirectory: true)
+        guard !manager.fileExists(atPath: page.path) else { return {} }
+        try manager.createDirectory(at: page, withIntermediateDirectories: false)
+        for name in ["index.html", "look.css", "alerts.css", "editor.css", "editor.bundle.js"] {
+            try manager.copyItem(at: assets.appendingPathComponent(name), to: page.appendingPathComponent(name))
+        }
+        return { try? manager.removeItem(at: page) }
+    }
+
+    /// Another program saves the file open in the live editor. The editor
+    /// takes in the change without being made anew or having unsaved text, and
+    /// Undo still takes back only what was typed. Typing that crosses the
+    /// change asks which version to keep.
+    @MainActor
+    private static func verifyOutsideChange(engine: URL, scratch: URL) async throws {
+        let unstage = try stageLiveEditor()
+        defer { unstage() }
+        let root = scratch.resolvingSymlinksInPath().appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let chapter = root.appendingPathComponent("note.md")
+        try "# Note\r\n\r\nFirst.\r\n\r\nLast.\r\n".write(to: chapter, atomically: true, encoding: .utf8)
+        let session = FolderSession(root: root, state: nil, executable: engine,
+                                    recoveryStorage: scratch.appendingPathComponent("outside-drafts"),
+                                    recoveryOwner: .init(), autosaveEnabled: false) { _ in }
+        defer { session.close() }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        func wait(_ label: String, until condition: () async -> Bool) async throws {
+            for _ in 0..<400 {
+                if await condition() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            preconditionFailure("Timed out waiting for \(label)")
+        }
+        precondition(session.openFile(session.snapshot!.item(at: "note.md")!))
+        try await wait("the draft") { session.markdownDraft != nil }
+        let editor = LiveMarkdownEditor(text: session.markdownDraft!.liveText, sourceMode: false, search: nil, actions: session.liveActions,
+                                        onChange: { session.updateLiveMarkdown($0) }, onSave: {}, onLink: { _ in },
+                                        onCompositionChange: { session.setMarkdownComposition($0) },
+                                        onLoadError: { preconditionFailure("Live editor failed") })
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 700, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: editor)
+        window.orderBack(nil)
+        func editorView(_ view: NSView) -> FileDropWebView? {
+            view as? FileDropWebView ?? view.subviews.lazy.compactMap { editorView($0) }.first
+        }
+        try await wait("the editor") { session.liveActions.isReady }
+        let web = editorView(window.contentView!)!
+        func run(_ script: String) async throws -> Any? { try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) }
+        func shown() async -> String? { (try? await run("return mdpressEditor.snapshot().text")) as? String }
+
+        _ = try await run("return mdpressEditor.replaceRange({location: 13, length: 0}, ' Typed', {location: 19, length: 0})")
+        try await wait("the typed words") { session.hasActiveChanges }
+        precondition(session.saveMarkdown() && !session.hasActiveChanges)
+        let revision = session.editorRevision
+        try "# Note\r\n\r\nFirst Typed.\r\n\r\nAdded outside.\r\n\r\nLast.\r\n".write(to: chapter, atomically: true, encoding: .utf8)
+        session.fileDidChangeExternally(chapter)
+        try await wait("the change from outside") { session.markdownDraft?.text.contains("Added outside.") == true }
+        precondition(session.editorRevision == revision && !session.hasActiveChanges && !session.hasDiskConflict)
+        let text = await shown()
+        precondition(text == "# Note\n\nFirst Typed.\n\nAdded outside.\n\nLast.\n", "The editor shows \(text ?? "nothing")")
+        let caret = try await run("return mdpressEditor.snapshot().caret") as? Int
+        precondition(caret == 19, "The caret stays, not at \(caret ?? -1)")
+
+        _ = try await run("return mdpressEditor.editHistory('undo')")
+        try await wait("Undo") { session.markdownDraft?.text == "# Note\r\n\r\nFirst.\r\n\r\nAdded outside.\r\n\r\nLast.\r\n" }
+        precondition(session.hasActiveChanges)
+        try "Something else.\r\n".write(to: chapter, atomically: true, encoding: .utf8)
+        session.fileDidChangeExternally(chapter)
+        try await wait("the question which to keep") { session.hasDiskConflict }
+        let kept = await shown()
+        precondition(session.hasActiveChanges && kept?.contains("Added outside.") == true, "A draft is not replaced")
+    }
+
     /// Exercise the WebKit paste event, the native write and the editor's
     /// callback together. Keep the user's actual pasteboard untouched.
     @MainActor
     private static func verifyImagePaste(scratch: URL) async throws {
         NSApplication.shared.setActivationPolicy(.accessory)
         let manager = FileManager.default
-        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview")
-        let page = Bundle.main.resourceURL!.appendingPathComponent("LivePreview", isDirectory: true)
-        let stage = !manager.fileExists(atPath: page.path)
-        defer { if stage { try? manager.removeItem(at: page) } }
-        if stage {
-            try manager.createDirectory(at: page, withIntermediateDirectories: false)
-            for name in ["index.html", "look.css", "editor.css", "editor.bundle.js"] {
-                try manager.copyItem(at: assets.appendingPathComponent(name), to: page.appendingPathComponent(name))
-            }
-        }
+        let unstage = try stageLiveEditor()
+        defer { unstage() }
         let root = scratch.resolvingSymlinksInPath().appendingPathComponent("paste")
         try manager.createDirectory(at: root, withIntermediateDirectories: false)
         let chapter = root.appendingPathComponent("note.md")

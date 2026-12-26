@@ -26,8 +26,17 @@ func TestSiteA11yLabelsAreLocalizedAndRoled(t *testing.T) {
 	if !strings.Contains(page, `aria-label="展开或折叠此章节"`) {
 		t.Error("section toggles should be labeled in the book's language")
 	}
-	if !strings.Contains(page, `<div class="theme-toggle" role="group" aria-label="主题切换">`) {
+	if !strings.Contains(page, `<div class="theme-toggle" role="group" aria-label="主题">`) {
 		t.Error("the theme switcher needs a role for its label to be announced")
+	}
+	// The menu holds how the page looks, a line, then what to do with it.
+	at := 0
+	for _, item := range []string{`id="mdpress-more-menu"`, `class="theme-toggle"`, `class="spacing-toggle"`, `id="mdpress-pages"`, `<hr>`, `id="mdpress-print"`} {
+		next := strings.Index(page[at:], item)
+		if next < 0 {
+			t.Fatalf("%s is missing from the menu, or out of its place", item)
+		}
+		at += next
 	}
 	if !strings.Contains(page, `data-file="ch2.html" data-group-link="false" aria-current="page">第二章</a>`) {
 		t.Error("the current page's sidebar link should carry aria-current=page")

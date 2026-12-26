@@ -79,9 +79,34 @@ struct ReaderTwoPagesWorkflows {
         try await wait("one column") { await !paged(view) }
         let narrow = try await javascript(view, "return Math.round([...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith('\(first)')).getBoundingClientRect().top);") as? Int ?? -9999
         try require(abs(narrow) < 300, "In a narrow window the same passage is at the top: \(narrow)")
+        // Command and + enlarge the text alone: the words being read stay, and
+        // so do the two pages.
+        let size = "return parseFloat(getComputedStyle(document.querySelector('#main-content p')).fontSize);"
+        let top = "return [...document.querySelectorAll('#main-content p')].find(p => p.getBoundingClientRect().bottom > 0).textContent.slice(0, 8);"
+        let normal = try await javascript(view, size) as? Double ?? 0
+        let reading = try await javascript(view, top) as? String
+        defer { defaults.removeObject(forKey: "readerZoom") }
+        defaults.set(1.3, forKey: "readerZoom")
+        try await wait("larger text") { (try? await javascript(view, size)) as? Double ?? 0 > normal * 1.29 }
+        try require(view.pageZoom == 1, "The page itself is not enlarged: \(view.pageZoom)")
+        // Chinese lines are set again once more after the change.
+        try await Task.sleep(for: .milliseconds(300))
+        let after = try await javascript(view, top) as? String
+        try require(after == reading, "Larger text keeps the words at the top: \(reading ?? "") became \(after ?? "")")
+        defaults.removeObject(forKey: "readerZoom")
+        try await wait("the size before") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
         window.setContentSize(NSSize(width: 1400, height: 800))
         try await wait("two pages again") { await paged(view) }
         try await require(first, view, "Wide again")
+        defaults.set(1.3, forKey: "readerZoom")
+        try await wait("larger text in two pages") { (try? await javascript(view, size)) as? Double ?? 0 > normal * 1.29 }
+        try await Task.sleep(for: .milliseconds(300))
+        try require(await paged(view), "Larger text keeps the two pages")
+        let kept = try await javascript(view, places + "return passages().some(p => p.textContent.startsWith('\(first)'));") as? Bool
+        try require(kept == true, "Larger text keeps the pages at \(first)")
+        defaults.removeObject(forKey: "readerZoom")
+        try await wait("the size before, in two pages") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
+        try await require(first, view, "The size before")
 
         // Back over the first page of a chapter is the last page of the one before.
         try require(await go(actions, ReadingPosition(chapter: "second.html")), "Open the second chapter")
@@ -275,6 +300,7 @@ struct ReaderTwoPagesWorkflows {
             send(.downArrow, code: 125, to: window)
             try await Task.sleep(for: .milliseconds(300))
         }
+        try await wait("the next section to open") { edits.activeSource != nil }
         try require(edits.activeSource == sections[1].source, "The next section is open: \(edits.activeSource ?? "nothing")")
         try require(await actions.finishInlineEditing() && saved.isEmpty, "Nothing was changed")
 
@@ -345,12 +371,12 @@ struct ReaderTwoPagesWorkflows {
         defer { unmount(bar) }
         try await wait("the hint") { defaults.bool(forKey: key) }
         try await Task.sleep(for: .milliseconds(500))
-        click(NSPoint(x: 40, y: 12), in: bar)
+        press(at: NSPoint(x: 40, y: 12), in: bar)
         try await wait("two pages after a click on the hint") { await paged(view) }
         defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
         try await wait("the scrolling page") { await !paged(view) }
         try await Task.sleep(for: .seconds(3))
-        click(NSPoint(x: 40, y: 12), in: bar)
+        press(at: NSPoint(x: 40, y: 12), in: bar)
         try await Task.sleep(for: .milliseconds(300))
         try require(!defaults.bool(forKey: ReaderPageLayout.twoPagesPreference), "The hint does not come back")
     }
@@ -387,7 +413,7 @@ struct ReaderTwoPagesWorkflows {
         try await wait("the page to turn") {
             (try? await javascript(view, "return document.querySelector('.page-folio').textContent;")) as? String != before
         }
-        // Let the slide end.
+        // Let what follows a turn end.
         try await Task.sleep(for: .milliseconds(350))
     }
 
@@ -467,11 +493,23 @@ struct ReaderTwoPagesWorkflows {
 
     @MainActor
     private static func click(_ place: NSPoint, in window: NSWindow) {
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                                                pressure: kind == .leftMouseDown ? 1 : 0)!)
-        }
+        window.sendEvent(mouse(.leftMouseDown, at: place, in: window))
+        window.sendEvent(mouse(.leftMouseUp, at: place, in: window))
+    }
+
+    /// A button of macOS 26 waits for the mouse to go up before the event that
+    /// pressed it returns, so that is in the queue first.
+    @MainActor
+    private static func press(at place: NSPoint, in window: NSWindow) {
+        NSApplication.shared.postEvent(mouse(.leftMouseUp, at: place, in: window), atStart: false)
+        window.sendEvent(mouse(.leftMouseDown, at: place, in: window))
+    }
+
+    @MainActor
+    private static func mouse(_ kind: NSEvent.EventType, at place: NSPoint, in window: NSWindow) -> NSEvent {
+        NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                           pressure: kind == .leftMouseDown ? 1 : 0)!
     }
 
     @MainActor

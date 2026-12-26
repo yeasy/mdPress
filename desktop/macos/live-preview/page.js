@@ -1,3 +1,4 @@
+import { alertMarks } from "./alerts.js";
 import { StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 
@@ -22,7 +23,8 @@ export const noteDefinition = /^\[\^[^\]\s]+\]:[ \t]*/;
 // It stops where the page shows something else than the source says.
 export function shownIn(markdown, text) {
   // The page draws the marker of an item, and does not show where a link goes.
-  const marker = /^(?:\[\^[^\]\s]+\]:[ \t]*|(?:[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]*))*)/.exec(markdown)[0].length;
+  const own = /^(?:\[\^[^\]\s]+\]:[ \t]*|(?:[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]*))*)/.exec(markdown)[0].length;
+  const marker = alertMarks.exec(markdown)?.[0].length ?? own;
   const source = markdown.replace(/(!?\[[^\]]*\])(\([^()\n]*\))/g, (whole, label, target) => whole[0] === "!" ? whole : label + "\0".repeat(target.length));
   const places = new Map();
   let at = marker, last = marker;

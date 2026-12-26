@@ -1,7 +1,9 @@
 package build
 
 import (
+	"archive/zip"
 	"context"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -104,5 +106,75 @@ func TestBuildWarnsOncePerImageAcrossFormats(t *testing.T) {
 	sort.Strings(want)
 	if !stringSlicesEqual(got, want) {
 		t.Errorf("image warnings:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// Docsify books write image paths from the book's directory, whatever folder
+// the chapter is in. Every format finds them there, and nothing is reported.
+func TestBuildFindsImagesWrittenFromTheBookDirectory(t *testing.T) {
+	dir := writeImageBook(t)
+	writeTestFile(t, filepath.Join(dir, "part", "two.md"), "# Two\n\n![pic](assets/pic.png)\n\n<img src=\"assets/pic.png\" width=\"75%\">\n")
+	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &imageWarningHandler{}
+	out := filepath.Join(dir, "out") + string(os.PathSeparator)
+	if err := executeBuildForConfig(t.Context(), cfg, localResources(), []string{"html", "site", "epub"}, out, "", slog.New(handler)); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if len(handler.seen) != 0 {
+		t.Errorf("image warnings: %q", handler.seen)
+	}
+	pages := map[string]string{}
+	err = filepath.WalkDir(out, func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		switch filepath.Ext(path) {
+		case ".html":
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			pages[path] = string(data)
+		case ".epub":
+			book, err := zip.OpenReader(path)
+			if err != nil {
+				return err
+			}
+			defer book.Close() //nolint:errcheck
+			for _, file := range book.File {
+				if filepath.Ext(file.Name) != ".xhtml" {
+					continue
+				}
+				data, err := fs.ReadFile(book, file.Name)
+				if err != nil {
+					return err
+				}
+				pages[path+"/"+file.Name] = string(data)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	formats := map[string]bool{}
+	for name, page := range pages {
+		if strings.Contains(page, `src="assets/pic.png"`) {
+			t.Errorf("%s keeps the reference as written", name)
+		}
+		switch {
+		case strings.Contains(name, ".epub") && strings.Contains(page, `src="assets/pic-`):
+			formats["epub"] = true
+		case strings.HasSuffix(name, "two.html") && strings.Contains(page, `src="../assets/img-`):
+			formats["site"] = true
+		case strings.Contains(page, `src="data:image/png`):
+			formats["html"] = true
+		}
+	}
+	if len(formats) != 3 {
+		t.Errorf("formats that show the picture: %v of %d pages", formats, len(pages))
 	}
 }

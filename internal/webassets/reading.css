@@ -6,6 +6,8 @@
    text being edited, keep the usual breaks. */
 .phrase-wrapped { word-break: keep-all; text-autospace: no-autospace; }
 .phrase-gap { margin-inline-start: .125em; }
+/* Two marks of punctuation side by side, such as ）：, share one square less. */
+.phrase-pair { margin-inline-start: -.5em; }
 .phrase-wrapped :is(address, blockquote, div, dl, dt, dd, figcaption, h1, h2, h3, h4, h5, h6, li, ol, p, pre, summary, table, ul, code,
   .mdpress-inline-edit, .mdpress-title-field):not(.phrase-wrapped) { word-break: normal; text-autospace: normal; }
 
@@ -18,8 +20,10 @@
   line-break: strict;
 }
 :is(.content, .chapter-content) :is(pre, code, kbd, samp):not(.phrase-wrapped) { text-autospace: no-autospace; text-spacing-trim: space-all; }
-/* No last line of a single short word. */
+/* No last line of a single short word. In Chinese, Safari would leave every
+   line short for that, so phrases.js sees to it. */
 :is(.content, .chapter-content) :is(p, li, dd, figcaption) { text-wrap: pretty; }
+:is(.content, .chapter-content) :is(p, li, dd).phrase-wrapped:not(.caption) { text-wrap: wrap; }
 
 /* Lines of Chinese are of one width, the rest spread between the characters.
    phrases.js chooses the lines that need the least of it: a .phrase-line ends
@@ -27,6 +31,8 @@
    .phrase-fill takes up what the last line leaves. A caption stays centered. */
 :is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped:not(:where(.caption)) { text-align: justify; }
 li > span[data-mdpress-inline].phrase-wrapped { display: block; }
+/* A phone's line holds too few characters to spread the rest between them. */
+@media (max-width: 30rem) { :is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped.phrase-wrapped:not(.caption) { text-align: start; } }
 :where(.phrase-wrapped) > :where(blockquote, div, dl, ol, p, pre, table, ul) { text-align: start; text-align-last: auto; }
 @media screen {
   .phrase-set.phrase-set.phrase-set { text-align-last: justify; text-wrap: wrap; }

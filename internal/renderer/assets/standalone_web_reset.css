@@ -51,21 +51,26 @@ pre code {
 
 /* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
    short label such as 规划 or `存款服务` is never split one character per
-   line; a wide table scrolls inside its wrapper instead. A cell whose run is
-   too long for a phone (.cell-long-run, set by standalone.js) breaks between
-   words; inline code always stays whole. */
+   line; a wide table scrolls inside its wrapper instead. A cell with more
+   than a short label (.cell-long-run, set by standalone.js) breaks between
+   words, and has room for a few of them; inline code always stays whole. */
 .table-wrapper {
   overflow-x: auto;
 }
 
 .table-wrapper :is(th, td),
-.table-wrapper :is(th, td) code {
+.table-wrapper :is(th, td) code,
+.table-wrapper :is(th, td).phrase-wrapped.phrase-wrapped code {
   overflow-wrap: normal;
   word-break: keep-all;
 }
 
 .table-wrapper :is(th, td).cell-long-run:not(.phrase-wrapped) {
   word-break: normal;
+}
+
+.table-wrapper :is(th, td).cell-long-run {
+  min-width: 9em;
 }
 
 .table-wrapper th,

@@ -1067,6 +1067,7 @@
     var scroller = sidebarNav.closest('.sidebar') || sidebarNav;
     var top = scroller.scrollTop;
     sidebarNav.innerHTML = menu.html;
+    mdpress.wrapPhrases(sidebarNav);
     if (menu.contents) sidebarNav.dataset.contents = menu.contents;
     else delete sidebarNav.dataset.contents;
     contentsRequest = null;
@@ -1355,12 +1356,18 @@
   }
   function folderOf(file) { return file.slice(0, file.lastIndexOf('/') + 1); }
 
-  function dressSection(section) {
-    if (window.__addCopyButtons) window.__addCopyButtons(section, true);
-    if (window.__wrapTables) window.__wrapTables(section, true);
-    if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
-    mdpress.wrapPhrases(section);
-    if (window.__measureBlocks) window.__measureBlocks(section, function() { return true; });
+  // Every section is changed before any is measured, and all are measured at
+  // once and in one column: a layout of a long chapter in pages takes long.
+  function dressSections(sections) {
+    sections.forEach(function(section) {
+      if (window.__addCopyButtons) window.__addCopyButtons(section, true);
+      if (window.__wrapTables) window.__wrapTables(section, true);
+      if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
+    });
+    leaves.classList.add('page-measure');
+    mdpress.wrapPhrases(sections);
+    if (window.__measureBlocks) window.__measureBlocks(leaves, function(el) { return sections.includes(el.closest('.content')); });
+    leaves.classList.remove('page-measure');
   }
 
   // Puts the other sections around the one being read. The caller lays out.
@@ -1381,7 +1388,7 @@
       if (before) mainContent.before(section); else leaves.append(section);
     });
     keepIdsApart();
-    beside.forEach(function(state, section) { dressSection(section); });
+    dressSections(Array.from(beside.keys()));
     ensureMermaid();
     document.dispatchEvent(new Event('mdpress-chapter'));
   }
@@ -1499,7 +1506,7 @@
         pages.changed(false);
         return;
       }
-      var changed = false;
+      var changed = [];
       beside.forEach(function(state, section) {
         var payload = chapter.payloads.get(fileOf(section));
         // A passage opened since is saved first, which rebuilds the book again.
@@ -1510,10 +1517,10 @@
         state.payload = payload;
         state.built = { nodes: Array.from(section.childNodes), markup: payload.contentHTML };
         if (new Set(files.map(folderOf)).size > 1) settleAddresses(section, addressOf(fileOf(section)));
-        dressSection(section);
-        changed = true;
+        changed.push(section);
       });
-      if (!changed) return;
+      if (!changed.length) return;
+      dressSections(changed);
       keepIdsApart();
       ensureMermaid();
       document.dispatchEvent(new Event('mdpress-chapter'));
@@ -1997,6 +2004,7 @@
       if (pages.active) list.push([__ui.keyTurnPage, ['\u2190', '\u2192', 'j', 'k']]);
       else list.push([__ui.keyScroll, ['j', 'k']], [__ui.keyHalfPage, ['d', 'u']]);
       list.push([__ui.keyTopBottom, ['g g', 'G']]);
+      if (document.querySelector('.text-size')) list.push([__ui.textSize, mac ? ['\u2318 +', '\u2318 \u2212', '\u2318 0'] : ['Ctrl +', 'Ctrl \u2212', 'Ctrl 0']]);
       if (window.CSS && CSS.highlights && CSS.highlights.has('mdpress-search')) list.push([__ui.keyMatches, ['n', 'N']]);
       // The editor of a local preview adds the keys it owns.
       return list.concat(window.__mdpressShortcuts ? window.__mdpressShortcuts(mac) : [], [[__ui.shortcuts, ['?']]]);
@@ -2220,7 +2228,7 @@
     // opens returns focus to "more" rather than to a hidden item.
     moreMenu.addEventListener('click', function(e) {
       var item = e.target.closest('button');
-      if (!item || item.closest('.theme-toggle')) return;
+      if (!item || item.closest('.theme-toggle, .spacing-toggle')) return;
       toggle.focus({ preventScroll: true });
       setOpen(false);
     }, true);
@@ -2283,18 +2291,6 @@
     });
   })();
 
-  // A phone has no room for the theme in the toolbar; it heads the sidebar.
-  var themeSwitch = moreMenu && moreMenu.querySelector('.theme-toggle');
-  if (sidebar && themeSwitch && !readingPreview) {
-    var compactHeader = window.matchMedia('(max-width: 480px)');
-    function placeThemeSwitch() {
-      if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
-      else moreMenu.prepend(themeSwitch);
-    }
-    placeThemeSwitch();
-    compactHeader.addEventListener('change', placeThemeSwitch);
-  }
-
   function syncSidebarState() {
     if (!sidebar) return;
     var drawer = usesSidebarDrawer();
@@ -2355,6 +2351,91 @@
       toggleSidebar(usesSidebarDrawer() || desktopBook ? false : true);
     });
   }
+
+  // ===== A picture on its own =====
+  // A click on a picture shows it as large as the window allows. Another click
+  // brings that spot closer. A linked picture follows its link.
+  (function() {
+    var view, shown, close, from, near = false, dragged = false;
+
+    function build() {
+      view = document.createElement('dialog');
+      view.className = 'picture-view';
+      view.setAttribute('aria-label', __ui.imagePreview);
+      shown = document.createElement('img');
+      shown.draggable = false;
+      close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'picture-close';
+      close.title = __ui.close;
+      close.setAttribute('aria-label', __ui.close);
+      close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      view.append(shown, close);
+      document.body.append(view);
+
+      view.addEventListener('click', function(e) {
+        // The second click of a double click on the page lands here.
+        if (e.detail > 1 || dragged) { dragged = false; return; }
+        if (e.target !== shown) { view.close(); return; }
+        var box = shown.getBoundingClientRect();
+        var x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+        near = !near;
+        size();
+        box = shown.getBoundingClientRect();
+        view.scrollBy(box.left + x * box.width - e.clientX, box.top + y * box.height - e.clientY);
+      });
+      // A mouse has no sideways scrolling, so the picture can be dragged.
+      view.addEventListener('pointerdown', function() { dragged = false; });
+      view.addEventListener('pointermove', function(e) {
+        if (!near || e.pointerType !== 'mouse' || e.buttons !== 1) return;
+        if (Math.abs(e.movementX) + Math.abs(e.movementY) > 1) dragged = true;
+        view.scrollBy(-e.movementX, -e.movementY);
+      });
+      // The page behind stays where it is, and its keys rest.
+      view.addEventListener('wheel', function(e) { if (!near && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+      view.addEventListener('keydown', function(e) {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); view.close(); }
+      });
+      view.addEventListener('close', function() { shown.removeAttribute('src'); });
+      window.addEventListener('resize', function() { if (view.open) size(); });
+      window.addEventListener('popstate', function() { view.close(); });
+    }
+
+    function size() {
+      var room = window.innerWidth < 600 ? 12 : 48;
+      var fit = Math.min(view.clientWidth - 2 * room, (view.clientHeight - 2 * room) * from.ratio);
+      // Beyond twice its own size a photo only gets coarse; a drawing does not.
+      if (!from.drawing) fit = Math.min(fit, Math.max(from.width, from.natural * 2));
+      shown.style.width = Math.max(1, near ? Math.max(fit * 2.5, from.drawing ? 0 : from.natural) : fit) + 'px';
+      shown.style.aspectRatio = String(from.ratio);
+      view.classList.toggle('near', near);
+    }
+
+    // Ahead of the editors, which take a click on the page as well.
+    document.addEventListener('click', function(e) {
+      var picture = e.target;
+      if (e.button || e.detail > 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !picture.matches('.content img') ||
+          picture.closest('a, button, summary, label, .mdpress-inline-edit, [contenteditable="true"]')) return;
+      var box = picture.getBoundingClientRect();
+      if (!box.width || !box.height || window.getSelection()?.isCollapsed === false) return;
+      e.preventDefault();
+      if (!view) build();
+      var address = picture.currentSrc || picture.src;
+      from = { ratio: box.width / box.height, width: box.width, natural: picture.naturalWidth,
+               drawing: /^data:image\/svg|\.svg(?:[?#]|$)/i.test(address) };
+      near = false;
+      shown.src = address;
+      shown.alt = picture.alt;
+      view.showModal();
+      size();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var to = shown.getBoundingClientRect();
+      shown.animate([{ transform: 'translate(' + (box.left + box.width / 2 - to.left - to.width / 2) + 'px,' +
+        (box.top + box.height / 2 - to.top - to.height / 2) + 'px) scale(' + box.width / to.width + ')' }, { transform: 'none' }],
+        { duration: 180, easing: 'ease-out' });
+    }, true);
+  })();
 
   // Escape dismisses only the frontmost control.
   document.addEventListener('keydown', function(e) {
@@ -3041,7 +3122,7 @@
   /* ===== Line Length ===== */
   (function() {
     /* Some Macs have a system font whose ideographs are wider than 1em, which
-       no CSS unit tells. There a line of 48 characters needs a wider column. */
+       no CSS unit tells. There a full line needs a wider column. The ruler has 48 characters. */
     var root = document.documentElement;
     if (!window.ResizeObserver || !/^(zh|ja|ko)\b/.test(root.lang)) return;
     var ruler = document.createElement('i');
@@ -3107,11 +3188,11 @@
     });
     addCopyButtons();
     // Table cells keep Chinese and Japanese phrases whole (word-break:
-    // keep-all in site.css). A run with no space or punctuation longer than
-    // this would hold its column wider than a phone, so that cell breaks
-    // inside the run: between words, or between characters where
+    // keep-all in site.css). Safari would not even end a line after a comma,
+    // and a table would run out of the page. A cell with more than a short
+    // label breaks between words, or between characters where
     // mdpress.wrapPhrases cannot tell them apart.
-    var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+    var longCJKRun = /[\p{Script=Han}，。、；：！？（）…]{9,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
     function markLongRunCells(root) {
       root.querySelectorAll('.content td, .content th').forEach(function(cell) {
         cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
@@ -3186,6 +3267,7 @@
     // the same way addCopyButtons() above handles the first page.
     wrapTables(document);
     mdpress.wrapPhrases(mainContent);
+    mdpress.wrapPhrases(sidebarNav);
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
     // Measures the blocks in root, or only those that includes accepts.
@@ -3311,6 +3393,131 @@
     };
   })();
 
+  /* ===== The reading place while the type changes ===== */
+  // The words at the top of the window stay there. Two pages see to it themselves.
+  // The Mac app sends both events around its own changes.
+  (function() {
+    var first = null, part = 0, from = 0;
+    function edge() {
+      var header = document.querySelector('.page-header');
+      return header ? header.getBoundingClientRect().bottom : 0;
+    }
+    document.addEventListener('mdpress-typography-start', function() {
+      first = null;
+      if (pages.active || !mainContent || window.scrollY <= 0) return;
+      var top = edge();
+      // Where text is edited, the place is there.
+      var edited = mainContent.contains(document.activeElement) && document.activeElement.closest('.mdpress-inline-edit, [contenteditable="true"]');
+      var shown = edited && edited.getBoundingClientRect();
+      first = shown && shown.bottom > top && shown.top < window.innerHeight ? edited : Array.from(mainContent.querySelectorAll('p, li, h1, h2, h3, h4, pre, table')).find(function(el) {
+        return el.getBoundingClientRect().bottom > top;
+      }) || null;
+      if (!first) return;
+      var box = first.getBoundingClientRect();
+      part = box.top < top ? (top - box.top) / box.height : 0;
+      from = box.top + part * box.height;
+    });
+    document.addEventListener('mdpress-typography', function() {
+      if (!first) return;
+      // Chinese lines are set for one size of text. Until they are set anew
+      // the page is of another height.
+      if (mdpress.setPhraseLines) mdpress.setPhraseLines();
+      var now = first.getBoundingClientRect();
+      first = null;
+      window.scrollBy({ top: now.top + part * now.height - from, behavior: 'instant' });
+    });
+  })();
+  // Keeps a choice for the next page. The previews on this computer's other
+  // ports read the cookie in the page's head.
+  function keepChoice(key, value, cookie) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        document.cookie = key + '=' + cookie + '; path=/; max-age=31536000; samesite=lax';
+      }
+    } catch (e) { /* Kept for this page only. */ }
+  }
+  function changeType(change) {
+    document.dispatchEvent(new Event('mdpress-typography-start'));
+    change();
+    document.dispatchEvent(new Event('mdpress-typography'));
+  }
+
+  /* ===== Text size ===== */
+  // Command or Control with + and - changes the size of the text alone, where
+  // a browser would enlarge the whole page. With 0 the browser resets its own
+  // zoom as well. The Mac app has these keys in its menu.
+  if (!readingPreview && !readingShare) (function() {
+    var key = 'mdpress-text-size', sizes = [90, 100, 110, 120, 130, 140], root = document.documentElement;
+    var group = document.querySelector('.text-size');
+    if (!group) return;
+    var now = group.querySelector('.text-size-now');
+    function size() { return parseInt(root.getAttribute('data-text-size'), 10) || 100; }
+    function mark() {
+      var at = size();
+      now.textContent = at + '%';
+      group.querySelector('[data-text-step="-1"]').setAttribute('aria-disabled', String(at === sizes[0]));
+      group.querySelector('[data-text-step="1"]').setAttribute('aria-disabled', String(at === sizes[sizes.length - 1]));
+    }
+    function step(by) {
+      var at = by ? sizes[Math.max(0, Math.min(sizes.length - 1, sizes.indexOf(size()) + by))] : 100;
+      if (at === size()) return;
+      changeType(function() {
+        if (at === 100) root.removeAttribute('data-text-size');
+        else root.setAttribute('data-text-size', at);
+      });
+      mark();
+      keepChoice(key, at === 100 ? null : at, at);
+    }
+    group.addEventListener('click', function(e) {
+      var button = e.target.closest('button');
+      if (button) step(+button.getAttribute('data-text-step'));
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.altKey || (/Mac|iPhone|iPad/.test(navigator.platform) ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return;
+      var by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null;
+      if (by === null) return;
+      if (by) e.preventDefault();
+      var before = size();
+      step(by);
+      // With the menu closed nothing else tells the size, or that it is the last.
+      if ((by || before !== size()) && window.mdpressReader) window.mdpressReader.notify(__ui.textSize + ' ' + size() + '%');
+    });
+    mark();
+  })();
+
+  /* ===== Space between lines ===== */
+  // The Mac app has a setting of its own for this.
+  if (!readingPreview && !readingShare) (function() {
+    var key = 'mdpress-spacing', root = document.documentElement;
+    var group = document.querySelector('.spacing-toggle');
+    if (!group) return;
+    function mark() {
+      var now = root.getAttribute('data-spacing') || 'standard';
+      group.querySelectorAll('button').forEach(function(button) {
+        var on = button.getAttribute('data-spacing') === now;
+        button.classList.toggle('active', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+    }
+    group.addEventListener('click', function(e) {
+      var button = e.target.closest('button');
+      if (!button) return;
+      var choice = button.getAttribute('data-spacing');
+      changeType(function() {
+        if (choice === 'standard') root.removeAttribute('data-spacing');
+        else root.setAttribute('data-spacing', choice);
+      });
+      try {
+        if (choice === 'standard') localStorage.removeItem(key);
+        else localStorage.setItem(key, choice);
+      } catch (e) { /* Kept for this page only. */ }
+      mark();
+    });
+    mark();
+  })();
+
   /* ===== Two facing pages (pages.js) ===== */
   if (pages.start) (function() {
     var button = document.getElementById('mdpress-pages');
@@ -3329,10 +3536,7 @@
         choose(!wanted);
         // The arrow keys that follow are for the pages.
         if (e.detail) document.activeElement.blur();
-        try {
-          if (wanted) localStorage.setItem(key, '2');
-          else localStorage.removeItem(key);
-        } catch (e) { /* Kept for this page only. */ }
+        keepChoice(key, wanted ? '2' : null, wanted ? 2 : 1);
       });
     }
     window.__setPages = choose;

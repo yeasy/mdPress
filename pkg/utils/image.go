@@ -354,6 +354,9 @@ type ImageProcessingOptions struct {
 	// still does not. Empty falls back to the chapter directory, which silently
 	// dropped every parent-relative image.
 	ContainmentRoot string
+	// BookDir is the book's own directory, where an image is looked up when it
+	// is not found from the chapter's. Empty looks beside the chapter only.
+	BookDir string
 	// LocalURLPrefix, when set (and neither EmbedLocalAsBase64 nor
 	// RewriteLocalToFileURL is), rewrites each local image to LocalURLPrefix
 	// followed by its path relative to ContainmentRoot (or the chapter
@@ -711,7 +714,7 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 		// misses, and the build then warns "file not found" about a file that is
 		// sitting right there while shipping a broken <img>. A stray "%" that is
 		// not a valid escape leaves the value alone rather than dropping the link.
-		targetPath, resolveErr := assets.Resolve(options.ContainmentRoot, baseDir, assets.Decode(src))
+		targetPath, resolveErr := assets.Resolve(options.ContainmentRoot, options.BookDir, baseDir, assets.Decode(src))
 		if resolveErr != nil {
 			// Silence here is how a broken image reaches the reader: the <img>
 			// tag looks right in view-source and nothing in the build says

@@ -142,9 +142,12 @@ func readerBlockRange(n ast.Node, source []byte) (int, int, bool) {
 	for end > start && (source[end-1] == '\n' || source[end-1] == '\r') {
 		end--
 	}
-	if n.Kind() == ast.KindParagraph && n.Parent().Kind() == ast.KindBlockquote &&
-		bytes.HasPrefix(source[start:end], []byte("[!")) {
-		return 0, 0, false // The GFM alert renderer turns this directive into its own heading.
+	if n.Kind() == ast.KindParagraph && opensAlert(n, source) {
+		body, ok := alertBodyStart(n, source)
+		if !ok || body >= end {
+			return 0, 0, false
+		}
+		start = body
 	}
 	if n.Kind() == ast.KindFencedCodeBlock && n.Parent().Kind() == ast.KindDocument && n.Pos() >= 0 && n.Pos() < start {
 		// For a top-level code fence, include both the opening and any matching closing delimiter.
@@ -177,6 +180,36 @@ func readerBlockRange(n ast.Node, source []byte) (int, int, bool) {
 		}
 	}
 	return start, end, true
+}
+
+// opensAlert reports whether a paragraph starts with the marker of an alert,
+// and not with a link of that name.
+func opensAlert(n ast.Node, source []byte) bool {
+	if n.Parent().Kind() != ast.KindBlockquote || n.PreviousSibling() != nil || n.FirstChild().Kind() != ast.KindText {
+		return false
+	}
+	first := n.Lines().At(0)
+	return AlertMarker.Match(bytes.TrimLeft(first.Value(source), " \t"))
+}
+
+// alertBodyStart returns where the text of an alert's first paragraph starts,
+// by the rule of cutAlertTitle: below the line of the marker or, with nothing
+// below it, on that line. There the marker stays in the range, since the text
+// has no line of its own.
+func alertBodyStart(n ast.Node, source []byte) (int, bool) {
+	lines := n.Lines()
+	first := lines.At(0)
+	if lines.Len() == 1 {
+		text := AlertMarker.ReplaceAll(bytes.TrimSpace(first.Value(source)), nil)
+		return first.Start, n.NextSibling() == nil && len(text) > 0
+	}
+	// The line can end inside an element, such as a bold phrase of two lines.
+	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
+		if text, ok := child.(*ast.Text); ok && (text.SoftLineBreak() || text.HardLineBreak()) {
+			return lines.At(1).Start, text.Segment.Stop <= first.Stop
+		}
+	}
+	return 0, false
 }
 
 func readerLineStart(source []byte, at int) int {

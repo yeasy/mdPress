@@ -367,6 +367,8 @@ var (
 // compiles with root as the project root: a root-relative, percent-encoded
 // path ("/images/my%20chart.png"). Remote and data: URLs are returned
 // unchanged; the generator stages those itself.
+// An image that is not in chapterDir is looked up from bookDir, the book's own
+// directory, when that is given.
 //
 // The destination is read as Markdown means it — a URL — so a query or
 // fragment is ignored, percent-escapes are decoded, and '\' is accepted as a
@@ -374,7 +376,7 @@ var (
 // looked up under the book root first, as Typst and a deployed site both
 // resolve it, then as an absolute filesystem path. A file outside root, also
 // through a symlink, is rejected: Typst refuses to read it.
-func BookImagePath(dest, chapterDir, root string) (string, error) {
+func BookImagePath(dest, chapterDir, bookDir, root string) (string, error) {
 	dest = strings.TrimSpace(dest)
 	if needsStaging(dest) {
 		return dest, nil
@@ -395,17 +397,17 @@ func BookImagePath(dest, chapterDir, root string) (string, error) {
 		// "wide#1.png" may name a file with '#' in its name, which the HTML
 		// output finds; only when it does not is the rest a query or
 		// fragment.
-		if path, err := bookImagePath(dest, chapterDir, root); err == nil {
+		if path, err := bookImagePath(dest, chapterDir, bookDir, root); err == nil {
 			return path, nil
 		}
 		dest = dest[:i]
 	}
-	return bookImagePath(dest, chapterDir, root)
+	return bookImagePath(dest, chapterDir, bookDir, root)
 }
 
 // bookImagePath resolves a local image destination without a query or
 // fragment; see BookImagePath.
-func bookImagePath(dest, chapterDir, root string) (string, error) {
+func bookImagePath(dest, chapterDir, bookDir, root string) (string, error) {
 	p := localImagePath(dest)
 	if p == "" {
 		return "", ErrImageNotFound
@@ -424,6 +426,9 @@ func bookImagePath(dest, chapterDir, root string) (string, error) {
 			base = root
 		}
 		candidates = append(candidates, filepath.Join(base, native))
+		if bookDir != "" && filepath.Clean(bookDir) != filepath.Clean(base) {
+			candidates = append(candidates, filepath.Join(bookDir, native))
+		}
 	}
 
 	outside := ""

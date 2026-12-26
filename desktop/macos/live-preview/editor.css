@@ -37,7 +37,7 @@ body {
 .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--reader-link) 29%, transparent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--reader-link); margin-left: -1px; }
 .cm-editor .cm-line { padding: 0; }
-/* 48 characters, to see how wide the font draws them. */
+/* A row of 48 characters, to see how wide the font draws them. */
 .prose-ruler {
   position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
   white-space: nowrap; font: var(--size-16) var(--prose);
@@ -83,12 +83,13 @@ body {
   font-size: .875em;
 }
 .md-code {
-  background: var(--reader-hover);
-  box-shadow: 0 0 0 .1em var(--reader-hover);
+  background: var(--reader-code);
+  box-shadow: 0 0 0 .1em var(--reader-code);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   border-radius: var(--corner-s);
 }
+:is(th, td) .md-code { background: none; box-shadow: none; }
 .md-code-line { background: var(--reader-soft); }
 .md-marker { color: var(--reader-link); }
 /* Syntax opened under the caret stays legible but steps back from the text. */
@@ -149,6 +150,25 @@ body {
   background: linear-gradient(var(--reader-link), var(--reader-link)) left center / 3px 100% no-repeat;
   opacity: .65;
 }
+/* An alert, drawn line by line. Its sides are borders, since CodeMirror takes
+   the padding of the first line it finds for that of every line. */
+.cm-editor .md-alert {
+  border: solid transparent;
+  border-width: 0 1rem 0 calc(1rem + 3px);
+  background: linear-gradient(var(--alert-edge) 0 0) left / 3px 100% no-repeat border-box, var(--alert-tint) border-box;
+}
+.cm-editor .md-alert.md-code-line {
+  background: linear-gradient(var(--alert-edge) 0 0) left / 3px 100% no-repeat border-box,
+    linear-gradient(var(--reader-code) 0 0) content-box, var(--alert-tint) border-box;
+}
+.cm-editor .md-alert-first { padding-top: .75rem; border-top-right-radius: var(--corner-s); }
+.cm-editor .md-alert-last { padding-bottom: .75rem; border-bottom-right-radius: var(--corner-s); }
+.md-alert-title { color: var(--alert-ink); font-weight: 600; }
+/* The title of an alert whose text is on the marker's line stands above it. */
+.md-alert-above { display: block; }
+.md-alert-icon { width: 1em; height: 1em; margin-right: .45em; vertical-align: -.12em; }
+/* Open, the quote mark stands beside the text rather than push it aside. */
+.md-alert-mark { display: inline-block; width: 1rem; margin-left: -1rem; white-space: pre; }
 @media (prefers-reduced-motion: reduce) {
   .md-fold, .md-fold::before { transition: none; }
 }
@@ -179,7 +199,8 @@ body {
 }
 .md-block th, .md-block td {
   padding: .35rem .65rem;
-  border: 1px solid var(--reader-line);
+  border: solid var(--reader-line);
+  border-width: 1px 0;
   text-align: left;
   vertical-align: top;
 }

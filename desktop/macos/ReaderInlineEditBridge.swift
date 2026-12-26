@@ -454,7 +454,7 @@ enum ReaderInlineEditBridge {
                     caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && !code && block.matches("p, span, li"),
                     page: span ? null : window.__mdpressReadPage?.(block, value, wrapper),
                     pageLines: span || diagram || code ? null : layout?.lines, pageBreaks: layout?.breaks,
-                    paragraphBreaks: block.matches("p") && !block.closest("li, blockquote"),
+                    paragraphBreaks: block.matches("p") && !block.closest("li, blockquote, .alert"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });
                 if (live) {

@@ -3,10 +3,11 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, r
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQuery, selectMatches, setSearchQuery } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
+import { alertMarks, alertMarksBelow } from "./alerts.js";
 import { markFences, readPage } from "./page.js";
 import passageStyle from "./passage.css";
 import { cellExtensions, markdownExtensions } from "./syntax.js";
@@ -14,6 +15,7 @@ import { createTableEditor } from "./table.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { doubleClickWord, wordRange } from "./words.js";
 import { dividedKeys, dividedPassage, readingHeight } from "./divided.js";
+import { differences, fadeOver } from "./outside.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
 
 let editor;
@@ -218,7 +220,8 @@ function notify(update) {
       update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
         edits.push({ location: from, length: to - from, text: inserted.toString() });
       });
-      post({ type: "change", edits, selection, caret, composing: activeComposition });
+      const outside = update.transactions.some(transaction => transaction.annotation(fromOutside));
+      post({ type: outside ? "reload" : "change", edits, selection, caret, composing: activeComposition });
     } else {
       post({ type: "selection", selection, caret, composing: activeComposition });
     }
@@ -531,6 +534,34 @@ function replaceRange(range, insert, selection) {
     scrollIntoView: true,
   });
   return focus();
+}
+
+// The file was saved elsewhere. Only what differs changes, so the caret, the
+// folds and the place on screen stay, and Undo still takes back only what was
+// typed here. Answers false when the editor no longer shows the text expected.
+const fromOutside = Annotation.define();
+function reload(expected, text) {
+  if (!editor || composing(editor) || editor.state.doc.toString() !== expected) return false;
+  const view = editor;
+  const changes = view.state.changes(differences(expected, text));
+  const show = fadeOver(view, changes);
+  // The line being written stays where it is. Without one, or with it out of
+  // sight, the first line on screen does.
+  const { head } = view.state.selection.main;
+  const caret = view.hasFocus && view.coordsAtPos(head);
+  const { top, bottom } = view.scrollDOM.getBoundingClientRect();
+  let scroll = [];
+  if (caret && caret.top >= top && caret.bottom <= bottom) {
+    scroll = EditorView.scrollIntoView(changes.mapPos(head), { y: "start", yMargin: caret.top - top });
+  } else if (view.scrollDOM.scrollTop > 0) scroll = view.scrollSnapshot().map(changes) ?? [];
+  view.dispatch({
+    changes, effects: scroll,
+    annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
+  });
+  // What is on screen is drawn in its final form at once.
+  forceParsing(view, view.viewport.to, 50);
+  show();
+  return true;
 }
 
 function format(kind) {
@@ -980,10 +1011,64 @@ const listKeys = [
   { key: "Backspace", run: deleteMarkupBackward },
 ];
 
+// A passage in a quote or an alert starts with its marks, hidden like those of
+// a list item. Return parts paragraphs that stay in the quote, and Backspace
+// joins them again. The text of an alert that stands on its marker's line
+// moves below it first: with something below, that line is the title.
+const quotePrefix = /^(?:[ \t]*>)+[ \t]?/;
+const quotedBreak = insert => view => {
+  const { state } = view;
+  const { doc, selection: { main } } = state;
+  const line = doc.lineAt(main.head);
+  // A line without a mark goes on with the quote above it, unless it is blank.
+  let marks = line;
+  while (marks.number > 1 && marks.text.trim() && !quotePrefix.test(marks.text)) marks = doc.line(marks.number - 1);
+  const prefix = quotePrefix.exec(marks.text)?.[0] ?? "";
+  if (main.empty && line.number > 1 && !line.text.replace(quotePrefix, "").trim()) return true;
+  const text = insert(prefix);
+  const changes = [{ from: main.from, to: main.to, insert: text }];
+  const marked = alertMarks.exec(doc.line(1).text)?.[0].length;
+  let caret = main.from + text.length;
+  if (marked && marked < doc.line(1).length && main.from >= marked) {
+    const below = "\n" + quotePrefix.exec(doc.line(1).text)[0];
+    const end = doc.line(1).text.slice(0, marked).trimEnd().length;
+    changes.unshift({ from: end, to: marked, insert: below });
+    caret += below.length - (marked - end);
+  }
+  view.dispatch({ changes, selection: { anchor: caret }, scrollIntoView: true, userEvent: "input" });
+  return true;
+};
+const quoteKeys = [
+  { key: "Enter", run: quotedBreak(prefix => "\n" + prefix.trimEnd() + "\n" + prefix), shift: quotedBreak(prefix => "\\\n" + prefix) },
+  {
+    key: "Backspace",
+    run(view) {
+      const { doc, selection: { main } } = view.state;
+      const line = doc.lineAt(main.head);
+      const prefix = quotePrefix.exec(line.text)?.[0];
+      if (!main.empty || !prefix) return false;
+      const marks = alertMarksBelow.exec(doc.toString())?.[0].length ?? 0;
+      if (main.head === marks) return true;
+      if (main.head !== line.from + prefix.length) return false;
+      let above = line.number - 1;
+      while (above && !doc.line(above).text.replace(quotePrefix, "").trim()) above--;
+      if (above) {
+        const end = doc.line(above);
+        const from = end.from + end.text.replace(/\\$/, "").length;
+        view.dispatch({ changes: { from, to: main.head }, selection: { anchor: from }, scrollIntoView: true, userEvent: "delete.backward" });
+      }
+      return true;
+    },
+  },
+];
+
 // kind is "cell" for the text of one table cell, and "source" for Markdown to
 // show as it is written. Their table keeps the history of both.
 function createPassageEditor(parent, markdownSource, { caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, onChange, onKeyDown }) {
   const inList = !kind && listItemSource.test(markdownSource);
+  const inQuote = !kind && compactSoftBreaks && quotePrefix.test(markdownSource) &&
+    !listItemSource.test(markdownSource.replace(quotePrefix, ""));
+  const returns = inQuote ? quoteKeys[0].run : paragraphBreaks ? breakParagraph : inList && insertNewlineContinueMarkup;
   if (!document.getElementById("mdpress-passage-style")) {
     const style = document.createElement("style");
     style.id = "mdpress-passage-style";
@@ -1050,7 +1135,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             onChange(update);
           }
         }),
-        keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
+        keymap.of([...(inQuote ? quoteKeys : paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
           ...(inList ? listKeys : []), ...dividedKeys,
           ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
@@ -1096,7 +1181,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     // Keys typed before the passage opened arrive here as text. A Return
     // among them still means what Return means in this passage.
     insertText: text => text.split("\n").forEach((part, index) => {
-      if (index && !(paragraphBreaks ? breakParagraph(view) : inList && insertNewlineContinueMarkup(view))) {
+      if (index && !(returns && returns(view))) {
         view.dispatch({ ...view.state.replaceSelection("\n"), userEvent: "input.type" });
       }
       if (part) view.dispatch({ ...view.state.replaceSelection(part), userEvent: "input.type" });
@@ -1140,6 +1225,6 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
 window.__mdpressReadPage = readPage;
 window.__mdpressCreatePassageEditor = createPassageEditor;
 window.__mdpressCreateTableEditor = (table, markdown, options) => createTableEditor(createPassageEditor, table, markdown, options);
-window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
+window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, reload, editHistory, snapshot, find,
   beginImageInsertion, finishImageInsertion, captureViewport, restoreViewport };
 post({ type: "ready" });

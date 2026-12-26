@@ -1602,7 +1602,7 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 	}
 
 	for i := range chapters {
-		updated, chapterAssets, err := collectImageAssetsFromHTML(chapters[i].HTML, chapters[i].SourceDir, cmp.Or(g.imageRoot, containBase), remoteTempDir, collector)
+		updated, chapterAssets, err := collectImageAssetsFromHTML(chapters[i].HTML, chapters[i].SourceDir, containBase, cmp.Or(g.imageRoot, containBase), remoteTempDir, collector)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to collect EPUB assets for chapter %q: %w", chapters[i].Title, err)
 		}
@@ -1709,7 +1709,7 @@ func commonPrefixDir(a, b string) string {
 	return prefix
 }
 
-func collectImageAssetsFromHTML(html string, sourceDir string, containBase string, remoteTempDir string, collector *epubAssetCollector) (string, []*epubAsset, error) {
+func collectImageAssetsFromHTML(html string, sourceDir string, bookDir string, containBase string, remoteTempDir string, collector *epubAssetCollector) (string, []*epubAsset, error) {
 	var collectErr error
 	assets := make([]*epubAsset, 0)
 
@@ -1727,7 +1727,7 @@ func collectImageAssetsFromHTML(html string, sourceDir string, containBase strin
 		prefix := matches[1]
 		suffix := matches[3]
 
-		asset, created, err := collector.assetForSource(src, sourceDir, containBase, remoteTempDir)
+		asset, created, err := collector.assetForSource(src, sourceDir, bookDir, containBase, remoteTempDir)
 		if err != nil {
 			collectErr = err
 			return match
@@ -1748,7 +1748,7 @@ func collectImageAssetsFromHTML(html string, sourceDir string, containBase strin
 	return updated, assets, nil
 }
 
-func (c *epubAssetCollector) assetForSource(src string, sourceDir string, containBase string, remoteTempDir string) (*epubAsset, bool, error) {
+func (c *epubAssetCollector) assetForSource(src string, sourceDir string, bookDir string, containBase string, remoteTempDir string) (*epubAsset, bool, error) {
 	if c.failedRemote[src] {
 		return nil, false, nil
 	}
@@ -1757,7 +1757,7 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	if existing, ok := c.cache[imageAssetKey(src, sourceDir)]; ok {
 		return existing, false, nil
 	}
-	key, asset, err := buildImageAssetFromSource(c.ctx, src, sourceDir, containBase, remoteTempDir, c.nextIndex)
+	key, asset, err := buildImageAssetFromSource(c.ctx, src, sourceDir, bookDir, containBase, remoteTempDir, c.nextIndex)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1802,7 +1802,7 @@ func localImagePath(src, sourceDir string) string {
 	return filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(assets.Decode(src))))
 }
 
-func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
+func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, bookDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
 	if strings.HasPrefix(src, "data:") {
 		asset, err := buildDataURIImageAsset(src, index)
 		return "data:" + src, asset, err
@@ -1830,8 +1830,9 @@ func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string
 		// the book root (containBase) as the containment boundary so that a
 		// shared image referenced above the chapter directory (e.g.
 		// ../images/pic.png from a chapter in docs/) is still packaged. With
-		// no wider base, the chapter directory bounds it.
-		resolved, err := assets.Resolve(strings.TrimSpace(containBase), sourceDir, assets.Decode(src))
+		// no wider base, the chapter directory bounds it. An image that is
+		// not there is looked up from the book's directory.
+		resolved, err := assets.Resolve(strings.TrimSpace(containBase), bookDir, sourceDir, assets.Decode(src))
 		if err != nil {
 			// The chapter pipeline has already reported the reference, with
 			// its chapter; keep the original src.

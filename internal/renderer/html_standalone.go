@@ -8,6 +8,7 @@
 package renderer
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/bookicon"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
@@ -40,6 +42,7 @@ type standaloneData struct {
 	Language    string
 	HasCover    bool // Render the synthesized cover hero section
 	CoverImage  template.URL
+	Icon        template.URL
 	CSS         template.CSS
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
@@ -237,6 +240,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		Language:    r.config.Book.Language,
 		HasCover:    parts.CoverHTML != "",
 		CoverImage:  r.coverImageDataURI(),
+		Icon:        r.iconDataURI(),
 		CSS:         template.CSS(cssBuilder.String()),
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
@@ -300,6 +304,19 @@ func (r *StandaloneHTMLRenderer) coverImageDataURI() template.URL {
 		return ""
 	}
 	return template.URL(dataURI)
+}
+
+// iconDataURI is the icon of the document's browser tab: a piece of the book's
+// cover or, without one, the emoji of its title, as on the site.
+func (r *StandaloneHTMLRenderer) iconDataURI() template.URL {
+	icon := bookicon.FromEmoji(bookicon.Emoji(r.config.Book.Title))
+	dir := r.config.BaseDir()
+	if cover := bookicon.Cover(dir, dir, r.config.Book.Cover.Image, r.config.Book.Title); cover != "" {
+		if cut, err := bookicon.FromFile(cover); err == nil {
+			icon = cut
+		}
+	}
+	return template.URL("data:" + icon.Type + ";base64," + base64.StdEncoding.EncodeToString(icon.Data))
 }
 
 // buildSidebar generates the left-side global TOC sidebar HTML.

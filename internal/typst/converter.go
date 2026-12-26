@@ -18,6 +18,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
 
@@ -57,6 +58,9 @@ type MarkdownToTypstConverter struct {
 	// resolves {{ref:id}} placeholders exactly as the HTML output does. When
 	// nil, placeholders stay literal and a figure's caption is its alt text.
 	References References
+	// Language is the book's, such as "zh-CN": alerts without a title of
+	// their own are titled in it. Empty means English.
+	Language string
 	// Logger receives warnings about content the PDF cannot reproduce, such
 	// as a link to a heading that does not exist. Each distinct warning is
 	// logged once per conversion. When nil, slog.Default() is used.
@@ -112,6 +116,7 @@ func (c *MarkdownToTypstConverter) ConvertBook(chapters []Chapter) string {
 		book:         newBook(chapters, c.References, w.warn),
 		resolveImage: c.ResolveImage,
 		warn:         w.warn,
+		language:     c.Language,
 	}
 	if r.resolveImage == nil {
 		r.resolveImage = defaultImagePath
@@ -147,6 +152,7 @@ type typstRenderer struct {
 	w            typstWriter
 	resolveImage func(string) (string, bool)
 	warn         func(key, msg string, args ...any)
+	language     string
 	// htmlBlocks caches rendered HTML blocks; see renderHTMLBlock.
 	htmlBlocks map[*ast.HTMLBlock]htmlBlockOutput
 }
@@ -320,17 +326,13 @@ func (r *typstRenderer) renderList(n *ast.List) {
 	r.w.afterCall = true
 }
 
-// alertMarkerPattern matches the GitHub alert marker that opens a
-// blockquote ("> [!NOTE]"), the types the HTML output styles.
-var alertMarkerPattern = regexp.MustCompile(`^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]`)
-
-// alertStyles are the HTML output's alert titles and colors.
-var alertStyles = map[string]struct{ title, fill, accent, text string }{
-	"NOTE":      {"Note", "#ddf4ff", "#54aeff", "#0969da"},
-	"TIP":       {"Tip", "#dafbe1", "#4ac26b", "#1a7f37"},
-	"IMPORTANT": {"Important", "#fbefff", "#c297ff", "#8250df"},
-	"WARNING":   {"Warning", "#fff8c5", "#d4a72c", "#9a6700"},
-	"CAUTION":   {"Caution", "#ffebe9", "#ff8182", "#cf222e"},
+// alertStyles are the HTML output's alert colors on white paper.
+var alertStyles = map[string]struct{ fill, accent, text string }{
+	"NOTE":      {"#f0f6fd", "#6ba5e9", "#085bbd"},
+	"TIP":       {"#f1f7f3", "#76b287", "#17702f"},
+	"IMPORTANT": {"#f8f5fd", "#b496ec", "#7443cf"},
+	"WARNING":   {"#f9f6f0", "#c2a466", "#825700"},
+	"CAUTION":   {"#fcf2f3", "#e27a82", "#bd1f2a"},
 }
 
 // alertMarker reports whether blockquote n is a GitHub alert. It returns the
@@ -349,8 +351,8 @@ func (r *typstRenderer) alertMarker(n *ast.Blockquote) (kind string, end *ast.Te
 		}
 		start := len(text)
 		text = append(text, t.Segment.Value(r.src)...)
-		if m := alertMarkerPattern.FindSubmatch(text); m != nil {
-			return string(m[1]), t, len(m[0]) - start
+		if m := markdown.AlertMarker.FindSubmatch(text); m != nil {
+			return strings.ToUpper(string(m[1])), t, len(m[0]) - start
 		}
 		if len(text) >= len("[!IMPORTANT]") || t.SoftLineBreak() || t.HardLineBreak() {
 			return "", nil, 0
@@ -360,20 +362,39 @@ func (r *typstRenderer) alertMarker(n *ast.Blockquote) (kind string, end *ast.Te
 }
 
 // renderAlert writes a GitHub alert as a tinted box with its title, as the
-// HTML output shows it, instead of a quote that starts with "[!NOTE]".
+// HTML output shows it, instead of a quote that starts with "[!NOTE]". Text on
+// the marker's line is the title when something stands below it.
 func (r *typstRenderer) renderAlert(n *ast.Blockquote, kind string, end *ast.Text, offset int) {
 	style := alertStyles[kind]
-	r.w.raw(`#block(width: 100%, fill: rgb("` + style.fill + `"), stroke: (left: 4pt + rgb("` + style.accent +
-		`")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[`)
-	r.w.call(`#text(fill: rgb("` + style.text + `"), weight: "bold")[` + style.title + `]`)
-	// The rest of the marker's paragraph is the first paragraph of the body.
 	rest := strings.TrimLeft(string(end.Segment.Value(r.src))[offset:], " \t")
 	for next, ok := end.NextSibling().(*ast.Text); rest == "" && ok && !end.SoftLineBreak() && !end.HardLineBreak(); next, ok = end.NextSibling().(*ast.Text) {
 		// "[!TIP] Text" on one line: the text may start in the next node.
 		end = next
 		rest = strings.TrimLeft(string(end.Segment.Value(r.src)), " \t")
 	}
-	if rest != "" || end.NextSibling() != nil {
+	var last ast.Node = end // on the marker's line
+	for last.NextSibling() != nil {
+		if t, ok := last.(*ast.Text); ok && (t.SoftLineBreak() || t.HardLineBreak()) {
+			break
+		}
+		last = last.NextSibling()
+	}
+	titled := (rest != "" || last != ast.Node(end)) && (last.NextSibling() != nil || n.FirstChild().NextSibling() != nil)
+
+	r.w.raw(`#block(width: 100%, fill: rgb("` + style.fill + `"), stroke: (left: 3pt + rgb("` + style.accent +
+		`")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[`)
+	r.w.raw(`#text(fill: rgb("` + style.text + `"), weight: "bold")[`)
+	body := end.NextSibling()
+	if titled {
+		r.prose(unescapeMarkdownText([]byte(rest)))
+		r.renderInlineRange(end.NextSibling(), last.NextSibling())
+		rest, body = "", last.NextSibling()
+	} else {
+		r.w.text(i18n.AlertLabel(r.language, kind))
+	}
+	r.w.call("]")
+	// The rest of the marker's paragraph is the first paragraph of the body.
+	if rest != "" || body != nil {
 		r.w.raw("\n\n")
 		if rest != "" {
 			r.prose(unescapeMarkdownText([]byte(rest)))
@@ -384,7 +405,7 @@ func (r *typstRenderer) renderAlert(n *ast.Blockquote, kind string, end *ast.Tex
 				r.w.text(" ")
 			}
 		}
-		r.renderInlineRange(end.NextSibling(), nil)
+		r.renderInlineRange(body, nil)
 	}
 	for c := n.FirstChild().NextSibling(); c != nil; c = c.NextSibling() {
 		if r.emitsBlock(c) {

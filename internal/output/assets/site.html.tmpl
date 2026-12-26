@@ -16,7 +16,7 @@
 {{if .Author}}<meta name="author" content="{{.Author}}">{{end}}
 <title>{{.HeadTitle}}</title>
 {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
-{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else if not .ReadingShare}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
+{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else if not .ReadingShare}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text x='50' y='82' font-size='86' text-anchor='middle'>{{.IconEmoji}}</text></svg>">{{end}}
 {{if .SitemapLink}}<link rel="sitemap" type="application/xml" href="{{.SitemapLink}}">{{end}}
 <link rel="stylesheet" href="{{.StylesheetLink}}">
 {{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
@@ -25,7 +25,13 @@
    the "dark" class is a deprecated alias kept for custom CSS written
    against html.dark. */
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}var d=document.documentElement;if(t==='warm')d.setAttribute('data-theme',t);else if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){d.setAttribute('data-theme','dark');d.classList.add('dark')}
-/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
+/* The space between lines, before the first of them shows. The Mac app has its own setting. */
+{{if not .ReadingPreview}}try{var s=localStorage.getItem('mdpress-spacing');if(s==='compact'||s==='relaxed')d.setAttribute('data-spacing',s)}catch(e){}
+/* A browser keeps settings by port, and each book previewed on this computer has its own. A cookie carries the choice of two pages and of the text size between them. */
+try{if(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)){var c=document.cookie.match(/(?:^|; )mdpress-text-size=(\d+)/),k=localStorage.getItem('mdpress-text-size');if(c)localStorage.setItem('mdpress-text-size',c[1]);else if(k)document.cookie='mdpress-text-size='+k+'; path=/; max-age=31536000; samesite=lax';var p=document.cookie.match(/(?:^|; )mdpress-pages=([12])/);if(p){if(p[1]==='2')localStorage.setItem('mdpress-pages','2');else localStorage.removeItem('mdpress-pages');localStorage.setItem('mdpress-pages-hint','1')}else if(localStorage.getItem('mdpress-pages')==='2')document.cookie='mdpress-pages=2; path=/; max-age=31536000; samesite=lax'}}catch(e){}
+/* The size of the text, before the first of it shows. */
+try{var z=localStorage.getItem('mdpress-text-size');if(/^(90|1[1-4]0)$/.test(z))d.setAttribute('data-text-size',z)}catch(e){}
+{{end}}/* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
 try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttribute('data-pages-wait','');setTimeout(function(){d.removeAttribute('data-pages-wait')},2000)}}catch(e){}})();
 </script>{{end}}
 {{with .StructuredData}}{{safeHTML .}}
@@ -103,15 +109,26 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
         <div class="header-more">
           <button class="header-more-btn" type="button" aria-label="{{.UI.MoreTools}}" aria-expanded="false" aria-controls="mdpress-more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></button>
           <div class="header-more-menu" id="mdpress-more-menu" hidden>
-            {{with .MenuHTML}}{{safeHTML .}}{{end}}
-            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
               <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
               <button type="button" data-theme="warm" title="{{.UI.WarmMode}}" aria-label="{{.UI.WarmMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
               <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
               <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
             </div>
+            {{if not .ReadingShare}}<div class="text-size" role="group" aria-label="{{.UI.TextSize}}">
+              <button type="button" data-text-step="-1" title="{{.UI.TextSmaller}}" aria-label="{{.UI.TextSmaller}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18l5-12 5 12"></path><path d="M8.7 14h6.6"></path></svg></button>
+              <button type="button" class="text-size-now" data-text-step="0" title="{{.UI.TextNormal}}">100%</button>
+              <button type="button" data-text-step="1" title="{{.UI.TextLarger}}" aria-label="{{.UI.TextLarger}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l9-19 9 19"></path><path d="M6.3 14h11.4"></path></svg></button>
+            </div>{{end}}
+            {{if not .ReadingShare}}<div class="spacing-toggle" role="group" aria-label="{{.UI.Spacing}}">
+              <button type="button" data-spacing="compact" title="{{.UI.SpacingTight}}" aria-label="{{.UI.SpacingTight}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16"></path><path d="M4 12h16"></path><path d="M4 16h16"></path></svg></button>
+              <button type="button" data-spacing="standard" title="{{.UI.SpacingNormal}}" aria-label="{{.UI.SpacingNormal}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"></path><path d="M4 12h16"></path><path d="M4 18h16"></path></svg></button>
+              <button type="button" data-spacing="relaxed" title="{{.UI.SpacingLoose}}" aria-label="{{.UI.SpacingLoose}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4h16"></path><path d="M4 12h16"></path><path d="M4 20h16"></path></svg></button>
+            </div>{{end}}
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-pages" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.7v13.6c4-.2 7 .3 9 1.8 2-1.5 5-2 9-1.8V4.7c-4-.2-7 .3-9 1.8zm0 0v13.6"></path></svg><span>{{.UI.TwoPages}}</span></button>{{end}}
+            <hr>
+            {{with .MenuHTML}}{{safeHTML .}}{{end}}
+            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <template id="mdpress-language-menu" hidden></template>
           </div>
         </div>
@@ -129,7 +146,7 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
           {{if gt .TotalPages 1}}<span class="page-count"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}
         </nav>
 
-        <footer class="page-foot">
+        <footer class="page-foot{{if and .ShowDefaultFooter (not .FooterHTML) (not .Copyright)}} page-foot-short{{end}}">
           {{if .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a></div>{{end}}
           {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
             {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
@@ -151,7 +168,7 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
     data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
     data-recent-empty="{{.UI.RecentEmpty}}" data-search-match-title="{{.UI.SearchMatchTitle}}"
     data-search-match-path="{{.UI.SearchMatchPath}}" data-search-match-text="{{.UI.SearchMatchText}}"
-    data-search-matched="{{.UI.SearchMatched}}" data-copy="{{.UI.Copy}}" data-copied="{{.UI.Copied}}"
+    data-search-matched="{{.UI.SearchMatched}}" data-copy="{{.UI.Copy}}" data-copied="{{.UI.Copied}}" data-image-preview="{{.UI.ImagePreview}}" data-close="{{.UI.SearchClose}}"
     data-show-all-lines="{{.UI.ShowAllLines}}" data-show-whole-diagram="{{.UI.ShowWholeDiagram}}" data-show-less="{{.UI.ShowLess}}"
     data-section-link="{{.UI.SectionLink}}" data-code-region="{{.UI.CodeRegion}}" data-table-region="{{.UI.TableRegion}}"
     data-active-file="{{.ActiveFile}}" data-nav-file="{{.NavFile}}"></span>
@@ -185,6 +202,9 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
     keyScroll: "{{.UI.KeyScroll}}",
     keyHalfPage: "{{.UI.KeyHalfPage}}",
     keyTopBottom: "{{.UI.KeyTopBottom}}",
+    textSize: "{{.UI.TextSize}}",
+    imagePreview: "{{.UI.ImagePreview}}",
+    close: "{{.UI.SearchClose}}",
     keyTurnPage: "{{.UI.KeyTurnPage}}",
     twoPagesHint: "{{.UI.TwoPagesHint}}",
     keyMatches: "{{.UI.KeyMatches}}",

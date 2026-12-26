@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/webassets"
 )
 
@@ -108,11 +112,14 @@ func TestEverySharedNameExists(t *testing.T) {
 // in light, dark and warm, against the 4.5:1 of WCAG AA.
 func TestLookIsReadable(t *testing.T) {
 	light, dark, warm := lookNames(t)
-	for scheme, names := range map[string]map[string]string{"light": light, "dark": dark, "warm": warm} {
+	schemes := map[string]map[string]string{"light": light, "dark": dark, "warm": warm}
+	maps.Copy(schemes, contrastNames(t))
+	for scheme, names := range schemes {
+		more := strings.HasSuffix(scheme, " with more contrast")
 		link := names["reader-link"]
 		// The tint lies over the sidebar's or the page's ground.
 		share := 0.12
-		if scheme == "dark" {
+		if strings.HasPrefix(scheme, "dark") {
 			share = 0.16
 		}
 		if !strings.Contains(names["reader-tint"], strconv.Itoa(int(share*100))+"%") {
@@ -140,6 +147,54 @@ func TestLookIsReadable(t *testing.T) {
 		// Icons and the borders of controls need 3:1.
 		if ratio := contrast(names["reader-tool"], names["reader-soft"]); ratio < 3 {
 			t.Errorf("%s: icons on soft are %.2f:1, below 3:1", scheme, ratio)
+		}
+		// What "Increase contrast" is for: Apple's 7:1 for text, and rules and
+		// icons that can be told from the page.
+		if more {
+			for name, least := range map[string]float64{"reader-ink": 7, "reader-muted": 7, "reader-link": 7, "reader-good": 7,
+				"reader-warn": 7, "reader-bad": 7, "reader-tool": 4.5, "reader-edge": 4.5, "reader-line": 3} {
+				for _, ground := range []string{"reader-paper", "reader-soft"} {
+					if ratio := contrast(names[name], names[ground]); ratio < least {
+						t.Errorf("%s: %s on %s is %.2f:1, below %.1f:1", scheme, name, ground, ratio, least)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestAlertTitlesAreReadable: the titles of alerts have colors of their own,
+// on a thin tint over the page.
+func TestAlertTitlesAreReadable(t *testing.T) {
+	css := cssComment.ReplaceAllString(webassets.ContentCSS(), "")
+	plain, more, _ := strings.Cut(css, "@media screen and (prefers-contrast: more) {")
+	light, dark, warm := lookNames(t)
+	for _, kind := range []string{"note", "tip", "important", "warning", "caution"} {
+		for scheme, names := range map[string]map[string]string{"light": light, "warm": warm, "dark": dark} {
+			prefix := `\n\s*`
+			if scheme == "dark" {
+				prefix += `html\[data-theme="dark"\] `
+			}
+			tint := regexp.MustCompile(prefix + `\.alert-` + kind + ` \{ background: rgba\((\d+), (\d+), (\d+), ([.\d]+)\)`).FindStringSubmatch(plain)
+			if tint == nil {
+				t.Fatalf("%s: no tint for %s alerts", scheme, kind)
+			}
+			var c [3]int
+			for i := range c {
+				c[i], _ = strconv.Atoi(tint[i+1])
+			}
+			share, _ := strconv.ParseFloat(tint[4], 64)
+			ground := mix(fmt.Sprintf("#%02x%02x%02x", c[0], c[1], c[2]), names["reader-paper"], share)
+			title := regexp.MustCompile(prefix + `\.alert-` + kind + ` \.alert-title \{ color: (#[0-9a-f]{6});`)
+			for part, least := range map[string]float64{plain: 4.5, more: 7} {
+				color := title.FindStringSubmatch(part)
+				if color == nil {
+					t.Fatalf("%s: no title color for %s alerts", scheme, kind)
+				}
+				if ratio := contrast(color[1], ground); ratio < least {
+					t.Errorf("%s: the title of %s alerts, %s on %s, is %.2f:1, below %.1f:1", scheme, kind, color[1], ground, ratio, least)
+				}
+			}
 		}
 	}
 }
@@ -209,10 +264,7 @@ func TestAppUsesTheSharedLook(t *testing.T) {
 // var(--color-link, x) read as x.
 func lookNames(t *testing.T) (light, dark, warm map[string]string) {
 	t.Helper()
-	rules := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(cssComment.ReplaceAllString(webassets.LookCSS(), ""), -1)
-	if len(rules) != 3 {
-		t.Fatalf("look.css has %d rules, want the light, the dark and the warm one", len(rules))
-	}
+	rules := lookRules(t)
 	light = map[string]string{}
 	for _, m := range cssDeclaration.FindAllStringSubmatch(rules[0][2], -1) {
 		light[strings.TrimPrefix(m[1], "--")] = strings.TrimSuffix(strings.TrimPrefix(m[2], "var(--color-link, "), ")")
@@ -238,6 +290,34 @@ func lookNames(t *testing.T) (light, dark, warm map[string]string) {
 		t.Errorf("look.css names %d colors; use one of those there before adding another", colors)
 	}
 	return light, dark, warm
+}
+
+// contrastNames returns the same names as they are under "Increase contrast".
+func contrastNames(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	light, dark, warm := lookNames(t)
+	rules, out := lookRules(t), map[string]map[string]string{}
+	for i, scheme := range []string{"light", "dark", "warm"} {
+		names := []map[string]string{light, dark, warm}[i]
+		// The light rule holds for the other two as well: each must take
+		// every reader color of it back.
+		for _, rule := range []string{rules[3][2], rules[3+i][2]} {
+			for _, m := range cssDeclaration.FindAllStringSubmatch(rule, -1) {
+				names[strings.TrimPrefix(m[1], "--")] = m[2]
+			}
+		}
+		out[scheme+" with more contrast"] = names
+	}
+	return out
+}
+
+func lookRules(t *testing.T) [][]string {
+	t.Helper()
+	rules := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(cssComment.ReplaceAllString(webassets.LookCSS(), ""), -1)
+	if len(rules) != 6 {
+		t.Fatalf("look.css has %d rules, want the light, the dark and the warm one, and the same with more contrast", len(rules))
+	}
+	return rules
 }
 
 func readText(t *testing.T, path string) string {
@@ -288,4 +368,42 @@ func contrast(a, b string) float64 {
 		high, low = low, high
 	}
 	return (high + 0.05) / (low + 0.05)
+}
+
+// TestEditorCarriesTheAlerts: the Mac app's editor draws alerts as the page
+// does, with the icons and the titles in alerts.json and the colors that
+// "npm run build" copies into alerts.css.
+func TestEditorCarriesTheAlerts(t *testing.T) {
+	type labels map[string]string
+	want := struct {
+		Icons  labels            `json:"icons"`
+		Labels map[string]labels `json:"labels"`
+	}{labels{}, map[string]labels{}}
+	for _, kind := range []string{"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"} {
+		want.Icons[kind] = regexp.MustCompile(` d="([^"]+)"`).FindStringSubmatch(markdown.AlertIcon(kind))[1]
+		// The languages that the editor can tell from a text.
+		for _, language := range []string{"en", "zh", "ja", "ko"} {
+			if want.Labels[language] == nil {
+				want.Labels[language] = labels{}
+			}
+			want.Labels[language][kind] = i18n.AlertLabel(language, kind)
+		}
+	}
+	text, err := json.MarshalIndent(want, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const folder = "../desktop/macos/live-preview/"
+	if readText(t, folder+"alerts.json") != string(text)+"\n" {
+		t.Errorf("%salerts.json is stale; make it this and run \"npm run build\" there:\n%s", folder, text)
+	}
+
+	colors := regexp.MustCompile(`\.alert-(?:note|tip|important|warning|caution)\b.*?(?:rgba\([^)]*\)|#[0-9a-f]{6}).*`)
+	value := regexp.MustCompile(`rgba\([^)]*\)|#[0-9a-f]{6}`)
+	of := func(css string) string {
+		return strings.Join(value.FindAllString(strings.Join(colors.FindAllString(css, -1), "\n"), -1), " ")
+	}
+	if page := of(webassets.ContentCSS()); page == "" || of(readText(t, folder+"alerts.css")) != page {
+		t.Errorf("%salerts.css is stale: run \"npm run build\" there", folder)
+	}
 }

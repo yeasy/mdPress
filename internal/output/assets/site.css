@@ -129,7 +129,9 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   white-space: normal; overflow-wrap: anywhere;
 }
 .nav-chapter { flex: 1; padding: 7px 10px; line-height: 1.55; }
-.nav-toggle + .nav-chapter { font-weight: 600; }
+.nav-toggle + .nav-chapter { font-weight: 500; }
+/* The heaviest line of the contents is the one being read. */
+.nav-item.nav-item.active { font-weight: 600; }
 .nav-heading { padding: 5px 12px; font-size: var(--size-13); margin-left: 26px; }
 /* A leaf reserves the same toggle space as its ancestors, even in an all-leaf group. */
 .sidebar-nav:has(.nav-toggle) .nav-row:not(:has(.nav-toggle)) { padding-left: 28px; }
@@ -224,14 +226,14 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
 .content > .page-rest, .content > .page-rest ~ * { display: none !important; }
 /* The text keeps a readable measure on wide screens. The Latin zero used by
    ch is narrower than an ideograph. Use one CJK measure for prose and headings:
-   past about 48 characters the eye loses the start of the next line. */
-html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 48) * var(--reader-character, 1) * var(--reader-text, 1rem)); }
+   past about 44 characters the eye loses the start of the next line. */
+html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, var(--text-line, 44)) * var(--reader-character, 1) * var(--reader-text, 1rem)); }
 @supports (width: 1ric) {
-  /* Browsers round the width of each word up to 1/64px, so 48 full characters
-     can be a fraction of a pixel wider than 48ric. */
-  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, 48) * var(--reader-character, 1) * var(--reader-text, 1ric) + 1px); }
+  /* Browsers round the width of each word up to 1/64px, so 44 full characters
+     can be a fraction of a pixel wider than 44ric. */
+  html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-measure, var(--text-line, 44)) * var(--reader-character, 1) * var(--reader-text, 1ric) + 1px); }
 }
-/* 48 characters, to see how wide the font draws them. */
+/* A row of 48 characters, to see how wide the font draws them. */
 .prose-ruler {
   position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
   white-space: nowrap; font-style: normal;
@@ -241,7 +243,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-me
    both edges of the page are straight. The measure is worked out once, in the
    font of the text: ch in a heading or a code block is another length. */
 @property --measure { syntax: "<length>"; inherits: true; initial-value: 100vw; }
-.content { --measure: var(--prose-measure, 76ch); }
+.content { --measure: var(--prose-measure, 66ch); }
 .content > :not(.reader-bookmark-slot) { max-width: var(--measure); margin-inline: auto; }
 .content > .reader-bookmark-slot { margin-inline-end: max(0px, (100% - var(--measure)) / 2); }
 /* Code or a table that does not fit takes more of the column, to both sides,
@@ -355,7 +357,7 @@ body[data-reading-preview] .page-toc-nav a {
 /* Ideographs already fill their squares; tightening them makes them touch. */
 html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content h2 { font-size: 1.4em; font-weight: 650; line-height: 1.4; margin: 1.7em 0 .55em; color: var(--color-text, var(--reader-ink)); }
-.content h3 { font-size: 1.2em; margin: 1.6em 0 .5em; color: inherit; }
+.content h3 { font-size: 1.2em; font-weight: 650; margin: 1.6em 0 .5em; color: inherit; }
 /* From here down headings are the size of the text. Weight sets them apart,
    and the space tells what they belong to: wide above, narrow below. */
 .content :is(h4, h5, h6) { font-size: 1em; font-weight: 650; margin: 1.5em 0 .35em; color: inherit; }
@@ -390,16 +392,39 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 }
 .nav-section:first-child { padding-top: 4px; }
 
-.content p { margin: .85em 0; }
+/* The reader's choice of text size. Only the text of the chapter changes: the
+   column stays as wide as it was, a whole number of ideographs, and holds
+   fewer of them. On paper the book has its own size. */
+@media screen {
+  html[data-text-size="90"] { --text-scale: .9; --text-line: 48; }
+  html[data-text-size="110"] { --text-scale: 1.1; --text-line: 40; }
+  html[data-text-size="120"] { --text-scale: 1.2; --text-line: 36; }
+  html[data-text-size="130"] { --text-scale: 1.3; --text-line: 33; }
+  html[data-text-size="140"] { --text-scale: 1.4; --text-line: 31; }
+  html[data-text-size] { --reader-text: calc(1rem * var(--text-scale)); }
+  @supports (width: 1ric) {
+    html[data-text-size] { --reader-text: calc(1ric * var(--text-scale)); }
+  }
+  html[data-text-size] .content { font-size: calc(1em * var(--text-scale)); --measure: var(--prose-measure, calc(66ch / var(--text-scale))); }
+}
+/* The reader's choice of spacing changes what the book has by one step. */
+html[data-spacing="compact"] .content { --spacing-step: .9; }
+html[data-spacing="relaxed"] .content { --spacing-step: 1.15; }
+html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(--spacing-step, 1)); }
+.content p { margin: calc(.85em * var(--spacing-step, 1)) 0; }
 /* Leaves Chinese prose to be justified (reading.css). */
 :where(.content p) { text-align: left; }
+/* Raised figures and code in the text make no line taller than the others. */
+.content :is(sup, sub) { line-height: 0; }
+.content :not(pre) > :is(code, kbd, samp) { line-height: 1; }
+.content .alert > .alert-title { margin: 0 0 4px; }
 .content img { max-width: 100%; height: auto; border-radius: var(--corner-s); vertical-align: middle; }
 .content p:has(> img), .content p:has(> a > img) { text-align: center; }
 /* Only style a following paragraph as a caption when the image stands alone
    and the paragraph looks like an explicit caption (emphasized text only),
    so normal body text after an image is never shrunk or grayed. */
 .content p:has(> img:only-child) + p:has(> em:only-child),
-.content p:has(> a:only-child > img:only-child) + p:has(> em:only-child) { text-align: center; font-size: var(--size-13); color: var(--reader-muted); }
+.content p:has(> a:only-child > img:only-child) + p:has(> em:only-child) { text-align: center; font-size: calc(var(--size-13) * var(--text-scale, 1)); color: var(--reader-muted); }
 .content p > a:not(:only-child) > img,
 .content p > a:not(:only-child) > svg { max-height: 20px; width: auto; vertical-align: middle; display: inline; }
 .content p > img:only-child,
@@ -416,15 +441,20 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 .content figcaption {
   margin-top: 0.5em;
   color: var(--reader-muted);
-  font-size: var(--size-13);
+  font-size: calc(var(--size-13) * var(--text-scale, 1));
   text-align: center;
 }
 /* A reference jumps to the caption, which sits under its figure: stop with
    the figure in view above it. */
 .content p.caption[id] { scroll-margin-top: 60vh; }
+/* Near its figure, and away from the text on the other side. */
+.content p.caption { margin: .5em 0 1.6em; }
+.content :is(.table-scroll, table, .mermaid, .mermaid-diagram, .plantuml-diagram, .code-wrapper, pre):has(+ p.caption) { margin-bottom: .5em; }
+.content p.caption:has(+ :is(.table-scroll, table)):not(:is(.table-scroll, table) + *) { margin: 1.6em 0 .5em; }
+.content p.caption:not(:is(.table-scroll, table) + *) + :is(.table-scroll, table) { margin-top: .5em; }
 .content p.caption {
   text-align: center;
-  font-size: var(--size-14);
+  font-size: calc(var(--size-14) * var(--text-scale, 1));
   color: var(--reader-muted);
 }
 /* Chinese, Japanese and Korean have no italics: the browser only slants them. */
@@ -447,7 +477,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
   overflow-x: auto;
   text-align: left;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace, -apple-system;
-  font-size: var(--size-14);
+  font-size: calc(var(--size-14) * var(--text-scale, 1));
   background: var(--reader-soft);
   border: 1px solid var(--reader-line);
   border-radius: var(--corner-s);
@@ -460,7 +490,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
   border-left: 3px solid var(--reader-warn);
   background: var(--reader-warn-soft);
   color: var(--reader-warn);
-  font-size: var(--size-14);
+  font-size: calc(var(--size-14) * var(--text-scale, 1));
   border-radius: 0 var(--corner-s) var(--corner-s) 0;
 }
 .content blockquote {
@@ -469,15 +499,18 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 }
 .content blockquote p { margin: 0.3em 0; }
 .content code {
-  background: var(--reader-hover); padding: .1em .32em; border-radius: var(--corner-s);
+  background: var(--reader-code); padding: .1em .32em; border-radius: var(--corner-s);
   font-family: "Fira Code", "Consolas", "Monaco", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace, -apple-system; font-size: .875em;
   overflow-wrap: anywhere; word-break: break-word;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 .content pre {
   background: var(--code-ground, var(--reader-soft)); color: var(--code-ink, var(--reader-ink)); padding: 16px 20px;
   border: 1px solid var(--reader-line); border-radius: var(--corner-l); overflow-x: auto; margin: 1.25em 0; line-height: 1.6;
   font-size: .875em; white-space: pre; word-break: normal;
 }
+/* Safari leaves the padding at the end of a justified line out of it. */
+.content .phrase-set code { -webkit-box-decoration-break: slice; box-decoration-break: slice; }
 .content pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; display: block; }
 
 /* ===== Code Block Copy Button ===== */
@@ -506,27 +539,33 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) .content h1 { letter-spacing: 0; }
 /* Selection highlight: matching keywords in code blocks */
 pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now) 35%, transparent); border-radius: var(--corner-s); box-shadow: 0 0 0 1px color-mix(in srgb, var(--reader-find-now) 20%, transparent); }
 
-.content table { border-collapse: collapse; width: 100%; font-size: .875em; margin: 1em 0; table-layout: auto; border-radius: var(--corner-m); overflow: hidden; border: 1px solid var(--reader-line); }
-.content th, .content td { border: 1px solid var(--reader-line); padding: 8px 12px; text-align: left; line-height: 1.6; overflow-wrap: normal; word-break: keep-all; }
+/* Rules between the rows and none between the columns: the space there tells
+   them apart, and a page of code and figures stays calm. Safari draws no
+   collapsed borders in a table that is divided between pages. */
+.content table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .875em; margin: 1em 0; table-layout: auto; border: solid var(--reader-line); border-width: 1px 0; }
+.content th, .content td { border: solid var(--reader-line); border-width: 0 0 1px; padding: 8px 12px; text-align: left; line-height: 1.6; overflow-wrap: normal; word-break: keep-all; }
 /* Lines of similar length, rather than one last character on its own. */
 .content td { text-wrap: balance; }
 /* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
    short label such as 规划 or `存款服务` is never split one character per
-   line. A cell whose run is too long for a phone (.cell-long-run, set by
-   site.js) breaks between words instead; inline code always stays whole. */
-.content th code, .content td code { overflow-wrap: normal; word-break: keep-all; }
+   line. A cell with more than a short label (.cell-long-run, set by site.js)
+   breaks between words instead, and has room for a few of them; inline code
+   always stays whole. */
+.content th code, .content td code, .content :is(th, td).phrase-wrapped.phrase-wrapped code { overflow-wrap: normal; word-break: keep-all; }
 .content :is(th, td).cell-long-run:not(.phrase-wrapped) { word-break: normal; }
+.content :is(th, td).cell-long-run { min-width: 9em; }
 /* Wide tables scroll sideways inside their wrapper instead of crushing the
    columns and shredding identifiers character by character on a phone. */
 /* Positioned, so the preview buttons in its cells are clipped with the rest
    and cannot widen the whole page on a phone. */
-.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; }
-.table-scroll > table { margin: 0; }
+.table-scroll { position: relative; overflow-x: auto; margin: 1em 0; border: solid var(--reader-line); border-width: 1px 0; }
+/* The rules above and below are drawn here, over the whole width. */
+.table-scroll > table { margin: 0; border: 0; }
 .content th { background: var(--reader-soft); font-weight: 600; font-size: 1em; text-transform: none; letter-spacing: 0; color: var(--reader-muted); }
-.content tr:nth-child(even) { background: var(--reader-soft); }
-.content th:first-child, .content td:first-child { border-left: none; }
-.content th:last-child, .content td:last-child { border-right: none; }
-.content tr:first-child th { border-top: none; }
+/* A book's theme tints every other row, which the rules make needless. */
+.content tbody tr:nth-child(even) td { background: none; }
+/* The type alone tells code apart here, where most cells may be code. */
+.content :is(th, td) :not(pre) > code, .content :is(th, td) > code { background: none; padding: 0; }
 .content tr:last-child td { border-bottom: none; }
 /* Links in the text are underlined, not told apart by color alone: the link
    blue is too close to the body text for a reader who cannot see the hue.
@@ -540,7 +579,7 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 }
 .content a:hover { text-decoration-color: currentColor; }
 .content ul, .content ol { padding-left: 1.8em; margin: 0.5em 0; }
-.content li { margin: 0.3em 0; }
+.content li { margin: calc(.3em * var(--spacing-step, 1)) 0; }
 .content hr { border: none; height: 1px; background: var(--reader-line); margin: 2em 0; }
 
 /* ===== Glossary terms ===== */
@@ -599,8 +638,8 @@ pre .selection-highlight { background: color-mix(in srgb, var(--reader-find-now)
 .page-meta, .build-meta { color: var(--reader-muted); font-size: var(--size-13); }
 /* The default credit joins the edit link on one line; a book's own copyright
    or footer keeps a line to itself. */
-.page-foot:has(.build-meta-default:first-child) > * { display: inline; }
-.page-foot:has(.build-meta-default:first-child) > .page-meta + .build-meta::before { content: "· "; }
+.page-foot-short > * { display: inline; }
+.page-foot-short > .page-meta + .build-meta::before { content: "· "; }
 .build-meta .build-meta-copyright { display: block; }
 .build-meta .build-meta-copyright + .build-meta-text { display: block; margin-top: 4px; }
 .build-meta a {
@@ -793,10 +832,13 @@ select:focus-visible {
 /* A heading or passage that a jump or the editor hands the focus to is not a
    control: the page has already scrolled to it, so it needs no ring. */
 .content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }
-/* The paragraph that holds the prose's one tab stop is the exception: the
-   reader reached it with Tab or the arrow keys and has to see where they are,
-   in edit mode too. A code block or table that scrolls is a tab stop as well. */
-.content p[data-reader-paragraph]:focus-visible,
+/* A paragraph clicked to read or select in needs none either, though the
+   browser would show one at the next key press. */
+.content p[data-reader-paragraph]:focus { outline: none; }
+/* A paragraph reached with Tab or the arrow keys is the exception: the reader
+   has to see where they are, in edit mode too. A code block or table that
+   scrolls is a tab stop as well. */
+.content p[data-reader-paragraph][data-reader-keyboard]:focus-visible,
 .content [data-mdpress-scroll]:focus-visible {
   outline: 2px solid var(--reader-link);
   outline-offset: 3px;
@@ -816,6 +858,31 @@ select:focus-visible {
 .skip-link:focus { top: 12px; }
 
 /* ===== Search Panel (right-aligned dropdown) ===== */
+/* ===== A picture on its own ===== */
+.content img { cursor: zoom-in; }
+.content :is(a, button, summary, label, .mdpress-inline-edit) img { cursor: inherit; }
+.picture-view {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0;
+  overflow: hidden; overscroll-behavior: contain;
+  background: var(--reader-paper);
+}
+.picture-view[open] { display: flex; }
+.picture-view.near { overflow: auto; }
+.picture-view::backdrop { background: transparent; }
+/* Centered by its margins, a picture larger than the window scrolls to all its edges. */
+.picture-view img { flex: none; margin: auto; height: auto; max-width: none; cursor: zoom-in; user-select: none; -webkit-user-select: none; }
+.picture-view.near img { cursor: zoom-out; }
+.picture-close {
+  position: fixed; top: 14px; right: 14px;
+  width: 36px; height: 36px; padding: 8px;
+  border: 1px solid var(--reader-line); border-radius: 50%;
+  background: var(--reader-paper); color: var(--reader-muted); cursor: pointer;
+}
+.picture-close:hover { background: var(--reader-hover); color: var(--reader-ink); }
+.picture-close svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
 .search-inline {
   display: none;
   position: fixed;
@@ -1028,7 +1095,6 @@ html:is([data-theme="dark"], [data-theme="warm"]) .content pre { background: var
 /* Colored code keeps its contrast on the page's own green; its frame sets it apart. */
 html[data-theme="warm"] .content pre { background: var(--code-ground, var(--reader-paper)); }
 html:is([data-theme="dark"], [data-theme="warm"]) .content :not(pre) > code { color: var(--reader-ink); }
-html:is([data-theme="dark"], [data-theme="warm"]) .content tbody tr:nth-child(even) td { background-color: var(--reader-soft); }
 html[data-theme="dark"] .content .mermaid text,
 html[data-theme="dark"] .content .mermaid tspan,
 html[data-theme="dark"] .content .mermaid .nodeLabel,
@@ -1117,9 +1183,6 @@ html[data-theme="dark"] .content .mermaid .cluster rect { fill: var(--reader-sof
 }
 .theme-toggle button:hover { background: var(--reader-hover); color: var(--reader-ink); }
 .theme-toggle button.active { background: var(--reader-paper); color: var(--reader-link); box-shadow: 0 1px 3px var(--reader-shade); }
-.sidebar > .theme-toggle { display: flex; margin: 10px 16px 14px; }
-.sidebar > .theme-toggle button { flex: 1; min-height: 36px; }
-.sidebar > .theme-toggle svg { vertical-align: middle; }
 
 /* ===== Toolbar tooltip (site.js) ===== */
 .mdpress-tip {
@@ -1159,7 +1222,7 @@ html[data-theme="dark"] .content .mermaid .cluster rect { fill: var(--reader-sof
 
 /* ===== Print Styles ===== */
 @media print {
-  .sidebar, .sidebar-toggle, .sidebar-overlay, .route-progress, .page-toc, .search-inline, .mdpress-tip { display: none !important; }
+  .sidebar, .sidebar-toggle, .sidebar-overlay, .route-progress, .page-toc, .search-inline, .picture-view, .mdpress-tip { display: none !important; }
   .main { margin-left: 0; }
   .main-body { grid-template-columns: 1fr; }
   .content { padding: 0; margin: 0; max-width: 100%; }
