@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -46,12 +47,13 @@ var (
 // below does not jump. The stylesheet still scales the image down to the
 // column, keeping its proportions.
 func (a *assetExtractor) addImageSizes(html string) string {
-	if a.imagesStyled || pageStylesImagesPattern.MatchString(html) {
+	if a.imagesStyled {
 		return html
 	}
+	styled := sync.OnceValue(func() bool { return pageStylesImagesPattern.MatchString(html) })
 	return utils.RewriteHTMLImages(html, func(img utils.HTMLImage) string {
 		tag := img.Tag
-		if sizedImagePattern.MatchString(tag) {
+		if styled() || sizedImagePattern.MatchString(tag) {
 			return tag
 		}
 		known, ok := a.sizes.Load(path.Base(img.Src))

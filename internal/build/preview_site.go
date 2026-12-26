@@ -5,6 +5,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/renderer"
 )
 
@@ -38,23 +40,64 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 			// edited; the others are there to switch to.
 			// output.language_paths may publish it in a folder of its own.
 			var root PreviewBuild
-			err := buildMultilingualTree(ctx, cfg.BaseDir(), shared, langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
-				// The folder it is published in may name its language.
-				if !cfg.IsSet("book.language") {
-					cfg.Book.Language = planned.Book.Language
-				}
-				var err error
-				// Its pages get their links to the other languages later,
-				// so none is taken over from the preview before.
-				if root, err = buildSiteForServe(ctx, cfg, Resources{Trust: shared.Trust}, siteDir, logger, editable); err != nil {
-					return err
-				}
-				return root.below(outputDir, siteDir)
-			})
+			build := func() error {
+				return buildMultilingualTree(ctx, cfg.BaseDir(), shared, langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
+					// The folder it is published in may name its language.
+					if !cfg.IsSet("book.language") {
+						cfg.Book.Language = planned.Book.Language
+					}
+					var err error
+					own := shared
+					own.pages = shared.Memory.pagesOf(i18n.RootDir)
+					if root, err = buildSiteForServe(ctx, cfg, own, siteDir, logger, editable); err != nil {
+						return err
+					}
+					return root.below(outputDir, siteDir)
+				})
+			}
+			err := build()
+			if errors.Is(err, errOtherLinks) {
+				shared.Memory.forget()
+				err = build()
+			}
 			return root, err
 		}
 	}
+	shared.pages = shared.Memory.pagesOf(singleSite)
 	return buildSiteForServe(ctx, cfg, shared, outputDir, logger, editable)
+}
+
+// PreviewMemory is what a running preview knows about the tree it built last:
+// one site, or one for each language.
+type PreviewMemory struct {
+	dir   string
+	sites map[string]*output.PageMemory
+}
+
+// singleSite is the key of a book without languages. Its pages have no links
+// to any, unlike those of the language published at the root.
+const singleSite = ""
+
+// NewPreviewMemory returns the memory of a preview that serves dir.
+func NewPreviewMemory(dir string) *PreviewMemory {
+	return &PreviewMemory{dir: dir, sites: map[string]*output.PageMemory{}}
+}
+
+// pagesOf returns the memory of the site published in a folder of the tree.
+func (m *PreviewMemory) pagesOf(folder string) *output.PageMemory {
+	if m == nil {
+		return nil
+	}
+	if m.sites[folder] == nil {
+		m.sites[folder] = &output.PageMemory{Dir: filepath.Join(m.dir, filepath.FromSlash(folder))}
+	}
+	return m.sites[folder]
+}
+
+func (m *PreviewMemory) forget() {
+	if m != nil {
+		clear(m.sites)
+	}
 }
 
 // StandaloneRender renders the single-file standalone.html the preview offers
@@ -117,7 +160,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.Pages})
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}

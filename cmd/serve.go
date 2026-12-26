@@ -17,7 +17,6 @@ import (
 	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
-	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/server"
 	"github.com/yeasy/mdpress/internal/source"
@@ -215,7 +214,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	standalone := &standaloneWriter{logger: logger}
 	defer standalone.Cancel()
 
-	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings(), Pages: &output.PageMemory{Dir: outputDir}}
+	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings(), Memory: build.NewPreviewMemory(outputDir)}
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
 	var publishedConfig atomic.Pointer[config.BookConfig]
 	publish := func(cfg *config.BookConfig, built build.PreviewBuild) {

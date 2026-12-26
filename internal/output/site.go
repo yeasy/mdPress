@@ -724,14 +724,14 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				if i == 0 || pageHashes[i] == "" || math.failed[i] || reports[i].ownFiles {
 					continue
 				}
-				images := reports[i].images
+				images, links := reports[i].images, ""
 				if reused[i] != nil {
-					images = reused[i].Images
+					images, links = reused[i].Images, reused[i].Links
 				}
-				records.Pages = append(records.Pages, pageRecord{File: page.Filename, Key: keys[i], Page: pageHashes[i], Images: images,
+				records.Pages = append(records.Pages, pageRecord{File: page.Filename, Key: keys[i], Page: pageHashes[i], Links: links, Images: images,
 					Math: math.classes[i], From: from[i], To: from[i] + len(parts[i].json)})
 			}
-			if err := g.keepRecords(assets, records); err != nil {
+			if err := g.keepRecords(assets, records, reused); err != nil {
 				return err
 			}
 		}

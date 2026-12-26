@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/output"
 )
 
 // previewBook is a book on disk that a test edits at random.
@@ -30,7 +29,49 @@ type previewBook struct {
 	bodies   map[string][]string
 	terms    []string
 	added    int
-	live     *output.PageMemory // Set when mdpress serve builds the book.
+	live     *PreviewMemory // Set when mdpress serve builds the book.
+	english  []string       // Chapters of a second language, under en/.
+}
+
+// translate gives the book a second language with some of its chapters.
+func (b *previewBook) translate() {
+	b.write("LANGS.md", "# Languages\n\n* [Random](.)\n* [English](en)\n")
+	b.write("en/README.md", "# English book\n\nThe first page.\n")
+	b.english = slices.Clone(b.chapters[:4])
+	b.saveEnglish(0)
+}
+
+func (b *previewBook) saveEnglish(step int) {
+	summary := "# Summary\n\n* [Start](README.md)\n"
+	for i, file := range b.english {
+		summary += fmt.Sprintf("* [Translated %d](%s)\n", i, file)
+		b.write("en/"+file, fmt.Sprintf("# Translated %d\n\nWords of step %d.\n", i, step))
+	}
+	b.write("en/SUMMARY.md", summary)
+}
+
+// editEnglish changes one chapter, or which ones there are.
+func (b *previewBook) editEnglish(step int) string {
+	switch b.random.IntN(3) {
+	case 0:
+		file := b.english[b.random.IntN(len(b.english))]
+		b.write("en/"+file, fmt.Sprintf("# Translated\n\nOther words of step %d.\n", step))
+		return "en/" + file + " changes"
+	case 1:
+		if len(b.english) > 2 {
+			b.english = b.english[1:]
+			b.saveEnglish(step)
+			return "a translation less"
+		}
+	}
+	for _, file := range b.chapters {
+		if !slices.Contains(b.english, file) {
+			b.english = append(b.english, file)
+			b.saveEnglish(step)
+			return file + " is translated"
+		}
+	}
+	return "nothing"
 }
 
 func newPreviewBook(t *testing.T, seed uint64) *previewBook {
@@ -99,6 +140,9 @@ func (b *previewBook) save() {
 
 // edit changes one thing and says what.
 func (b *previewBook) edit(step int) string {
+	if b.english != nil && b.random.IntN(4) == 0 {
+		return b.editEnglish(step)
+	}
 	file := b.chapters[b.random.IntN(len(b.chapters))]
 	other := b.chapters[b.random.IntN(len(b.chapters))]
 	toOther, err := filepath.Rel(filepath.Dir(file), other)
@@ -206,21 +250,20 @@ func (b *previewBook) preview(previous string) (string, int) {
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(counter))
 	if b.live != nil {
-		memory := &output.PageMemory{}
+		memory := NewPreviewMemory(out)
 		if previous != "" {
 			memory = b.live
-			memory.Dir = previous
+			memory.at(previous)
 		}
 		cfg, err := config.Discover(b.t.Context(), b.dir)
 		if err != nil {
 			b.t.Fatal(err)
 		}
-		if _, err := BuildPreview(b.t.Context(), cfg, Resources{Trust: LocalTrust(), Pages: memory}, out, slog.New(slog.DiscardHandler), true); err != nil {
+		if _, err := BuildPreview(b.t.Context(), cfg, Resources{Trust: LocalTrust(), Memory: memory}, out, slog.New(slog.DiscardHandler), true); err != nil {
 			b.t.Fatal(err)
 		}
-		if b.live.Dir == "" {
-			*b.live = *memory // The first preview.
-			b.live.Dir = out
+		if len(b.live.sites) == 0 {
+			b.live = memory // The first preview.
 		}
 		return out, counter.pages
 	}
@@ -243,7 +286,7 @@ func (c *reuseCounter) Enabled(context.Context, slog.Level) bool { return true }
 func (c *reuseCounter) Handle(_ context.Context, record slog.Record) error {
 	record.Attrs(func(attr slog.Attr) bool {
 		if attr.Key == "reused_pages" {
-			c.pages = int(attr.Value.Int64())
+			c.pages += int(attr.Value.Int64())
 		}
 		return true
 	})
@@ -289,6 +332,14 @@ func firstDifference(t *testing.T, one, two string) string {
 	return ""
 }
 
+// at moves the memory to where the test put the site.
+func (m *PreviewMemory) at(dir string) {
+	m.dir = dir
+	for folder, site := range m.sites {
+		site.Dir = filepath.Join(dir, folder)
+	}
+}
+
 func previewEnvironment(t *testing.T) {
 	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
 	t.Setenv("MDPRESS_DISABLE_CACHE", "")
@@ -303,13 +354,16 @@ func TestPreviewAfterEditsMatchesAFreshOne(t *testing.T) {
 	if testing.Short() {
 		steps = 10
 	}
-	for seed := range uint64(6) {
-		live := seed >= 3
-		t.Run(fmt.Sprintf("seed %d, live %t", seed, live), func(t *testing.T) {
+	for seed := range uint64(9) {
+		live, languages := seed >= 3, seed >= 6
+		t.Run(fmt.Sprintf("seed %d, live %t, languages %t", seed, live, languages), func(t *testing.T) {
 			previewEnvironment(t)
 			book := newPreviewBook(t, seed)
 			if live {
-				book.live = &output.PageMemory{}
+				book.live = NewPreviewMemory("")
+			}
+			if languages {
+				book.translate()
 			}
 			previous, _ := book.preview("")
 			var edits []string
@@ -346,7 +400,7 @@ func checkPagesMadeAgain(t *testing.T, live bool) {
 	previewEnvironment(t)
 	book := newPreviewBook(t, 1)
 	if live {
-		book.live = &output.PageMemory{}
+		book.live = NewPreviewMemory("")
 	}
 	pages := len(book.chapters) + 2 // The first page and the glossary.
 	previous, _ := book.preview("")
@@ -399,10 +453,35 @@ func checkPagesMadeAgain(t *testing.T, live bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		book.live.Dir = previous
-		if _, err := BuildPreview(t.Context(), cfg, Resources{Trust: LocalTrust(), Pages: book.live}, previous, slog.New(slog.DiscardHandler), true); err != nil {
+		book.live.at(previous)
+		if _, err := BuildPreview(t.Context(), cfg, Resources{Trust: LocalTrust(), Memory: book.live}, previous, slog.New(slog.DiscardHandler), true); err != nil {
 			t.Fatal(err)
 		}
 		expect("a save after a rebuild in place", 1)
 	}
+}
+
+// A page of a book in several languages is taken over too, unless what it
+// links to in another language changed.
+func TestPreviewOfLanguagesMakesOnlyTheChangedPage(t *testing.T) {
+	previewEnvironment(t)
+	book := newPreviewBook(t, 1)
+	book.live = NewPreviewMemory("")
+	book.translate()
+	pages := len(book.chapters) + 2 + len(book.english) + 1
+	previous, _ := book.preview("")
+	expect := func(what string, want int) {
+		t.Helper()
+		after, reused := book.preview(previous)
+		if made := pages - reused; made != want {
+			t.Errorf("%s made %d pages, want %d", what, made, want)
+		}
+		previous = after
+	}
+	expect("saving without a change", 2) // The first page of each language.
+	book.bodies["part1/c4.md"][0] = "Other words."
+	book.save()
+	expect("an edited paragraph", 3)
+	book.write("en/part0/c1.md", "# Translated 1\n\nOther words.\n")
+	expect("an edited translation", 3)
 }

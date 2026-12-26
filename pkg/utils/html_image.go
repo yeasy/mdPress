@@ -72,9 +72,11 @@ func (img HTMLImage) WithSource(url string) string {
 // examples, comments, scripts and text that merely resembles an image tag.
 func HTMLImages(content string) iter.Seq[HTMLImage] {
 	return func(yield func(HTMLImage) bool) {
+		// Most chapters have few images or none, and parsing takes long.
+		last := lastImageTag(content)
 		z := nethtml.NewTokenizer(strings.NewReader(content))
 		offset, codeDepth := 0, 0
-		for {
+		for offset <= last {
 			kind := z.Next()
 			if kind == nethtml.ErrorToken {
 				return
@@ -104,6 +106,19 @@ func HTMLImages(content string) iter.Seq[HTMLImage] {
 				}
 			}
 		}
+	}
+}
+
+// lastImageTag returns where the last thing that looks like an image tag
+// starts, -1 when there is none.
+func lastImageTag(content string) int {
+	const tag = "<img"
+	for end := len(content); ; {
+		at := strings.LastIndexByte(content[:end], '<')
+		if at < 0 || len(content)-at >= len(tag) && strings.EqualFold(content[at:at+len(tag)], tag) {
+			return at
+		}
+		end = at
 	}
 }
 

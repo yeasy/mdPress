@@ -141,6 +141,25 @@ func longTestSite(t *testing.T, dir, title string) {
 	}
 }
 
+// Every page of a flat book lists all of it, for readers without scripts, so
+// there is nothing to share.
+func TestFlatMenuIsNotSharedAsWell(t *testing.T) {
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Flat", Language: "en-US"})
+	for i := range 200 {
+		gen.AddChapter(SiteChapter{Title: fmt.Sprintf("Chapter %d", i), Filename: fmt.Sprintf("c%d.html", i), Content: fmt.Sprintf("<h1>Chapter %d</h1>", i)})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if page := readSiteFile(t, dir, "c3.html"); strings.Contains(page, "data-contents=") || !strings.Contains(page, "Chapter 199<") {
+		t.Error("a page of a flat book should have the whole menu and no other")
+	}
+	if shared, _ := filepath.Glob(filepath.Join(dir, "assets", "contents-*.js")); len(shared) > 0 {
+		t.Errorf("a flat menu was written once more: %v", shared)
+	}
+}
+
 func TestSiteSharesALongMenu(t *testing.T) {
 	dir := t.TempDir()
 	longTestSite(t, dir, "Long")

@@ -44,7 +44,30 @@ const pageRecordFile = "reader-pages.json"
 type PageMemory struct {
 	// Dir is where that site is now. A build into Dir itself makes every page.
 	Dir     string
-	records []byte
+	records *pageRecords
+	byFile  map[string]*pageRecord // Those of records.Pages.
+	taken   map[string]bool
+}
+
+// TakenOver reports whether the last build took a page over, and with which
+// links to the book's other languages; see Linked. Both may be called for
+// several pages at the same time.
+func (m *PageMemory) TakenOver(page string) (links string, taken bool) {
+	if m == nil || !m.taken[page] {
+		return "", false
+	}
+	return m.byFile[page].Links, true
+}
+
+// Linked records that a page became html when its links to the book's other
+// languages were filled in. links stands for all of them.
+func (m *PageMemory) Linked(page, links string, html []byte) {
+	if m == nil {
+		return
+	}
+	if record := m.byFile[page]; record != nil {
+		record.Links, record.Page = links, contentHash(html)
+	}
 }
 
 type pageRecords struct {
@@ -58,7 +81,9 @@ type pageRecord struct {
 	File string `json:"file"`
 	Key  string `json:"key"`
 	// Page is the hash of the page's file.
-	Page   string     `json:"page"`
+	Page string `json:"page"`
+	// Links stands for the links to other languages that were filled in later.
+	Links  string     `json:"links,omitempty"`
 	Images []imageUse `json:"images,omitempty"`
 	// Math holds the page's katex.FontClasses.
 	Math []string `json:"math,omitempty"`
@@ -107,22 +132,36 @@ func (g *SiteGenerator) engine() string {
 }
 
 // previousRecords reads the records of the preview this one replaces.
-func (g *SiteGenerator) previousRecords(previous *os.Root) ([]byte, error) {
+func (g *SiteGenerator) previousRecords(previous *os.Root) (records pageRecords, err error) {
 	if g.Memory != nil {
-		return g.Memory.records, nil
+		records = *g.Memory.records
+		records.Pages = slices.Clone(records.Pages)
+		return records, nil
 	}
-	return readPrevious(previous, pageRecordFile)
+	data, err := readPrevious(previous, pageRecordFile)
+	if err == nil {
+		err = json.Unmarshal(data, &records)
+	}
+	return records, err
 }
 
 // keepRecords leaves the records for the next preview.
-func (g *SiteGenerator) keepRecords(assets *assetExtractor, records pageRecords) error {
+func (g *SiteGenerator) keepRecords(assets *assetExtractor, records pageRecords, reused []*pageRecord) error {
+	if g.Memory != nil {
+		g.Memory.records, g.Memory.byFile, g.Memory.taken = &records, map[string]*pageRecord{}, map[string]bool{}
+		for i := range records.Pages {
+			g.Memory.byFile[records.Pages[i].File] = &records.Pages[i]
+		}
+		for _, record := range reused {
+			if record != nil {
+				g.Memory.taken[record.File] = true
+			}
+		}
+		return nil
+	}
 	data, err := json.Marshal(records)
 	if err != nil {
 		return fmt.Errorf("failed to marshal page records: %w", err)
-	}
-	if g.Memory != nil {
-		g.Memory.records = data
-		return nil
 	}
 	if err := assets.writeFile(filepath.Join(assets.outputDir, pageRecordFile), data); err != nil {
 		return fmt.Errorf("failed to write %s: %w", pageRecordFile, err)
@@ -177,9 +216,8 @@ func (g *SiteGenerator) reusedPages(assets *assetExtractor, pages []SiteChapter,
 	if assets.previous == nil || engine == "" || !uniquePageFiles(pages) {
 		return reused
 	}
-	var records pageRecords
-	data, err := g.previousRecords(assets.previous)
-	if err != nil || json.Unmarshal(data, &records) != nil || records.Engine != engine {
+	records, err := g.previousRecords(assets.previous)
+	if err != nil || records.Engine != engine {
 		return reused
 	}
 	index, err := readPrevious(assets.previous, "search-index.json")

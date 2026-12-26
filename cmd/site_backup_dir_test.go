@@ -524,7 +524,7 @@ func TestSiteRebuildAfterUpgradeWithChangedStatic(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := readProjectFile(t, out, "404.html")
-			old, _, found := strings.Cut(page, "<!-- mdpress:static ")
+			old, _, found := strings.Cut(page, "<!-- mdpress:copies ")
 			if !found {
 				t.Fatal("the site has no record of its static files")
 			}
