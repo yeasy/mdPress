@@ -79,10 +79,19 @@ type persistentProcess struct {
 	exited    chan struct{} // closed once Wait has returned
 }
 
+// pluginCommand prepares a run of the plugin that ends, with everything it
+// started, when ctx does.
+func pluginCommand(ctx context.Context, execPath string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, execPath, args...)
+	ownGroup(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd) }
+	return cmd
+}
+
 func startPersistentProcess(execPath string) (*persistentProcess, error) {
 	// The process outlives any single hook's context; its lifetime is
 	// managed explicitly by stop (timeouts, cancellation, Cleanup).
-	cmd := exec.CommandContext(context.Background(), execPath, persistentFlag)
+	cmd := pluginCommand(context.Background(), execPath, persistentFlag)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -137,8 +146,10 @@ func (proc *persistentProcess) stop(graceful bool) {
 	}
 	// The background Wait reaps the process; do not block on it, since a
 	// child the plugin left behind can hold the pipes for WaitDelay longer.
-	if proc.cmd.Process != nil {
-		_ = proc.cmd.Process.Kill()
+	select {
+	case <-proc.exited:
+	default:
+		_ = killGroup(proc.cmd)
 	}
 }
 

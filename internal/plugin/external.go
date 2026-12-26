@@ -290,7 +290,7 @@ func runPluginQuery(execPath, flag string, timeout time.Duration) ([]byte, error
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, execPath, flag)
+	cmd := pluginCommand(ctx, execPath, flag)
 	// Same reason as Execute: killing the plugin does not close a pipe an
 	// orphan it left behind still holds, and Wait blocks on that pipe. Without
 	// this the timeout above bounds nothing.
@@ -324,7 +324,7 @@ func queryPluginInfo(execPath string) pluginInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), pluginMetaQueryTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, execPath, "--mdpress-info")
+	cmd := pluginCommand(ctx, execPath, "--mdpress-info")
 	cmd.WaitDelay = pluginOutputDrainDelay
 	var stdout bytes.Buffer
 	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxPluginMetaOutput}
@@ -353,7 +353,7 @@ func queryPluginHooks(execPath string) []Phase {
 	ctx, cancel := context.WithTimeout(context.Background(), pluginHooksQueryTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, execPath, "--mdpress-hooks")
+	cmd := pluginCommand(ctx, execPath, "--mdpress-hooks")
 	cmd.WaitDelay = pluginOutputDrainDelay
 	var stdout bytes.Buffer
 	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxPluginMetaOutput}
@@ -457,10 +457,11 @@ func (p *ExternalPlugin) runOnce(parent context.Context, reqJSON []byte) ([]byte
 	ctx, cancel := context.WithTimeout(parent, p.timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, p.execPath)
+	cmd := pluginCommand(ctx, p.execPath)
 	cmd.Stdin = bytes.NewReader(reqJSON)
 
-	// The context only SIGKILLs the plugin itself. Because the writers below
+	// The context SIGKILLs the plugin and its children, but neither a plugin
+	// that exits by itself nor a child that detached. Because the writers below
 	// are not *os.File, os/exec gives the child a pipe and Wait blocks until
 	// every inherited write end is closed — and a plugin that backgrounds
 	// anything ("curl … &", a notification, "python … &") leaves that write
