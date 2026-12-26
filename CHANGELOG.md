@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file. The format 
 
 - Two pages that became one column in a narrow window come back at the words you were reading, also after the text size changed in between. They could open a page or two earlier.
 - In the Mac app, a word typed over a selection with an input method such as Pinyin is composed from its first letter on a busy Mac too. The letters could go into the text as they were.
+- Two pages stay where you turned to when you go to another window and come back. They went back to the paragraph you had clicked last.
+- A result of a search is shown at the words found in one step, about ten times as soon as before.
+- On a touch screen, the buttons after links no longer push the text down as a page opens: their room is kept from the start. So is that of the language above a code block, on every screen. A button after a link at the end of a paragraph no longer takes a line to itself.
 - EPUB: the title and description of a diagram are found by screen readers, on the web too, and an index such as the max of `\sigma_{\max}` is valid. EPUBCheck reported both as errors.
 
 ---

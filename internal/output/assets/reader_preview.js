@@ -197,6 +197,7 @@
   window.addEventListener('scroll',position,true);
   function refresh() {
     close(); reader.sections.forEach(decorate);
+    document.documentElement.removeAttribute('data-previews-wait');
     // On a touch screen the buttons take room in lines that are already chosen.
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches) mdpress.setPhraseLines();
   }

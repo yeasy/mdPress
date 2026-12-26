@@ -46,7 +46,12 @@ a:hover + .reader-preview-toggle, .reader-preview-toggle:hover, .reader-preview-
   outline: 2px solid var(--reader-link); outline-offset: 2px;
 }
 @media (pointer: coarse) {
-  .reader-preview-toggle { min-width: 28px; min-height: 28px; }
+  /* Taller than the line it stands on, which keeps its height. */
+  .reader-preview-toggle { min-width: 28px; min-height: 28px; margin-block: -5px; }
+  /* The room of the buttons, until the script has put them there. */
+  html[data-previews-wait] .content > :not(.page-nav, .page-meta, .page-foot) a:is([href^="#"], [href$="/"], [href$=".html"], [href*=".html#"]):not([href*="://"], [href^="//"], [download], .header-anchor, [role="doc-backlink"], [role="doc-noteref"])::after {
+    content: ""; display: inline-block; width: 28px; height: 0; margin-inline-start: .3em; font-size: .75em;
+  }
   .reader-preview-open { min-height: 36px; align-content: center; }
   .reader-preview-close { min-width: 36px; min-height: 36px; }
 }

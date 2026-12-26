@@ -532,6 +532,8 @@ html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(-
   font-size: var(--size-12); font-weight: 600; letter-spacing: 0.05em;
   text-transform: uppercase; color: var(--code-quiet, var(--reader-muted)); pointer-events: none; z-index: 1;
 }
+/* Also before the script has put the name there, or the text below moves. */
+.content pre[data-lang]:not([data-lang=""], [data-lang="text"]) { padding-top: 36px; }
 .code-wrapper[data-lang] > pre { padding-top: 36px; }
 .code-wrapper .copy-btn {
   position: absolute; top: 8px; right: 8px;

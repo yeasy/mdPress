@@ -323,6 +323,18 @@
     return ruler.getBoundingClientRect();
   }
 
+  // On a touch screen a button follows a link to a chapter, and stands on the
+  // line the link ends on. heldAfter finds it, for the last character of one.
+  function heldAfter(place, after) {
+    var link = place.node.parentElement && place.node.parentElement.closest('a[href]');
+    var held = link && !(after && link.contains(after.node)) && link.nextElementSibling;
+    return held && held.matches('.reader-preview-toggle') && held.getBoundingClientRect().width > 1 ? held : null;
+  }
+  function rightOf(place, after) {
+    var held = heldAfter(place, after);
+    return (held ? held.getBoundingClientRect() : boxAt(place)).right;
+  }
+
   // chooseLines returns the lines of one part with the fewest demerits, or
   // null where something in it is wider than a line.
   function chooseLines(part, width, indent, size, margin) {
@@ -381,7 +393,9 @@
         if (line.short) end.style.paddingInlineStart = line.short.toFixed(2) + 'px';
         if (last) {
           // After the text, inside whatever holds it.
-          if (part.end.node.nodeType !== 3) part.end.node.after(end);
+          var held = heldAfter(part.end);
+          if (held) held.after(end);
+          else if (part.end.node.nodeType !== 3) part.end.node.after(end);
           else if (part.end.offset + 1 < part.end.node.length) part.end.node.splitText(part.end.offset + 1).before(end);
           else part.end.node.after(end);
         } else {
@@ -475,12 +489,12 @@
     changed.forEach(function(layout) {
       layout.parts.forEach(function(part) {
         part.left = boxAt(part.start).left;
-        part.right = boxAt(part.end).right;
+        part.right = rightOf(part.end);
         part.breaks.forEach(function(point) {
           var box = boxAt(point.after);
           point.left = box.left;
           point.wide = point.mark && opening.test(layout.text[point.at]) ? box.width : 0;
-          point.right = point.spaced ? boxAt(point.before).right
+          point.right = point.spaced ? rightOf(point.before, point.after)
             : point.left - (point.mark.localName !== 'span' ? 0 : point.mark.matches('.phrase-pair') ? -layout.size / 2 : layout.size / 8);
         });
       });
