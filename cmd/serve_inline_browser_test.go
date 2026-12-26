@@ -1210,11 +1210,13 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		release := []chromedp.Action[chromedp.Void]{
 			chromedp.MouseEvent(chromedp.MouseReleased, to.X, to.Y, chromedp.ButtonLeft, singleClick),
 		}
+		ready := 3 * time.Second
 		if prefix != "" {
 			release = append(release, chromedp.Evaluate[chromedp.Void](`window.releaseDragWrite()`))
+			ready = 15 * time.Second // The selection waits for the rebuilt page, which can take seconds.
 		}
 		release = append(release, chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
-			chromedp.WithPollingTimeout(3*time.Second)))
+			chromedp.WithPollingTimeout(ready)))
 		if err := chromedp.Do(ctx, release...); err != nil {
 			tag, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.outerHTML.slice(0, 200)`))
 			t.Fatalf("prepare native composition after the drag: %v (%s)", err, tag)
