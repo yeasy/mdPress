@@ -127,9 +127,10 @@
   // to wait. The live editor of the Mac app does the same (outside.js).
   // The old text lets go only once the new one has nearly arrived, so words
   // that are in both never grow pale, however often the file is saved.
-  var arrives = { duration: 160, easing: 'ease-out' };
+  // On a busy machine a frame can come before the time a browser starts them at.
+  var arrives = { duration: 160, easing: 'ease-out', fill: 'backwards' };
   var leaves = { duration: 220, easing: 'ease-in', fill: 'forwards' };
-  var glides = { duration: 220, easing: 'cubic-bezier(.2, 0, 0, 1)' };
+  var glides = { duration: 220, easing: 'cubic-bezier(.2, 0, 0, 1)', fill: 'backwards' };
   var fades = new WeakMap(); // content -> ends its fade under way
   var stopsFade = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
 

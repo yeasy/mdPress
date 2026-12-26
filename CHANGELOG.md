@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Text that another program changed fades in without a flash on a busy computer. It could show in full for one frame first.
+
 ---
 
 ## [0.41.1] - 2026-12-26
