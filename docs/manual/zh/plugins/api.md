@@ -200,7 +200,7 @@ elif sys.argv[1:] == ["--mdpress-persistent"]:
 | 响应里设置了 `"error"` | `WARN … plugin "name" reported error: <文本>` |
 | 响应不是合法 JSON | `WARN … failed to parse plugin response`，附前 200 个字符。 |
 | stdout 超出上限 | `WARN … plugin output exceeded 10 MB and was discarded` |
-| 超时（30 秒） | 进程被杀掉，并按上面的方式报告失败。 |
+| 超时（30 秒） | 进程和它启动的程序都被杀掉（Windows 上只有进程本身），并按上面的方式报告失败。 |
 
 一次失败会结束该阶段的插件链：在失败插件之后声明的插件不会为这个阶段运行，该阶段
 保留它开始时的内容——链上更早的插件已经做出的修改也一并丢弃，所以改到一半的结果

@@ -246,6 +246,7 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared 
 	for _, variant := range variants {
 		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
 		var err error
+		shared.pages = shared.Memory.pagesOf(variant.summary.Path)
 		if variant.summary.Dir == i18n.RootDir && renderRoot != nil {
 			err = renderRoot(variant.config, variant.siteDir)
 		} else {
@@ -262,7 +263,7 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared 
 			return fmt.Errorf("failed to write multilingual landing page: %w", err)
 		}
 	}
-	if err := injectMultilingualSwitchers(summaries); err != nil {
+	if err := injectMultilingualSwitchers(summaries, shared.Memory); err != nil {
 		return fmt.Errorf("failed to inject multilingual switchers: %w", err)
 	}
 	if err := describeLanguages(outputRoot, summaries, variants); err != nil {

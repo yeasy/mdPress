@@ -6,8 +6,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.2] - 2026-12-26
+
+### Changed
+
+- `mdpress serve` shows a saved chapter about twice as soon: it waits 0.15 instead of 0.5 seconds while a single file changes, and it makes only the pages that change, in a book in several languages too. A book of 1,024 chapters takes 0.4 instead of 0.9 seconds and much less memory.
+- The pictures and other files in `static/` are copied, and those of the previous site checked, several at a time. A site with 3,000 of them is built in about half the time.
+
 ### Fixed
 
+- Chinese text no longer moves as a page opens. It is shown once its line breaks are chosen, or after 0.15 seconds.
+- Without scripts, a phone reaches the other languages and the contents of the book, which now follow the page. The buttons for them did nothing. Wide tables and code scroll by themselves instead of widening the page.
+- A plugin that is stopped after 30 seconds takes the programs it started with it. They went on running.
+- The 404 page of a site with many files in `static/` is about a sixth of the size, and a book without parts no longer gets a copy of its menu that no page uses.
 - Text that another program changed fades in without a flash on a busy computer. It could show in full for one frame first.
 - On a touch screen, the button after a link stays on the line of its link. In a line the link filled to the end it stood at the start of the next one.
 
@@ -2602,7 +2615,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.2...HEAD
+[0.41.2]: https://github.com/yeasy/mdpress/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/yeasy/mdpress/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0

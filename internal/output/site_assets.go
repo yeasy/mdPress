@@ -344,15 +344,18 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string, re
 		return published, nil
 	}
 	if a.tolerant {
-		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
+		published := attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
 			report.unpublished = append(report.unpublished, err)
-		}), nil
+		})
+		report.ownFiles = report.ownFiles || published != body || len(report.unpublished) > 0
+		return published, nil
 	}
-	body, err = attachment.Rewrite(body, root, dir, "site", publish)
+	published, err := attachment.Rewrite(body, root, dir, "site", publish)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", page.SourcePath, err)
 	}
-	return body, nil
+	report.ownFiles = report.ownFiles || published != body
+	return published, nil
 }
 
 // publishAttachment keeps static/ URLs stable and puts explicitly linked project
@@ -517,7 +520,8 @@ func (a *assetExtractor) copyStaticDir(bookRoot, outputDir string) (int, error) 
 		return 0, nil //nolint:nilerr // no static/ directory is the normal case
 	}
 
-	copied := 0
+	type file struct{ source, target, rel string }
+	var files []file
 	err = filepath.WalkDir(source, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -541,39 +545,48 @@ func (a *assetExtractor) copyStaticDir(bookRoot, outputDir string) (int, error) 
 		if !d.Type().IsRegular() {
 			return nil // skip symlinks, sockets, devices
 		}
-		if err := a.copyStaticFile(path, target, rel); err != nil {
-			return err
-		}
-		copied++
+		files = append(files, file{path, target, rel})
 		return nil
 	})
-	if err != nil {
-		return copied, fmt.Errorf("copy %s directory: %w", staticSourceDir, err)
+	keys, errs := make([]string, len(files)), make([]error, len(files))
+	if err == nil {
+		utils.ForEach(len(files), func(i int) { keys[i], errs[i] = a.copyStaticFile(files[i].source, files[i].target, files[i].rel) })
+		err = errors.Join(errs...)
 	}
-	return copied, nil
+	if err != nil {
+		return 0, fmt.Errorf("copy %s directory: %w", staticSourceDir, err)
+	}
+	for _, key := range keys {
+		if key != "" {
+			a.staticCopies = append(a.staticCopies, key)
+		}
+	}
+	return len(files), nil
 }
 
-func (a *assetExtractor) copyStaticFile(source, target, rel string) error {
+// copyStaticFile returns the key that tells the copy from a file of the book,
+// "" for a kind of file that needs none.
+func (a *assetExtractor) copyStaticFile(source, target, rel string) (key string, err error) {
 	in, err := os.Open(source)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close() //nolint:errcheck
 	out, err := os.Create(target)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !PossibleSiteSource(rel) {
 		_, err = io.Copy(out, in)
 	} else {
 		digest := sha256.New()
 		_, err = io.Copy(io.MultiWriter(out, digest), in)
-		a.staticCopies = append(a.staticCopies, staticCopyKey(rel, digest.Sum(nil)))
+		key = staticCopyKey(rel, digest.Sum(nil))
 	}
-	return errors.Join(err, out.Close())
+	return key, errors.Join(err, out.Close())
 }
 
-// writeFile reuses identical data only in fresh desktop preview directories.
+// writeFile reuses identical data only in fresh preview directories.
 // Never hard-link: a later overwrite must leave the visible book unchanged.
 func (a *assetExtractor) writeFile(dest string, data []byte) error {
 	if a.previous != nil {

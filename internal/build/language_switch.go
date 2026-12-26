@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -55,7 +57,11 @@ func preferredLanguageFile(summary languageBuildSummary, order []string) string 
 	return ""
 }
 
-func injectMultilingualSwitchers(summaries []languageBuildSummary) error {
+// errOtherLinks reports a page that was taken over from the preview before
+// although its links to the other languages are no longer the same.
+var errOtherLinks = errors.New("the links between the languages changed")
+
+func injectMultilingualSwitchers(summaries []languageBuildSummary, memory *PreviewMemory) error {
 	if len(summaries) < 2 {
 		return nil
 	}
@@ -84,7 +90,7 @@ func injectMultilingualSwitchers(summaries []languageBuildSummary) error {
 		if sites[i] == nil {
 			continue
 		}
-		if err := linkLanguageSite(summaries, sites, i); err != nil {
+		if err := linkLanguageSite(summaries, sites, i, memory.pagesOf(summary.Path)); err != nil {
 			return fmt.Errorf("link the %s site to the other languages: %w", summary.Dir, err)
 		}
 	}
@@ -95,32 +101,42 @@ func injectMultilingualSwitchers(summaries []languageBuildSummary) error {
 // languages published below it.
 func scanLanguageSite(dir string, summaries []languageBuildSummary) (*languageSite, error) {
 	site := &languageSite{dir: dir, pages: map[string]string{}}
+	var files []string
 	err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() && file != dir && slices.ContainsFunc(summaries, func(s languageBuildSummary) bool {
 			return s.Outputs["site"] != "" && filepath.Dir(s.Outputs["site"]) == file
 		}) {
 			return fs.SkipDir
 		}
-		if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(file), ".html") {
-			return err
+		if err == nil && !d.IsDir() && strings.EqualFold(filepath.Ext(file), ".html") {
+			files = append(files, file)
 		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	heads, errs := make([]string, len(files)), make([]error, len(files))
+	utils.ForEach(len(files), func(i int) { heads[i], errs[i] = readHead(files[i]) })
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	for i, file := range files {
 		// Files copied from static/ are not pages of the book.
-		head, err := readHead(file)
-		if err != nil || !strings.Contains(head, generatedPage) {
-			return err
+		if !strings.Contains(heads[i], generatedPage) {
+			continue
 		}
 		rel, err := filepath.Rel(dir, file)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		canonical := ""
-		if m := canonicalLink.FindStringSubmatch(head); m != nil {
+		if m := canonicalLink.FindStringSubmatch(heads[i]); m != nil {
 			canonical = m[1]
 		}
 		site.pages[filepath.ToSlash(rel)] = canonical
-		return nil
-	})
-	return site, err
+	}
+	return site, nil
 }
 
 // readHead returns a page up to </head>.
@@ -153,9 +169,11 @@ func (site *languageSite) counterpart(page string) (target string, same bool) {
 	return "index.html", false
 }
 
-func linkLanguageSite(summaries []languageBuildSummary, sites []*languageSite, current int) error {
+func linkLanguageSite(summaries []languageBuildSummary, sites []*languageSite, current int, pages *output.PageMemory) error {
 	site := sites[current]
-	for page, canonical := range site.pages {
+	names := slices.Sorted(maps.Keys(site.pages))
+	link := func(page string) error {
+		canonical := site.pages[page]
 		pageDir := filepath.Dir(filepath.Join(site.dir, filepath.FromSlash(page)))
 		var links []languageLink
 		var alternates []languageAlternate
@@ -193,10 +211,24 @@ func linkLanguageSite(summaries []languageBuildSummary, sites []*languageSite, c
 			tag := `<link rel="canonical" href="` + canonical + `">`
 			replacements = append(replacements, tag, tag+"\n"+strings.TrimSuffix(languageAlternates(alternates, fallback), "\n"))
 		}
-		file := filepath.Join(site.dir, filepath.FromSlash(page))
-		if err := rewriteOutput(file, strings.NewReplacer(replacements...)); err != nil {
+		key := utils.StableHash(replacements...)
+		if links, taken := pages.TakenOver(page); taken {
+			if links != key {
+				return errOtherLinks
+			}
+			return nil
+		}
+		html, err := fillOutput(filepath.Join(site.dir, filepath.FromSlash(page)), strings.NewReplacer(replacements...))
+		if err != nil {
 			return err
 		}
+		pages.Linked(page, key, html)
+		return nil
+	}
+	errs := make([]error, len(names))
+	utils.ForEach(len(names), func(i int) { errs[i] = link(names[i]) })
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 	// The page for missing addresses has no toolbar, and no counterpart.
 	notFound := filepath.Join(site.dir, "404.html")
@@ -458,24 +490,30 @@ ul { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: 0; padding: 0;
 // rewriteOutput fills a generated page's slots. A page that was not built, or
 // has none, is left alone.
 func rewriteOutput(file string, replacer *strings.Replacer) error {
+	_, err := fillOutput(file, replacer)
+	return err
+}
+
+// fillOutput is rewriteOutput that returns the page.
+func fillOutput(file string, replacer *strings.Replacer) ([]byte, error) {
 	const maxOutputHTMLSize = 256 * 1024 * 1024
 	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if info.Size() > maxOutputHTMLSize {
-		return fmt.Errorf("output file %s too large (%d bytes)", file, info.Size())
+		return nil, fmt.Errorf("output file %s too large (%d bytes)", file, info.Size())
 	}
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	updated := replacer.Replace(string(content))
 	if updated == string(content) {
-		return nil
+		return content, nil
 	}
-	return os.WriteFile(file, []byte(updated), 0o644)
+	return []byte(updated), os.WriteFile(file, []byte(updated), 0o644)
 }

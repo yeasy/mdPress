@@ -80,6 +80,8 @@ type buildContext struct {
 	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
 	// build (see startSharedPDFBrowser). Nil starts one per PDF.
 	PDFBrowser *pdf.Browser
+	// pages is what a running preview knows about this site; see PreviewMemory.
+	pages *output.PageMemory
 	// AfterRender, when set, runs the after_render plugin phase on a
 	// single-document format's complete HTML and returns what to write.
 	AfterRender func(format, document string) string
@@ -517,7 +519,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	shared := bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName)
 	generate := func(dir string) error {
 		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
-			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, provisional: bc.Provisional, readingFile: bc.Config.IsFilePreview()})
+			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, provisional: bc.Provisional, readingFile: bc.Config.IsFilePreview(), pages: bc.pages})
 		return err
 	}
 

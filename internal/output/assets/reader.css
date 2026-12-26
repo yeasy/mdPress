@@ -294,6 +294,14 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 40px; }
   .reader-reread-bar { gap: .2rem; flex-wrap: wrap; }
 }
+/* No script opens the menu or the search: the languages are listed instead. */
+@media (scripting: none) {
+  .page-header .header-search-btn, .page-header .header-more-btn, .header-language { display: none; }
+  .header-more-menu[hidden] { display: contents !important; }
+  .header-more-menu > :not(.header-languages) { display: none !important; }
+  .header-more .header-languages { display: flex !important; padding: 0; }
+  .header-languages::before { display: none; }
+}
 @media (max-width: 480px) {
   .page-header .chapter-location { min-width: 3rem; }
   .page-header .header-right { flex-shrink: 1; min-width: 0; }

@@ -19,6 +19,7 @@ import (
 	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/mermaid"
+	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -229,7 +230,11 @@ type Resources struct {
 	printDiagrams *mermaid.PrintLayout
 	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
 	// one started per PDF. The caller owns it.
-	PDFBrowser       *pdf.Browser
+	PDFBrowser *pdf.Browser
+	// Memory, when set, lets a rebuilt preview take over the pages that stay
+	// the same. The caller keeps it from one build to the next.
+	Memory           *PreviewMemory
+	pages            *output.PageMemory // Memory's part for the site being built.
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust TrustPolicy
@@ -371,6 +376,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		Provisional:     shared.Run.ReadingPreview && book.provisional(),
 		Trust:           orchestrator.Trust,
 		Logger:          logger,
+		pages:           shared.pages,
 		PDFBrowser:      shared.PDFBrowser,
 		// after_render receives each single-document format (html, pdf) as
 		// the complete HTML document, and what it returns is written or

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -116,10 +117,21 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 	type site struct{ copies map[string]bool }
 	owners := map[string]*site{}
 	readsHere := sync.OnceValue(func() bool { return bookUsesPictureIn(dir, cfg) })
-	return filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+	// The sites a file may have been copied into, and its path in each.
+	type place struct {
+		site *site
+		rel  string
+	}
+	type candidate struct {
+		file   string
+		places []place
+	}
+	var candidates []candidate
+	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !output.PossibleSiteSource(entry.Name()) {
 			return err
 		}
+		found := candidate{file: file}
 		if entry.Type().IsRegular() {
 			// A language can have a site of its own under the output root.
 			for parent := filepath.Dir(file); ; parent = filepath.Dir(parent) {
@@ -135,25 +147,38 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 					if err != nil {
 						return err
 					}
-					if output.IsSiteCopy(owner.copies, file, rel, cfg.ResolvePath("static")) {
-						return nil
-					}
-					// An earlier version left no record, and the original has
-					// changed since. Nothing in _book is read as a source. In
-					// any other folder static/ must still have the file, and
-					// the book must not use a picture from there.
-					if owner.copies == nil && utils.IsImageFilename(file) && (filepath.Base(dir) == "_book" ||
-						utils.FileExists(cfg.ResolvePath(filepath.Join("static", rel))) && !readsHere()) {
-						return nil
-					}
+					found.places = append(found.places, place{owner, rel})
 				}
 				if parent == dir || parent == filepath.Dir(parent) {
 					break
 				}
 			}
 		}
-		return fmt.Errorf("refusing to replace %s: it may be a book source; choose a separate --output directory, or remove the file if an earlier site left it there", file)
+		candidates = append(candidates, found)
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	isCopy := func(c candidate) bool {
+		return slices.ContainsFunc(c.places, func(p place) bool {
+			if output.IsSiteCopy(p.site.copies, c.file, p.rel, cfg.ResolvePath("static")) {
+				return true
+			}
+			// An earlier version left no record, and the original has
+			// changed since. Nothing in _book is read as a source. In
+			// any other folder static/ must still have the file, and
+			// the book must not use a picture from there.
+			return p.site.copies == nil && utils.IsImageFilename(c.file) && (filepath.Base(dir) == "_book" ||
+				utils.FileExists(cfg.ResolvePath(filepath.Join("static", p.rel))) && !readsHere())
+		})
+	}
+	copied := make([]bool, len(candidates))
+	utils.ForEach(len(candidates), func(i int) { copied[i] = isCopy(candidates[i]) })
+	if i := slices.Index(copied, false); i >= 0 {
+		return fmt.Errorf("refusing to replace %s: it may be a book source; choose a separate --output directory, or remove the file if an earlier site left it there", candidates[i].file)
+	}
+	return nil
 }
 
 // bookUsesPictureIn reports whether dir holds a picture the book shows, or

@@ -152,6 +152,44 @@ func TestDebouncedRebuild_CoalescesRapidChanges(t *testing.T) {
 	}
 }
 
+// One saved chapter is shown soon. More changes at once, and a file that is
+// gone for the moment, get the time to finish.
+func TestQuietTimeDependsOnWhatChanges(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "one.md"), filepath.Join(dir, "two.md")
+	for _, file := range []string{one, two} {
+		if err := os.WriteFile(file, []byte("# Chapter\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer("127.0.0.1", 0, dir, t.TempDir(), discardLogger())
+	pending := time.NewTimer(time.Hour)
+	defer pending.Stop()
+	for _, step := range []struct {
+		what, file string
+		first      bool
+		want       time.Duration
+	}{
+		{"a chapter", one, true, oneFileInterval},
+		{"the same chapter again", one, false, oneFileInterval},
+		{"another one", two, false, debounceInterval},
+		{"the first one after another", one, false, debounceInterval},
+		{"a chapter in the next window", two, true, oneFileInterval},
+		{"a missing file", filepath.Join(dir, "gone.md"), true, debounceInterval},
+		{"a folder", dir, true, debounceInterval},
+	} {
+		srv.debounceTimer = pending
+		if step.first {
+			srv.debounceTimer = nil
+		}
+		if got := srv.quietTime(step.file); got != step.want {
+			t.Errorf("%s waits %v, want %v", step.what, got, step.want)
+		}
+	}
+}
+
 func TestDebouncedRebuild_ContextCanceled(t *testing.T) {
 	t.Parallel()
 

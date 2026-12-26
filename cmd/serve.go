@@ -214,7 +214,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	standalone := &standaloneWriter{logger: logger}
 	defer standalone.Cancel()
 
-	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings()}
+	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings(), Memory: build.NewPreviewMemory(outputDir)}
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
 	var publishedConfig atomic.Pointer[config.BookConfig]
 	publish := func(cfg *config.BookConfig, built build.PreviewBuild) {
@@ -226,6 +226,10 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		publishedPages.Store(built.Pages)
 		standalone.Start(ctx, built.Standalone, filepath.Join(outputDir, built.Dir))
 	}
+
+	// The browser need not wait until the previous site is deleted.
+	var discarding sync.WaitGroup
+	defer discarding.Wait()
 
 	srv.BuildFunc = func() error {
 		// Nothing may write into the output directory while it is swapped.
@@ -240,7 +244,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
-		defer staging.Discard(logger)
+		defer discarding.Go(func() { staging.Discard(logger) })
 		built, buildErr := build.BuildPreview(ctx, newCfg, previewResources, staging.Site, logger, srv.Editor != nil)
 		if buildErr != nil {
 			return buildErr

@@ -10,7 +10,7 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// sharedContentsBytes is the size from which the menu is worth sharing. Every
+// sharedContentsBytes is what sharing the menu has to save on each page. Every
 // page of a book repeats its menu, which in a book of a thousand pages is
 // most of the site: hundreds of megabytes of the same rows.
 const sharedContentsBytes = 16 << 10
@@ -26,7 +26,9 @@ func (g *SiteGenerator) writeContents(assets *assetExtractor) (string, error) {
 	}
 	// No page is active, so its links are relative to the site's root.
 	menu := g.buildSidebar(g.Chapters, "")
-	if len(menu) < sharedContentsBytes {
+	// A page repeats the top level of the menu, whose links have to work
+	// without the script. Only what is below that can be left to it.
+	if len(menu)-len(g.sidebarHTML(g.Chapters, "", true)) < sharedContentsBytes {
 		return "", nil
 	}
 	data, err := json.Marshal(menu)

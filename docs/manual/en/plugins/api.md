@@ -218,7 +218,7 @@ does fail the build; see [Declaring A Plugin](#declaring-a-plugin).)
 | `"error"` set in the response | `WARN … plugin "name" reported error: <text>` |
 | Response is not valid JSON | `WARN … failed to parse plugin response` plus the first 200 characters. |
 | stdout over the cap | `WARN … plugin output exceeded 10 MB and was discarded` |
-| Timeout (30 s) | The process is killed and the failure is reported as above. |
+| Timeout (30 s) | The process and the programs it started are killed (on Windows, only the process), and the failure is reported as above. |
 
 A failure ends that phase's chain: plugins declared after the failing one do
 not run for it, and the phase keeps the content it started with — even what an

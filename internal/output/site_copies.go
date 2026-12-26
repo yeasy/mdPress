@@ -4,6 +4,7 @@ package output
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"io"
 	"io/fs"
@@ -32,20 +33,28 @@ func PossibleSiteSource(file string) bool {
 // A site's 404 page is always regenerated, including for in-place builds.
 // Leave only digests here: a book may provide its own site.json and should
 // not have to publish an inventory of the files it ships in static/.
-const staticCopiesStart = "<!-- mdpress:static "
+// Every missing address is answered with this page, so a digest is as short as
+// it can be: 48 bits, which no other file of the book has by chance.
+const (
+	staticCopiesStart = "<!-- mdpress:copies "
+	oldStaticCopies   = "<!-- mdpress:static " // v0.41: whole SHA-256 sums.
+	staticKeyBytes    = 6
+)
 
 func writeStaticCopies(buf *strings.Builder, keys []string) {
 	// Written even when empty: a site without it is from an earlier version.
 	slices.Sort(keys)
 	buf.WriteString(staticCopiesStart)
-	buf.WriteString(strings.Join(keys, " "))
+	buf.WriteString(strings.Join(slices.Compact(keys), ""))
 	buf.WriteString(" -->\n")
 }
 
 func staticCopyKey(rel string, digest []byte) string {
 	id := sha256.Sum256(append([]byte(filepath.ToSlash(rel)+"\x00"), digest...))
-	return hex.EncodeToString(id[:])
+	return shortKey(id[:])
 }
+
+func shortKey(sum []byte) string { return base64.StdEncoding.EncodeToString(sum[:staticKeyBytes]) }
 
 // SiteCopies reads the static file fingerprints from a previous build. It is
 // nil for a site that has no record of them, as earlier versions wrote it.
@@ -60,12 +69,19 @@ func SiteCopies(dir string) map[string]bool {
 	if err != nil {
 		return copies
 	}
-	_, list, found := strings.Cut(string(page), staticCopiesStart)
-	if found {
+	if _, list, found := strings.Cut(string(page), staticCopiesStart); found {
 		copies = make(map[string]bool)
 		list, _, _ = strings.Cut(list, " -->")
-		for key := range strings.FieldsSeq(list) {
-			copies[key] = true
+		for key := range slices.Chunk([]byte(list), base64.StdEncoding.EncodedLen(staticKeyBytes)) {
+			copies[string(key)] = true
+		}
+	} else if _, list, found := strings.Cut(string(page), oldStaticCopies); found {
+		copies = make(map[string]bool)
+		list, _, _ = strings.Cut(list, " -->")
+		for field := range strings.FieldsSeq(list) {
+			if sum, err := hex.DecodeString(field); err == nil && len(sum) == sha256.Size {
+				copies[shortKey(sum)] = true
+			}
 		}
 	}
 	return copies
