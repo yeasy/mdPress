@@ -72,12 +72,25 @@ func TestStandaloneReadingWalk(t *testing.T) {
 	// The last heading cannot reach even the middle of this tall pane.
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1440, 1080),
+		// The contents slide back in from the side of the phone.
+		chromedp.Poll[chromedp.Void](`(() => {
+			const link = document.querySelector('.toc-link[data-target="three"]'), box = link.getBoundingClientRect();
+			return !document.getElementById('left-sidebar').getAnimations({subtree: true}).length &&
+				link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+		})()`),
 		chromedp.Click(chromedp.CSS(`.toc-link[data-target="three"]`)),
 		chromedp.Poll[chromedp.Void](`document.getElementById('end').getBoundingClientRect().top > innerHeight / 2 &&
 			!!document.querySelector('.toc-link.active[data-target="end"]') &&
 			!!document.querySelector('.right-toc-link.active[data-target="end"]')`),
 	); err != nil {
-		t.Fatalf("both outlines should follow the short final chapter: %v", err)
+		var state string
+		_ = chromedp.Do(ctx, evalInto(`(() => {
+			const pane = document.getElementById('main-content'), marked = query => [...document.querySelectorAll(query)].map(a => a.dataset.target).join();
+			return JSON.stringify({hash: location.hash, window: [innerWidth, innerHeight], pane: [pane.scrollTop, pane.clientHeight, pane.scrollHeight],
+				end: document.getElementById('end').getBoundingClientRect().top, left: marked('.toc-link.active'), right: marked('.right-toc-link.active'),
+				focus: document.activeElement.className});
+		})()`, &state))
+		t.Fatalf("both outlines should follow the short final chapter: %v %s", err, state)
 	}
 	// The entire book fits, so clicking either chapter moves no pixels.
 	short, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
