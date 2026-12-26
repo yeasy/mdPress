@@ -1725,8 +1725,11 @@ func startBrowserPreview(t *testing.T, root string, edit bool) string {
 			if serveErr != nil {
 				t.Error(serveErr)
 			}
-		case <-time.After(10 * time.Second):
-			t.Error("preview server did not shut down")
+		case <-time.After(time.Minute):
+			// It finishes a rebuild under way first, and a busy Windows runner
+			// has taken 11 seconds over one.
+			stacks := make([]byte, 1<<20)
+			t.Errorf("preview server did not shut down:\n%s", stacks[:runtime.Stack(stacks, true)])
 		}
 	})
 
