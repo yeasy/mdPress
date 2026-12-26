@@ -36,10 +36,9 @@ func fnv32a(s string) uint32 {
 	return h
 }
 
-// ImgSrcRegex matches HTML <img> tags and captures the src attribute.
-// Exported so that other packages (e.g. internal/output/epub) can reuse
-// the same compiled pattern instead of declaring a duplicate.
-var ImgSrcRegex = regexp.MustCompile(`<img\s+([^>]*\s+)?src=["']([^"']+)["']([^>]*)>`)
+// ImgSrcRegex matches simple image tags with quoted src attributes.
+// Use HTMLImages to read image references from a document.
+var ImgSrcRegex = regexp.MustCompile(`(?i)<img\s+([^>]*\s+)?src\s*=\s*["']([^"']+)["']([^>]*)>`)
 
 // HTMLTagPattern matches any HTML tag. Useful for stripping tags to obtain
 // plain text.  Shared across cmd and internal/output packages.
@@ -480,8 +479,7 @@ func injectSVGStyleForCJK(svg string) string {
 // svgTextLengthPattern matches textLength attributes in SVG text elements.
 var svgTextLengthPattern = regexp.MustCompile(` textLength="[^"]*"`)
 
-// imgWidthPattern extracts width from an <img> tag's attributes.
-var imgWidthPattern = regexp.MustCompile(`width=["'](\d+)["']`)
+var imgWidthPattern = regexp.MustCompile(`^\d+$`)
 
 // tryInlineCJKSVG reads a local SVG file and, if it contains CJK characters,
 // returns the sanitized SVG content inlined directly into the HTML (replacing the <img>
@@ -556,8 +554,8 @@ func tryInlineCJKSVG(path string, originalImgTag string) string {
 		svg = strings.Replace(svg, "<svg", `<svg style="display:inline"`, 1)
 	}
 
-	if wm := imgWidthPattern.FindStringSubmatch(originalImgTag); len(wm) >= 2 {
-		w := wm[1]
+	if width, ok := FindHTMLAttribute(originalImgTag, "width"); ok && imgWidthPattern.MatchString(width.Value) {
+		w := width.Value
 		// Re-check the opening tag after style injection.
 		svgCloseIdx = strings.Index(svg, ">")
 		if svgCloseIdx >= 0 {
@@ -667,19 +665,9 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 		options.DownloadRemote = true
 	}
 
-	matches := ImgSrcRegex.FindAllStringSubmatch(htmlContent, -1)
-	remoteImages := prefetchRemoteImages(matches, options)
-
-	result := ImgSrcRegex.ReplaceAllStringFunc(htmlContent, func(match string) string {
-		submatches := ImgSrcRegex.FindStringSubmatch(match)
-		if len(submatches) < 4 {
-			return match
-		}
-
-		src := submatches[2]
-		prefix := submatches[1]
-		suffix := submatches[3]
-
+	remoteImages := prefetchRemoteImages(htmlContent, options)
+	result := RewriteHTMLImages(htmlContent, func(img HTMLImage) string {
+		match, src := img.Tag, img.Src
 		if strings.HasPrefix(src, "data:") {
 			return match
 		}
@@ -701,9 +689,9 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 					}
 					return match
 				}
-				return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, dataURI, suffix)
+				return img.WithSource(dataURI)
 			case options.RewriteRemoteToFileURL:
-				return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, filePathToURL(localPath), suffix)
+				return img.WithSource(filePathToURL(localPath))
 			default:
 				return match
 			}
@@ -747,9 +735,9 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 				}
 				return match
 			}
-			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, dataURI, suffix)
+			return img.WithSource(dataURI)
 		case options.RewriteLocalToFileURL:
-			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, filePathToURL(targetPath), suffix)
+			return img.WithSource(filePathToURL(targetPath))
 		case options.LocalURLPrefix != "":
 			if inlined := tryInlineCJKSVG(targetPath, match); inlined != "" {
 				return inlined
@@ -759,24 +747,24 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 				root = baseDir
 			}
 			rel := filepath.ToSlash(RelPath(root, targetPath))
-			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, options.LocalURLPrefix+escapeImageHref(rel), suffix)
+			return img.WithSource(options.LocalURLPrefix + escapeImageHref(rel))
 		default:
 			newSrc := escapeImageHref(RelPath(baseDir, targetPath))
-			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, newSrc, suffix)
+			return img.WithSource(newSrc)
 		}
 	})
 
 	return result, nil
 }
 
-func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) map[string]string {
+func prefetchRemoteImages(content string, options ImageProcessingOptions) map[string]string {
 	if !options.DownloadRemote {
 		return nil
 	}
 	unique := make(map[string]struct{})
-	for _, match := range matches {
-		if len(match) >= 3 && IsRemoteURL(match[2]) {
-			unique[match[2]] = struct{}{}
+	for img := range HTMLImages(content) {
+		if IsRemoteURL(img.Src) {
+			unique[img.Src] = struct{}{}
 		}
 	}
 	if len(unique) == 0 {

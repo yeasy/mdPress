@@ -43,17 +43,24 @@ type SourceLink struct {
 // SourceReferences finds links and explicit HTML anchors in the publishing AST.
 // Fenced examples, inline code, comments and unused link definitions are skipped.
 func (p *Parser) SourceReferences(source []byte) (links []SourceLink, anchors []string) {
-	return p.sourceReferences(source, false)
+	return p.sourceReferences(source, true, false)
+}
+
+// ImageReferences returns image destinations at their point of use, including
+// reference-style images and raw HTML when the book allows it.
+func (p *Parser) ImageReferences(source []byte) []SourceLink {
+	images, _ := p.sourceReferences(source, false, true)
+	return images
 }
 
 // MoveReferences includes image assets whose relative URLs can change when a
 // manuscript moves to another directory.
 func (p *Parser) MoveReferences(source []byte) []SourceLink {
-	links, _ := p.sourceReferences(source, true)
+	links, _ := p.sourceReferences(source, true, true)
 	return links
 }
 
-func (p *Parser) sourceReferences(source []byte, includeImages bool) (links []SourceLink, anchors []string) {
+func (p *Parser) sourceReferences(source []byte, includeLinks, includeImages bool) (links []SourceLink, anchors []string) {
 	if !bytes.ContainsAny(source, "[<") {
 		return
 	}
@@ -88,7 +95,7 @@ func (p *Parser) sourceReferences(source []byte, includeImages bool) (links []So
 				key, value, next := z.TagAttr()
 				switch string(key) {
 				case "href":
-					if tag == "a" {
+					if includeLinks && tag == "a" {
 						links = append(links, SourceLink{Destination: string(value), Line: start})
 					}
 				case "src":
@@ -112,11 +119,14 @@ func (p *Parser) sourceReferences(source []byte, includeImages bool) (links []So
 		}
 		switch node := n.(type) {
 		case *ast.Link:
-			links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
+			if includeLinks {
+				links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
+			}
 		case *ast.Image:
 			if includeImages {
 				links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
 			}
+			return ast.WalkSkipChildren, nil // alt text cannot render another image
 		case *ast.RawHTML:
 			if p.allowHTML && node.Segments.Len() > 0 {
 				scan(node.Segments.Value(processed), lineOf(node.Segments.At(0).Start))

@@ -37,6 +37,10 @@ three.</p>`, "## Hello *world*\n\nOne two three."},
 		{"stray block before items", `<ul><p>x</p><li>a</li><li>b</li></ul>`, "- x\n- a\n- b"},
 		{"stray block between items", `<ul><li>a</li><div>x</div><li>b</li><li>c</li></ul>`, "- a\n- x\n- b\n- c"},
 		{"ordered start", `<ol start="3"><li>c</li><li>d</li></ol>`, "3. c\n4. d"},
+		{"reversed", `<ol reversed><li>b</li><li>a</li></ol>`, "- 2\\. b\n- 1\\. a"},
+		{"reversed reset", `<ol reversed start="7"><li>g</li><li value="2">b</li><li>a</li></ol>`, "- 7\\. g\n- 2\\. b\n- 1\\. a"},
+		{"ordered reset", `<ol><li>a</li><li value="3">c</li><li>d</li></ol>`, "- 1\\. a\n- 3\\. c\n- 4\\. d"},
+		{"negative start", `<ol start="-1"><li>before</li><li>now</li></ol>`, "- -1\\. before\n- 0\\. now"},
 		{"loose list", `<ul><li><p>a</p><p>b</p></li><li><p>c</p></li></ul>`, "- a\n\n  b\n\n- c"},
 		{"task list", `<ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> todo</li></ul>`, "- [x] done\n- [ ] todo"},
 		{"blockquote", `<blockquote><p>a</p><p>b</p></blockquote>`, "> a\n>\n> b"},
@@ -51,6 +55,15 @@ three.</p>`, "## Hello *world*\n\nOne two three."},
 			"| A | B |\n| --- | ---: |\n| 1\\|2 | 3 |"},
 		{"colspan", `<table><tr><th colspan="2">A</th></tr><tr><td>1</td><td>2</td></tr></table>`,
 			"| A |  |\n| --- | --- |\n| 1 | 2 |"},
+		{"rowspan", `<table><tr><th>Region</th><th>Quarter</th><th>Sales</th></tr>
+<tr><td rowspan="2">South</td><td>Q1</td><td>120</td></tr><tr><td>Q2</td><td>180</td></tr>
+<tr><td>North</td><td>Q3</td><td>210</td></tr></table>`,
+			"| Region | Quarter | Sales |\n| --- | --- | --- |\n| South | Q1 | 120 |\n|  | Q2 | 180 |\n| North | Q3 | 210 |"},
+		{"row and column spans", `<table><tr><th colspan="2" rowspan="2">Group</th><th align="right">Cost</th></tr>
+<tr><td>12</td></tr></table>`, "| Group |  | Cost |\n| --- | --- | ---: |\n|  |  | 12 |"},
+		{"span inside row group", `<table><tbody><tr><td>A</td><td rowspan="0">B</td></tr><tr><td>C</td><td>D</td></tr></tbody>
+<tbody><tr><td>E</td><td>F</td><td>G</td></tr></tbody></table>`,
+			"| A | B |  |\n| --- | --- | --- |\n| C |  | D |\n| E | F | G |"},
 		{"layout table", `<table><tr><td><p>a</p><p>b</p><p>c</p><p>d</p></td></tr></table>`, "a\n\nb\n\nc\n\nd"},
 		{"line start escapes", `<p>1. not a list</p><p># not heading</p><p>- not item</p>`,
 			"1\\. not a list\n\n\\# not heading\n\n\\- not item"},
@@ -76,6 +89,21 @@ three.</p>`, "## Hello *world*\n\nOne two three."},
 				t.Fatalf("got:\n%s\nwant:\n%s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestReverseRankingRoundTrip(t *testing.T) {
+	// A Markdown ordered list counts upwards even if its source says 3, 2, 1.
+	md := convertString(t, `<ol reversed start="3"><li>铜牌</li><li>银牌</li><li>金牌</li></ol>`, Options{})
+	parser := markdown.NewParser(markdown.WithAllowHTML(false))
+	rendered, _, err := parser.Parse([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []string{"3. 铜牌", "2. 银牌", "1. 金牌"} {
+		if !strings.Contains(rendered, "<li>"+item+"</li>") {
+			t.Errorf("missing rank %q after rendering %q as %q", item, md, rendered)
+		}
 	}
 }
 
@@ -156,6 +184,41 @@ func TestArticlePrefersSemanticElement(t *testing.T) {
 	got := Convert(Article(doc), Options{})
 	if strings.Contains(got, "Menu") || strings.Contains(got, "Related") || !strings.Contains(got, "real article") {
 		t.Fatalf("article = %q", got)
+	}
+}
+
+func TestArticleKeepsCompleteSectionsAndTables(t *testing.T) {
+	const main = `<h2>Receiving</h2><p>Check the quantity and the package when goods arrive. Record every delivery on the same day.</p>`
+	const exception = `<h2>Exception</h2><p>Keep refrigerated.</p>`
+	const table = `<table><tr><th>ID</th><th>Decision</th></tr><tr><td>0001</td><td><p>Check the shipment and the invoice before accepting the delivery. This package must be returned to the supplier.</p></td></tr><tr><td>0002</td><td>Accept</td></tr></table>`
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"siblings", `<section>` + main + `</section><section>` + exception + `</section>`, []string{"Receiving", "Keep refrigerated."}},
+		{"article", `<article><section>` + main + `</section><section>` + exception + `</section></article>`, []string{"Receiving", "Keep refrigerated."}},
+		{"main", `<main><article>` + main + `</article><section>` + exception + `</section></main>`, []string{"Receiving", "Keep refrigerated."}},
+		{"marked table", `<article>` + table + `</article>`, []string{"| ID | Decision |", "| 0001 |", "| 0002 | Accept |"}},
+		{"unmarked table", table, []string{"| ID | Decision |", "| 0001 |", "| 0002 | Accept |"}},
+		{"list", `<ol><li><p>Check each mark on the invoice carefully before receiving the shipment.</p></li><li>Sign it.</li></ol>`, []string{"1. Check", "2. Sign it."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := html.Parse(strings.NewReader(`<nav>Browse</nav>` + tc.body + `<aside>Related</aside><footer>Copyright</footer>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := Convert(Article(doc), Options{})
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in %q", want, got)
+				}
+			}
+			for _, extra := range []string{"Browse", "Related", "Copyright"} {
+				if strings.Contains(got, extra) {
+					t.Errorf("kept %q in %q", extra, got)
+				}
+			}
+		})
 	}
 }
 

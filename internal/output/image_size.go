@@ -22,7 +22,6 @@ import (
 type imageSize struct{ width, height int }
 
 var (
-	siteImageTagPattern = regexp.MustCompile(`<img\b[^>]*>`)
 	// sizedImagePattern matches the attributes with which an author decides
 	// how large an image is. Such a tag is left as written.
 	sizedImagePattern = regexp.MustCompile(`(?i)\s(?:height|class|id|srcset|sizes)\s*=`)
@@ -47,18 +46,15 @@ var (
 // below does not jump. The stylesheet still scales the image down to the
 // column, keeping its proportions.
 func (a *assetExtractor) addImageSizes(html string) string {
-	if a.imagesStyled || !strings.Contains(html, "<img") || pageStylesImagesPattern.MatchString(html) {
+	if a.imagesStyled || pageStylesImagesPattern.MatchString(html) {
 		return html
 	}
-	return siteImageTagPattern.ReplaceAllStringFunc(html, func(tag string) string {
+	return utils.RewriteHTMLImages(html, func(img utils.HTMLImage) string {
+		tag := img.Tag
 		if sizedImagePattern.MatchString(tag) {
 			return tag
 		}
-		m := utils.ImgSrcRegex.FindStringSubmatch(tag)
-		if m == nil {
-			return tag
-		}
-		known, ok := a.sizes.Load(path.Base(m[2]))
+		known, ok := a.sizes.Load(path.Base(img.Src))
 		if !ok {
 			return tag
 		}

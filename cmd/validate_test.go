@@ -87,6 +87,26 @@ No images here`,
 			content:  `<img src="images/hello%20world%21.png">`,
 			expected: []string{"images/hello world!.png"},
 		},
+		{
+			name: "parsed destinations and reference definitions",
+			content: `![a](<my picture.png> "title") ![b](draft(1).png) ![c][ref] ![d][] ![e]
+
+[ref]: R&amp;D.png
+[d]: <photo 2.png>
+[e]: escaped\(3\).png
+[unused]: not-used.png`,
+			expected: []string{"my picture.png", "draft(1).png", "R&D.png", "photo 2.png", "escaped(3).png"},
+		},
+		{
+			name:     "HTML attributes and entities",
+			content:  `<IMG title="src='fake.png'" SRC = 'R&amp;D.png'><img src=other.png><img data-src="unused.png">`,
+			expected: []string{"R&D.png", "other.png"},
+		},
+		{
+			name:     "examples and links are not images",
+			content:  "`![example](inline.png)` [manual](guide.png)\n\n    ![sample](code.png)\n\n<!-- <img src='hidden.png'> -->\n\n![actual](photo.png)",
+			expected: []string{"photo.png"},
+		},
 	}
 
 	for _, tt := range tests {

@@ -164,6 +164,34 @@ func TestProcessImagesLocalEmbed(t *testing.T) {
 	}
 }
 
+func TestProcessImageHTMLAttributes(t *testing.T) {
+	for img := range HTMLImages(`<img src="art&copybook.png">`) {
+		if img.Src != "art&copybook.png" {
+			t.Errorf("ambiguous ampersand in HTML attribute decoded as %q", img.Src)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "R&D.png"), []byte{0x89, 'P', 'N', 'G'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const input = `<IMG title="src='ignore.png' >" SRC = 'R&amp;D.png' width="32"><img src=R%26D.png alt='B'>`
+	const examples = `<!-- <img src="R&amp;D.png"> --><script>let sample = '<img src="R&amp;D.png">'</script><img data-src="R&amp;D.png">`
+	for _, tc := range []struct {
+		options ImageProcessingOptions
+		want    string
+	}{
+		{ImageProcessingOptions{}, `src="R&amp;D.png"`},
+		{ImageProcessingOptions{EmbedLocalAsBase64: true}, `src="data:image/png;base64,`},
+		{ImageProcessingOptions{LocalURLPrefix: "/assets/"}, `src="/assets/R&amp;D.png"`},
+	} {
+		out, err := ProcessImagesWithOptions(input+examples, dir, tc.options)
+		if err != nil || !strings.HasSuffix(out, examples) || strings.Count(strings.TrimSuffix(out, examples), tc.want) != 2 ||
+			!strings.Contains(out, `title="src='ignore.png' >"`) || !strings.Contains(out, `alt='B'`) {
+			t.Errorf("expected two %q and intact surrounding markup, got %s, %v", tc.want, out, err)
+		}
+	}
+}
+
 // TestProcessImagesNoEmbed tests no-embed mode
 func TestProcessImagesNoEmbed(t *testing.T) {
 	tmpDir := t.TempDir()

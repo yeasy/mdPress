@@ -93,6 +93,71 @@ chapters:
 	}
 }
 
+func TestImageValidationUsesPublishedReferences(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "book.yaml")
+	writeProject(t, dir, map[string]string{
+		"book.yaml": `book:
+  title: Test
+  author: Tester
+  version: "1"
+chapters:
+  - {title: Intro, file: ch/intro.md}
+`,
+		"ch/intro.md": "---\ntitle: Intro\n---\n# Intro\n\n![picture][photo]\n\n[photo]: <gone (1).png>\n\n" +
+			"![good](<my picture.png>) ![version](v{{ book.version }}.png) ![diagram](draft(1).png)\n\n" +
+			"<IMG ALT='Missing' SRC = 'R&amp;D.png'>\n",
+		"my picture.png":  "book-root image",
+		"ch/v1.png":       "chapter image",
+		"ch/draft(1).png": "chapter image",
+	})
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := collectPublishIssues(t.Context(), cfg, configPath)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("publish issues = %+v, err = %v", got, err)
+	}
+	report, err := validateReportFor(t, dir)
+	if err == nil {
+		t.Fatal("validate accepted missing images")
+	}
+	for i, want := range []struct {
+		line   int
+		target string
+	}{{6, "ch/gone (1).png"}, {12, "ch/R&D.png"}} {
+		issue := got[i]
+		if issue.Kind != "missing-image" || issue.Line != want.line || issue.Target != want.target {
+			t.Errorf("issue %d = %+v, want missing image %+v", i, issue, want)
+		}
+		if _, ok := findResult(report, issue.Message); !ok {
+			t.Errorf("validate missed %q", issue.Message)
+		}
+	}
+}
+
+func TestSingleFileImageValidationRespectsHTMLSetting(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"ch/intro.md":  "# Intro\n\n<IMG SRC = missing.png>\n\n![good][ok]\n\n[ok]: photo.png\n",
+		"ch/photo.png": "image",
+	})
+	cfg, err := config.ExportFile(dir, "ch/intro.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, err := collectPublishIssues(t.Context(), cfg, "")
+	if err != nil || len(issues) != 1 || issues[0].Kind != "missing-image" || issues[0].Line != 3 || issues[0].Target != "ch/missing.png" {
+		t.Fatalf("single-file export issues = %+v, err = %v", issues, err)
+	}
+	allowHTML := false
+	cfg.Markdown.AllowHTML = &allowHTML
+	if issues, err := collectPublishIssues(t.Context(), cfg, ""); err != nil || len(issues) != 0 {
+		t.Fatalf("HTML disabled: issues = %+v, err = %v", issues, err)
+	}
+}
+
 func TestCollectPublishIssuesCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

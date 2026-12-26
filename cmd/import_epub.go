@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"context"
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 
@@ -70,8 +69,7 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 		}
 		body := epubBody(doc)
 		// book.yaml uses the cover image instead of the EPUB's cover page.
-		if len(chapters) == 0 && described.Cover != "" && (strings.TrimSpace(htmlmd.TextContent(body)) == "" ||
-			strings.Contains(strings.ToLower(path.Base(entry.Path)), "cover")) {
+		if len(chapters) == 0 && isEPUBCoverPage(body, entry.Path, described.Cover) {
 			continue
 		}
 		c := &chapter{path: entry.Path, title: strings.TrimSpace(entry.Title), depth: max(0, depths[entry.Path]),
@@ -167,6 +165,44 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 			markdown: markdown + "\n"})
 	}
 	return book, nil
+}
+
+// A cover can be wrapped in a section or be just the declared cover image.
+// Follow only sole children so a cover illustration alongside prose cannot
+// cause the entire chapter to be discarded.
+func isEPUBCoverPage(body *html.Node, page, cover string) bool {
+	if cover == "" {
+		return false
+	}
+	for n := body; n != nil; {
+		if containsEPUBToken(epubAttribute(n, "epub:type"), "cover") || containsEPUBToken(epubAttribute(n, "role"), "doc-cover") {
+			return true
+		}
+		if n.Data == "img" || n.Data == "image" {
+			src := epubAttribute(n, "src")
+			if n.Data == "image" {
+				src = epubAttribute(n, "href")
+			}
+			target, _ := resolveEPUBReference(page, src)
+			return target == cover
+		}
+		var only *html.Node
+		for child := range n.ChildNodes() {
+			switch child.Type {
+			case html.TextNode:
+				if strings.TrimSpace(child.Data) != "" {
+					return false
+				}
+			case html.ElementNode:
+				if only != nil {
+					return false
+				}
+				only = child
+			}
+		}
+		n = only
+	}
+	return false
 }
 
 // epubImage reads an image from the archive. It is passed to addNow, as

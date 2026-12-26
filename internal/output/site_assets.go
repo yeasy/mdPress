@@ -259,15 +259,11 @@ func (a *assetExtractor) publishImageFile(source, ext string) (string, error) {
 // does not resolve is left as authored without a warning: the chapter
 // pipeline has already reported it, with its chapter.
 func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string, report *pageReport) string {
-	if bookRoot == "" || !strings.Contains(html, "<img") {
+	if bookRoot == "" {
 		return html
 	}
-	return utils.ImgSrcRegex.ReplaceAllStringFunc(html, func(match string) string {
-		m := utils.ImgSrcRegex.FindStringSubmatch(match)
-		if len(m) != 4 {
-			return match
-		}
-		prefix, src, suffix := m[1], m[2], m[3]
+	return utils.RewriteHTMLImages(html, func(img utils.HTMLImage) string {
+		match, src := img.Tag, img.Src
 		if src == "" || strings.HasPrefix(src, "data:") || strings.HasPrefix(src, "#") ||
 			utils.IsExternalAssetRef(src) {
 			return match
@@ -277,7 +273,7 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		if name == "" {
 			return match
 		}
-		return `<img ` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
+		return img.WithSource(relativeSiteHref(pageFilename, siteAssetDir+"/"+name))
 	})
 }
 

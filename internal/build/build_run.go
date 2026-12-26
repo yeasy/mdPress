@@ -489,9 +489,9 @@ func (b *builtBook) provisional() bool {
 		}
 	}
 	for _, chapter := range b.Chapters {
-		for _, image := range utils.ImgSrcRegex.FindAllStringSubmatch(chapter.Content, -1) {
+		for image := range utils.HTMLImages(chapter.Content) {
 			// A downloaded image is part of the chapter by now.
-			if utils.IsRemoteURL(image[2]) {
+			if utils.IsRemoteURL(image.Src) {
 				return true
 			}
 		}
