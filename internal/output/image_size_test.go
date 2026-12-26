@@ -90,6 +90,7 @@ func TestImageSizeOf(t *testing.T) {
 		"upright png with exif":    {".png", turnedPNG(t, 3, 2, 1), imageSize{3, 2}},
 		"truncated png":            {".png", encodedPNG(t, 3, 2)[:12], imageSize{}},
 		"lossy webp":               {".webp", webp("VP8 ", "\x00\x00\x00\x9d\x01\x2a\x40\x01\xf0\x00"), imageSize{320, 240}},
+		"webp named png":           {".png", webp("VP8 ", "\x00\x00\x00\x9d\x01\x2a\x40\x01\xf0\x00"), imageSize{320, 240}},
 		"lossless webp":            {".webp", webp("VP8L", "\x2f\x3f\xc1\x3b\x00"), imageSize{320, 240}},
 		"extended webp":            {".webp", webp("VP8X", "\x10\x00\x00\x00\x3f\x01\x00\xef\x00\x00"), imageSize{320, 240}},
 		"webp that may be turned":  {".webp", webp("VP8X", "\x08\x00\x00\x00\x3f\x01\x00\xef\x00\x00"), imageSize{}},
@@ -137,8 +138,18 @@ func TestAddImageSizes(t *testing.T) {
 	if got := published(newAssetExtractor(t.TempDir()), `<svg><style>text { fill: red }</style></svg><img `+src+`>`); !strings.Contains(got, `width="300"`) {
 		t.Errorf("a drawing's own style must not leave the page's images without a size: %s", got)
 	}
+	// A share of the column, as an attribute or a style, needs the proportions.
+	for html, want := range map[string]string{
+		`<img ` + src + ` width="50%">`:                        `<img style="aspect-ratio:auto 300 / 200" src=`,
+		`<img style="width: 50%; margin: 0 auto" ` + src + `>`: `<img style="aspect-ratio:auto 300 / 200;width: 50%; margin: 0 auto" src=`,
+		`<img style='width:120px' ` + src + `>`:                `<img style="aspect-ratio:auto 300 / 200;width:120px" src=`,
+		`<img ` + src + ` style="zoom:50%;" />`:                `<img width="300" height="200" src=`,
+	} {
+		if got := published(newAssetExtractor(t.TempDir()), html); !strings.Contains(got, want) {
+			t.Errorf("%s: got %s, want %s", html[:12], got, want)
+		}
+	}
 	for name, html := range map[string]string{
-		"width":        `<img ` + src + ` width="50%">`,
 		"id":           `<img ` + src + ` id="cover">`,
 		"height":       `<img height=20 ` + src + `>`,
 		"style":        `<img style="max-height:2em" ` + src + `>`,
@@ -147,7 +158,7 @@ func TestAddImageSizes(t *testing.T) {
 		"picture":      `<picture><source srcset="b.webp"><img ` + src + `></picture>`,
 		"other source": `<img src="https://example.com/a.png">`,
 	} {
-		if got := published(newAssetExtractor(t.TempDir()), html); strings.Contains(got, `width="300"`) {
+		if got := published(newAssetExtractor(t.TempDir()), html); strings.Contains(got, `width="300"`) || strings.Contains(got, "aspect-ratio") {
 			t.Errorf("%s: the author's tag was changed: %s", name, got)
 		}
 	}

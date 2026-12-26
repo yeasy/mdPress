@@ -33,6 +33,26 @@ func TestExtractPages(t *testing.T) {
 	}
 }
 
+func TestExtractHyphenatedIdentifier(t *testing.T) {
+	doc := testpdf.Document(
+		"BT /F1 12 Tf 38 490 Td (Batch: ALPHA-) Tj 0 -16 Td (BETA-205) Tj ET",
+		"BT /F1 12 Tf 38 490 Td (Batch: ALPHA-BETA-205) Tj ET",
+	)
+	pages, err := Extract(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("got %d pages, want 2", len(pages))
+	}
+	for _, page := range pages {
+		const want = "Batch: ALPHA-BETA-205"
+		if page.Text != want || page.Markdown != want {
+			t.Errorf("page %d: text %q, Markdown %q, want %q", page.Number, page.Text, page.Markdown, want)
+		}
+	}
+}
+
 func TestConcurrentDocuments(t *testing.T) {
 	var group sync.WaitGroup
 	for i := range 4 {

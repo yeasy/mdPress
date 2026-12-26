@@ -81,9 +81,9 @@ final class ReaderPageTabs: ObservableObject {
             } else {
                 pages.append(page)
             }
-            trim()
         }
         activeID = page.id
+        trim()
     }
 
     /// Keeps a document open, or the one opening for this file or chapter.

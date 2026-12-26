@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -220,8 +219,7 @@ func extractEPUBChapters(ctx context.Context, source string, members map[string]
 			return "", "", "", fmt.Errorf("could not parse chapter %s: %w", entry.Path, err)
 		}
 		body := epubBody(doc)
-		if len(parts) == 0 && described.Cover != "" && (strings.TrimSpace(htmlmd.TextContent(body)) == "" ||
-			strings.Contains(strings.ToLower(path.Base(entry.Path)), "cover")) {
+		if len(parts) == 0 && isEPUBCoverPage(body, entry.Path, described.Cover) {
 			continue
 		}
 

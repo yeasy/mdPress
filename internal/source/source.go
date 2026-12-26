@@ -5,6 +5,7 @@ package source
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -75,4 +76,14 @@ func parseGitHubURL(input string) (owner, repo string) {
 	owner = matches[1]
 	repo = strings.TrimSuffix(matches[2], ".git")
 	return owner, repo
+}
+
+// GitHubProject identifies the book the clone reads, without the temporary
+// checkout path or any URL components that Detect discards.
+func GitHubProject(input string, opts Options) string {
+	owner, repo := parseGitHubURL(strings.TrimSpace(input))
+	if owner == "" || repo == "" {
+		return ""
+	}
+	return strings.ToLower(owner+"/"+repo) + "\x00" + opts.Branch + "\x00" + filepath.ToSlash(filepath.Clean(opts.SubDir))
 }

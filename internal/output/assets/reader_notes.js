@@ -8,8 +8,8 @@
     if (!reader || !reader.article || window.mdpressNotes) return;
     const t = (en, zh) => reader.t(en, zh);
     const leaves = document.getElementById('mdpress-leaves');
-    let prefix;
-    const items = new Map(), drafts = new Map();
+    let prefix, earlierPrefix, importKey;
+    const items = new Map(), drafts = new Map(), earlier = new Map();
     const headings = new WeakMap();
     const excluded = '.page-meta,.page-nav,.build-meta,nav,aside,pre,form,[aria-hidden="true"]';
     const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
@@ -50,19 +50,47 @@
       return null;
     }
     function loadEdition() {
-      const scope = 'mdpress:reader-notes:v1:' + encodeURIComponent(reader.bookId) + ':' + encodeURIComponent(reader.version || '') + ':';
+      const keyFor = id => 'mdpress:reader-notes:v1:' + encodeURIComponent(id) + ':' + encodeURIComponent(reader.version || '') + ':';
+      const scope = keyFor(reader.bookId);
       if (prefix === scope) return;
       const switching = prefix !== undefined;
-      prefix = scope; items.clear(); drafts.clear(); volatile = false;
+      prefix = scope; items.clear(); drafts.clear(); earlier.clear(); volatile = false;
+      // A legacy preview had no project identity. Never guess which of
+      // several books with the same name and edition owns those notes.
+      earlierPrefix = keyFor(reader.legacyBookId);
+      importKey = 'mdpress:reader-import:' + earlierPrefix;
       try {
+        const offerImport = earlierPrefix !== prefix && !localStorage.getItem(importKey);
         for (let n = 0; n < localStorage.length; n++) {
           const key = localStorage.key(n);
-          if (!key?.startsWith(prefix)) continue;
-          const item = decode(key.slice(prefix.length), localStorage.getItem(key));
-          if (item) items.set(item.id, item);
+          const old = offerImport && key?.startsWith(earlierPrefix);
+          if (!old && !key?.startsWith(prefix)) continue;
+          const item = decode(key.slice((old ? earlierPrefix : prefix).length), localStorage.getItem(key));
+          if (item) (old ? earlier : items).set(item.id, item);
         }
       } catch { volatile = true; }
       if (switching) document.dispatchEvent(new CustomEvent('reader-notes-change'));
+    }
+    function importEarlier() {
+      try {
+        for (const id of earlier.keys()) {
+          const item = decode(id, localStorage.getItem(earlierPrefix + id));
+          if (item && !currentItem(id)) {
+            if (item.type === 'mark' && overlaps(item)) continue;
+            localStorage.setItem(prefix + id, JSON.stringify(item));
+            items.set(id, item);
+          }
+          earlier.delete(id);
+        }
+        // Keep the original entries intact for old pages and for recovery.
+        if (!earlier.size) localStorage.setItem(importKey, reader.bookId);
+        reader.notify(earlier.size
+          ? t('Overlapping marks were left in the earlier notes.', '重叠的标记仍保留在旧笔记中。')
+          : t('Earlier notes imported.', '已导入旧笔记。'));
+      } catch {
+        reader.notify(t('Import interrupted. Your earlier notes are unchanged.', '导入未完成，旧笔记已原样保留。'));
+      }
+      refresh(false); relist(); document.dispatchEvent(new CustomEvent('reader-notes-change'));
     }
     function persist(item, remove, message, undo) {
       if (remove) items.delete(item.id); else items.set(item.id, item);
@@ -72,6 +100,24 @@
       } catch { volatile = true; }
       reader.notify(volatile ? t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。') : message, undo);
       document.dispatchEvent(new CustomEvent('reader-notes-change'));
+    }
+    // A storage event can still be queued when the reader clicks. Recheck
+    // the record itself before opening, replacing or deleting a note.
+    function currentItem(id) {
+      if (!volatile) {
+        try {
+          const raw = localStorage.getItem(prefix + id);
+          if (raw !== JSON.stringify(items.get(id))) {
+            const item = decode(id, raw);
+            if (item) items.set(id, item); else items.delete(id);
+          }
+        } catch { volatile = true; }
+      }
+      return items.get(id);
+    }
+    function changedElsewhere() {
+      refresh(false); relist();
+      reader.notify(t('This mark changed in another tab. Check My notes.', '另一标签页改动了这处标记，请查看「我的笔记」。'));
     }
     function sourceInfo(node) {
       const from = reader.chapterOf(node);
@@ -116,6 +162,14 @@
       return Array.from(items.values()).filter(i => i.type === 'mark')
         .map(item => ({item, span: locate(item)})).filter(x => x.span?.p === p)
         .sort((a,b) => a.span.start - b.span.start);
+    }
+    function overlaps(i) {
+      const span = locate(i);
+      const found = span ? listFor(span.p).some(x => x.item.id !== i.id && x.span.start < span.end && x.span.end > span.start)
+        : marks().some(x => x.id !== i.id && x.chapter === i.chapter && x.paragraph === i.paragraph &&
+          x.start < i.start + i.quote.length && x.start + x.quote.length > i.start);
+      if (found) reader.notify(t('The selection overlaps an existing mark. Click that mark or select a separate passage.', '选区与已有标记部分重叠。可点击原标记，或另选一段文字。'));
+      return found;
     }
 
     function render(p, entries) {
@@ -305,21 +359,22 @@
       if (!p) return;
       if (action === 'ask') { if (reader.aiEnabled()) reader.ask(passage.quote, p); return; }
       if (mark) { if (action === 'note') openNote(mark, true); else remove(mark, byKeyboard); return; }
-      if (listFor(p).some(x => x.span.start < passage.start + passage.quote.length && x.span.end > passage.start)) {
-        reader.notify(t('The selection overlaps an existing mark. Click that mark or select a separate passage.', '选区与已有标记部分重叠。可点击原标记，或另选一段文字。'));
-        return;
-      }
-      const id = 'n-' + (window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
+      if (overlaps(passage)) return;
+      // A draft and a highlight for the same words become one mark.
+      const id = draftOf(passage)?.item.id || 'n-' + (window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
       const i = {...passage, id, type:'mark', body:''};
       if (action === 'note') openNote(i, true);
+      else if (currentItem(id)) changedElsewhere();
       else { persist(i, false, t('Highlight saved.', '高亮已保存。')); updateParagraph(i); relist(); }
     }
     // Takes a mark away at once, with its note; the message offers it back.
     function remove(i, byKeyboard) {
+      if (JSON.stringify(currentItem(i.id)) !== JSON.stringify(i)) { changedElsewhere(); return; }
       const p = locate(i)?.p, edition = prefix;
-      drafts.delete(i.id);
       persist(i, true, i.body ? t('Note deleted.', '笔记已删除。') : t('Highlight removed.', '已取消高亮。'), {label: t('Undo', '撤销'), run() {
         if (prefix !== edition) return;
+        if (currentItem(i.id)) { changedElsewhere(); return; }
+        if (overlaps(i)) return;
         persist(i, false, i.body ? t('Note restored.', '笔记已恢复。') : t('Highlight restored.', '高亮已恢复。'));
         updateParagraph(i); relist();
       }});
@@ -332,36 +387,72 @@
 
     function locationLabel(i) { return i.heading && i.heading !== i.title ? i.title + ' · ' + i.heading : i.title; }
     function quote(i) { return el('blockquote', 'reader-note-quote', i.quote); }
+    function samePassage(a, b) {
+      return a.chapter === b.chapter && a.paragraph === b.paragraph && a.start === b.start && a.quote === b.quote;
+    }
     function draftOf(i) {
-      return Array.from(drafts.values()).find(d => d.item.chapter === i.chapter &&
-        d.item.paragraph === i.paragraph && d.item.start === i.start && d.item.quote === i.quote);
+      return Array.from(drafts.values()).find(d => samePassage(d.item, i));
+    }
+    function noteFor(i) {
+      const draft = draftOf(i);
+      if (draft) return draft.item;
+      const existed = items.has(i.id) || i.body;
+      const current = currentItem(i.id);
+      if (!current && existed) { changedElsewhere(); return null; }
+      return current || i;
     }
     // The field for a note with its buttons, in the bubble or in My notes.
     function editor(i, done) {
-      const field = el('textarea', 'reader-note-input');
-      field.rows = 4; field.value = draftOf(i)?.body ?? i.body;
+      const field = el('textarea', 'reader-note-input'), warning = el('div', 'reader-note-body');
+      warning.hidden = true; warning.setAttribute('role', 'alert');
+      const draft = draftOf(i), original = draft ? draft.original : items.get(i.id), edition = prefix;
+      let expected = original;
+      field.rows = 4; field.value = draft?.body ?? i.body;
       field.setAttribute('aria-label', t('Your note', '笔记内容')); field.placeholder = t('Write a note…', '写下想法…');
       const submit = button(t('Save note', '保存笔记'), e => {
         const body = field.value.trim(); if (!body) return;
-        i.body = body; drafts.delete(i.id); persist(i, false, t('Note saved.', '笔记已保存。')); updateParagraph(i); done(!e.detail);
+        if (edition !== prefix) { changedElsewhere(); return; }
+        let current = currentItem(i.id);
+        if (!current && !original) {
+          // Another tab may have marked these words under its own id.
+          const same = marks().find(item => samePassage(item, i));
+          if (same) current = currentItem(same.id);
+        }
+        // A plain highlight added to a new draft has no text to lose.
+        const highlighted = !original && current && !current.body && samePassage(current, i);
+        if (!highlighted && JSON.stringify(current) !== JSON.stringify(expected)) {
+          expected = current;
+          warning.hidden = false;
+          warning.textContent = current
+            ? t('The saved note changed in another tab. Compare it before replacing it.\n', '另一标签页更新了笔记。请核对以下内容，再决定是否替换。\n') + current.body
+            : t('The mark was deleted in another tab. Save again to restore it.', '另一标签页删除了标记。再次保存可恢复。');
+          submit.textContent = current ? t('Replace saved note', '替换已存笔记') : t('Restore note', '恢复笔记');
+          if (bubble.contains(field)) placeNote();
+          return;
+        }
+        if (!current && overlaps(i)) return;
+        const saved = {...(current || i), body};
+        drafts.delete(i.id); persist(saved, false, t('Note saved.', '笔记已保存。')); updateParagraph(saved); done(!e.detail);
       }, 'reader-primary');
       submit.disabled = !field.value.trim();
       field.addEventListener('input', () => {
         submit.disabled = !field.value.trim();
-        if (field.value !== i.body && field.value.trim()) drafts.set(i.id, {item:i, body:field.value});
+        if (field.value !== i.body && field.value.trim()) drafts.set(i.id, {item:i, body:field.value, original});
         else drafts.delete(i.id);
       });
-      field.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submit.click(); } });
+      field.addEventListener('keydown', e => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (!e.repeat) submit.click(); }
+      });
       const buttons = el('div', 'reader-note-actions');
       buttons.append(button(t('Cancel', '取消'), e => { drafts.delete(i.id); done(!e.detail); }, 'reader-text-action'), submit);
-      return {field, buttons};
+      return {field, warning, buttons};
     }
     // My notes edits in place of its list: the passage may be in another chapter.
     function edit(i) {
-      i = draftOf(i)?.item || i;
+      i = noteFor(i); if (!i) return;
       const panel = reader.openPanel(i.body ? t('Edit note', '编辑笔记') : t('Write a note', '写笔记'), 'reader-notes');
-      const {field, buttons} = editor(i, () => list());
-      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i), field, buttons); field.focus();
+      const {field, warning, buttons} = editor(i, () => list());
+      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i), field, warning, buttons); field.focus();
     }
 
     // A note opens in a bubble at its passage, and is written there too. The
@@ -379,14 +470,14 @@
     }
     function openNote(i, write = false, byKeyboard = false) {
       closeNote(); clear();
-      i = draftOf(i)?.item || i;
+      i = noteFor(i); if (!i) return;
       const range = rangeOf(i); if (!range) { if (write) edit(i); return; }
       noted = i; write = write || drafts.has(i.id);
       bubble.setAttribute('aria-label', write ? t('Write a note', '写笔记') : t('Note', '笔记'));
       if (write) {
-        const {field, buttons} = editor(i, byKey => { closeNote(); if (byKey) markOf(i)?.focus({preventScroll:true}); });
+        const {field, warning, buttons} = editor(i, byKey => { closeNote(); if (byKey) markOf(i)?.focus({preventScroll:true}); });
         field.addEventListener('input', placeNote);
-        bubble.replaceChildren(field, buttons);
+        bubble.replaceChildren(field, warning, buttons);
         // A new note has no mark yet: its passage shows while it is written.
         if (!items.has(i.id)) outline(range);
       } else {
@@ -505,13 +596,13 @@
     // The book, its chapters and their sections, each linked to its place, with
     // the passages in reading order. A note stands below its passage as it was
     // written.
-    function exportMarkdown() {
+    function exportMarkdown(collection) {
       const line = text => plain(String(text).trim()).replace(/\s+/g, ' ');
       const linked = (text, raw) => { const url = safeURL(raw); return url ? '[' + line(text) + '](<' + url.href + '>)' : line(text); };
       const book = document.querySelector('meta[property="og:site_name"]')?.content.trim() || '';
       const lines = ['# ' + (book ? line(book) + ' · ' : '') + t('My notes', '我的笔记'), ''];
       const chapters = new Map();
-      for (const i of Array.from(items.values()).sort((a,b) => a.order - b.order || (a.paragraph ?? -1) - (b.paragraph ?? -1) || (a.start || 0) - (b.start || 0))) {
+      for (const i of Array.from(collection.values()).sort((a,b) => a.order - b.order || (a.paragraph ?? -1) - (b.paragraph ?? -1) || (a.start || 0) - (b.start || 0))) {
         if (!chapters.has(i.chapter)) chapters.set(i.chapter, []);
         chapters.get(i.chapter).push(i);
       }
@@ -537,19 +628,28 @@
     function relist() {
       const body = document.getElementById('reader-panel-body');
       if (!body.querySelector('.reader-notes-list') || document.getElementById('reader-panel').hidden) return;
-      const top = body.scrollTop, focused = document.activeElement;
-      list(); body.scrollTop = top;
-      if (focused?.isConnected && focused !== document.body) focused.focus({preventScroll:true});
+      const top = body.scrollTop;
+      showList(body); body.scrollTop = top;
     }
     function list() {
       closeNote(); clear();
-      const records = marks(), host = reader.openPanel(t('My notes','我的笔记'),'reader-notes'), panel = el('div','reader-notes-list');
-      host.append(panel);
+      showList(reader.openPanel(t('My notes','我的笔记'),'reader-notes'));
+    }
+    function showList(host) {
+      const records = marks(), panel = el('div','reader-notes-list');
+      host.replaceChildren(panel);
       if (volatile) panel.append(el('p','reader-note-meta',t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。')));
+      if (earlier.size) {
+        const card = el('div', 'reader-note-card');
+        card.append(el('p', 'reader-note-meta', t('Earlier notes share this title and edition. Import them only if they belong to this book.', '此浏览器中有同名同版本的旧笔记。确认属于本书后再导入。')),
+          button(t('Export earlier notes', '导出旧笔记'), () => exportMarkdown(earlier), 'reader-text-action'),
+          button(t('Import earlier notes', '导入旧笔记'), importEarlier));
+        panel.append(card);
+      }
       if (items.size) {
         const actions = el('div','reader-note-actions reader-notes-actions');
         if (records.length) actions.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
-        actions.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));
+        actions.append(button(t('Export Markdown','导出 Markdown'), () => exportMarkdown(items)));
         panel.append(actions);
       }
       for (const [id, d] of drafts) {
@@ -644,12 +744,11 @@
     document.addEventListener('mdpress-section-change', readHash);
     window.addEventListener('hashchange', readHash);
     window.addEventListener('storage', e => {
-      if (e.key === null) items.clear();
-      else if (e.key.startsWith(prefix)) {
-        const id = e.key.slice(prefix.length), item = decode(id, e.newValue);
-        if (item) items.set(id,item); else items.delete(id);
-      } else return;
-      refresh(false); document.dispatchEvent(new CustomEvent('reader-notes-change'));
+      if (e.key === null) { items.clear(); earlier.clear(); }
+      else if (e.key === importKey && e.newValue) { earlier.clear(); relist(); return; }
+      else if (e.key.startsWith(prefix)) currentItem(e.key.slice(prefix.length));
+      else return;
+      refresh(false); relist(); document.dispatchEvent(new CustomEvent('reader-notes-change'));
     });
     // A paragraph clicked to read or select in shows no focus ring, even once a
     // key is pressed; one reached with Tab or the arrow keys does.
@@ -679,13 +778,16 @@
       if (e.isComposing || e.keyCode === 229) return;
       byKey = e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey;
       const p = e.target, sel = window.getSelection();
-      if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
+      // A click gives a paragraph the focus too. Only one reached from the
+      // keyboard takes the arrow keys; otherwise they scroll and turn pages.
+      const chosen = p.hasAttribute?.('data-reader-keyboard');
+      if (chosen && p.matches('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
         const paragraphs = shown.flatMap(s => s.paragraphs);
         const neighbor = paragraphs[paragraphs.indexOf(p) + (e.key === 'ArrowDown' ? 1 : -1)];
         if (neighbor?.getClientRects().length) { e.preventDefault(); clear(); byKey = true; neighbor.focus(); byKey = false; }
         return;
       }
-      if (p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
+      if ((chosen || e.shiftKey) && p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
         // A focused paragraph owns caret movement. The site's document-level
         // left/right shortcuts should continue turning pages everywhere else.
         e.preventDefault(); e.stopPropagation();

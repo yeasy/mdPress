@@ -197,7 +197,7 @@ func TestTwoFacingPages(t *testing.T) {
 func TestChapterOfOnePage(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
-	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN"})
+	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN", Copyright: "© 2026"})
 	const chapters = 32
 	for i := 1; i <= chapters; i++ {
 		gen.AddChapter(SiteChapter{Title: fmt.Sprintf("第 %d 节", i), Filename: fmt.Sprintf("c%d.html", i),
@@ -212,6 +212,7 @@ func TestChapterOfOnePage(t *testing.T) {
 		Pages, Folios                int
 		Alone, Gutter, Next, Foot    bool
 		Left, Right, Bottom, Tallest float64
+		FootLeft, FootTop, FootEnd   float64
 	}
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/c1.html"),
 		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`)); err != nil {
@@ -226,12 +227,14 @@ func TestChapterOfOnePage(t *testing.T) {
 		got, err := chromedp.Run(ctx, chromedp.Evaluate[shape](`(() => {
 				const content = document.getElementById('main-content'), box = content.getBoundingClientRect(), main = document.querySelector('.main').getBoundingClientRect();
 				const seen = el => !!el && el.getClientRects().length > 0, end = el => el.getBoundingClientRect();
-				const text = [...content.querySelectorAll(':scope > p')], after = [...content.querySelectorAll('.page-nav, .page-foot')].filter(seen);
+				const text = [...content.querySelectorAll(':scope > p')], after = [...content.querySelectorAll('.page-nav')].filter(seen);
+				const foot = content.querySelector('.page-foot'), leaves = document.getElementById('mdpress-leaves').getBoundingClientRect();
 				return {
 					pages: new Set(text.map(p => Math.round(end(p).left))).size,
 					folios: [...document.querySelectorAll('.page-folio')].filter(el => el.textContent).length,
 					alone: document.documentElement.classList.contains('one-page'), gutter: seen(document.querySelector('.page-gutter')),
-					next: seen(content.querySelector('.page-nav .next')), foot: seen(content.querySelector('.page-foot')),
+					next: seen(content.querySelector('.page-nav .next')), foot: seen(foot),
+					footLeft: end(foot).left - end(text.at(-1)).left, footTop: end(foot).top - leaves.top - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-tall')), footEnd: leaves.bottom - end(foot).bottom,
 					left: end(text[0]).left - main.left, right: main.right - end(text[0]).right,
 					bottom: Math.max(...after.map(el => end(el).left > end(text.at(-1)).right ? 99999 : end(el).bottom), 0) - box.top, tallest: box.height,
 				};
@@ -248,10 +251,19 @@ func TestChapterOfOnePage(t *testing.T) {
 		if got.Bottom > got.Tallest+1 {
 			t.Errorf("%d lines: what follows the text is cut off or on another page: %+v", i, got)
 		}
+		// The footer is below the page the text ends on, in the row of the page
+		// numbers. The last one has the credit too, a second line above it.
+		top := 0.0
+		if i == chapters {
+			top = -20
+		}
+		if !got.Foot || got.FootLeft < -1 || got.FootLeft > 1 || got.FootTop < top || got.FootEnd < 0 {
+			t.Errorf("%d lines: the footer is not at the foot of the page: %+v", i, got)
+		}
 		switch {
 		case !got.Alone:
 			beside++
-		case got.Next && got.Foot || i == chapters:
+		case got.Next || i == chapters:
 			alone++
 		default:
 			full++
@@ -259,5 +271,46 @@ func TestChapterOfOnePage(t *testing.T) {
 	}
 	if alone < 10 || full == 0 || beside == 0 {
 		t.Errorf("chapters with room to spare %d, that fill the page %d, longer %d", alone, full, beside)
+	}
+}
+
+// On a page shorter than the window the footer stands at the foot of the
+// window, and on a longer one it follows the text.
+func TestFooterStandsAtTheFoot(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "One", Filename: "one.html", Content: `<h1 id="one">One</h1>` + strings.Repeat("<p>A line of text.</p>", 80)})
+	gen.AddChapter(SiteChapter{Title: "Two", Filename: "two.html", Content: `<h1 id="two">Two</h1><p>A line of text.</p>`})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	footer := "© 2026"
+	gen.Meta.FooterHTML = &footer
+	long := t.TempDir()
+	if err := gen.Generate(long); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, dir, page string
+		width, height   int64
+	}{
+		{"short", dir, "two.html", 1440, 900}, {"short on a phone", dir, "two.html", 375, 812}, {"long", long, "one.html", 1440, 900},
+	} {
+		srv := httptest.NewServer(http.FileServer(http.Dir(tt.dir)))
+		var got string
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(tt.width, tt.height), chromedp.Navigate(srv.URL+"/"+tt.page), evalInto(`(() => {
+			const foot = document.querySelector('.page-foot'), long = document.documentElement.scrollHeight > innerHeight + 1;
+			const above = foot.previousElementSibling, early = foot.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+			scrollTo({ top: 1e6, behavior: 'instant' });
+			const left = innerHeight - foot.getBoundingClientRect().bottom;
+			return left < 20 || left > 45 ? 'ends ' + left + 'px above the foot of the window' : long && early > 60 ? 'is ' + early + 'px below the text' : String(long);
+		})()`, &got)); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if want := fmt.Sprint(tt.name == "long"); got != want {
+			t.Errorf("%s: the footer %s, want %s", tt.name, got, want)
+		}
 	}
 }

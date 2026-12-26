@@ -83,6 +83,7 @@ final class ReaderInlineEditSession {
     private let didSave: (String, ReaderSourceMonitor.Revision?) -> Void
     private let didDetectDiskChange: (String) -> Void
     private let didRequestReload: (String) -> Void
+    private let didKeepDraft: (String) -> Void
     private let didFinish: () -> Void
     private var active: Active?
     private var chapters: [String: Chapter] = [:]
@@ -94,6 +95,7 @@ final class ReaderInlineEditSession {
          recoveryOwner: MarkdownDraftRecovery.Owner? = nil,
          didDetectDiskChange: @escaping (String) -> Void = { _ in },
          didRequestReload: @escaping (String) -> Void = { _ in },
+         didKeepDraft: @escaping (String) -> Void = { _ in },
          didFinish: @escaping () -> Void = {}, didSave: @escaping (String, ReaderSourceMonitor.Revision?) -> Void) {
         self.root = root
         self.snapshot = snapshot
@@ -102,6 +104,7 @@ final class ReaderInlineEditSession {
         self.didSave = didSave
         self.didDetectDiskChange = didDetectDiskChange
         self.didRequestReload = didRequestReload
+        self.didKeepDraft = didKeepDraft
         self.didFinish = didFinish
     }
 
@@ -216,8 +219,11 @@ final class ReaderInlineEditSession {
 
     func close(keepingDraft: Bool, reloading: Bool = false) throws {
         guard let edit = active else { return }
-        if keepingDraft { try protectDraft() }
-        else {
+        if keepingDraft, edit.draft.isDirty {
+            try protectDraft()
+            didKeepDraft(edit.request.source)
+        } else {
+            // Undoing the whole edit also cancels any earlier recovery copy.
             if let draft = pendingDraft { LocalHistory.shared?.keepIfPossible(draft.text, of: draft.file, origin: .discarded) }
             try recovery.remove(edit.request.source)
         }

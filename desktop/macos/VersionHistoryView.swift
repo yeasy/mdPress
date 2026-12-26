@@ -283,8 +283,8 @@ struct VersionHistoryView: View {
         Task {
             if await restore(text) { close() }
             else {
-                issue = words("Couldn’t restore this version. Check that the file still exists and you can write to it.",
-                              "无法恢复此版本。请确认文件仍然存在，且你有写入权限。")
+                issue = words("Couldn’t restore this version. Check that the file is writable and version history can keep your draft.",
+                              "无法恢复此版本。请确认文件可写，且历史版本已开启并有空间保存草稿。")
             }
             isRestoring = false
         }

@@ -68,6 +68,10 @@ html[data-theme="warm"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-edito
 .mdpress-cell-edit .md-target { word-break: break-all; }
 .phrase-wrapped > .mdpress-cell-edit { word-break: normal; text-autospace: normal; }
 .mdpress-table-open { cursor: text; }
+/* An editor can be wider than its cell for a moment as it opens. Where scroll
+   bars take up room, the table would show one, and WebKit keeps that room
+   after the bar has gone, so the text below the table would move. */
+.mdpress-table-open :is(td, th) { overflow: clip; }
 .mdpress-table-edit .mdpress-cell-edit .cm-scroller { overflow: visible; }
 .mdpress-cells-chosen .cm-cursorLayer, .mdpress-cells-chosen .cm-selectionLayer { display: none; }
 .mdpress-table-edit .mdpress-cell-chosen.mdpress-cell-chosen {

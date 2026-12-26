@@ -26,9 +26,11 @@ struct ReaderInlineEditWorkflows {
         var saved: [String] = []
         var latestSavedRevision: ReaderSourceMonitor.Revision?
         var detectedDiskChanges: [String] = []
+        var keptDrafts: [String] = []
         var finishes = 0
         let session = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
                                               didDetectDiskChange: { detectedDiskChanges.append($0) },
+                                              didKeepDraft: { keptDrafts.append($0) },
                                               didFinish: { finishes += 1 }) { file, revision in
             saved.append(file)
             latestSavedRevision = revision
@@ -76,6 +78,12 @@ struct ReaderInlineEditWorkflows {
 
         let replay = request("**Bold words** and [site](https://example.com).")
         try require(session.begin(replay) == changed, "return saved source while the preview is still rendering")
+        try session.update("A change to undo", token: replay.token)
+        try session.protectDraft()
+        try session.update(changed, token: replay.token)
+        try session.close(keepingDraft: true)
+        require(keptDrafts.isEmpty && !recovery.hasOwnDraft(chapter), "source mode must not bring an undone passage back")
+        _ = try session.begin(replay)
         try session.update("**草稿仍在**", token: replay.token)
         try encoded(afterRich + "External change\n").write(to: file, options: .atomic)
         do {
@@ -86,6 +94,7 @@ struct ReaderInlineEditWorkflows {
         require(detectedDiskChanges == [chapter], "invalidate the preview after detecting a change outside the app")
         require(recovery.load(chapter)?.liveText.contains("**草稿仍在**") == true, "keep the unsaved draft for explicit recovery")
         try session.close(keepingDraft: true)
+        require(keptDrafts == [chapter], "only a kept unsaved edit joins the project's drafts")
         do {
             _ = try session.begin(first)
             fatalError("an existing source draft must stop a new inline editor")

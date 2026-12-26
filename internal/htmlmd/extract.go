@@ -116,15 +116,9 @@ func Article(doc *html.Node) *html.Node {
 	if body == nil {
 		body = doc
 	}
+	// Keep the whole declared reading region, including shorter sections.
+	// Prune menus and sidebars below.
 	candidate := semanticContent(body)
-	if candidate != nil {
-		// <main> often wraps menus and headers too; narrow it to the element
-		// holding the paragraphs when that keeps most of the text.
-		if inner := scoredContent(candidate); inner != nil && inner != candidate &&
-			(textLength(inner)-linkTextLength(inner))*10 >= (textLength(candidate)-linkTextLength(candidate))*7 {
-			candidate = inner
-		}
-	}
 	if candidate == nil {
 		candidate = scoredContent(body)
 	}
@@ -187,20 +181,6 @@ func semanticContent(body *html.Node) *html.Node {
 	if best == nil || bestLength < 80 || bestLength*4 < total-linkTextLength(body) {
 		return nil
 	}
-	// Prefer the innermost <article> when <main> wraps one that holds nearly all text.
-	if best.DataAtom != atom.Article {
-		var inner *html.Node
-		walk(best, func(n *html.Node) bool {
-			if n != best && n.Type == html.ElementNode && n.DataAtom == atom.Article && inner == nil &&
-				(textLength(n)-linkTextLength(n))*10 >= bestLength*8 {
-				inner = n
-			}
-			return inner == nil
-		})
-		if inner != nil {
-			best = inner
-		}
-	}
 	return best
 }
 
@@ -219,8 +199,17 @@ func scoredContent(body *html.Node) *html.Node {
 		scores[n] += score
 	}
 	walk(body, func(n *html.Node) bool {
-		if n.Type != html.ElementNode || (n.DataAtom != atom.P && n.DataAtom != atom.Pre && n.DataAtom != atom.Td &&
-			n.DataAtom != atom.Blockquote) {
+		if n.Type != html.ElementNode {
+			return true
+		}
+		// Score a section, table or list as one block. Convert renders the
+		// selected node's children, so selecting a row or list item would
+		// lose both the other entries and their enclosing structure.
+		switch n.DataAtom {
+		case atom.Nav, atom.Aside, atom.Footer:
+			return false
+		case atom.P, atom.Pre, atom.Blockquote, atom.Section, atom.Table, atom.Ul, atom.Ol, atom.Dl:
+		default:
 			return true
 		}
 		text := clean(textContent(n))

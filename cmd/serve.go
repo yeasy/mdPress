@@ -19,6 +19,7 @@ import (
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/server"
+	"github.com/yeasy/mdpress/internal/source"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -182,6 +183,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	srv.AllowedHosts = opts.AllowedHosts
 	if !proj.Remote {
 		srv.ReaderAI = server.NewReaderAI(workDir)
+	} else {
+		srv.RemoteProject = source.GitHubProject(req.Source, source.Options{Branch: req.Branch, SubDir: req.SubDir})
 	}
 	if opts.Edit {
 		srv.Editor = &server.SourceEditor{}

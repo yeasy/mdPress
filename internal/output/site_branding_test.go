@@ -74,8 +74,15 @@ func TestSiteDefaultBrandingKeepsFooterAndDropsThemeBadge(t *testing.T) {
 	}, "")
 	page := readSitePage(t, dir, "ch1.html")
 
-	if !strings.Contains(page, `Built with <a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`) {
+	// The credit is at the end of the book, not after every chapter.
+	last := readSitePage(t, dir, "part/ch2.html")
+	if !strings.Contains(last, `Built with <a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`) {
 		t.Error("the default footer line should link to the project")
+	}
+	for name, html := range map[string]string{"ch1.html": page, "index.html": readSitePage(t, dir, "index.html")} {
+		if strings.Contains(html, "Built with") || strings.Contains(html, `<footer class="page-foot`) {
+			t.Errorf("%s is not the last page and should have no footer", name)
+		}
 	}
 	if strings.Contains(page, `class="theme-badge"`) {
 		t.Error("the theme badge must not be rendered unless it is turned on")
@@ -126,10 +133,11 @@ func TestSiteBrandingConfiguration(t *testing.T) {
 	if !strings.Contains(page, "© 2026 Acme Inc.") {
 		t.Error("configured copyright notice is missing from the footer")
 	}
-	if !strings.Contains(page, `<a href="https://example.com">Acme Docs</a>`) {
+	last := readSitePage(t, dir, "part/ch2.html")
+	if !strings.Contains(page, `<a href="https://example.com">Acme Docs</a>`) || !strings.Contains(last, `<a href="https://example.com">Acme Docs</a>`) {
 		t.Error("configured footer HTML is missing")
 	}
-	if strings.Contains(page, "Built with") {
+	if strings.Contains(page, "Built with") || strings.Contains(last, "Built with") {
 		t.Error("a configured footer should replace the default mdPress line")
 	}
 	if !strings.Contains(page, `<div class="theme-badge">technical</div>`) {
@@ -167,7 +175,7 @@ func TestSiteFooterCanBeRemovedEntirely(t *testing.T) {
 		Language:   "en-US",
 		FooterHTML: &empty,
 	}, "")
-	page := readSitePage(t, dir, "ch1.html")
+	page := readSitePage(t, dir, "part/ch2.html")
 
 	if strings.Contains(page, "Built with") {
 		t.Error("an explicitly empty footer should remove the mdPress line")

@@ -1,14 +1,21 @@
 package output
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // waitUntil waits for a condition in the page just opened. On a busy machine
@@ -238,6 +245,8 @@ func TestPagesAreDividedOnce(t *testing.T) {
 		const leaves = document.getElementById('mdpress-leaves'), end = document.getElementById('end');
 		const wait = time => new Promise(done => setTimeout(done, time));
 		let divided = 0, full = 0;
+		// One line is level with the page numbers. This many reach into the page.
+		document.querySelector('.page-foot').innerHTML = '页脚<br>'.repeat(6);
 		new MutationObserver(changes => { divided += changes.filter(change => /page-odd|page-measure/.test(change.oldValue)).length; })
 			.observe(leaves, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
 		for (let i = 0; i < 45; i++) {
@@ -308,5 +317,105 @@ func TestPagesKeepLinesLevel(t *testing.T) {
 	})()`)
 	if got != "" {
 		t.Error(got)
+	}
+}
+
+// TestTurnedPageStandsStill: a picture that arrives after the page is turned
+// to finds its place kept, whichever way its width is given, and nothing on
+// the page moves.
+func TestTurnedPageStandsStill(t *testing.T) {
+	ctx := newBrowser(t)
+	src := `src="data:image/png;base64,` + base64.StdEncoding.EncodeToString(encodedPNG(t, 900, 600)) + `"`
+	var b strings.Builder
+	b.WriteString(`<h1 id="one">章</h1>`)
+	for i := range 24 {
+		b.WriteString(strings.Repeat("<p>一行文字。</p>", i*5%11+4))
+		b.WriteString([]string{
+			`<div><img loading="lazy" ` + src + ` width="75%"></div>`, `<p><img loading="lazy" ` + src + ` alt="图"></p>`,
+			`<p><img loading="lazy" ` + src + ` width="300"></p>`, `<p><img loading="lazy" ` + src + ` style="width: 60%"></p>`,
+		}[i%4])
+	}
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "章", Filename: "one.html", Content: b.String()})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	// The pictures are all one file, which a browser would fetch once.
+	page, err := os.ReadFile(filepath.Join(dir, "one.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	page = regexp.MustCompile(`assets/img-\w+\.png`).ReplaceAllFunc(page, func(at []byte) []byte { n++; return fmt.Appendf(nil, "%s?%d", at, n) })
+	if err := os.WriteFile(filepath.Join(dir, "one.html"), page, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".png") {
+			time.Sleep(120 * time.Millisecond)
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var got string
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Navigate(srv.URL+"/one.html"),
+		waitUntil(`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = chromedp.Run(ctx, chromedp.Evaluate[string](`(async () => {
+		const wait = time => new Promise(done => setTimeout(done, time));
+		const text = () => [...document.querySelectorAll('#main-content > p')].map(p => { const box = p.getClientRects()[0]; return Math.round(box.left) + ',' + Math.round(box.top); }).join(' ');
+		const pages = () => document.querySelectorAll('.page-folio')[1].textContent || document.querySelector('.page-folio').textContent;
+		const all = [...document.querySelectorAll('#main-content img')], total = pages().split('/ ')[1];
+		const late = all.filter(img => !img.complete).length, wide = document.querySelector('#main-content > p').clientWidth;
+		for (let i = 0; i < 40; i++) {
+			mdpress.pages.turn(1);
+			const now = text(), at = pages();
+			await wait(220);
+			if (text() !== now) return 'page ' + at + ' moved after it was turned to';
+			if (i && pages() === at && at.split(' / ')[0] === total) break;
+		}
+		if (pages().split('/ ')[1] !== total) return total + ' pages became ' + pages();
+		if (all.some(img => !img.naturalWidth)) return 'a picture never arrived';
+		const share = all.slice(0, 4).map(img => img.getBoundingClientRect().width);
+		if (share.some((width, i) => width > [wide * .75, wide, 300, wide * .6][i] + 1 || !width)) return 'pictures are ' + share + ' wide in a column of ' + wide;
+		if (all.some(img => { const box = img.getBoundingClientRect(); return Math.abs(box.width / box.height - 1.5) > .02; })) return 'a picture is out of proportion';
+		return late > 10 ? '' : 'only ' + late + ' pictures were late';
+	})()`, chromedp.EvalAwaitPromise))
+	if err != nil || got != "" {
+		t.Errorf("%s, %v", got, err)
+	}
+}
+
+// TestPressedMarginHasNoRing: the margin that turns the pages is a button. A
+// browser rings what was clicked at the next key press; only Tab asks for it.
+func TestPressedMarginHasNoRing(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "章", Filename: "one.html", Content: `<h1 id="one">章</h1>` + strings.Repeat("<p>一行文字。</p>", 300)})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	const ring = `(() => { const at = document.activeElement, style = el => getComputedStyle(el).outlineStyle;
+		return at.className + ' ' + at.matches(':focus-visible') + ' ' + style(at) + ' ' + (at.querySelector('svg') ? style(at.querySelector('svg')) : ''); })()`
+	var pressed, tabbed string
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one.html"),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Navigate(srv.URL+"/one.html"),
+		waitUntil(`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`),
+		chromedp.MouseClickXY(1480, 500), browsertest.Keys(kb.ArrowRight), evalInto(ring, &pressed),
+		browsertest.Keys(kb.Tab), chromedp.Evaluate[chromedp.Void](`document.querySelector('.page-turn[data-turn="1"]').focus()`), evalInto(ring, &tabbed)); err != nil {
+		t.Fatal(err)
+	}
+	if pressed != "page-turn true none none" {
+		t.Errorf("after a click and an arrow key: %q", pressed)
+	}
+	if tabbed != "page-turn true none solid" {
+		t.Errorf("with the keyboard: %q", tabbed)
 	}
 }

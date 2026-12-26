@@ -72,6 +72,18 @@ final class LocalHistory: @unchecked Sendable {
         try queue.sync { try store(Self.plain(contents), key: Self.key(for: file), origin: origin) }
     }
 
+    /// A restore will remove the recovery file. Check that the exact text can
+    /// be read back, even if the newest version already had the same digest.
+    func keepDraftForRestore(_ text: String, of file: URL) throws -> Bool {
+        guard isEnabled() else { return false }
+        let contents = Data(text.utf8), key = Self.key(for: file)
+        return try queue.sync {
+            try store(contents, key: key, origin: .discarded)
+            guard let saved = versions(in: folder(for: key)).first else { return false }
+            return try Data(contentsOf: saved.url) == contents
+        }
+    }
+
     /// Keeps text that is thrown away without asking; a failure is only reported.
     func keepIfPossible(_ text: String, of file: URL, origin: Origin) {
         do { try keep(Data(text.utf8), of: file, origin: origin) } catch { onFailure?(error) }
@@ -182,7 +194,7 @@ final class LocalHistory: @unchecked Sendable {
     }
 
     private func store(_ contents: Data, key: String, origin: Origin) throws {
-        guard !contents.isEmpty else { return }
+        guard !contents.isEmpty || origin == .discarded else { return }
         let folder = folder(for: key)
         let digest = Self.digest(contents)
         let newest = versions(in: folder).first

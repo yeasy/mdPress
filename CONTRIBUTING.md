@@ -44,7 +44,7 @@ Feature suggestions are welcome. Please describe in the issue:
 
 ### Prerequisites
 
-- Go 1.26.0 or later: the `go` line in `go.mod`, which CI and the installation guide use too. With the default `GOTOOLCHAIN=auto`, the go command builds this repository with the `toolchain` version pinned in `go.mod` and downloads it if needed
+- Go 1.26.7 or later: the `go` line in `go.mod`, which CI and the installation guide use too. With the default `GOTOOLCHAIN=auto`, the go command builds this repository with the `toolchain` version pinned in `go.mod` and downloads it if needed
 - Chrome or Chromium browser (for PDF generation tests)
 - GNU Make
 - (Optional) [golangci-lint](https://golangci-lint.run/) for linting

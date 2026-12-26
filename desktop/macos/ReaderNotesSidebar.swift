@@ -114,18 +114,18 @@ struct ReaderNotesSidebar: View {
 struct ReaderNoteEditor: View {
     private final class Draft: ObservableObject {
         @Published var text: String
-        @Published var saveFailed = false
+        @Published var saveIssue: String?
 
         init(_ text: String) { self.text = text }
     }
 
-    let note: ReaderNote
-    let save: (String) -> Bool
+    let note: ReaderNoteDraft
+    let save: (String) -> String?
     @StateObject private var draft: Draft
     @Environment(\.dismiss) private var dismiss
     @FocusState private var noteFocused: Bool
 
-    init(note: ReaderNote, save: @escaping (String) -> Bool) {
+    init(note: ReaderNoteDraft, save: @escaping (String) -> String?) {
         self.note = note
         self.save = save
         _draft = StateObject(wrappedValue: Draft(note.body))
@@ -153,17 +153,19 @@ struct ReaderNoteEditor: View {
             if bodyText.utf8.count > 32_768 {
                 Text(words("Shorten the note to save it.", "请缩短笔记后再保存。")).font(.caption).foregroundStyle(.secondary)
             }
-            if draft.saveFailed {
-                Label(words("Couldn’t save the note. Try again.", "无法保存笔记，请重试。"), systemImage: "exclamationmark.circle")
+            if let issue = draft.saveIssue {
+                Label(issue, systemImage: "exclamationmark.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 Button(words("Cancel", "取消"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(bodyText.isEmpty ? words("Keep Highlight", "仅保留高亮") : words("Save Note", "保存笔记")) {
-                    if save(bodyText) { dismiss() } else { draft.saveFailed = true }
+                    draft.saveIssue = save(bodyText)
+                    if draft.saveIssue == nil { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)

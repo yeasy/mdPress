@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // This file holds the ePub-only rewrites that keep a book valid against
@@ -382,9 +384,6 @@ func putAttr(n *html.Node, key, value string) {
 
 // ---- Remote images that could not be packaged ----------------------------
 
-var epubImgTagPattern = regexp.MustCompile(`(?is)<img\b[^>]*>`)
-var epubImgAttrPattern = regexp.MustCompile(`(?is)\s(src|alt)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-
 // degradeFailedRemoteImages replaces each <img> whose remote source could not
 // be downloaded with a link to it. EPUB 3 requires images to live inside the
 // container — a remote <img> is an epubcheck error (RSC-006) even when the
@@ -395,25 +394,16 @@ func degradeFailedRemoteImages(htmlContent string, failed map[string]bool) strin
 	if len(failed) == 0 {
 		return htmlContent
 	}
-	return epubImgTagPattern.ReplaceAllStringFunc(htmlContent, func(tag string) string {
-		var src, alt string
-		for _, m := range epubImgAttrPattern.FindAllStringSubmatch(tag, -1) {
-			val := m[2] + m[3]
-			switch strings.ToLower(m[1]) {
-			case "src":
-				src = val
-			case "alt":
-				alt = val
-			}
+	return utils.RewriteHTMLImages(htmlContent, func(img utils.HTMLImage) string {
+		if !failed[img.Src] {
+			return img.Tag
 		}
-		if !failed[html.UnescapeString(src)] && !failed[src] {
-			return tag
-		}
-		text := strings.TrimSpace(alt)
+		alt, _ := utils.FindHTMLAttribute(img.Tag, "alt")
+		text := strings.TrimSpace(alt.Value)
 		if text == "" {
-			text = src
+			text = img.Src
 		}
-		return `<a class="missing-image" href="` + src + `">` + text + `</a>`
+		return `<a class="missing-image" href="` + html.EscapeString(img.Src) + `">` + html.EscapeString(text) + `</a>`
 	})
 }
 

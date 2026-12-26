@@ -131,8 +131,24 @@ struct ReadingWorkflows {
         try FileManager.default.moveItem(at: original, to: renamed)
         let restored = try ReaderNotes(file: file).notes(for: renamed)
         precondition(restored == [note], "A folder rename must not detach its saved notes")
-        let afterRemoval = try ReaderNotes(file: file).remove(note.id, from: renamed)
+        let store = ReaderNotes(file: file)
+        let stale = ReaderNoteDraft(target: target, original: note)
+        let revision = stale.note(with: "The other tab")
+        _ = try store.save(revision, for: renamed, replacing: note)
+        func conflict(_ write: () throws -> [ReaderNote]) throws {
+            do {
+                _ = try write()
+                preconditionFailure("A stale annotation must not replace another tab’s changes")
+            } catch is ReaderNotes.Conflict {}
+        }
+        try conflict { try store.save(ReaderNote(target: target, body: "Second note"), for: renamed) }
+        try conflict { try store.save(stale.note(with: "Overwrite"), for: renamed, replacing: note) }
+        try conflict { try store.remove(note, from: renamed) }
+        let preserved = try store.notes(for: renamed)
+        precondition(preserved == [revision] && revision.id == note.id)
+        let afterRemoval = try store.remove(revision, from: renamed)
         precondition(afterRemoval.isEmpty)
+        try conflict { try store.save(stale.note(with: "Bring it back"), for: renamed, replacing: note) }
     }
 
     static func verifyProjectNotes(in root: URL) throws {

@@ -98,7 +98,7 @@ func TestIncreaseContrastOutranksTheTheme(t *testing.T) {
 				return err
 			}),
 			chromedp.Navigate(url),
-			chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-theme', '`+scheme+`')`),
+			chromedp.Evaluate[chromedp.Void](`window.__setTheme('`+scheme+`')`),
 			chromedp.Navigate(url),
 			evalInto(`['--color-link', '--color-border', '--reader-muted'].map(name => getComputedStyle(document.documentElement).getPropertyValue(name).trim()).join(' ')`, &got),
 		); err != nil {

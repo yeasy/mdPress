@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -316,6 +315,7 @@ func (v *validationRun) checkReferencedAssets(cfg *config.BookConfig) {
 // checkImageReferences reports local images the chapters reference but the
 // project does not contain.
 func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapters []config.ChapterDef) {
+	parser := build.NewChapterParser(cfg, nil, nil)
 	imageErrors := 0
 	imageChecked := 0
 	for _, ch := range flatChapters {
@@ -323,26 +323,15 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 		if !utils.FileExists(filePath) {
 			continue
 		}
-		images, err := scanImageReferences(filePath)
+		images, err := parser.LocalImages(filePath)
 		if err != nil {
 			continue
 		}
-		chapterDir := filepath.Dir(filePath)
 		for _, image := range images {
-			img := image.path
-			// Skip remote URLs.
-			if utils.IsRemoteURL(img) {
-				continue
-			}
 			imageChecked++
-			// Resolve image paths relative to the chapter file first, then
-			// the project root.
-			imgPath := filepath.Join(chapterDir, img)
-			if !utils.FileExists(imgPath) {
-				imgPath = cfg.ResolvePath(img)
-			}
-			if !utils.FileExists(imgPath) {
-				v.failAt(ch.File, image.line, "Image not found: %s (referenced from %s)", img, ch.File)
+			if !image.Found {
+				img := image.Path
+				v.failAt(ch.File, image.Line, "Image not found: %s (referenced from %s)", img, ch.File)
 				result := &v.results[len(v.results)-1]
 				result.kind, result.ref = "missing-image", img
 				result.target = filepath.ToSlash(filepath.Join(filepath.Dir(ch.File), img))
@@ -486,86 +475,12 @@ func printResults(results []validateResult, skipFirst ...int) {
 
 // extractImagePaths extracts image references from a Markdown file.
 func extractImagePaths(filePath string) ([]string, error) {
-	images, err := scanImageReferences(filePath)
+	images, err := build.NewChapterParser(nil, nil, nil).LocalImages(filePath)
 	var paths []string
 	for _, image := range images {
-		paths = append(paths, image.path)
+		paths = append(paths, image.Path)
 	}
 	return paths, err
-}
-
-type imageReference struct {
-	path string
-	line int
-}
-
-func scanImageReferences(filePath string) ([]imageReference, error) {
-	lines, err := readMarkdownLines(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read image path file: %w", err)
-	}
-
-	// Match Markdown image syntax: ![alt](path)
-	imgRegex := mdImagePattern
-	// Match HTML img tags: <img src="path">
-	htmlImgRegex := htmlImgSrcPattern
-
-	var images []imageReference
-	var fences build.FenceTracker
-	for i, rawLine := range lines {
-		// Examples inside code fences are not real references.
-		line := build.ScannableLine(rawLine, &fences)
-		if line == "" {
-			continue
-		}
-
-		// Markdown images
-		matches := imgRegex.FindAllStringSubmatch(line, -1)
-		for _, m := range matches {
-			if len(m) >= 3 {
-				imgPath := strings.TrimSpace(m[2])
-				// Strip any optional title segment (for example: path/to/image.png "title")
-				if idx := strings.Index(imgPath, " "); idx > 0 {
-					imgPath = imgPath[:idx]
-				}
-				// URL-decode percent-encoded paths (e.g., "foo%20bar.png" -> "foo bar.png")
-				if decoded, err := url.PathUnescape(imgPath); err == nil {
-					imgPath = decoded
-				}
-				images = append(images, imageReference{path: imgPath, line: i + 1})
-			}
-		}
-
-		// HTML img tags
-		htmlMatches := htmlImgRegex.FindAllStringSubmatch(line, -1)
-		for _, m := range htmlMatches {
-			if len(m) >= 2 {
-				imgPath := strings.TrimSpace(m[1])
-				// URL-decode percent-encoded paths
-				if decoded, err := url.PathUnescape(imgPath); err == nil {
-					imgPath = decoded
-				}
-				images = append(images, imageReference{path: imgPath, line: i + 1})
-			}
-		}
-	}
-
-	return images, nil
-}
-
-// readMarkdownLines returns the lines of a Markdown file, with CRLF and lone-CR
-// line endings normalized the way the parser sees them.
-//
-// It deliberately does not use bufio.Scanner: the scanner's 64 KiB token
-// limit made a single long line — a minified HTML block, a data URI, a long
-// table row — abort the whole link and image check with "token too long".
-// Chapters are already bounded by utils.ReadFile's size cap.
-func readMarkdownLines(filePath string) ([]string, error) {
-	content, err := utils.ReadFile(filePath)
-	if err != nil {
-		return nil, err
-	}
-	return strings.Split(string(build.NormalizeLineEndings(content)), "\n"), nil
 }
 
 type chapterValidationFinding struct {
@@ -738,12 +653,7 @@ func inspectChapterSequence(chapters []config.ChapterDef) []chapterValidationFin
 	return issues
 }
 
-// Pre-compiled regexps for content validation.
-var (
-	relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:\s+|$)`)
-	mdImagePattern                     = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
-	htmlImgSrcPattern                  = regexp.MustCompile(`<img[^>]+src=["']([^"']+)["']`)
-)
+var relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:\s+|$)`)
 
 func parseSequenceParts(title string) ([]int, bool) {
 	if matches := build.DecimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
