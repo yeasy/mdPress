@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file. The format 
 - Chinese words in a code block no longer turn into red blocks when its language does not know them.
 - The single HTML file: the contents mark the chapter you went to, not the one before it. No frame appears around the text when you click it and press a key. A chapter far off is shown at once, with its title at the top. On a phone the book's title stays on one line.
 - `mdpress serve --edit`: a click between two lines of a paragraph opens it, where only a click on a character did. On a phone, a chapter title is no longer followed by an empty line.
+- Where scroll bars always show, as with a mouse, the text below a table no longer moves down a little when you click a cell to edit it.
 
 ---
 

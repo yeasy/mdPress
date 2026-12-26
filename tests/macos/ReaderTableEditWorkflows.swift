@@ -19,6 +19,8 @@ struct ReaderTableEditWorkflows {
 
     @MainActor
     static func main() {
+        // With a mouse, scroll bars take up room, and one that shows for a moment moves the text.
+        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "Always"], forName: UserDefaults.argumentDomain)
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task {
             do {
@@ -35,6 +37,7 @@ struct ReaderTableEditWorkflows {
     @MainActor
     private static func verify() async throws {
         guard CommandLine.arguments.count == 2 else { throw Failure("Usage: ReaderTableEditWorkflows ENGINE") }
+        try require(NSScroller.preferredScrollerStyle == .legacy, "scroll bars that take up room")
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("mdpress-table-\(UUID())", isDirectory: true)
         let book = root.appendingPathComponent("Book", isDirectory: true)
