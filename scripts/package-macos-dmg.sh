@@ -11,4 +11,10 @@ folder="$(mktemp -d)"
 trap 'rm -rf "${folder:?}"' EXIT
 ditto "$app" "$folder/mdPress.app"
 ln -s /Applications "$folder/Applications"
-hdiutil create -quiet -volname mdPress -srcfolder "$folder" -fs HFS+ -format UDZO "$image"
+# A busy Mac can hold the volume hdiutil has just filled ("Resource busy").
+for attempt in 1 2 3; do
+  hdiutil create -ov -volname mdPress -srcfolder "$folder" -fs HFS+ -format UDZO "$image" >&2 && exit 0
+  echo "hdiutil could not create $image (attempt $attempt of 3)." >&2
+  sleep $((attempt * 5))
+done
+exit 1

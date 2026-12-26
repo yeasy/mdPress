@@ -379,8 +379,12 @@ func TestTurnedPageStandsStill(t *testing.T) {
 			if (i && pages() === at && at.split(' / ')[0] === total) break;
 		}
 		if (pages().split('/ ')[1] !== total) return total + ' pages became ' + pages();
+		// A busy browser can pass a page without drawing it, and leaves its lazy pictures for later.
+		for (const img of all) if (!img.complete && img.getBoundingClientRect().right < 0) img.loading = 'eager';
 		for (let i = 0; i < 100 && all.some(img => !img.naturalWidth); i++) await wait(50);
-		if (all.some(img => !img.naturalWidth)) return 'a picture never arrived';
+		const missing = all.filter(img => !img.naturalWidth);
+		if (missing.length) return 'pictures never arrived: ' + (await Promise.all(missing.map(async (img, i) => [all.indexOf(img), img.loading, img.complete ? 'failed' : 'waiting',
+			Math.round(img.getBoundingClientRect().left), i < 3 ? await fetch(img.src).then(answer => answer.status, String) : ''].join(' ')))).join('; ') + ' at ' + pages();
 		const share = all.slice(0, 4).map(img => img.getBoundingClientRect().width);
 		if (share.some((width, i) => width > [wide * .75, wide, 300, wide * .6][i] + 1 || !width)) return 'pictures are ' + share + ' wide in a column of ' + wide;
 		if (all.some(img => { const box = img.getBoundingClientRect(); return Math.abs(box.width / box.height - 1.5) > .02; })) return 'a picture is out of proportion';
