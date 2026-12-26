@@ -196,7 +196,7 @@ func TestTOCHeadingsForBookIncludesGlossary(t *testing.T) {
 // withGlossaryPage is what a site does with its chapters' links and names.
 func withGlossaryPage(chapters []renderer.ChapterHTML, files, pages []string) ([]renderer.ChapterHTML, []string) {
 	links := newSiteLinks(chapters, files, pages)
-	pages = resolveSiteGlossaryPage(chapters, files, pages, links)
+	pages = resolveSiteGlossaryPage(chapters, files, pages, links, "")
 	return linksRewritten(links, chapters), pages
 }
 
@@ -210,4 +210,19 @@ func linksRewritten(links *siteLinks, chapters []renderer.ChapterHTML) []rendere
 		out[i].Content = links.rewrite(i, out[i].Content)
 	}
 	return out
+}
+
+func TestGlossaryKeepsStandaloneBook(t *testing.T) {
+	for _, tc := range []struct{ chapter, book, want string }{
+		{"start.html", "Glossary.html", "ch_001.html"},
+		{"glossary.html", "ch_001.html", "glossary-2.html"},
+	} {
+		chapters := []renderer.ChapterHTML{{ID: "start"}, {ID: glossaryChapterID}}
+		files, pages := []string{"start.md", ""}, []string{tc.chapter, "ch_001.html"}
+		links := newSiteLinks(chapters, files, pages)
+		got := resolveSiteGlossaryPage(chapters, files, pages, links, tc.book)
+		if got[1] != tc.want || links.glossaryPages[0] != tc.want {
+			t.Errorf("standalone %q: pages %v, term links %v", tc.book, got, links.glossaryPages)
+		}
+	}
 }

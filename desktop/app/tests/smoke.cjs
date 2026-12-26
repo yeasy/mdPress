@@ -7,8 +7,21 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require('playwright');
 
+async function savedDraft(folder) {
+  const file = (await fs.readdir(folder).catch(() => [])).find(name => name.endsWith('.json'));
+  if (file) return JSON.parse(await fs.readFile(path.join(folder, file), 'utf8')).text;
+}
+
+async function waitForDraft(folder, expected) {
+  for (let tries = 0; tries < 100; tries++) {
+    if (await savedDraft(folder) === expected) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.fail('The recovery file did not follow the latest edit');
+}
+
 // Launch on the same profile as a session that ended without closing.
-async function recover(launch) {
+async function recover(launch, folder) {
   const application = await launch();
   try {
     const page = await application.firstWindow({ timeout: 60000 });
@@ -18,6 +31,15 @@ async function recover(launch) {
     await page.waitForFunction(() => !document.querySelector('#desk').hidden && !document.querySelector('#desk').inert);
     assert.match(await page.innerText('.cm-content:visible'), /KeepMyDraft/);
     assert.match(await page.title(), /^• /);
+    // After an empty checkpoint, undo restores the initial draft. That
+    // initial text is still unsaved and needs a new checkpoint of its own.
+    const restored = await page.evaluate(() => window.editor.text());
+    await page.locator('.cm-content:visible').focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await waitForDraft(folder, '');
+    await page.locator('[data-format=undo]').click();
+    await waitForDraft(folder, restored);
     // The file changed outside, so saving the old draft must still conflict.
     await page.locator('[data-action=save]').click();
     await page.waitForFunction(() => /另存为/.test(document.querySelector('#message').innerText));
@@ -31,6 +53,7 @@ async function quit(application) {
 }
 
 async function smoke(root) {
+  const drafts = path.join(root, 'profile', 'drafts');
   const source = path.join(root, 'Research');
   const draft = path.join(root, 'draft.md');
   const chapter = path.join(source, 'spring.md');
@@ -73,7 +96,10 @@ async function smoke(root) {
     await click('theme');
     await click('new');
     await page.locator('.cm-content:visible').click();
-    await page.keyboard.insertText('# Cross-platform\n\nGardenNotebook\n');
+    await page.keyboard.insertText('# Cross-platform\n\nGarden');
+    await page.keyboard.type('Notebook', { delay: 180 });
+    assert.match(await savedDraft(drafts) ?? '', /Garden/, 'continuous typing postponed recovery');
+    await page.keyboard.press('Enter');
     await click('save');
     await finished();
     assert.match(await fs.readFile(draft, 'utf8'), /GardenNotebook/);
@@ -121,11 +147,7 @@ async function smoke(root) {
     assert.equal(await page.title(), edited);
     assert.match(await page.innerText('.cm-content:visible'), /KeepMyDraft/);
     assert.deepEqual(failures, []);
-    const drafts = path.join(root, 'profile', 'drafts');
-    for (let tries = 0; !(await fs.readdir(drafts).catch(() => [])).some(file => file.endsWith('.json')); tries++) {
-      assert.ok(tries < 100, 'The unsaved text was not kept for recovery');
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
+    await waitForDraft(drafts, await page.evaluate(() => window.editor.text()));
     console.log('Desktop smoke passed: editor, save, PDF export/import, folder, outline and local search.');
   } catch (err) {
     if (page) console.error('Window:', await page.locator('body').innerText({ timeout: 2000 }).catch(() => 'closed'));
@@ -133,7 +155,7 @@ async function smoke(root) {
   } finally {
     await quit(application);
   }
-  await recover(launch);
+  await recover(launch, drafts);
   console.log('Desktop recovery passed: an unsaved draft survives an abrupt exit.');
 }
 

@@ -147,6 +147,7 @@ func (o *onceEach) get(key string, work func() (string, error)) (string, error) 
 // an image used on several pages (or repeated on the homepage) is stored once.
 // Pages are extracted at the same time.
 type assetExtractor struct {
+	staticCopies   []string
 	downloads      onceEach // resolved source to site path, for this build only
 	outputDir      string
 	imageRoot      string // Wider than the book root when languages share images.
@@ -506,7 +507,7 @@ func (a *assetExtractor) BrandingAsset(bookRoot, ref, kind string) string {
 // copyStaticDir copies bookRoot/static into the site output, preserving
 // relative layout. A missing directory is not an error. Returns the number of
 // files copied.
-func copyStaticDir(bookRoot, outputDir string) (int, error) {
+func (a *assetExtractor) copyStaticDir(bookRoot, outputDir string) (int, error) {
 	if bookRoot == "" {
 		return 0, nil
 	}
@@ -540,7 +541,7 @@ func copyStaticDir(bookRoot, outputDir string) (int, error) {
 		if !d.Type().IsRegular() {
 			return nil // skip symlinks, sockets, devices
 		}
-		if err := copyFile(path, target); err != nil {
+		if err := a.copyStaticFile(path, target, rel); err != nil {
 			return err
 		}
 		copied++
@@ -552,26 +553,24 @@ func copyStaticDir(bookRoot, outputDir string) (int, error) {
 	return copied, nil
 }
 
-// copyFile copies one regular file, creating the destination directory.
-func copyFile(source, target string) error {
-	if err := utils.EnsureDir(filepath.Dir(target)); err != nil {
-		return err
-	}
-	in, err := os.Open(source) //nolint:gosec // G304: path comes from walking the project's own static dir
+func (a *assetExtractor) copyStaticFile(source, target, rel string) error {
+	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer in.Close() //nolint:errcheck
-
-	out, err := os.Create(target) //nolint:gosec // G304: destination is inside the validated output dir
+	out, err := os.Create(target)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close() //nolint:errcheck
-		return err
+	if !PossibleSiteSource(rel) {
+		_, err = io.Copy(out, in)
+	} else {
+		digest := sha256.New()
+		_, err = io.Copy(io.MultiWriter(out, digest), in)
+		a.staticCopies = append(a.staticCopies, staticCopyKey(rel, digest.Sum(nil)))
 	}
-	return out.Close()
+	return errors.Join(err, out.Close())
 }
 
 // writeFile reuses identical data only in fresh desktop preview directories.

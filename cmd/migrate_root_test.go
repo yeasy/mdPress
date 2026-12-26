@@ -172,3 +172,41 @@ func TestMigrateGitSyncSpaceUsesDeclaredContentRoot(t *testing.T) {
 		t.Fatalf("post-migration layout: %+v, %v", cfg, err)
 	}
 }
+
+func TestMigrateLegacyContentRootPreservesBackups(t *testing.T) {
+	dir := t.TempDir()
+	const hint = "# Page\n\n{% hint style=\"info\" %}\nA note.\n{% endhint %}\n"
+	writeMigrateFixture(t, dir, map[string]string{
+		"book.json":   "{\"root\":\"./docs\",\"structure\":{\"summary\":\"toc.md\"}}",
+		"docs/toc.md": "* [Start](start.md)\n", "docs/start.md": hint, "other/chapter.md": hint,
+		"docs/start.md.bak": "earlier draft", "docs/start.md.bak.1": "another draft",
+	})
+	for _, dry := range []bool{true, false} {
+		out := captureStdout(t, func() {
+			if err := executeMigrate(dir, dry, true); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if strings.Contains(out, "chapter.md") || !strings.Contains(out, "start.md.bak.2") {
+			t.Errorf("dry=%t: expected a new backup for only the selected content root: %s", dry, out)
+		}
+		want := map[string]string{"other/chapter.md": hint, "docs/start.md.bak": "earlier draft", "docs/start.md.bak.1": "another draft"}
+		if dry {
+			want["docs/start.md"] = hint
+			if _, err := os.Stat(filepath.Join(dir, "docs/start.md.bak.2")); !os.IsNotExist(err) {
+				t.Error("dry run created a backup")
+			}
+		} else {
+			want["docs/start.md.bak.2"] = hint
+			page, err := os.ReadFile(filepath.Join(dir, "docs/start.md"))
+			if err != nil || !strings.Contains(string(page), "> [!NOTE]") {
+				t.Errorf("page was not migrated: %s, %v", page, err)
+			}
+		}
+		for path, body := range want {
+			if got, err := os.ReadFile(filepath.Join(dir, path)); err != nil || string(got) != body {
+				t.Errorf("dry=%t: %s = %s, %v", dry, path, got, err)
+			}
+		}
+	}
+}

@@ -238,7 +238,7 @@ func (l *summaryLayout) toSummary(doc *outlineSource, file string) string {
 // A gone entry links a folder when its link names no Markdown file.
 func (l *summaryLayout) isFolderLink(i int) bool {
 	if l.missing[i] {
-		return !isChapterMarkdown(l.links[i].File)
+		return !IsChapterMarkdown(l.links[i].File)
 	}
 	return l.links[i].File != l.entries[i].File
 }
@@ -382,7 +382,7 @@ func (l *summaryLayout) pairedEntry(renames []summaryRename, i int) bool {
 }
 
 func stem(name string) string {
-	if isChapterMarkdown(name) {
+	if IsChapterMarkdown(name) {
 		return strings.TrimSuffix(name, path.Ext(name))
 	}
 	return name

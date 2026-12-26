@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ncruces/go-sqlite3/driver"
@@ -155,7 +156,9 @@ func Index(ctx context.Context, folder string, markup MarkupExtractor) (*IndexRe
 		old, exists := previous[rel]
 		delete(previous, rel)
 		data, readErr := readDocument(root, rel, info)
-		digest := fmt.Sprintf("%x", sha256.Sum256(data))
+		// A refresh must resegment unchanged sources indexed before fence
+		// tracking and boundary terms were supported.
+		digest := fmt.Sprintf("v2:%x", sha256.Sum256(data))
 		if readErr == nil && exists && old.digest == digest && !old.partial {
 			report.Reused++
 			_, err := tx.ExecContext(ctx, "UPDATE documents SET size=?,mtime=? WHERE path=? AND (size!=? OR mtime!=?)", info.Size(), info.ModTime().UnixNano(), rel, info.Size(), info.ModTime().UnixNano())
@@ -325,6 +328,7 @@ func extract(ctx context.Context, rel string, data []byte, markup MarkupExtracto
 // Split long unbroken lines only between complete Unicode characters.
 func eachPassage(text string, visit func(heading, body string) error) error {
 	var heading string
+	var fences utils.FenceTracker
 	var b strings.Builder
 	flush := func() error {
 		if b.Len() == 0 {
@@ -339,11 +343,12 @@ func eachPassage(text string, visit func(heading, body string) error) error {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
+		// Preserve code as searchable text without letting comments become headings.
+		if level, title := fences.Heading(raw); level != 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-			heading = strings.TrimSpace(strings.TrimLeft(line, "#"))
+			heading = title
 			for i, n := 0, 0; i < len(heading); n++ {
 				if n == 160 {
 					heading = heading[:i]
@@ -363,12 +368,37 @@ func eachPassage(text string, visit func(heading, body string) error) error {
 		}
 		for _, r := range line {
 			if b.Len() >= 2400 || (b.Len() >= 2200 && (r == ' ' || r == '。' || r == '，')) {
-				if err := flush(); err != nil {
+				body, carry := splitPassage(b.String(), r)
+				if err := visit(heading, body); err != nil {
 					return err
 				}
+				b.Reset()
+				b.WriteString(carry)
 			}
 			b.WriteRune(r)
 		}
 	}
 	return flush()
+}
+
+// splitPassage follows Tokenize at the size limit. Ideographs form
+// overlapping pairs. Other letters and digits form complete words, so
+// defer the last word unless the entire passage is a single long token.
+func splitPassage(body string, next rune) (string, string) {
+	last, size := utf8.DecodeLastRuneInString(body)
+	if isIdeographic(last) && isIdeographic(next) {
+		return body, body[len(body)-size:]
+	}
+	inWord := func(r rune) bool { return !isIdeographic(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) }
+	if inWord(next) {
+		i := len(body)
+		for i > 0 {
+			r, width := utf8.DecodeLastRuneInString(body[:i])
+			if !inWord(r) {
+				return body[:i], body[i:]
+			}
+			i -= width
+		}
+	}
+	return body, ""
 }

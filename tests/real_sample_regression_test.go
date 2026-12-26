@@ -14,6 +14,16 @@ func TestRealSample_DockerPracticeHTMLBuild(t *testing.T) {
 	workDir := copyRealBook(t, "docker_practice")
 	output := filepath.Join(t.TempDir(), "docker.html")
 	buildFormatIn(t, workDir, "html", "--output", output, "--no-plugins")
+	// Recent editions publish Chinese at the root and English under en/.
+	// A file-shaped --output then names a tree, with one book per language.
+	if _, err := os.Stat(filepath.Join(workDir, "LANGS.md")); err == nil {
+		root := strings.TrimSuffix(output, ".html")
+		output = filepath.Join(root, "Docker-从入门到实践.html")
+		english := readTextFile(t, filepath.Join(root, "en", "Docker-Practice.html"))
+		if !strings.Contains(english, "Docker Practice") || strings.Contains(english, "Docker 简介") {
+			t.Fatal("expected the English edition in its own directory")
+		}
+	}
 	html := readTextFile(t, output)
 
 	if !strings.Contains(html, "Docker 简介") {

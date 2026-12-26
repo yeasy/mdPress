@@ -28,7 +28,7 @@ func startWatchedProject(t *testing.T, setup func(dir string)) (string, *atomic.
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go srv.watchFilesWithFsnotify(ctx)
+	srv.startWatching(ctx)
 
 	editUntilRebuild(t, srv, mdPath, &builds, 0)
 	waitBuildsSettled(t, &builds)

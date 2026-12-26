@@ -96,9 +96,12 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 
 	// Reuse the project note enumeration and the publishing AST rather than
 	// interpreting example links inside code or guessing raw line syntax.
-	noteConfig := config.DefaultConfig()
-	noteConfig.SetBaseDir(directory)
-	notes, partial := build.NewWikiLinkResolver(noteConfig, true).Notes()
+	notes, partial, movedWiki := build.NotesForMove(directory, cfg, func(file string) string {
+		if file == from {
+			return to
+		}
+		return file
+	})
 	files := make([]string, 1, len(notes)+2)
 	files[0] = from
 	for _, file := range notes {
@@ -109,7 +112,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 	if strings.EqualFold(path.Ext(outline), ".md") && !slices.Contains(files, outline) {
 		files = append(files, outline)
 	}
-	parser := markdown.NewParser(markdown.WithAllowHTML(true))
+	parser := markdown.NewParser(markdown.WithAllowHTML(true), markdown.WithWikiLinks())
 	const fileLimit, maximumFile, referenceLimit = 2_000, 2 << 20, 2_000
 	remaining := 32 << 20
 	result.Partial = partial
@@ -140,10 +143,23 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 				expected[i].Destination = replacement
 			}
 		}
-		if file != from && affected == len(result.References) {
+		updated, err := rewriteMoveReferences(data, result.References[affected:])
+		if err == nil {
+			updated, err = parser.RewriteWikiPaths(updated, func(line int, name string) (string, error) {
+				replacement, err := movedWiki(file, name)
+				if err == nil && replacement != name {
+					if len(result.References) == referenceLimit {
+						result.Partial = true
+						return name, nil
+					}
+					result.References = append(result.References, moveReference{File: file, Line: line, Before: name, After: replacement})
+				}
+				return replacement, err
+			})
+		}
+		if err == nil && file != from && affected == len(result.References) {
 			continue
 		}
-		updated, err := rewriteMoveReferences(data, result.References[affected:])
 		if err != nil || !slices.Equal(parser.MoveReferences(build.NormalizeLineEndings(updated)), expected) {
 			result.ApplyError = "some references could not be rewritten safely; edit them in the source before moving"
 			continue

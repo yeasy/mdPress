@@ -146,3 +146,60 @@ func TestLocalIndexCacheOptOut(t *testing.T) {
 		t.Fatalf("search created cache: %v", err)
 	}
 }
+
+func TestLocalPassageBoundariesAndFencedHeadings(t *testing.T) {
+	folder := newLibrary(t)
+	for i, name := range []string{"before.md", "at.md", "after.md"} {
+		saveSource(t, folder, name, []byte(strings.Repeat("文", 798+i)+"松鼠跑进了树林"))
+	}
+	saveSource(t, folder, "commands.md", []byte("# 示例命令\n\n~~~sh\n# samplecomment\n~~~\n\n````sh\n# anothercomment\n```\n# stillcode\n````\n\ndockerfile 配置。\n\n## 下一节\n\nterminal."))
+	for i := 0; i < 2; i++ {
+		report, err := Index(t.Context(), folder, nil)
+		if err != nil || report.Documents != 4 || (i == 1 && report.Reused != 4) {
+			t.Fatalf("build %d: %+v, %v", i, report, err)
+		}
+		hits, err := Search(folder, "松鼠", SearchOptions{})
+		if err != nil || len(hits) != 3 {
+			t.Fatalf("boundary hit missing or duplicated: %+v, %v", hits, err)
+		}
+		seen := map[string]bool{}
+		for _, hit := range hits {
+			if seen[hit.Artifact] || !strings.Contains(hit.Snippet, "松鼠") {
+				t.Errorf("bad boundary result: %+v", hit)
+			}
+			seen[hit.Artifact] = true
+		}
+		for term, heading := range map[string]string{"samplecomment": "示例命令", "stillcode": "示例命令", "dockerfile": "示例命令", "terminal": "下一节"} {
+			found, err := Search(folder, term, SearchOptions{})
+			if err != nil || len(found) != 1 || found[0].Heading != heading {
+				t.Fatalf("%s: %+v, %v", term, found, err)
+			}
+		}
+	}
+}
+
+func TestLocalIndexKeepsCompleteWordsAcrossPassages(t *testing.T) {
+	folder := newLibrary(t)
+	for i, name := range []string{"a.md", "b.md", "c.md", "d.md", "e.md"} {
+		saveSource(t, folder, name, []byte(strings.Repeat("文", 796+i)+"dockerfile\n\n"+strings.Repeat("文", 796+i)+"abc1234567"))
+	}
+	if _, err := Index(t.Context(), folder, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"dockerfile", "abc1234567"} {
+		if hits, err := Search(folder, word, SearchOptions{}); err != nil || len(hits) != 5 {
+			t.Fatalf("%s split across passages: %+v, %v", word, hits, err)
+		}
+	}
+}
+
+func TestPassageHeadingsAfterInlineAndIndentedCode(t *testing.T) {
+	const src = "# First\n\n```color```\n\n## Second\n\n- code\n\n    ```sh\n    # comment\n    ```\n\n#hashtag\n\nWindows"
+	var last string
+	if err := eachPassage(src, func(heading, text string) error {
+		last = heading
+		return nil
+	}); err != nil || last != "Second" {
+		t.Fatalf("expected Second, got %q (%v)", last, err)
+	}
+}

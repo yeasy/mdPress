@@ -581,6 +581,12 @@ var mimeTypesByExt = map[string]string{
 	".ico":  "image/x-icon",
 }
 
+// IsImageFilename recognizes local image sources without reading their contents.
+func IsImageFilename(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return mimeTypesByExt[ext] != "" || ext == ".jpeg" || ext == ".tif" || ext == ".avif" || ext == ".heic"
+}
+
 // getImageMIME returns a MIME type from the file extension.
 func getImageMIME(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
