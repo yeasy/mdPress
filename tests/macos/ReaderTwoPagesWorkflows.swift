@@ -304,6 +304,10 @@ struct ReaderTwoPagesWorkflows {
         }
         try await wait("the next section to open") { edits.activeSource != nil }
         try require(edits.activeSource == sections[1].source, "The next section is open: \(edits.activeSource ?? "nothing")")
+        // The section is known a moment before its passage has opened.
+        try await wait("the passage of the next section") {
+            (try? await javascript(view, "return !!window.__mdpressInlineSnapshot?.();")) as? Bool == true
+        }
         try require(await actions.finishInlineEditing() && saved.isEmpty, "Nothing was changed")
 
         var written: [String] = []
