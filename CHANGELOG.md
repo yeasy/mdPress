@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Text that another program changed fades in without a flash on a busy computer. It could show in full for one frame first.
+- On a touch screen, the button after a link stays on the line of its link. In a line the link filled to the end it stood at the start of the next one.
 
 ---
 

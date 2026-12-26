@@ -33,7 +33,9 @@ func TestFirstScreenKeepsItsPlaceOnTouch(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := newBrowser(t)
-	for _, width := range []int64{390, 600, 768, 820} {
+	// Where the lines end differs with the letters of a system: at some widths
+	// one ends right after a link.
+	for _, width := range []int64{390, 449, 495, 541, 600, 656, 702, 768, 820} {
 		var before, after, alone string
 		const place = `['links', 'after'].map(id => { const box = document.getElementById(id).getBoundingClientRect(); return Math.round(box.top) + '+' + Math.round(box.height); }).join()`
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900, chromedp.EmulateMobile, chromedp.EmulateTouch),
