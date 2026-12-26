@@ -53,6 +53,9 @@ func TestReadingWalk(t *testing.T) {
 		return []chromedp.Action[chromedp.Void]{
 			chromedp.EmulateViewport(width, 800), chromedp.Navigate(srv.URL + path),
 			waitUntil(`document.readyState === 'complete' && !!document.querySelector('.reader-bookmark')`),
+			// Where the font draws characters wider than 1em the page widens its
+			// column right before it is first drawn.
+			waitUntil(`(ruler => ruler.getBoundingClientRect().width > 48 * parseFloat(getComputedStyle(ruler).fontSize) + 0.5)(document.querySelector('.prose-ruler')) === !!document.documentElement.style.getPropertyValue('--reader-character')`),
 		}
 	}
 	const noRing = `(() => {

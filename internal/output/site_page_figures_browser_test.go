@@ -379,6 +379,7 @@ func TestTurnedPageStandsStill(t *testing.T) {
 			if (i && pages() === at && at.split(' / ')[0] === total) break;
 		}
 		if (pages().split('/ ')[1] !== total) return total + ' pages became ' + pages();
+		for (let i = 0; i < 100 && all.some(img => !img.naturalWidth); i++) await wait(50);
 		if (all.some(img => !img.naturalWidth)) return 'a picture never arrived';
 		const share = all.slice(0, 4).map(img => img.getBoundingClientRect().width);
 		if (share.some((width, i) => width > [wide * .75, wide, 300, wide * .6][i] + 1 || !width)) return 'pictures are ' + share + ' wide in a column of ' + wide;

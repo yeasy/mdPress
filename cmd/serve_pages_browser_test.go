@@ -276,8 +276,9 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 	quiet = true
 	root := t.TempDir()
 	var body strings.Builder
+	// The second one has many lines on both pages, whatever the fonts here.
 	for i := range 14 {
-		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", i%3+3))
+		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", []int{4, 7, 5}[i%3]))
 	}
 	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+body.String())
 	url := startBrowserPreview(t, root, true)
