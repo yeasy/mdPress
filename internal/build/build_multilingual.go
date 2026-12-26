@@ -166,6 +166,13 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		if err := overlay.ApplyLanguage(langCfg, lang.Dir, lang.PublishedAt()); err != nil {
 			return nil, err
 		}
+		// The language picker and a language published at the root can
+		// replace files outside the individual language's output folder.
+		if ContainsFormat(formats, "site") {
+			if err := checkSiteLocation(outputRoot, langCfg); err != nil {
+				return nil, err
+			}
+		}
 
 		// Every language lands in <root>/<path>/ under one output root, so
 		// the whole build is a single deployable tree whatever form --output
@@ -397,9 +404,13 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 			fmt.Fprintf(&b, "<p>%s</p>\n", title)
 		}
 		var downloads strings.Builder
-		for _, key := range []string{"html", "pdf", "epub"} {
+		for _, key := range []string{"html", "pdf", "typst", "epub"} {
 			if _, ok := summary.Outputs[key]; ok {
-				fmt.Fprintf(&downloads, "<li><a href=\"%s\">%s</a></li>\n", link(key), strings.ToUpper(key))
+				label := strings.ToUpper(key)
+				if key == "typst" {
+					label = "PDF (Typst)"
+				}
+				fmt.Fprintf(&downloads, "<li><a href=\"%s\">%s</a></li>\n", link(key), label)
 			}
 		}
 		if downloads.Len() > 0 {
@@ -408,25 +419,7 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 		b.WriteString("</section>\n")
 	}
 	b.WriteString("</main>\n</body>\n</html>\n")
-	tmpFile, err := os.CreateTemp(filepath.Dir(landingPath), "landing-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp landing page: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	if _, err := tmpFile.WriteString(b.String()); err != nil {
-		tmpFile.Close()    //nolint:errcheck
-		os.Remove(tmpPath) //nolint:errcheck
-		return fmt.Errorf("write landing page: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpPath) //nolint:errcheck
-		return fmt.Errorf("close temp landing page: %w", err)
-	}
-	if err := os.Rename(tmpPath, landingPath); err != nil {
-		os.Remove(tmpPath) //nolint:errcheck
-		return fmt.Errorf("install landing page: %w", err)
-	}
-	return nil
+	return utils.WriteFileAtomic(landingPath, []byte(b.String()), 0o644)
 }
 
 // landingTitle names the book in each of its languages.

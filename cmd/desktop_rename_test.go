@@ -114,12 +114,13 @@ func TestRenameChapterKeepsFilesNotNamedAfterTitle(t *testing.T) {
 func TestRenameChapterRefusesTakenOrUnsafeNames(t *testing.T) {
 	dir := t.TempDir()
 	original := map[string]string{
-		"SUMMARY.md": "* [a](a.md)\n* [b](b.md)\n",
-		"a.md":       "# A\n",
-		"b.md":       "# B\n",
+		"SUMMARY.md":   "* [a](a.md)\n* [b](b.md)\n",
+		"a.md":         "# A\n",
+		"b.md":         "# B\n",
+		"API/intro.md": "# Intro\n",
 	}
 	writeProject(t, dir, original)
-	for _, title := range []string{"b", "../x", ".hidden", "two\nlines", "  "} {
+	for _, title := range []string{"b", "../x", "API/CLI", "API/../CLI", ".hidden", "two\nlines", "  "} {
 		if _, err := runChapterRename(t, dir, "a.md", title); err == nil {
 			t.Errorf("accepted %q", title)
 		}
@@ -139,5 +140,80 @@ func TestRenameChapterNeedsSummary(t *testing.T) {
 	})
 	if _, err := runChapterRename(t, dir, "intro.md", "Start"); err == nil {
 		t.Fatal("renamed a chapter of a book.yaml outline")
+	}
+}
+
+func TestRenameChapterRewritesOnlyWikiTargets(t *testing.T) {
+	dir := t.TempDir()
+	const front = "---\r\ntitle: '[[Old]]'\r\n---\r\n# Intro\r\n\r\n"
+	const literal = "\x60[[Old]]\x60 and $[[Old]]$ and <!-- [[Old]] -->\r\n\r\n~~~md\r\n[[Old]]\r\n~~~\r\n"
+	writeProject(t, dir, map[string]string{
+		"SUMMARY.md": "* [Intro](README.md)\n* [Old](Old.md)\n",
+		"Old.md":     "# Old\n\n## Part\n\n[[#Part]] and [[Old#Part]]\n",
+		"README.md":  front + "$x$ [[Old]] and [[ Old#Part|old chapter ]] and [[./Old.md]] and [Old](Old.md)\r\n" + literal,
+	})
+	if _, err := runChapterRename(t, dir, "Old.md", "New"); err != nil {
+		t.Fatal(err)
+	}
+	want := front + "$x$ [[New]] and [[ New#Part|old chapter ]] and [[./New.md]] and [Old](New.md)\r\n" + literal
+	if got := readProjectFile(t, dir, "README.md"); got != want {
+		t.Fatalf("edited the wrong bytes: %q", got)
+	}
+	if got := readProjectFile(t, dir, "New.md"); got != "# Old\n\n## Part\n\n[[#Part]] and [[New#Part]]\n" {
+		t.Fatalf("self links: %q", got)
+	}
+}
+
+func TestRenameChapterDisambiguatesWikiLinks(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"SUMMARY.md":      "* [Intro](README.md)\n* [Old](chapters/Old.md)\n* [Other](other/New.md)\n",
+		"chapters/Old.md": "# Old\n", "other/New.md": "# Other\n",
+		"README.md": "# Intro\n\n[[Old|a]] and [[New|b]]\n",
+	})
+	if _, err := runChapterRename(t, dir, "chapters/Old.md", "New"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readProjectFile(t, dir, "README.md"); got != "# Intro\n\n[[./chapters/New|a]] and [[./other/New|b]]\n" {
+		t.Errorf("ambiguous destinations after rename: %q", got)
+	}
+}
+
+func TestRenameChapterFollowsBookWikiLinksInSourceOrder(t *testing.T) {
+	dir := t.TempDir()
+	const note = "# Intro\n\nA [^1].\n\n[^1]: [[Old]]\n\nFinally [[Old#Part|quoted]].\n"
+	const other = "# Independent example\n\n[[Old]]\n"
+	writeProject(t, dir, map[string]string{
+		"SUMMARY.md":         "* [Intro](README.md)\n* [Old](Old.md)\n",
+		"Old.md":             "# Old\n\n## Part\n",
+		"README.md":          note,
+		"images/Old.md":      "# Picture credits\n",
+		"examples/book.yaml": "book:\n  title: Example\n",
+		"examples/intro.md":  other,
+	})
+	if _, err := runChapterRename(t, dir, "Old.md", "New"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readProjectFile(t, dir, "README.md"); got != strings.ReplaceAll(note, "[[Old", "[[New") {
+		t.Fatalf("links in a published chapter: %q", got)
+	}
+	if got := readProjectFile(t, dir, "examples/intro.md"); got != other {
+		t.Fatalf("changed a separate book: %q", got)
+	}
+}
+
+func TestRenameChapterUsesWikiContentRoot(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"book.json":         `{"root":"./docs/"}`,
+		"docs/SUMMARY.md":   "* [Intro](README.md)\n* [Old](guide/Old.md)\n",
+		"docs/guide/Old.md": "# Old\n\n## Part\n",
+		"docs/README.md":    "[[Old]] [[guide/Old#Part|quoted]] [[./guide/Old]]\n",
+	})
+	if _, err := runChapterRename(t, dir, "docs/guide/Old.md", "New"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readProjectFile(t, dir, "docs/README.md"); got != "[[New]] [[guide/New#Part|quoted]] [[./guide/New]]\n" {
+		t.Fatal(got)
 	}
 }

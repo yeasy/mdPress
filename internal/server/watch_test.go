@@ -301,7 +301,7 @@ func TestWatchFsnotify_AtomicSwapDoesNotRetrigger(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go srv.watchFilesWithFsnotify(ctx)
+	srv.startWatching(ctx)
 
 	editUntilRebuild(t, srv, mdPath, &builds, 0)
 
@@ -337,7 +337,7 @@ func TestWatchFsnotify_IgnoresGeneratedOutputDirs(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go srv.watchFilesWithFsnotify(ctx)
+	srv.startWatching(ctx)
 
 	// Probe edit proves the watcher is active before asserting negatives.
 	editUntilRebuild(t, srv, mdPath, &builds, 0)
@@ -387,7 +387,7 @@ func TestWatchFsnotify_NewDirectoryIsWatched(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go srv.watchFilesWithFsnotify(ctx)
+	srv.startWatching(ctx)
 
 	editUntilRebuild(t, srv, mdPath, &builds, 0)
 
@@ -423,10 +423,8 @@ func TestWatchFilesPolling_TriggersRebuildOnChange(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go srv.watchFilesPolling(ctx)
+	srv.startPolling(ctx)
 
-	// Let the initial scan record baseline modification times, then edit.
-	time.Sleep(300 * time.Millisecond)
 	deadline := time.Now().Add(10 * time.Second)
 	for builds.Load() == 0 && time.Now().Before(deadline) {
 		content := fmt.Sprintf("# Chapter\n\nedit %d\n", time.Now().UnixNano())
@@ -534,7 +532,7 @@ func TestWatchFsnotify_DeletionTriggersRebuild(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go srv.watchFilesWithFsnotify(ctx)
+	srv.startWatching(ctx)
 
 	editUntilRebuild(t, srv, keepPath, &builds, 0)
 	waitBuildsSettled(t, &builds)

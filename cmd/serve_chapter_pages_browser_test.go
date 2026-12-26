@@ -54,7 +54,7 @@ func chapterBook(t *testing.T, ctx context.Context, folders bool) string {
 			t.Fatal(err)
 		}
 		writeTestFile(t, filepath.Join(root, name), "# "+title+"\n\n"+title+"-first words of a paragraph that goes on for a while, so that it takes up more than one line of the page.\n\n"+
-			"## Details\n\n"+title+"-second words with **strong text** and a [link](#details) inside.\n\n"+title+"-third words[^1] end it.\n\n[^1]: "+title+"-note text.\n")
+			"## Details\n\n"+title+"-second words with **strong text** and a [link](#details).\n\n"+title+"-third words[^1] end it.\n\n[^1]: "+title+"-note text.\n")
 	}
 	url := startBrowserPreview(t, root, true)
 	if err := chromedp.Do(ctx, openTwoPages(t, url+"/"+strings.TrimSuffix(names[1], ".md")+".html"),

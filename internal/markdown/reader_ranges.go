@@ -27,6 +27,20 @@ func appendReaderSourceShift(shifts []readerSourceShift, from, to, width int) []
 	return append(shifts, readerSourceShift{start, start + width, delta + width - (to - from)})
 }
 
+// originalPositions maps offsets past metadata and formula placeholders back to source bytes.
+func originalPositions(prefix int, shifts []readerSourceShift) func(int) (int, bool) {
+	return func(position int) (int, bool) {
+		i := sort.Search(len(shifts), func(i int) bool { return shifts[i].end > position })
+		if i < len(shifts) && shifts[i].start < position {
+			return 0, false
+		}
+		if i == 0 {
+			return prefix + position, true
+		}
+		return prefix + position - shifts[i-1].delta, true
+	}
+}
+
 // Map a rendered block to its original Markdown, including inline syntax.
 // Editable previews verify the revision and UTF-16 range against the file
 // before returning source text.
@@ -38,16 +52,7 @@ func markReaderEditRanges(document ast.Node, original, processed []byte, prefix 
 	raw := bytes.TrimPrefix(original, bom)
 	prefix -= len(original) - len(raw)
 	revision := sha256.Sum256(raw)
-	originalOffset := func(position int) (int, bool) {
-		i := sort.Search(len(shifts), func(i int) bool { return shifts[i].end > position })
-		if i < len(shifts) && shifts[i].start < position {
-			return 0, false
-		}
-		if i == 0 {
-			return prefix + position, true
-		}
-		return prefix + position - shifts[i-1].delta, true
-	}
+	originalOffset := originalPositions(prefix, shifts)
 
 	prev, offset, count := 0, 0, 0
 	type codeRange struct {

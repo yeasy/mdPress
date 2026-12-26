@@ -396,11 +396,10 @@ func TestBuildSiteChapterTree_WithData(t *testing.T) {
 }
 
 func TestBuildSiteChapterTree_SkippedChapter(t *testing.T) {
-	// Simulate a case where chapter B was skipped during processing.
+	// Simulate a case where empty parent B was skipped while its child C was rendered.
 	defs := []config.ChapterDef{
 		{Title: "A", File: "a.md"},
-		{Title: "B", File: "b.md"},
-		{Title: "C", File: "c.md"},
+		{Title: "B", File: "b.md", Sections: []config.ChapterDef{{Title: "C", File: "c.md"}}},
 	}
 	// Only chapters A and C were processed (B was skipped).
 	chapters := []renderer.ChapterHTML{

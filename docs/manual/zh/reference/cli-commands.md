@@ -32,6 +32,7 @@ mdpress build [source] [flags]
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
+- 站点不会覆盖书稿：输出目录就是书稿目录、包含书稿或位于章节目录中，或者里面有不是 mdPress 生成的 Markdown 文件和图片时，构建会在写入前停止。请使用单独的目录，例如 `_book`。
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
@@ -247,7 +248,7 @@ mdpress migrate [directory]
 mdpress migrate ./gitbook-project
 ```
 
-Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目可将 `book.json` 转换为 `book.yaml`。迁移命令转换 Markdown 中支持的 GitBook 标记，并为修改的文件保留 `.bak` 备份。加上 `--dry-run` 可先预览变更。
+Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目可将 `book.json` 转换为 `book.yaml`。迁移命令转换 Markdown 中支持的 GitBook 标记，并为修改的文件保留 `.bak` 备份；已有备份时依次存为 `.bak.1`、`.bak.2`。加上 `--dry-run` 可先预览变更。
 
 ## import
 

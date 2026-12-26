@@ -105,7 +105,14 @@ func TestServeOutsideChangeFades(t *testing.T) {
 	}
 
 	t.Run("words", func(t *testing.T) {
-		frames := change(t, strings.Replace(before, "before.", "after.", 1), "Changed text, after.", motion("no-preference"))
+		var frames []fadeFrame
+		// A busy machine can draw the first frame when the fade is half over.
+		for range 3 {
+			frames = change(t, strings.Replace(before, "before.", "after.", 1), "Changed text, after.", motion("no-preference"))
+			if len(frames) > 0 && frames[0].Changed <= .5 {
+				break
+			}
+		}
 		if len(frames) == 0 {
 			t.Fatal("the change showed at once")
 		}

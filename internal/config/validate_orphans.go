@@ -128,7 +128,7 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || !isChapterMarkdown(path) {
+		if !d.Type().IsRegular() || !IsChapterMarkdown(path) {
 			return nil
 		}
 		if isSideFileName(filepath.Base(path)) {
@@ -162,9 +162,4 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 
 	sort.Strings(orphans)
 	return orphans, nil
-}
-
-func isChapterMarkdown(path string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	return ext == ".md" || ext == ".markdown"
 }

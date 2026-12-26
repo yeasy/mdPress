@@ -103,7 +103,7 @@ func renameChapter(ctx context.Context, project string, cfg *config.BookConfig, 
 	}
 	for _, rename := range result.Renamed {
 		name := path.Base(rename.To)
-		if strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\:") || len(name) > 255 {
+		if strings.HasPrefix(name, ".") || strings.ContainsAny(title, "/\\:") || len(name) > 255 {
 			return nil, fmt.Errorf("“%s” can’t be used as a file name: it must not start with a dot or contain a slash, backslash or colon", title)
 		}
 		if !filepath.IsLocal(filepath.FromSlash(rename.To)) {
@@ -141,7 +141,7 @@ func renameChapter(ctx context.Context, project string, cfg *config.BookConfig, 
 	}
 	result.File = relocate(file)
 
-	changes, err := renameReferences(ctx, root, project, outline, relocate, len(result.Renamed) > 0)
+	changes, err := renameReferences(ctx, root, cfg, outline, relocate, len(result.Renamed) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +167,11 @@ func renameChapter(ctx context.Context, project string, cfg *config.BookConfig, 
 
 // renameReferences rewrites the relative links of the project's notes and
 // outline that point into renamed paths.
-func renameReferences(ctx context.Context, root *os.Root, project, outline string, relocate func(string) string, moves bool) ([]moveChange, error) {
+func renameReferences(ctx context.Context, root *os.Root, cfg *config.BookConfig, outline string, relocate func(string) string, moves bool) ([]moveChange, error) {
 	if !moves {
 		return nil, nil
 	}
-	noteConfig := config.DefaultConfig()
-	noteConfig.SetBaseDir(project)
-	notes, partial := build.NewWikiLinkResolver(noteConfig, true).Notes()
+	notes, partial, movedWiki := build.NotesForMove(root.Name(), cfg, relocate)
 	if partial {
 		return nil, errors.New("the project has too many files to update its links safely")
 	}
@@ -181,7 +179,7 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 	if !slices.Contains(files, outline) {
 		files = append(files, outline)
 	}
-	parser := markdown.NewParser(markdown.WithAllowHTML(true))
+	parser := markdown.NewParser(markdown.WithAllowHTML(true), markdown.WithWikiLinks())
 	const fileLimit, maximumFile = 2_000, 2 << 20
 	if len(files) > fileLimit {
 		return nil, errors.New("the project has too many files to update its links safely")
@@ -209,10 +207,13 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 				expected[i].Destination = replacement
 			}
 		}
-		if len(references) == 0 {
+		updated, err := rewriteMoveReferences(data, references)
+		if err == nil {
+			updated, err = parser.RewriteWikiPaths(updated, func(_ int, name string) (string, error) { return movedWiki(file, name) })
+		}
+		if err == nil && bytes.Equal(data, updated) {
 			continue
 		}
-		updated, err := rewriteMoveReferences(data, references)
 		if err != nil || !slices.Equal(parser.MoveReferences(build.NormalizeLineEndings(updated)), expected) {
 			return nil, fmt.Errorf("some links in %s couldn’t be updated safely; edit them before renaming", file)
 		}

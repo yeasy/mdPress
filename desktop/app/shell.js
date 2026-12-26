@@ -114,18 +114,24 @@
       '找不到原文件，内容已恢复为一篇新笔记。'));
   }
 
-  // Copy unsaved text to the recovery file shortly after typing pauses, and
-  // remove the copy as soon as the text is saved or discarded.
+  // Schedule from the first change and snapshot the latest text. Continuous
+  // typing must not postpone recovery, and undo can restore an unsaved draft.
   function keepDraft() {
-    clearTimeout(draftTimer);
     if (!dirty()) {
+      clearTimeout(draftTimer);
+      draftTimer = undefined;
       if (draftStored) api.draft(null).catch(() => {});
       draftStored = false;
-    } else if (editor.text() !== doc.saved) {
+    } else if (draftTimer === undefined) {
       draftTimer = setTimeout(() => {
+        draftTimer = undefined;
         if (!dirty()) return;
         draftStored = true;
-        api.draft({ path: doc.path, text: editor.text(), version: doc.version }).catch(() => {});
+        const active = doc;
+        api.draft({ path: doc.path, text: editor.text(), version: doc.version }).catch(() => {
+          if (doc === active && dirty()) notify(tr('Could not keep a recovery copy. Save your work now.',
+            '无法写入恢复副本，请立即保存。'), false, true);
+        });
       }, 700);
     }
   }

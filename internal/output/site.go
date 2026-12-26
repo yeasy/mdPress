@@ -341,7 +341,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.
 	if !g.readingShare && !g.ReadingFile && !g.SkipUnreferencedStatic {
-		if copied, err := copyStaticDir(g.BookRoot, outputDir); err != nil {
+		if copied, err := assets.copyStaticDir(g.BookRoot, outputDir); err != nil {
 			return err
 		} else if copied > 0 {
 			slog.Debug("copied static files into the site", slog.Int("files", copied))
@@ -1422,6 +1422,11 @@ func (g *SiteGenerator) generate404(assets *assetExtractor) error {
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return fmt.Errorf("failed to render 404.html: %w", err)
 	}
+	// An in-place build can leave earlier downloads beside the new site.
+	if err := preserveStaticCopies(assets.outputDir, "", &assets.staticCopies); err != nil {
+		return err
+	}
+	writeStaticCopies(&buf, assets.staticCopies)
 	if err := assets.writeFile(filepath.Join(assets.outputDir, "404.html"), []byte(buf.String())); err != nil {
 		return fmt.Errorf("failed to write 404.html: %w", err)
 	}

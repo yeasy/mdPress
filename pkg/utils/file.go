@@ -452,6 +452,7 @@ func ExtractTitle(r io.Reader) string {
 	scanner := bufio.NewScanner(r)
 	lineCount := 0
 	const maxLines = 50
+	var fences FenceTracker
 
 	for scanner.Scan() {
 		lineCount++
@@ -459,8 +460,7 @@ func ExtractTitle(r io.Reader) string {
 			break // Stop scanning after 50 lines for performance.
 		}
 
-		line := strings.TrimSpace(scanner.Text())
-		if title, ok := strings.CutPrefix(line, "# "); ok {
+		if level, title := fences.Heading(scanner.Text()); level == 1 && title != "" {
 			return PlainHeadingText(title)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -129,4 +130,71 @@ func TestServeEditorRequiresLocalPreview(t *testing.T) {
 			t.Fatalf("expected local source error, got %v", err)
 		}
 	})
+}
+
+const cleanEditorClose = "window.dispatchEvent(new Event('beforeunload', {cancelable:true}))"
+
+func TestServeWarnsOnlyForUnsavedInput(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "book.yaml"), "book: {title: Drafts}\nchapters: [entry.markdown]\n")
+	file := filepath.Join(root, "entry.markdown")
+	writeTestFile(t, file, "# Drafts\n\nSome text.\n")
+	address := startBrowserPreview(t, root, true)
+	ctx, cancel := context.WithTimeout(newServeBrowser(t), 30*time.Second)
+	defer cancel()
+
+	// Dispatch the same cancelable event for a clean tab, a keystroke before
+	// the first autosave and a write confirmed by the server.
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(address),
+		chromedp.WaitReady(chromedp.CSS(".mdpress-source-toggle")),
+		chromedp.Click(chromedp.CSS(".mdpress-source-toggle")),
+		chromedp.Poll[chromedp.Void]("document.activeElement.matches('.mdpress-chapter-source-input:read-write')"),
+		chromedp.Evaluate[chromedp.Void]("if (!"+cleanEditorClose+") throw Error('unmodified chapter blocked close')"),
+		browsertest.Keys("Keystroke"),
+		chromedp.Evaluate[chromedp.Void]("if ("+cleanEditorClose+") throw Error('unsaved chapter allowed close')"),
+		chromedp.Poll[chromedp.Void](cleanEditorClose),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || !strings.Contains(string(got), "Keystroke") {
+		t.Fatalf("chapter must be on disk before the warning clears: %q, %v", got, err)
+	}
+}
+
+func TestServeUndoAfterPassageAutosave(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "book.yaml"), "book: {title: Undo}\nchapters: [entry.md]\n")
+	file := filepath.Join(root, "entry.md")
+	writeTestFile(t, file, "# Undo\n\nSome text.\n")
+	address := startBrowserPreview(t, root, true)
+	ctx, cancel := context.WithTimeout(newServeBrowser(t), 30*time.Second)
+	defer cancel()
+	modifier := chromedp.ModifierCtrl
+	if runtime.GOOS == "darwin" {
+		modifier = chromedp.ModifierMeta
+	}
+	const paragraph = "p[data-mdpress-inline]"
+	if err := chromedp.Do(ctx, chromedp.Navigate(address), chromedp.WaitVisible(chromedp.CSS(paragraph))); err != nil {
+		t.Fatal(err)
+	}
+	// A canceled close snapshots the draft immediately. Exercise the same
+	// recovery copy as the draft timer without racing the next autosave.
+	const recovery = "Object.keys(sessionStorage).find(k=>k.startsWith('mdpress:edit-recovery:'))"
+	if err := chromedp.Do(ctx,
+		linkTextPoint(t, ctx, paragraph, 4).click(1, 0),
+		chromedp.Poll[chromedp.Void]("document.activeElement.matches('.cm-content')"),
+		browsertest.Keys("Hello"),
+		chromedp.Poll[chromedp.Void](cleanEditorClose),
+		browsertest.Keys("Other"),
+		chromedp.Evaluate[chromedp.Void]("if ("+cleanEditorClose+" || !"+recovery+") throw Error('missing passage recovery draft')"),
+		browsertest.Keys("z", modifier),
+		chromedp.Poll[chromedp.Void]("document.activeElement.textContent.includes('Hello') && !document.activeElement.textContent.includes('Other')"),
+		chromedp.Evaluate[chromedp.Void]("if (!"+cleanEditorClose+" || "+recovery+") throw Error('undo retained a stale passage draft')"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || !strings.Contains(string(got), "Hello") || strings.Contains(string(got), "Other") {
+		t.Fatalf("undo changed the saved passage: %q, %v", got, err)
+	}
 }

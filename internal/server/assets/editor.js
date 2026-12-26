@@ -104,6 +104,11 @@
       else sessionStorage.removeItem(key);
     } catch (_) { /* The in-memory copy survives section and chapter navigation. */ }
   }
+  function clearPassageRecovery(s, marker) {
+    // The chapter's recovery copy can belong to a different passage.
+    const key = recoveryKey(s);
+    if (readDraft(key)?.marker === marker) storeDraft(key, null);
+  }
   function remember(s, pendingWrite = false) {
     if (!s.file || !s.revision) return;
     const text = s.closedText ?? s.value();
@@ -112,7 +117,11 @@
     storeDraft(draftKey(s), value);
     // The range may be gone after a rebuild. Make its draft accessible from
     // the chapter editor without applying it to an unverified range.
-    if (s.block && (pendingWrite || s.conflict || deferredReload || s.wrote) && value) {
+    if (!s.block) return;
+    if (!value) {
+      // Undo can restore the saved text without another write to clear its draft.
+      if (!s.conflict) clearPassageRecovery(s, s.marker);
+    } else if (pendingWrite || s.conflict || deferredReload || s.wrote) {
       storeDraft(recoveryKey(s), {...value, marker:s.marker});
     }
   }
@@ -389,8 +398,7 @@
         s.original = text;
         s.wrote ||= data.changed;
         if (previousKey !== draftKey(s)) storeDraft(previousKey, null);
-        const recovery = recoveryKey(s);
-        if (readDraft(recovery)?.marker === previousMarker) storeDraft(recovery, null);
+        clearPassageRecovery(s, previousMarker);
         if (s === current || s.closedText !== undefined) remember(s);
         if (s === current && s.status.classList.contains('is-error')) status(s, '');
         return data;
@@ -2499,6 +2507,17 @@
   window.addEventListener('resize', reposition);
   window.visualViewport?.addEventListener('resize', reposition);
   document.addEventListener('editor-preview-reset', () => recoverPassages());
+  // sessionStorage follows a reload but is lost when the tab closes. Check
+  // the live text too: the draft timer and autosave may not have run yet.
+  window.addEventListener('beforeunload', event => {
+    if (current?.revision && current.value) remember(current, !!current.writing);
+    const typing = current?.selection?.replacement ||
+      pendingPassages.some(({field, select}) => field?.value || select?.replacement);
+    const changedTitle = titleEdit && titleEdit.field.textContent !== titleEdit.from;
+    if (!drafts.size && !typing && !changedTitle) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
   window.addEventListener('pagehide', () => {
     recoverPassages(current?.selection);
     if (current) remember(current, !!current.writing);

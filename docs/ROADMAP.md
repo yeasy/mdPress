@@ -112,6 +112,7 @@ v0.38.0  ███████████████████████�
 v0.38.1  █████████████████████████████████████████ released (2026-12-24)
 v0.39.0  █████████████████████████████████████████ released (2026-12-25)
 v0.40.0  █████████████████████████████████████████ released (2026-12-25)
+v0.41.0  █████████████████████████████████████████ released (2026-12-26)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1589,6 +1590,10 @@ Readers change the size of the text alone, with the keys that zoom a page: lines
 ## v0.40.0 — Closer to the page
 
 A click on a picture shows it as large as the window allows. Highlights and notes open at their passage. Callouts are titled in the book's language, drawn quietly and edited where they stand. Every book has an icon of its own in the browser tab, cut from its cover.
+
+## v0.41.0 — The book stays put
+
+A site can no longer be built over the manuscript, which could delete chapters. Text on the web is larger, pages hold still as they turn, and a blue frame appears only for the Tab key. Places far down a chapter are shown at once. Drafts and notes survive closed tabs and other windows, and imports keep the whole text.
 
 ## v1.0.0 - Stable Release
 

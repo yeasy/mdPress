@@ -2,10 +2,12 @@ package markdown
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"html"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -229,4 +231,57 @@ func wikiEmbedDiagnostics(document ast.Node, index *sourceIndex) []Diagnostic {
 		return ast.WalkContinue, nil
 	})
 	return diagnostics
+}
+
+// RewriteWikiPaths edits only the file portion of parsed note links. Brackets
+// in code, examples, metadata and labels stay byte-for-byte intact.
+func (p *Parser) RewriteWikiPaths(raw []byte, move func(line int, name string) (string, error)) ([]byte, error) {
+	if !bytes.Contains(raw, []byte("[[")) {
+		return raw, nil
+	}
+	body, _ := StripLeadingMetadata(raw)
+	var shifts []readerSourceShift
+	mathProc := newMathPreprocessor()
+	mathProc.onReplacement = func(from, to, width int) { shifts = appendReaderSourceShift(shifts, from, to, width) }
+	doc, _ := p.parseDocument(body, mathProc)
+	position := originalPositions(len(raw)-len(body), shifts)
+	index := newSourceIndex(raw)
+	// Goldmark moves footnotes to the end of the tree. Apply edits in
+	// source order even when another reference follows a footnote.
+	var links []*wikiLink
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if link, ok := n.(*wikiLink); entering && ok && !link.isLiteral() {
+			links = append(links, link)
+		}
+		return ast.WalkContinue, nil
+	})
+	slices.SortFunc(links, func(a, b *wikiLink) int { return cmp.Compare(a.offset, b.offset) })
+	var buf bytes.Buffer
+	last := 0
+	for _, link := range links {
+		name, _, _ := strings.Cut(link.destination, "#")
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		start, ok := position(link.offset + strings.Index(link.literal, name))
+		if !ok || start < last || start > len(raw) || !bytes.HasPrefix(raw[start:], []byte(name)) {
+			return nil, fmt.Errorf("cannot locate wiki link %q in source", link.literal)
+		}
+		line, _ := index.lineCol(start)
+		replacement, err := move(line, name)
+		if err != nil {
+			return nil, err
+		}
+		if replacement != name {
+			buf.Write(raw[last:start])
+			buf.WriteString(replacement)
+			last = start + len(name)
+		}
+	}
+	if last == 0 {
+		return raw, nil
+	}
+	buf.Write(raw[last:])
+	return buf.Bytes(), nil
 }

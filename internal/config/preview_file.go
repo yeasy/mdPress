@@ -10,14 +10,18 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
+// IsChapterMarkdown reports whether a source can be opened as a Markdown chapter.
+func IsChapterMarkdown(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".md" || ext == ".markdown"
+}
+
 // PreviewFile builds a read-only configuration for a single Markdown file.
 // Paths stay relative to the original folder so nested notes can use their
 // authored image and attachment references without moving any files.
 func PreviewFile(dir, relativeFile string) (*BookConfig, error) {
 	file := filepath.FromSlash(relativeFile)
-	switch strings.ToLower(filepath.Ext(file)) {
-	case ".md", ".markdown":
-	default:
+	if !IsChapterMarkdown(file) {
 		return nil, fmt.Errorf("expected a Markdown file: %q", relativeFile)
 	}
 	if !filepath.IsLocal(file) {

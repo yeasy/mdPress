@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Two pages that became one column in a narrow window come back at the words you were reading, also after the text size changed in between. They could open a page or two earlier.
+- In the Mac app, a word typed over a selection with an input method such as Pinyin is composed from its first letter on a busy Mac too. The letters could go into the text as they were.
+
+---
+
+## [0.41.0] - 2026-12-26
+
 ### Changed
 
 - Books previewed on this computer share how you like to read, whichever port each one is on: the theme, line spacing and the width of the sidebar now, as well as the text size and two pages. A book that is already open takes over a change when you come back to its tab or window, and stays at the words you were reading; while you are editing, it waits until you are done. `mdpress serve` renews the settings whenever a page is opened, so that they do not expire.
@@ -14,6 +23,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- **Building a site into the folder of the manuscript no longer deletes chapters.** After `mdpress build -f site,html -o <book folder>`, the next site build or preview replaced whole folders, and the chapters and pictures in them were gone. A site is now refused where it would overlap the book, before anything is written. The default folder `_book` was never affected. If you see "refusing to write a site" or "refusing to replace", choose another `--output`, such as `_book`.
 - Two pages stand still once they are turned to. A picture without a size of its own, such as `<img width="75%">`, was only fetched when its page came into view, and the whole chapter was then divided into pages again. Its place is now kept from the start, and the pictures of the next pages are fetched ahead. In two pages a picture also has the width you gave it, as it has when the page scrolls. Pages that scroll no longer jump at such pictures either.
 - The margin beside two pages no longer gets a blue frame when you click it and then press a key. With the Tab key, a small ring around the arrow shows where you are. The same goes for every link and button: only the Tab key brings up the ring. After a search from the keyboard, two pages no longer show a frame around the whole section.
 - On a phone, a page no longer slides sideways because of a long chapter title, a large `<img>` or a long formula in the text.
@@ -29,6 +39,15 @@ All notable changes to this project will be documented in this file. The format 
 - The single HTML file: the contents mark the chapter you went to, not the one before it. No frame appears around the text when you click it and press a key. A chapter far off is shown at once, with its title at the top. On a phone the book's title stays on one line.
 - `mdpress serve --edit`: a click between two lines of a paragraph opens it, where only a click on a character did. On a phone, a chapter title is no longer followed by an empty line.
 - Where scroll bars always show, as with a mouse, the text below a table no longer moves down a little when you click a cell to edit it.
+- Drafts are kept. In the Mac app, with automatic saving off, a draft survives closing the book and restoring an earlier version, and text changed in another app or tab shows up when you switch between the page and its source. In the browser, closing a tab before an edit is saved now asks first. The cross-platform desktop app keeps a copy while you type without a pause, and after you undo.
+- Notes no longer cross over or overwrite each other. Two books previewed at the same address with the same title keep their own notes and recent pages. When a note was changed in another tab, the newer text is shown before you edit it. Highlighting a passage that already has a note adds no second entry.
+- `mdpress migrate` changes only the folder that the GitBook project names, and never overwrites an earlier backup: the next one is `<name>.md.bak.1`, and so on.
+- Imports keep the whole text. An EPUB chapter whose file name contains "cover" is no longer skipped. From HTML, all sections, table rows and cells that span rows are kept, and lists that count down stay that way. In a PDF, a hyphen at the end of a line stays.
+- Images and chapters with `&` in their names, `<IMG SRC=…>` in any spelling, and the chapters below an empty parent are published. `mdpress validate` judges images as the build does. A generated glossary no longer takes the file name of the book, and the front page of a book in several languages can be read by the web server and links to PDFs made with Typst.
+- Renaming or moving a chapter also updates `[[…]]` links, with their headings and labels. A slash in the new title is refused instead of moving the file. Chapters ending in `.markdown` can be edited in the preview.
+- The knowledge base finds words that fall where a long note is divided, and no longer takes a comment in a code block for a heading.
+- A search in quotation marks goes to the passage and marks it. In two pages, a match at the end of a line and a passage opened from **My notes** come into view. **My notes** also opens beside a chapter without headings. Long formulas are measured again when the text size changes.
+- The single HTML file: on a phone, the first tap on ☰ opens the contents, and the last chapter is marked when it is too short to reach the top.
 
 ---
 
@@ -2570,7 +2589,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/yeasy/mdpress/compare/v0.38.0...v0.38.1

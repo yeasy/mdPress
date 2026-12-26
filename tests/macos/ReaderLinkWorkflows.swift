@@ -238,8 +238,13 @@ struct ReaderLinkWorkflows {
                 window.sendEvent(try key("i", 34, in: window))
             }
             let word = pause == nil ? "n" : "ni"
-            try await wait("the input method to compose \(word)") {
-                (try? await javascript(view, "return window.__composed.at(-1);")) as? String == word
+            do {
+                try await wait("the input method to compose \(word)", for: .seconds(10)) {
+                    (try? await javascript(view, "return window.__composed.at(-1);")) as? String == word
+                }
+            } catch {
+                let page = try? await javascript(view, "return JSON.stringify([window.__composed, document.querySelector('.cm-content')?.textContent, document.activeElement.className]);")
+                throw Failure("\(error), \(pause ?? -1) ms after n: typed \(StandInInputMethod.typed), page \(page ?? "gone")")
             }
             let text = try await javascript(view, "return document.querySelector('.cm-content')?.textContent;") as? String
             try require(StandInInputMethod.typed == word && text == "Intervening \(word) 2.",
