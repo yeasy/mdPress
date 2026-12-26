@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- A click in the margins, below the text or in the header ends an edit in the preview, as a click between passages does. The edit stayed open there, so a new callout kept its Markdown and the pages their old layout until something else ended it, and then all of it changed at once.
+- The preview refreshes in a pause of an edit instead of waiting for its end. A paragraph that becomes a callout, a quote or a list looks like one after about a second, and text changed in another program shows up around the open passage. The caret stays where it is.
+- An input method such as Pinyin no longer misses the first key after a passage opens, a selection is typed over or the page refreshes. The focus left the text for a moment there, so the first letter could be typed as it is.
+- `>`, `-`, `1.` or `#` typed at the start of a paragraph in the page stays in sight until the page shows a quote, a list or a heading. It was hidden at once, as if the key had not been taken.
+- Text selected in the page stays selected when the preview refreshes, and what is typed next replaces it. The selection was dropped, and the keys went nowhere.
+- Return right after `> [!NOTE]` in the page starts the text of the callout on the next line, also in a callout written below another paragraph. It left an empty paragraph in the callout, or ended it.
+
 ---
 
 ## [0.41.2] - 2026-12-26

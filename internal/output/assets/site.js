@@ -1740,19 +1740,37 @@
     return true;
   }
 
+  // around is the passage being edited, when the editor lets the page change
+  // around it (see refreshAround in editor.js). Answers whether it did.
   var rebuild = 0;
-  window.__mdpressLiveReload = async function() {
+  window.__mdpressLiveReload = async function(around) {
     var revision = ++rebuild;
     while (pendingNavigation) await pendingNavigation.finished;
-    if (revision !== rebuild || editorDefersReload()) return;
+    if (revision !== rebuild || !around && editorDefersReload()) return false;
     var prior = shownPayload;
     pageCache.clear();
     pageRequests.clear();
     var targetURL = new URL(window.location.href);
+    var lifted = false;
     try {
       var payload = await fetchPagePayload(targetURL, undefined, true);
-      if (revision !== rebuild || editorDefersReload()) return;
-      if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
+      if (around) {
+        var change = await around.find(prior.contentHTML, payload.contentHTML);
+        if (!change || revision !== rebuild || pendingNavigation || location.pathname !== targetURL.pathname || !around.ready()) return false;
+        if (change === 'own') {
+          // Only the words being written are new. They are on the page, which
+          // was laid out for them as they were typed.
+          if (payload.menu) replaceMenu(payload.menu);
+          document.dispatchEvent(new Event('reader-book-rebuild'));
+          refreshSections();
+          return true;
+        }
+        lifted = true;
+        around.lift();
+      } else {
+        if (revision !== rebuild || editorDefersReload()) return false;
+        if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
+      }
       pageCache.set(pageKey(location), payload);
       var savedScroll = readingTop();
       if (payload.menu) replaceMenu(payload.menu);
@@ -1765,7 +1783,8 @@
       if (unchanged && prior.title === payload.title && prior.breadcrumbHTML === payload.breadcrumbHTML &&
           !mainContent.querySelector(media + ', [data-mdpress-touched], .mdpress-inline-edit')) {
         refreshSections();
-        return;
+        if (around) around.put();
+        return true;
       }
       // Media keep their address when their file changes in place, so an
       // unchanged page still loads its media again.
@@ -1786,11 +1805,14 @@
       } else {
         window.scrollTo({ top: savedScroll, behavior: 'instant' });
       }
+      if (around) around.put();
+      return true;
     } catch (err) {
+      if (around && !lifted) return false;
       // A server that has just stopped has no page to reload. Keep this one:
       // it is refreshed on reconnecting.
       var reachable = await fetch(location.href, { method: 'HEAD' }).then(function() { return true; }, function() { return false; });
-      if (!reachable || revision !== rebuild || editorDefersReload()) return;
+      if (!reachable || revision !== rebuild || editorDefersReload()) return false;
       if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
       document.dispatchEvent(new Event('editor-preview-reset'));
       location.reload();

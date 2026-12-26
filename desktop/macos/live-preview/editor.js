@@ -1,12 +1,12 @@
 import { formatMarkdown } from "./format.js";
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQuery, selectMatches, setSearchQuery } from "@codemirror/search";
 import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
-import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
+import { blocksOf, interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
 import { alertMarks, alertMarksBelow } from "./alerts.js";
 import { markFences, readPage } from "./page.js";
 import passageStyle from "./passage.css";
@@ -1016,22 +1016,31 @@ const listKeys = [
 // joins them again. The text of an alert that stands on its marker's line
 // moves below it first: with something below, that line is the title.
 const quotePrefix = /^(?:[ \t]*>)+[ \t]?/;
+// The first line of the quote or paragraph with the caret. One written after
+// another paragraph shares the passage with it until the page is built.
+function blockTop(state) {
+  let line = state.doc.lineAt(state.selection.main.head);
+  while (line.number > 1 && state.doc.line(line.number - 1).text.trim()) line = state.doc.line(line.number - 1);
+  return line;
+}
 const quotedBreak = insert => view => {
   const { state } = view;
   const { doc, selection: { main } } = state;
-  const line = doc.lineAt(main.head);
+  const line = doc.lineAt(main.head), top = blockTop(state);
   // A line without a mark goes on with the quote above it, unless it is blank.
   let marks = line;
-  while (marks.number > 1 && marks.text.trim() && !quotePrefix.test(marks.text)) marks = doc.line(marks.number - 1);
+  while (marks.number > top.number && marks.text.trim() && !quotePrefix.test(marks.text)) marks = doc.line(marks.number - 1);
   const prefix = quotePrefix.exec(marks.text)?.[0] ?? "";
-  if (main.empty && line.number > 1 && !line.text.replace(quotePrefix, "").trim()) return true;
-  const text = insert(prefix);
+  if (main.empty && line.number > top.number && !line.text.replace(quotePrefix, "").trim()) return true;
+  const marker = alertMarks.exec(top.text)?.[0].length, marked = marker && top.from + marker;
+  // Right after the marker comes the first line of the text, not a new paragraph.
+  const first = main.empty && main.head === marked;
+  const text = !first ? insert(prefix) : marked < top.to ? "" : "\n" + prefix;
   const changes = [{ from: main.from, to: main.to, insert: text }];
-  const marked = alertMarks.exec(doc.line(1).text)?.[0].length;
   let caret = main.from + text.length;
-  if (marked && marked < doc.line(1).length && main.from >= marked) {
-    const below = "\n" + quotePrefix.exec(doc.line(1).text)[0];
-    const end = doc.line(1).text.slice(0, marked).trimEnd().length;
+  if (marked && marked < top.to && main.from >= marked) {
+    const below = "\n" + quotePrefix.exec(top.text)[0];
+    const end = top.from + top.text.slice(0, marker).trimEnd().length;
     changes.unshift({ from: end, to: marked, insert: below });
     caret += below.length - (marked - end);
   }
@@ -1047,12 +1056,12 @@ const quoteKeys = [
       const line = doc.lineAt(main.head);
       const prefix = quotePrefix.exec(line.text)?.[0];
       if (!main.empty || !prefix) return false;
-      const marks = alertMarksBelow.exec(doc.toString())?.[0].length ?? 0;
-      if (main.head === marks) return true;
+      const top = blockTop(view.state), marks = alertMarksBelow.exec(doc.sliceString(top.from))?.[0].length ?? 0;
+      if (main.head === top.from + marks) return true;
       if (main.head !== line.from + prefix.length) return false;
       let above = line.number - 1;
-      while (above && !doc.line(above).text.replace(quotePrefix, "").trim()) above--;
-      if (above) {
+      while (above >= top.number && !doc.line(above).text.replace(quotePrefix, "").trim()) above--;
+      if (above >= top.number) {
         const end = doc.line(above);
         const from = end.from + end.text.replace(/\\$/, "").length;
         view.dispatch({ changes: { from, to: main.head }, selection: { anchor: from }, scrollIntoView: true, userEvent: "delete.backward" });
@@ -1062,13 +1071,26 @@ const quoteKeys = [
   },
 ];
 
+// A paragraph becomes a quote or an alert once its marks are typed, and the
+// keys do in it what they do there.
+const quoted = view => quotePrefix.test(blockTop(view.state).text);
+const paragraphKeys = [
+  {
+    key: "Enter",
+    run: view => (quoted(view) ? quoteKeys[0].run : breakParagraph)(view),
+    shift: view => (quoted(view) ? quoteKeys[0].shift : breakLine)(view),
+  },
+  { key: "Backspace", run: view => quoted(view) && quoteKeys[1].run(view) },
+];
+
 // kind is "cell" for the text of one table cell, and "source" for Markdown to
-// show as it is written. Their table keeps the history of both.
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, onChange, onKeyDown }) {
+// show as it is written. Their table keeps the history of both. resume is the
+// snapshot of an editor of this Markdown that this one goes on from.
+function createPassageEditor(parent, markdownSource, { resume, caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, onChange, onKeyDown }) {
   const inList = !kind && listItemSource.test(markdownSource);
   const inQuote = !kind && compactSoftBreaks && quotePrefix.test(markdownSource) &&
     !listItemSource.test(markdownSource.replace(quotePrefix, ""));
-  const returns = inQuote ? quoteKeys[0].run : paragraphBreaks ? breakParagraph : inList && insertNewlineContinueMarkup;
+  const returns = inQuote ? quoteKeys[0].run : paragraphBreaks ? paragraphKeys[0].run : inList && insertNewlineContinueMarkup;
   if (!document.getElementById("mdpress-passage-style")) {
     const style = document.createElement("style");
     style.id = "mdpress-passage-style";
@@ -1082,12 +1104,13 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
-      selection: { anchor: caret },
+      selection: resume?.selection ?? { anchor: caret },
       extensions: [
-        interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
+        interactionState.init(() => ({ focused: resume?.focused ?? (!select && !hit), dragging: false, composing: false })),
+        resume?.history ? historyField.init(() => resume.history) : [],
         compositionHistory,
         markdown({ extensions: kind === "cell" ? cellExtensions : markdownExtensions, addKeymap: false }),
-        kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page, kind),
+        kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page, kind, !kind && blocksOf(markdownSource, parent)),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
@@ -1135,7 +1158,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             onChange(update);
           }
         }),
-        keymap.of([...(inQuote ? quoteKeys : paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
+        keymap.of([...(inQuote ? quoteKeys : paragraphBreaks ? paragraphKeys : []),
           ...(inList ? listKeys : []), ...dividedKeys,
           ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
@@ -1177,6 +1200,21 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     matched,
     value: () => view.state.doc.toString(),
     composing: () => composing(view),
+    // What an editor of a part of this Markdown needs to go on from here.
+    // Undoing in a part what was done to the whole would put words in it that
+    // stood outside it, so only an editor of the whole keeps the history. The
+    // focus counts in a window behind others too.
+    snapshot: (from, to) => {
+      const { doc, selection } = view.state;
+      const place = at => Math.max(0, Math.min(to, at) - from);
+      return {
+        selection: EditorSelection.single(place(selection.main.anchor), place(selection.main.head)),
+        history: from === 0 && to === doc.length ? view.state.field(historyField) : null,
+        focused: view.root.activeElement === view.contentDOM,
+      };
+    },
+    caret: () => view.state.selection.main.head,
+    caretTop: () => view.coordsAtPos(view.state.selection.main.head)?.top,
     focus: () => view.focus(),
     // Keys typed before the passage opened arrive here as text. A Return
     // among them still means what Return means in this passage.

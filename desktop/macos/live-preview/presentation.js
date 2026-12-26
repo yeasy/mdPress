@@ -2,7 +2,7 @@ import { Annotation, EditorSelection, Facet, MapMode, Prec, StateEffect, StateFi
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
-import { alertIcon, alertLabel, alertMarksBelow, alertOf, textLanguage } from "./alerts.js";
+import { alertIcon, alertLabel, alertMarks, alertMarksBelow, alertOf, textLanguage } from "./alerts.js";
 import { FenceLabel, fenceLanguage, noteDefinition, pageColors, pageShows, shownIn } from "./page.js";
 
 export const interaction = StateEffect.define();
@@ -17,6 +17,19 @@ export const interactionState = StateField.define({
 });
 
 const passage = Facet.define({ combine: values => values[0] ?? false });
+
+// The kinds of blocks the page shows a passage as.
+const allBlocks = { quote: true, alert: true, list: true, heading: true };
+const pageBlocks = Facet.define({ combine: values => values[0] ?? allBlocks });
+const listMark = "[ \\t]*(?:[-*+]|\\d{1,9}[.)])[ \\t]";
+export function blocksOf(markdown, element) {
+  return {
+    quote: !!element.closest("blockquote, .alert") || new RegExp(`^(?:${listMark})*[ \\t]*>`, "m").test(markdown),
+    alert: !!element.closest(".alert") || alertMarks.test(markdown),
+    list: !!element.closest("li") || new RegExp(`^[ \\t>]*${listMark}`, "m").test(markdown),
+    heading: !!element.closest("h1, h2, h3, h4, h5, h6") || /^[ \t>]*#{1,6}(?:[ \t]|$)/m.test(markdown),
+  };
+}
 
 // Whether the caret of a passage is where a click put it, the click that opened
 // the passage included. That one is not a pointer event to CodeMirror, which
@@ -749,6 +762,10 @@ function presentation(state, patch) {
   // A passage opened on a list item, as opposed to a selection that happens
   // to run across a list, whose text must keep matching the page's.
   const listPassage = inPassage && /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/.test(doc.line(1).text);
+  // A mark that has just made a quote, a list or a heading of a paragraph stays
+  // in sight until the page shows one. Hidden at once, it looks as if the key
+  // had not been taken.
+  const blocks = state.facet(pageBlocks);
   // Short marks such as ** open when the caret touches them, so a caret just
   // past the closing mark still shows which side of it the next letter lands.
   const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
@@ -911,7 +928,7 @@ function presentation(state, patch) {
         const closing = marks.length > 1 ? marks.at(-1).from : line.to;
         const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
         const opening = /^[ \t]*#+[ \t]*/.exec(line.text)?.[0].length;
-        if (isActive(from, to) && (!inPassage || !opening || atMark(line.from, line.from + opening - 1))) {
+        if (!blocks.heading || isActive(from, to) && (!inPassage || !opening || atMark(line.from, line.from + opening - 1))) {
           // Open syntax reads as a quiet aside to the heading it marks.
           for (const header of marks) mark(header.from, header.to, "md-syntax");
           if (identifier) mark(closing - identifier[0].length, closing, "md-syntax");
@@ -995,7 +1012,8 @@ function presentation(state, patch) {
           decorations.push(Decoration.line({ class: "md-quote" }).range(doc.lineAt(from).from));
         }
         if (inPassage) {
-          if (!atCaret(from, to)) {
+          if (!(name === "QuoteMark" ? blocks.quote : blocks.list)) mark(from, to, "md-syntax");
+          else if (!atCaret(from, to)) {
             // The page draws the marker of the item the passage opened on.
             // Items added below it have only the editor to draw theirs.
             const space = /^[ \t]*/.exec(doc.sliceString(to, doc.lineAt(to).to))[0];
@@ -1040,7 +1058,7 @@ function presentation(state, patch) {
     }
     const marks = alertMarksBelow.exec(doc.sliceString(0, Math.min(doc.length, 300)))?.[0].length;
     if (marks) {
-      if (lines.length && state.selection.ranges.some(range => range.from < marks)) mark(0, marks, "md-syntax");
+      if (!blocks.alert || lines.length && state.selection.ranges.some(range => range.from < marks)) mark(0, marks, "md-syntax");
       else hide(0, marks);
     }
     if (shows.number) decorations.push(Decoration.widget({ widget: shows.number, side: -1 }).range(0));
@@ -1176,8 +1194,9 @@ const passageMarkers = EditorView.baseTheme({
   },
 });
 
-// page has what the page shows beside the Markdown, from readPage.
-export const passagePresentation = (compactSoftBreaks, lines, breaks, page, kind) =>
-  [pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(kind ?? true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
+// page has what the page shows beside the Markdown, from readPage, and blocks
+// what it shows the Markdown as.
+export const passagePresentation = (compactSoftBreaks, lines, breaks, page, kind, blocks) =>
+  [blocks ? pageBlocks.of(blocks) : [], pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(kind ?? true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
     Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines, compactSoftBreaks))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

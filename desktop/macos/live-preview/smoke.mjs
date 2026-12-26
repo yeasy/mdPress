@@ -148,6 +148,7 @@ async function testWebKit() {
     await testOutline(page);
     await testImageInsertion(browser);
     await testFormatting(browser);
+    await testNewBlockMarks(browser);
     await testEditorZoom(browser);
     await testLayout(browser);
     await testSplitViewport(browser);
@@ -1228,6 +1229,32 @@ async function testOutsideChange(browser) {
   assert.equal(await page.evaluate(() => fading.length), 0);
   await page.close();
   console.log("WebKit outside change checks passed.");
+}
+
+// A mark typed at the start of a passage stays in sight until the page shows
+// the block it makes. One that made the block the page shows is folded.
+async function testNewBlockMarks(browser) {
+  const page = await startPage(browser, "正文");
+  const shown = (tag, markdown, caret, typed) => page.evaluate(([tag, markdown, caret, typed]) => {
+    const block = document.body.appendChild(document.createElement(tag));
+    const parent = block.appendChild(document.createElement("p"));
+    const passage = window.__mdpressCreatePassageEditor(parent, markdown, {
+      caret, label: "Passage", compactSoftBreaks: true, paragraphBreaks: tag === "div", onChange() {}, onKeyDown: () => false,
+    });
+    passage.focus();
+    passage.insertText(typed);
+    const text = passage.element.innerText;
+    passage.destroy();
+    block.remove();
+    return text;
+  }, [tag, markdown, caret, typed]);
+  for (const typed of [">", "> ", "- ", "1. ", "# ", "> [!NOTE] "]) {
+    assert.equal(await shown("div", "段落", 0, typed), typed + "段落");
+  }
+  assert.equal(await shown("blockquote", "> 段落", 2, "[!NOTE] "), "[!NOTE] 段落");
+  assert.equal(await shown("blockquote", "> 段落", 4, "字"), "段落字");
+  await page.close();
+  console.log("WebKit new block mark checks passed.");
 }
 
 testCells();

@@ -694,8 +694,10 @@
     var to = Math.floor(pageAt(caret) / 2);
     if (to !== spread && to >= 0 && to < count) go(to);
   }
-  // Where the text cursor of the open passage is.
+  // Where the text cursor of the open passage is. Without the focus there is
+  // none to follow: the reader pressed elsewhere, such as to turn the page.
   function caretBox() {
+    if (!document.activeElement || !document.activeElement.closest(editing)) return null;
     var selection = getSelection(), node = selection.focusNode;
     var el = node && (node.nodeType === 1 ? node : node.parentElement);
     if (!el || !content.contains(el) || !el.closest(editing)) return null;

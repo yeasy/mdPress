@@ -432,3 +432,79 @@ func TestServeEditLongCodeInOneColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A click on the space around the text ends an edit as one between the
+// passages does. The page then shows what was written, instead of keeping the
+// layout of the edit until something else ends it.
+func TestServeClickAroundTheTextEndsEdit(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	long := strings.Repeat("Words of a paragraph that goes on for a while, so that it takes up more than one line.\n\n", 60)
+	names := []string{"Margin", "Turn", "Header", "Column"}
+	var body strings.Builder
+	for _, name := range append(names, "Drag") {
+		body.WriteString(name + "-word begins this paragraph.\n\n")
+	}
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Manual\n\n"+body.String()+long)
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url), chromedp.Evaluate[chromedp.Void](chapterSetup)); err != nil {
+		t.Fatal(err)
+	}
+	const spread = `document.querySelector('.page-folio').textContent`
+	for _, name := range names {
+		at := ""
+		switch name {
+		case "Margin": // below the text of the pages
+			at = `(() => { const box = document.querySelector('#mdpress-leaves').getBoundingClientRect(); return [box.left + 80, (box.bottom + innerHeight) / 2]; })()`
+		case "Turn": // the margin beside them turns the pages
+			at = `(() => { const box = document.querySelector('.page-turn[data-turn="1"]').getBoundingClientRect(); return [box.right - 8, box.top + box.height / 2]; })()`
+		case "Header":
+			at = `(() => { const box = document.querySelector('.page-header').getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()`
+		case "Column": // beside the text in one column
+			eval[chromedp.Void](t, ctx, `window.__setPages(false)`)
+			waitFor(t, ctx, "show one column", `!document.documentElement.classList.contains('two-pages')`)
+			at = `(() => { const box = document.querySelector('.main').getBoundingClientRect(); return [box.right - 30, innerHeight / 2]; })()`
+		}
+		clickWord(t, ctx, name+"-word")
+		waitFor(t, ctx, "open the passage "+name, passageOpen)
+		if err := chromedp.Do(ctx, browsertest.Keys(name[:1]+"ZQZ"), pollSavedMarkdown("index.html", name[:1]+"ZQZ", false, 8*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		before := eval[string](t, ctx, spread)
+		point := eval[[2]float64](t, ctx, at)
+		if err := chromedp.Do(ctx, chromedp.MouseClickXY(point[0], point[1])); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, ctx, "end the edit of "+name, passageClosed)
+		if err := chromedp.Do(ctx, chromedp.Sleep(900*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		if name != "Column" {
+			if after := eval[string](t, ctx, spread); (after != before) != (name == "Turn") {
+				t.Errorf("%s: the pages went from %s to %s", name, before, after)
+			}
+		}
+		if name == "Turn" {
+			eval[chromedp.Void](t, ctx, `mdpress.pages.turn(-1)`)
+		}
+	}
+
+	// A drag that begins in the passage and ends there selects.
+	eval[chromedp.Void](t, ctx, `window.__setPages(true)`)
+	waitFor(t, ctx, "show two pages", twoPagesReady)
+	clickWord(t, ctx, "Drag-word")
+	waitFor(t, ctx, "open the passage again", passageOpen)
+	from := eval[[2]float64](t, ctx, `(() => { const box = document.querySelector('.mdpress-inline-edit').getBoundingClientRect(); return [box.left + 40, box.top + 12]; })()`)
+	to := [2]float64{eval[float64](t, ctx, `document.querySelector('#mdpress-leaves').getBoundingClientRect().left - 12`), from[1]}
+	if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MousePressed, from[0], from[1], chromedp.ButtonLeft, chromedp.ClickCount(1)),
+		chromedp.MouseEvent(chromedp.MouseMoved, to[0], to[1], chromedp.ButtonLeft),
+		chromedp.MouseEvent(chromedp.MouseReleased, to[0], to[1], chromedp.ButtonLeft, chromedp.ClickCount(1)),
+		chromedp.Sleep(700*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if eval[bool](t, ctx, passageClosed) {
+		t.Error("a drag out of the passage ended the edit")
+	}
+}

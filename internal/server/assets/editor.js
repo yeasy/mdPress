@@ -51,9 +51,11 @@
   const pendingPassages = [];
   const pendingKey = 'mdpress:unsaved:' + document.querySelector('[data-mdpress-project]')?.dataset.mdpressProject;
   let deferredReload = false;
+  let reloads = 0; // How many rebuilds have been put off or made since the page opened.
   let selectionInput = null;
   let selectionBackdrop = null;
   let selectionPointer = null;
+  let pressedAround = false; // Whether that press was outside the text of the pages.
   let passageDrag = null;
   let touchSelection = false;
   let restoredSelection = null;
@@ -201,7 +203,7 @@
       if (keepPassage && s.inPlace) kept.add(s);
       else if (keepPassage) settled = s;
       else restoreBlock(s);
-      if (restoreFocus && !keepPassage && s.block.isConnected) focusBlock(s.block);
+      if (restoreFocus && !keepPassage && !s.left && s.block.isConnected) focusBlock(s.block);
     } else if (s.chapter) {
       article.classList.remove('mdpress-source-mode');
       setChapterToggle(false);
@@ -220,7 +222,7 @@
     }
     if (deferredReload && restoreFocus && !selectionInput?.composing) {
       deferredReload = false;
-      if (!s.chapter) focusAfterReload = {page:s.page, section:s.section, block:!!s.block, index:s.index, top:s.top};
+      if (!s.chapter && !s.left) focusAfterReload = {page:s.page, section:s.section, block:!!s.block, index:s.index, top:s.top};
       window.__mdpressLiveReload?.();
     }
     followHeldTurn();
@@ -307,11 +309,13 @@
       return;
     }
     deferredReload = true;
+    reloads++;
     // The rebuilt page would end a composition over the selected text.
     if (selectionInput?.composing) return;
     if (s.block && s.saved) completePassage(s);
     else if (s.waiting) closeEditor(s);
-    else if (!s.block && !s.conflict) status(s, t('The preview changed. You can keep editing this draft.', '预览已更新，可以继续编辑当前草稿。'));
+    else if (s.block) refreshSoon(s);
+    else if (!s.conflict) status(s, t('The preview changed. You can keep editing this draft.', '预览已更新，可以继续编辑当前草稿。'));
   }
   async function save(s) {
     if (s !== current || s.passage?.composing()) return;
@@ -379,6 +383,7 @@
     const body = {text, revision:s.revision};
     if (structure) body.structure = structure;
     s.writingText = text;
+    const seen = reloads;
     s.writing = source(s, {method:'PUT', body:JSON.stringify(body)})
       .then(({data, code}) => {
         if (code === 409) {
@@ -397,6 +402,8 @@
         s.marker = data.block;
         s.original = text;
         s.wrote ||= data.changed;
+        // A page built before this began is out of date: another is on its way.
+        if (data.changed && s === current && seen === reloads) deferredReload = false;
         if (previousKey !== draftKey(s)) storeDraft(previousKey, null);
         clearPassageRecovery(s, previousMarker);
         if (s === current || s.closedText !== undefined) remember(s);
@@ -541,6 +548,153 @@
     }
     if (next.edge) block.scrollIntoView({block:'nearest', behavior:'instant'});
     if (!openPassage(block, next.hit, next.select, next.caret ?? next.edge, next)) recoverPassages();
+  }
+
+  // A rebuilt page does not wait for the end of an edit. In the first pause it
+  // takes the place of the one on screen, and the passage goes on in it with
+  // its caret and undo history. A paragraph that has become an alert or an
+  // item of a list looks like one from then on.
+  const refreshPause = 900;
+  function refreshSoon(s) {
+    clearTimeout(s.refreshTimer);
+    s.refreshTimer = setTimeout(() => refreshAround(s), Math.max(0, (s.typedAt ?? 0) + refreshPause - Date.now()));
+  }
+  function refreshAround(s) {
+    // A table and a selection of several paragraphs are shown by an element of
+    // their own. The page changes once they are closed.
+    if (s !== current || !deferredReload || s.refreshing || s.saved || s.conflict || s.span || s.passage && !s.rendered) return;
+    let found, resume, caretTop, keeper;
+    // A key already on its way belongs to the editor it was pressed in.
+    const ready = () => s === current && !!s.passage && !s.exit && !s.saved && !s.conflict && !s.structuring && !s.writing &&
+      !s.passage.composing() && !selectionInput && selectionPointer === null && !settled && !pendingPassages.length &&
+      s.value() === s.original && Date.now() - (s.typedAt ?? 0) >= refreshPause && !navigator.scheduling?.isInputPending?.() &&
+      (!found || s.passage.caret() === found.caret);
+    const again = () => {
+      clearTimeout(s.refreshTimer);
+      s.refreshTimer = setTimeout(() => refreshAround(s), 250);
+    };
+    if (!ready()) { again(); return; }
+    const seen = reloads;
+    s.refreshing = true;
+    window.__mdpressLiveReload({
+      ready,
+      async find(before, after) {
+        const built = new DOMParser().parseFromString(after, 'text/html');
+        found = await findRebuilt(s, built);
+        if (!found) return null;
+        return before === after || s.wrote && found.own &&
+          onlyOwnWords(s, found.own, new DOMParser().parseFromString(before, 'text/html'), built) ? 'own' : 'page';
+      },
+      lift() {
+        caretTop = s.passage.caretTop();
+        resume = s.passage.snapshot(found.from, found.from + found.data.text.length);
+        for (const timer of [s.timer, s.waitTimer, s.autosaveTimer]) clearTimeout(timer);
+        if (resume.focused) keeper = keepInput();
+        s.form.remove();
+        restoreBlock(s);
+        current = null;
+        deferredReload = false;
+      },
+      put() {
+        const block = blocksIn(article).find(el => el.dataset.mdpressInline === found.marker);
+        if (block && !current) {
+          const top = block.getBoundingClientRect().top;
+          const next = current = {block, page:s.page, marker:found.marker, top, startTop:top, selection:null,
+            previewRevision:found.marker.split(':')[0], previewDelta:0, staleRevisions:new Set(), stale:false,
+            pending:null, index:blocksIn(article).indexOf(block), typedAt:s.typedAt, source:found.data, resume};
+          mountPassage(next, null, null);
+          // The line with the caret stays where it is on the screen.
+          const now = next.passage?.caretTop();
+          if (!mdpress.pages?.active && caretTop > 0 && caretTop < innerHeight && now !== undefined) {
+            window.scrollBy({top:now - caretTop, behavior:'instant'});
+          }
+          // The book was built again while this page was on its way.
+          if (seen !== reloads) {
+            deferredReload = true;
+            refreshSoon(next);
+          }
+        }
+        keeper?.remove();
+      },
+    }).then(done => {
+      keeper?.remove();
+      s.refreshing = false;
+      if (s === current && deferredReload && (done ? seen !== reloads : !ready() || seen !== reloads)) again();
+    });
+  }
+  // An input method is switched off when the focus is on nothing that takes
+  // text, and the first key after it comes back can skip it and be typed as a
+  // letter. This holds the focus until the next editor takes it.
+  function keepInput() {
+    const field = element('textarea', 'mdpress-selection-input');
+    field.tabIndex = -1;
+    field.setAttribute('aria-hidden', 'true');
+    document.body.append(field);
+    field.focus({preventScroll:true});
+    return field;
+  }
+  // The passage in the rebuilt page: what it was saved as or, after a change of
+  // the file elsewhere, the one with the same Markdown in the same place. It can
+  // have become several passages, or one without the marker line of an alert:
+  // the one with the caret goes on. own lists the passages it was saved as.
+  async function findRebuilt(s, built) {
+    const blocks = blocksIn(built);
+    const [revision, start, size] = s.block.dataset.mdpressInline.split(':');
+    const saved = s.wrote ? s.previewRevision : revision, text = s.value(), caret = s.passage.caret();
+    const candidates = [], own = [];
+    for (const block of blocks) {
+      const [base, offset, length] = block.dataset.mdpressInline.split(':');
+      const from = offset - start;
+      if (base !== saved || from < 0 || from + +length > +size + s.previewDelta) continue;
+      own.push(blocks.indexOf(block));
+      if (caret >= from && caret <= from + +length) candidates.push([block, from]);
+    }
+    if (!blocks[0]?.dataset.mdpressInline.startsWith(saved + ':')) {
+      const shown = blocksIn(home(s.block)), at = shown.indexOf(s.block);
+      const only = words => {
+        const same = blocks.filter(el => el.textContent === words);
+        return same.length === 1 ? blocks.indexOf(same[0]) : NaN;
+      };
+      const beside = new Set([only(shown[at - 1]?.textContent) + 1, only(shown[at + 1]?.textContent) - 1]);
+      // With new neighbors as well, it is still as far from the top or the end.
+      for (const i of [at, blocks.length - shown.length + at]) {
+        if (blocks[i] && only(blocks[i].textContent) === i) beside.add(i);
+      }
+      const places = [...beside].filter(i => blocks[i]);
+      for (let i = Math.min(...places); i <= Math.max(...places); i++) candidates.push([blocks[i], null]);
+    }
+    for (const [block, offset] of candidates) {
+      const marker = block.dataset.mdpressInline;
+      try {
+        const {data} = await source({page:s.page, marker});
+        if (data.file !== s.file || !data.revision || !data.text) continue;
+        const from = offset ?? text.indexOf(data.text), to = from + data.text.length;
+        if (offset === null && (from < 0 || text.indexOf(data.text, from + 1) >= 0)) continue;
+        if (text.slice(from, to) === data.text && caret >= from && caret <= to) {
+          return {marker, data, from, caret, own:own.length ? own : null};
+        }
+      } catch (_) { /* The file has changed again, and another rebuild follows. */ }
+    }
+    return null;
+  }
+  // Whether two builds of the page differ in nothing but the words of the
+  // passage, or in the paragraphs it was divided into: it shows those already.
+  function onlyOwnWords(s, own, shown, built) {
+    const {tagName} = s.block;
+    const rest = (page, blocks, count) => {
+      const passage = blocks.slice(own[0], own[0] + count);
+      if (passage.length !== count || passage.some(block => block.tagName !== tagName)) return NaN;
+      for (const block of blocks) block.removeAttribute('data-mdpress-inline');
+      passage.forEach((block, i) => {
+        if (i && block.previousSibling?.nodeType === Node.TEXT_NODE) block.previousSibling.remove();
+        block.remove();
+      });
+      return page.body.innerHTML;
+    };
+    // The page shown can already have some of these paragraphs apart.
+    const before = blocksIn(shown), after = blocksIn(built);
+    const count = before.length - after.length + own.length;
+    return count > 0 && rest(shown, before, count) === rest(built, after, own.length);
   }
 
   // The server finds a passage in the Markdown file, not in the built page, so
@@ -1534,6 +1688,16 @@
     CSS.highlights?.delete('mdpress-selection');
   }
 
+  function paintSelection({range, selected}) {
+    paintSelectionBackdrop(range, [selected.block, ...(selected.span?.covered ?? [])]);
+  }
+
+  // Whether the selected words are still on the page after it was refreshed.
+  function selectionStands() {
+    return !!selectionInput && leaves.contains(selectionInput.anchor.node) && leaves.contains(selectionInput.focus.node) &&
+      selectionInput.range.toString() === selectionInput.words;
+  }
+
   function positionSelectionInput() {
     if (!selectionInput) return;
     const {field, caret, range} = selectionInput;
@@ -1573,8 +1737,9 @@
   function commitSelectionInput(state, replacement) {
     if (selectionInput !== state) return;
     const {selected} = state;
-    releaseSelectionInput();
+    // The passage takes the focus from the input before it goes.
     if (!openPassage(selected.block, null, {...selected, replacement})) keepUnsaved(replacement);
+    if (selectionInput === state) releaseSelectionInput();
     if (!current) reloadAfterSelection();
   }
 
@@ -1618,8 +1783,8 @@
     field.rows = 1;
     field.spellcheck = false;
     field.setAttribute('aria-label', passageLabel);
-    const state = selectionInput = {field, range, caret, anchor, focus, selected, text, composing:false};
-    paintSelectionBackdrop(range, [selected.block, ...(selected.span?.covered ?? [])]);
+    const state = selectionInput = {field, range, caret, anchor, focus, selected, text, words:range.toString(), composing:false};
+    paintSelection(state);
     field.addEventListener('compositionstart', () => { state.composing = true; });
     field.addEventListener('compositionend', event => {
       state.composing = false;
@@ -1640,7 +1805,8 @@
       copySelection(event, state.text, contents.innerHTML);
     });
     field.addEventListener('blur', () => {
-      if (selectionInput === state) releaseSelectionInput();
+      // It keeps its place while the window is behind another.
+      if (selectionInput === state && document.activeElement !== field) releaseSelectionInput();
     });
     document.body.append(field);
     positionSelectionInput();
@@ -1698,13 +1864,14 @@
   async function mountPassage(s, hit, edge) {
     let typedToOpen = false;
     try {
-      const {data} = await source(s);
+      // A passage that goes on in a rebuilt page is there before it is drawn.
+      const {data} = s.source ? {data:s.source} : await source(s);
       while (s.pending?.composing) {
         await new Promise(resolve => s.pending.field.addEventListener('compositionend', () => requestAnimationFrame(resolve), {once:true}));
       }
       if (s !== current || !s.block.isConnected) return;
       const select = s.selection;
-      if (!select && window.getSelection()?.isCollapsed === false) {
+      if (!select && !s.resume && window.getSelection()?.isCollapsed === false) {
         recoverPassages();
         closeEditor(s, false);
         armSelectionInput();
@@ -1718,7 +1885,7 @@
       s.project = data.project;
       s.original = data.text;
       s.revision = data.revision;
-      const draft = readDraft(draftKey(s));
+      const draft = s.resume ? null : readDraft(draftKey(s));
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
       const table = !s.span && s.block.matches('table');
@@ -1749,6 +1916,7 @@
       }
       if (!table) s.startTop = host.getBoundingClientRect().top;
       const options = {
+        resume:s.resume,
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
         page: shown, pageLines: s.span ? null : pageLines,
         hit, select: draft && s.span ? null : select, label:passageLabel,
@@ -1756,6 +1924,7 @@
         paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
           if (!s.passage) return;
+          s.typedAt = Date.now();
           clearTimeout(s.timer);
           s.timer = setTimeout(() => remember(s), 300);
           autosavePassage(s);
@@ -1798,26 +1967,37 @@
         if (text && (draft || ((hit || select) && !s.passage.matched))) recoverPassages();
         else {
           if (text) s.passage.insertText(text);
-          pendingPassages.shift().field.remove();
+          const {field} = pendingPassages.shift();
+          // The input method stays on when the focus goes straight across.
+          if (!pendingPassages.length) s.passage.focus();
+          field.remove();
           if (pendingPassages.length || s.pending.save) s.exit = {next:pendingPassages[0]};
         }
       }
-      if (!pendingPassages.length) s.passage.focus();
+      if (!pendingPassages.length && s.resume?.focused !== false) s.passage.focus();
       if (draft && draft.text !== s.original) status(s, t('Draft restored.', '已恢复草稿。'));
-      remember(s);
+      if (!s.resume) remember(s);
     } catch (error) {
       article.style.minHeight = '';
       if (s !== current || !s.block.isConnected) return;
       // Someone else changed the file after this page was built, so its
-      // markers no longer fit. The rebuilt page is waiting: find the passage there.
-      if (error.changed && deferredReload && !s.host && s.destination?.tag) {
+      // markers no longer fit. Find the passage in the rebuilt page, which is
+      // waiting or on its way.
+      if (error.changed && !s.host && s.destination?.tag) {
+        const waiting = deferredReload;
         current = null;
         deferredReload = false;
-        nextAfterReload = Object.assign(blockDestination(s.block), s.destination,
+        const next = nextAfterReload = Object.assign(blockDestination(s.block), s.destination,
           {block:null, anchor:null, staleRevisions:new Set(), previewRevision:null});
-        const waiting = pendingPassages.indexOf(s.destination);
-        if (waiting >= 0) pendingPassages[waiting] = nextAfterReload;
-        window.__mdpressLiveReload?.();
+        const place = pendingPassages.indexOf(s.destination);
+        if (place >= 0) pendingPassages[place] = next;
+        if (waiting) window.__mdpressLiveReload?.();
+        else setTimeout(() => {
+          if (nextAfterReload !== next) return;
+          nextAfterReload = null;
+          recoverPassages();
+          window.__mdpressLiveReload?.();
+        }, 5000);
         return;
       }
       recoverPassages(s.selection);
@@ -2066,6 +2246,18 @@
       finishPassage(current);
     }
   });
+  // So does a click on the space around the text: the margins, which turn the
+  // pages where there are two, and the header. A drag that began in the text
+  // and ends there selects.
+  document.addEventListener('click', event => {
+    if (!pressedAround || !current?.passage || event.defaultPrevented || event.button !== 0 || !event.detail ||
+        leaves.contains(event.target) || !event.target.closest('.main') || event.target.closest('.header-more-menu, .chapter-menu')) return;
+    const control = event.target.closest(nonEditable + ', a');
+    if (control && !control.matches('.page-turn')) return;
+    // The focus going back to it would turn the pages back as well.
+    current.left = true;
+    finishPassage(current);
+  });
 
   // The page title comes from the chapter list, not from an editable block.
   // Editing it changes the list entry and the heading that repeats it.
@@ -2272,7 +2464,11 @@
     if (titleEdit && !titleEdit.busy && !titleEdit.field.isConnected) titleEdit = null;
     passageDrag = null;
     clearSelectionBackdrop();
-    releaseSelectionInput();
+    if (selectionStands()) {
+      // What is typed next still goes over them.
+      paintSelection(selectionInput);
+      positionSelectionInput();
+    } else releaseSelectionInput();
     restoredSelection = null;
     if (current) {
       if (current.chapter && current.revision && !current.composing && (current.touched || current.writing)) {
@@ -2355,6 +2551,7 @@
   document.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
     selectionPointer = event.pointerId;
+    pressedAround = !leaves.contains(event.target);
     touchSelection = event.pointerType === 'touch';
     restoredSelection = null;
     // Some engines confirm the unfinished preedit on blur. A click away
