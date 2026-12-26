@@ -203,6 +203,10 @@
       text-decoration: none;
       color: var(--color-heading);
       font-size: 16px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     /* ============================================================
@@ -427,7 +431,7 @@
 
     .chapter {
       margin-bottom: 3rem;
-      scroll-margin-top: 80px;
+      scroll-margin-top: 24px;
     }
 
     .chapter-title {
@@ -509,7 +513,7 @@
       color: var(--color-heading);
       font-weight: 600;
       margin: 1.5rem 0 0.5rem 0;
-      scroll-margin-top: 80px;
+      scroll-margin-top: 24px;
       letter-spacing: -0.02em;
     }
 
@@ -561,6 +565,12 @@
     select:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: 2px;
+    }
+
+    /* The ring is for the Tab key, and never goes around the whole text. */
+    html[data-pointer] :focus-visible:not(textarea, select, input),
+    #main-content:focus-visible {
+      outline: none !important;
     }
 
     strong {
@@ -1238,6 +1248,14 @@
 
       .toolbar {
         height: 52px;
+      }
+
+      .toolbar-btn {
+        flex-shrink: 0;
+      }
+
+      .search-shortcut-badge {
+        display: none;
       }
 
       #reading-progress {

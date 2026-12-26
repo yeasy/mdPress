@@ -6,6 +6,7 @@ package markdown
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
@@ -127,6 +128,9 @@ func baseTextColor(styleName string) string {
 	return ""
 }
 
+// errorTokenRule matches the rule for text that a lexer does not know.
+var errorTokenRule = regexp.MustCompile(`(?m)^.*\.chroma \.err \{.*$\n?`)
+
 // chromaCSS renders the class-based stylesheet for a registered chroma style.
 //
 // It also strips a style mode class (".chroma.light" -> ".chroma") so the rules
@@ -151,7 +155,9 @@ func chromaCSS(styleName string) string {
 	// github-dark marks a line in solid gray, too bright for its keywords and
 	// strings. GitHub itself lets the ground through.
 	css = strings.ReplaceAll(css, ".hl { background-color: #6e7681 }", ".hl { background-color: #6e768166 }")
-	return css
+	// What a lexer cannot read is mostly Chinese in a comment or a placeholder,
+	// not a mistake of the author's. A reader has no use for red blocks there.
+	return errorTokenRule.ReplaceAllString(css, "")
 }
 
 // scopeChromaRules keeps only the .chroma-scoped rules from css (dropping the

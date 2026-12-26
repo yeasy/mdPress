@@ -104,6 +104,10 @@ func (a *assetExtractor) addImageSizes(html string) string {
 // format or a file whose displayed size the header alone does not settle.
 func imageSizeOf(data []byte, ext string) (imageSize, bool) {
 	var size imageSize
+	// A browser goes by the content of a file, not by its name.
+	if len(data) > 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		ext = ".webp"
+	}
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".gif":
 		config, format, err := image.DecodeConfig(bytes.NewReader(data))

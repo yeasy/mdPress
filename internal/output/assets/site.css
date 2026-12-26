@@ -120,13 +120,14 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   scroll-margin-block: 8px;
   display: block; color: var(--reader-muted); text-decoration: none;
   font-size: var(--size-14); border-radius: var(--corner-m); margin: 1px 0; transition: background-color var(--quick), color var(--quick);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  /* A long title takes a second line in every state. Cut short until it is the
+     current one, it would push the titles below it down at each chapter. */
+  overflow-wrap: anywhere;
   text-wrap-style: balance; /* no single character left on a second line */
 }
 .nav-item:hover { background: var(--reader-hover); color: var(--reader-ink); }
 .nav-item.active {
   background: var(--reader-tint);
-  white-space: normal; overflow-wrap: anywhere;
 }
 .nav-chapter { flex: 1; padding: 7px 10px; line-height: 1.55; }
 .nav-toggle + .nav-chapter { font-weight: 500; }
@@ -210,12 +211,14 @@ body.sidebar-resizing { cursor: col-resize; user-select: none; }
   grid-template-columns: minmax(0, 1fr) clamp(180px, 100% - 780px, 220px);
 }
 /* Collapse the right page-TOC rail when it has no entries so the reading
-   column can center in the full width instead of hugging the left.
+   column can center in the full width instead of hugging the left. A page that
+   leads to others keeps the rail empty: the column would jump sideways between
+   a chapter with an outline and one without.
    buildPageTOC() toggles .toc-collapsed on .main-body for all browsers;
    the :has() selector is a progressive enhancement for the same state. */
-.main-body.toc-collapsed,
-.main-body:has(> .page-toc.toc-hidden),
-.main-body:not(:has(#main-content :is(h2,h3,h4)[id])) {
+.main-body.toc-collapsed:not(:has(.page-nav a)),
+.main-body:has(> .page-toc.toc-hidden):not(:has(.page-nav a)),
+.main-body:not(:has(#main-content :is(h2,h3,h4)[id], .page-nav a)) {
   grid-template-columns: minmax(0, 1fr);
 }
 .content {
@@ -244,7 +247,7 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: calc(var(--reader-me
    font of the text: ch in a heading or a code block is another length. */
 @property --measure { syntax: "<length>"; inherits: true; initial-value: 100vw; }
 .content { --measure: var(--prose-measure, 66ch); }
-.content > :not(.reader-bookmark-slot) { max-width: var(--measure); margin-inline: auto; }
+.content > :not(.reader-bookmark-slot) { max-width: min(100%, var(--measure)); margin-inline: auto; }
 .content > .reader-bookmark-slot { margin-inline-end: max(0px, (100% - var(--measure)) / 2); }
 /* Code or a table that does not fit takes more of the column, to both sides,
    and only scrolls when that is not enough. A table wraps its cells first.
@@ -412,6 +415,7 @@ html[data-spacing="compact"] .content { --spacing-step: .9; }
 html[data-spacing="relaxed"] .content { --spacing-step: 1.15; }
 html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(--spacing-step, 1)); }
 .content p { margin: calc(.85em * var(--spacing-step, 1)) 0; }
+.content .katex.katex-wide { display: inline-block; max-width: 100%; overflow: auto hidden; vertical-align: middle; }
 /* Leaves Chinese prose to be justified (reading.css). */
 :where(.content p) { text-align: left; }
 /* Raised figures and code in the text make no line taller than the others. */
@@ -420,6 +424,12 @@ html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(-
 .content .alert > .alert-title { margin: 0 0 4px; }
 .content img { max-width: 100%; height: auto; border-radius: var(--corner-s); vertical-align: middle; }
 .content p:has(> img), .content p:has(> a > img) { text-align: center; }
+/* An image tag on a line of its own has no paragraph around it: it stood left
+   of the text, at the edge of the column. */
+.content > :is(img, a:has(> img:only-child)):not([align], :is(img, a) + *, :has(+ :is(img, a))) {
+  display: block; margin-block: 1em;
+}
+.content > a:has(> img:only-child):not(:is(img, a) + *, :has(+ :is(img, a))) { width: fit-content; }
 /* Only style a following paragraph as a caption when the image stands alone
    and the paragraph looks like an explicit caption (emphasized text only),
    so normal body text after an image is never shrunk or grayed. */
@@ -837,12 +847,14 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-/* What the pointer has pressed shows no ring at the next key (site.js). */
-[data-pressed]:focus-visible { outline: none !important; }
+/* A ring is for those who move with Tab (site.js). A field shows its caret, and
+   a paragraph chosen with the arrow keys has nothing else to tell it by. */
+html[data-pointer] :focus-visible:not(textarea, select, input:not(.search-input), [data-reader-keyboard]) { outline: none !important; }
 
 /* A heading or passage that a jump or the editor hands the focus to is not a
    control: the page has already scrolled to it, so it needs no ring. */
-.content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }
+.content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible,
+.content[tabindex="-1"]:focus-visible { outline: none; }
 /* A paragraph clicked to read or select in needs none either, though the
    browser would show one at the next key press. */
 .content p[data-reader-paragraph]:focus { outline: none; }
@@ -1019,8 +1031,10 @@ select:focus-visible {
 ::highlight(mdpress-search) { background-color: var(--reader-find); color: var(--reader-on-find); }
 ::highlight(mdpress-search-current) { background-color: var(--reader-find-now); color: var(--reader-on-find); }
 .search-jump-notice {
-  position: absolute; inset: 0; pointer-events: none;
-  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  /* As long as its words: a short chapter title gives it too little room. */
+  position: absolute; inset: 0 auto 0 0; pointer-events: none;
+  width: max-content; min-width: 100%; max-width: max(100%, min(24rem, 45vw));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   margin: 0;
   padding-inline: 5px; align-content: center;
   border-left: 3px solid var(--color-accent, var(--reader-link));

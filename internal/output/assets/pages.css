@@ -185,10 +185,10 @@
     width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
     opacity: 0; transition: opacity var(--quick);
   }
-  .page-turn:is(:hover, :focus-visible:not([data-pressed])) svg { opacity: 1; }
+  .page-turn:hover svg, html:not([data-pointer]) .page-turn:focus-visible svg { opacity: 1; }
   /* The margin is as high as the window: the ring goes around the arrow. */
   .page-turn.page-turn:focus-visible { outline: none; }
-  .page-turn:focus-visible:not([data-pressed]) svg { outline: 2px solid var(--reader-link); outline-offset: 8px; border-radius: var(--corner-s); }
+  html:not([data-pointer]) .page-turn:focus-visible svg { outline: 2px solid var(--reader-link); outline-offset: 8px; border-radius: var(--corner-s); }
 
   /* The page outline is in the menu under the chapter's name, as in a narrow
      window (site.css). */

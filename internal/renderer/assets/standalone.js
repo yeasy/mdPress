@@ -186,6 +186,14 @@
     });
   }
 
+  // The ring that shows where the focus is belongs to the Tab key. A browser also
+  // draws it when any key follows a click, then around the whole text.
+  document.documentElement.setAttribute('data-pointer', '');
+  document.addEventListener('pointerdown', function() { document.documentElement.setAttribute('data-pointer', ''); }, true);
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Tab') document.documentElement.removeAttribute('data-pointer');
+  }, true);
+
   document.querySelectorAll('.toc-toggle').forEach(function(btn) {
     btn.addEventListener('click', function(e) {
       e.stopPropagation();
@@ -237,74 +245,45 @@
 
   // ============================================================
   // Scroll Spy: highlight left TOC + update right TOC.
-  // Uses IntersectionObserver so updates fire only when elements enter or
-  // leave the observation zone, eliminating per-frame flicker that occurs
-  // with scroll-event polling during smooth navigation.
+  // The place being read is the last title or heading above a line near the
+  // top of the pane. Going by what the pane shows named the chapter before,
+  // whose end was still in view after a jump.
   // ============================================================
   var activeChapterId = '';
   var activeHeadingId = '';
+  var syncActive = function() {};
 
   function initScrollSpy() {
     var chapters = Array.from(document.querySelectorAll('.chapter'));
-    var headings = Array.from(
-      document.querySelectorAll('.chapter-content h1[id], .chapter-content h2[id], .chapter-content h3[id], .chapter-content h4[id]')
-    );
+    if (!chapters.length) return;
+    var headings = new Map(chapters.map(function(chapter) {
+      return [chapter, Array.from(chapter.querySelectorAll('.chapter-content :is(h1, h2, h3, h4)[id]'))];
+    }));
 
-    // Pre-map each heading to its parent chapter id for O(1) lookup.
-    headings.forEach(function(h) {
-      h._chapterId = h.closest('.chapter') ? h.closest('.chapter').id : '';
-    });
-
-    // Visibility state: true when element is inside the observation zone.
-    var visibleHeadings = {};
-    var visibleChapters = {};
-
-    // Determine which chapter/heading is currently active and push updates
-    // to the left and right TOC components only when the state actually changes.
-    function syncActive() {
-      // The topmost visible heading (first in DOM order) wins.
-      var newHeadingId = '';
-      var newChapterId = '';
-      for (var i = 0; i < headings.length; i++) {
-        if (visibleHeadings[headings[i].id]) {
-          newHeadingId = headings[i].id;
-          newChapterId = headings[i]._chapterId;
-          break;
-        }
-      }
-      // No heading in zone — fall back to the topmost visible chapter.
-      if (!newChapterId) {
-        for (var j = 0; j < chapters.length; j++) {
-          if (visibleChapters[chapters[j].id]) { newChapterId = chapters[j].id; break; }
-        }
-        if (!newChapterId && chapters.length > 0) newChapterId = chapters[0].id;
-      }
-
-      if (newChapterId !== activeChapterId || newHeadingId !== activeHeadingId) {
-        activeChapterId = newChapterId;
-        activeHeadingId = newHeadingId;
-        updateLeftTOC(newChapterId, newHeadingId);
-        updateRightTOC(newChapterId, newHeadingId);
-      }
+    function lastAbove(elements, line) {
+      return elements.findLast(function(el) {
+        var box = el.getBoundingClientRect();
+        return box.height && box.top <= line;
+      });
     }
 
-    // Observe headings in a band from 80 px below the viewport top (below
-    // the fixed toolbar) down to 50 % up from the bottom.  The observer
-    // fires only on entry/exit — not on every scroll frame.
-    var headingObserver = new IntersectionObserver(function(entries) {
-      entries.forEach(function(e) { visibleHeadings[e.target.id] = e.isIntersecting; });
-      syncActive();
-    }, { rootMargin: '-80px 0px -50% 0px', threshold: 0 });
+    syncActive = function() {
+      var pane = scrollContainer(), line = Math.max(0, pane.getBoundingClientRect().top) + 64;
+      // The last sections of a book can be too short to reach the line.
+      if (pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) line = window.innerHeight / 2;
+      var chapter = lastAbove(chapters, line) || chapters[0];
+      var heading = lastAbove(headings.get(chapter), line);
+      var newHeadingId = heading ? heading.id : '';
+      if (chapter.id === activeChapterId && newHeadingId === activeHeadingId) return;
+      activeChapterId = chapter.id;
+      activeHeadingId = newHeadingId;
+      updateLeftTOC(activeChapterId, activeHeadingId);
+      updateRightTOC(activeChapterId, activeHeadingId);
+    };
 
-    headings.forEach(function(h) { headingObserver.observe(h); });
-
-    // Observe chapters with a wider band to handle chapters that have no headings.
-    var chapterObserver = new IntersectionObserver(function(entries) {
-      entries.forEach(function(e) { visibleChapters[e.target.id] = e.isIntersecting; });
-      syncActive();
-    }, { rootMargin: '-80px 0px -20% 0px', threshold: 0 });
-
-    chapters.forEach(function(ch) { chapterObserver.observe(ch); });
+    // The first pass waits for the layout; scrolling calls for the others.
+    var observer = new IntersectionObserver(function() { syncActive(); });
+    chapters.forEach(function(chapter) { observer.observe(chapter); });
   }
 
   // Update left TOC highlight
@@ -384,7 +363,7 @@
   }
 
   // onScroll handles reading progress bar (GPU-accelerated with transform)
-  // and back-to-top button. Chapter/heading tracking uses IntersectionObserver.
+  // and back-to-top button. 
   function onScroll() {
     var sc = scrollContainer();
     var isDoc = sc === document.documentElement;
@@ -407,7 +386,7 @@
   function onScrollEvent() {
     if (rafPending) return;
     rafPending = true;
-    requestAnimationFrame(function() { onScroll(); rafPending = false; });
+    requestAnimationFrame(function() { onScroll(); syncActive(); rafPending = false; });
   }
   window.addEventListener('scroll', onScrollEvent, { passive: true });
   (function() {
@@ -783,13 +762,18 @@
     }
   }
 
+  // Only a place close by is glided to. The whole book would rush past on the
+  // way to one farther off.
+  function scrollMotion(distance) {
+    return Math.abs(distance) > window.innerHeight * 1.5 || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+  }
+
   function scrollToId(id) {
     var el = document.getElementById(id);
     if (!el) return null;
     // The chapter pane scrolls independently of the viewport. Its headings
     // and chapters already provide their own scroll margins.
-    var byMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    el.scrollIntoView({ block: 'start', behavior: byMotion });
+    el.scrollIntoView({ block: 'start', behavior: scrollMotion(el.getBoundingClientRect().top) });
     return el;
   }
 
@@ -913,7 +897,7 @@
   // ============================================================
   document.getElementById('back-to-top').addEventListener('click', function() {
     // Scroll the pane that actually scrolls; window.scrollTo is a no-op here.
-    scrollContainer().scrollTo({ top: 0, behavior: 'smooth' });
+    scrollContainer().scrollTo({ top: 0, behavior: scrollMotion(scrollContainer().scrollTop) });
   });
 
   // ============================================================

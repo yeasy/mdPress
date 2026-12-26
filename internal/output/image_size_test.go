@@ -90,6 +90,7 @@ func TestImageSizeOf(t *testing.T) {
 		"upright png with exif":    {".png", turnedPNG(t, 3, 2, 1), imageSize{3, 2}},
 		"truncated png":            {".png", encodedPNG(t, 3, 2)[:12], imageSize{}},
 		"lossy webp":               {".webp", webp("VP8 ", "\x00\x00\x00\x9d\x01\x2a\x40\x01\xf0\x00"), imageSize{320, 240}},
+		"webp named png":           {".png", webp("VP8 ", "\x00\x00\x00\x9d\x01\x2a\x40\x01\xf0\x00"), imageSize{320, 240}},
 		"lossless webp":            {".webp", webp("VP8L", "\x2f\x3f\xc1\x3b\x00"), imageSize{320, 240}},
 		"extended webp":            {".webp", webp("VP8X", "\x10\x00\x00\x00\x3f\x01\x00\xef\x00\x00"), imageSize{320, 240}},
 		"webp that may be turned":  {".webp", webp("VP8X", "\x08\x00\x00\x00\x3f\x01\x00\xef\x00\x00"), imageSize{}},

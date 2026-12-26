@@ -1257,6 +1257,13 @@
     if (node.parentElement.closest('pre') && !link) return hitCode(block, node, offset);
     const range = document.createRange();
     const segments = graphemes.segment(node.data);
+    // The space between two lines belongs to them: it is a third of a paragraph.
+    const lineHeight = parseFloat(getComputedStyle(node.parentElement.closest('p, li, h1, h2, h3, h4, h5, h6, td, th') || node.parentElement).lineHeight) || 0;
+    const box = block.getBoundingClientRect();
+    const reaches = rect => {
+      const space = Math.max(0, lineHeight - rect.height) / 2 + .5;
+      return y >= Math.max(rect.top - space, Math.min(box.top, rect.top)) && y <= Math.min(rect.bottom + space, Math.max(box.bottom, rect.bottom));
+    };
     for (const at of [offset - 1, offset]) {
       const glyph = segments.containing(at);
       if (!glyph?.segment.trim()) continue;
@@ -1265,7 +1272,7 @@
       range.setEnd(node, end);
       // A click in the page margin must not edit the closest paragraph. Between
       // two words the caret can belong to the next one a fraction of a pixel early.
-      if ([...range.getClientRects()].some(rect => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top && y <= rect.bottom)) {
+      if ([...range.getClientRects()].some(rect => x >= rect.left - 1 && x <= rect.right + 1 && reaches(rect))) {
         return {text:glyph.segment, near:precedingText(block, node, glyph.index), after:offset >= end};
       }
     }

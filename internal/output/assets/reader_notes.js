@@ -679,13 +679,16 @@
       if (e.isComposing || e.keyCode === 229) return;
       byKey = e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey;
       const p = e.target, sel = window.getSelection();
-      if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
+      // A click gives a paragraph the focus too. Only one reached from the
+      // keyboard takes the arrow keys; otherwise they scroll and turn pages.
+      const chosen = p.hasAttribute?.('data-reader-keyboard');
+      if (chosen && p.matches('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
         const paragraphs = shown.flatMap(s => s.paragraphs);
         const neighbor = paragraphs[paragraphs.indexOf(p) + (e.key === 'ArrowDown' ? 1 : -1)];
         if (neighbor?.getClientRects().length) { e.preventDefault(); clear(); byKey = true; neighbor.focus(); byKey = false; }
         return;
       }
-      if (p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
+      if ((chosen || e.shiftKey) && p.tagName === 'P' && siblings(p).length && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
         // A focused paragraph owns caret movement. The site's document-level
         // left/right shortcuts should continue turning pages everywhere else.
         e.preventDefault(); e.stopPropagation();

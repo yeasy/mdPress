@@ -15,7 +15,19 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Two pages stand still once they are turned to. A picture without a size of its own, such as `<img width="75%">`, was only fetched when its page came into view, and the whole chapter was then divided into pages again. Its place is now kept from the start, and the pictures of the next pages are fetched ahead. In two pages a picture also has the width you gave it, as it has when the page scrolls. Pages that scroll no longer jump at such pictures either.
-- The margin beside two pages no longer gets a blue frame when you click it and then press a key. With the Tab key, a small ring around the arrow shows where you are. The same goes for every link and button: only the keyboard brings up the ring.
+- The margin beside two pages no longer gets a blue frame when you click it and then press a key. With the Tab key, a small ring around the arrow shows where you are. The same goes for every link and button: only the Tab key brings up the ring. After a search from the keyboard, two pages no longer show a frame around the whole section.
+- On a phone, a page no longer slides sideways because of a long chapter title, a large `<img>` or a long formula in the text.
+- Escape no longer hides the contents beside the text. It also clears the marks of a search, and the whole page moved.
+- After a click in the text, the arrow keys scroll and turn pages again. They went from paragraph to paragraph, with a frame around each.
+- The text stays in its column when you go from a chapter with an outline to one without. The titles in the contents are shown in full, where some were cut short until their chapter was opened.
+- A chapter whose first screens end at a table opens in place; the whole page was loaded again. The site's icon no longer gets lost on the way to a chapter in another folder.
+- The menu stays open while you change the text size. Recent pages are listed without a `#` before their titles. "Jumped to" shows the words you searched for beside a short chapter title too.
+- An image written as `<img>` on a line of its own is centered like the others, not left of the text. A WebP picture with the name of a PNG keeps its place while it loads.
+- Return pressed right after typing a search opens the first result as soon as it is found. It was lost while the results were still on their way.
+- A result of a search, or a section far down a long chapter, is shown at once; the text rushed past for two seconds before it. Places close by are still glided to.
+- Chinese words in a code block no longer turn into red blocks when its language does not know them.
+- The single HTML file: the contents mark the chapter you went to, not the one before it. No frame appears around the text when you click it and press a key. A chapter far off is shown at once, with its title at the top. On a phone the book's title stays on one line.
+- `mdpress serve --edit`: a click between two lines of a paragraph opens it, where only a click on a character did. On a phone, a chapter title is no longer followed by an empty line.
 
 ---
 

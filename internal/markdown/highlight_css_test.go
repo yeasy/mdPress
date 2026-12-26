@@ -171,3 +171,12 @@ func TestDarkCodeThemeGround(t *testing.T) {
 		t.Error("a marked line of github-dark should let the ground through")
 	}
 }
+
+// Chinese in a code block is not an error to show in red.
+func TestHighlightCSSHasNoErrorBlocks(t *testing.T) {
+	for _, theme := range []string{"github", "monokai", "dracula"} {
+		if css := HighlightCSSLight(theme) + HighlightCSSDark(theme); strings.Contains(css, ".err") {
+			t.Errorf("%s marks unknown text as an error", theme)
+		}
+	}
+}
