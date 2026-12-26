@@ -116,6 +116,37 @@ func TestSiteMathFontsLoadInBrowser(t *testing.T) {
 	}
 }
 
+func TestSiteInlineFormulaFitsAfterResize(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "计算题", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "公式", Filename: "math.html",
+		Content: `<p>公式 <span class="math math-inline">$\mathrm{abcdefghijklmnopqrstuvwxyz}$</span>。</p>`})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	fits := func(wide string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](`(() => {
+			const formula = document.querySelector('.katex');
+			return document.fonts.status === 'loaded' && formula?.classList.contains('katex-wide') === ` + wide + ` &&
+				document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+		})()`)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(375, 812),
+		chromedp.Navigate(srv.URL+"/math.html"), fits("false"),
+		chromedp.Evaluate[chromedp.Void](`for (let i = 0; i < 4; i++) document.querySelector('[data-text-step="1"]').click()`),
+		fits("true"),
+		chromedp.EmulateViewport(812, 375), fits("false"),
+		chromedp.EmulateViewport(375, 812), fits("true"),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.text-size-now').click()`), fits("false"),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStripKaTeX(t *testing.T) {
 	in := `<p>a <span class="katex"><span class="katex-mathml"><math><mi>x</mi></math></span><span class="katex-html"><span class="mord">x</span></span></span> b</p>`
 	if got := stripKaTeX(in); got != `<p>a   b</p>` {

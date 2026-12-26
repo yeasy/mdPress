@@ -213,8 +213,9 @@
      project sites, /en/ and /zh/ trees) must not share recent pages, scroll
      positions or sidebar layout. The theme stays origin-wide on purpose.
      Previews on this computer share the width of the sidebar as well. */
+  var readerProject = document.documentElement.dataset.readerProject;
   function siteStorageKey(name) {
-    return siteRoot ? name + ':' + siteRoot.pathname : name;
+    return name + (siteRoot ? ':' + siteRoot.pathname : '') + (readerProject ? ':' + readerProject : '');
   }
   var managesHistory = !localPreview && !readingPreview && !readingShare;
   // The Mac app serves a book's pages itself, so they can be fetched, and is
@@ -1141,6 +1142,9 @@
 
   function parseFetchedPage(html, fallbackURL, rebuilding) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
+    // A different book may now be served on this port. It needs a fresh
+    // reader, even if both books have identical titles and menus.
+    if (doc.documentElement.dataset.readerProject !== readerProject) return null;
     var content = doc.querySelector('.content');
     if (!content) return null;
     var menu = null;
@@ -2761,8 +2765,10 @@
     function markSearchMatches(query, content, target) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
-      var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-      if (terms.indexOf(query.toLowerCase()) < 0) terms.unshift(query.toLowerCase());
+      // Use the same phrases as the index. Quotes delimit a phrase and
+      // are not part of the text to find on the page.
+      var terms = parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
+      if (terms.length > 1) terms.unshift(terms.join(' '));
       var ranges = [], first = null;
       var runs = mdpress.textRuns(content, { acceptNode: function(node) {
         var parent = node.parentElement;
@@ -3336,18 +3342,33 @@
         ['tabindex', 'role', 'aria-label', 'data-mdpress-scroll'].forEach(function(name) { el.removeAttribute(name); });
       }
     }
-    // A formula in the text ends its lines only between its parts. One part
-    // wider than a phone scrolls inside its line, instead of the whole page.
-    function markWideFormulas(root, includes) {
-      if (window.innerWidth > 700) return;
-      var room = mainContent ? mainContent.clientWidth : window.innerWidth;
-      Array.from((root || document).querySelectorAll('.content .katex')).filter(function(formula) {
-        return !formula.closest('.katex-display, .table-scroll') && (!includes || includes(formula)) &&
-          Array.from(formula.querySelectorAll('.katex-base')).some(function(part) { return part.offsetWidth > room - 40; });
-      }).forEach(function(formula) { formula.classList.add('katex-wide'); });
+    // An inline formula can break between parts, never inside one. The
+    // parts change size with the type, and their line with the layout.
+    var formulaBlock = 'p,li,dd,dt,blockquote,figcaption,h1,h2,h3,h4,h5,h6,.content';
+    var formulaObserver = window.ResizeObserver && new ResizeObserver(function(entries) {
+      var blocks = new Set(entries.map(function(entry) { return entry.target.closest(formulaBlock); }));
+      requestAnimationFrame(function() {
+        blocks.forEach(function(block) { if (block?.isConnected) markWideFormulas(block); });
+      });
+    });
+    function markWideFormulas(root, includes, watch) {
+      var formulas = (root || document).querySelectorAll('.content .katex');
+      var sizes = [];
+      formulas.forEach(function(formula) {
+        if (formula.closest('.katex-display, .table-scroll') || (includes && !includes(formula))) return;
+        var block = formula.closest(formulaBlock), style = getComputedStyle(block);
+        var room = block.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        var parts = Array.from(formula.querySelectorAll('.katex-base'));
+        if (watch && formulaObserver) {
+          formulaObserver.observe(block);
+          parts.forEach(function(part) { formulaObserver.observe(part); });
+        }
+        sizes.push([formula, parts.some(function(part) { return part.offsetWidth > room; })]);
+      });
+      sizes.forEach(function(pair) { pair[0].classList.toggle('katex-wide', pair[1]); });
     }
     function markScrollRegions(root, includes) {
-      markWideFormulas(root, includes);
+      markWideFormulas(root, includes, true);
       var regions = Array.from((root || document).querySelectorAll('.content pre, .content .table-scroll'));
       if (includes) regions = regions.filter(includes);
       markRegions(regions);

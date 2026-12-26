@@ -18,7 +18,8 @@ func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
 	gen.AddChapter(SiteChapter{Title: "数据库与索引", Filename: "intro.html", Content: "<p>数据库有多种索引。</p>"})
 	gen.AddChapter(SiteChapter{Title: "手册", Filename: "guide.html",
-		Content:  `<h2 id="first">概述</h2><p>准备工作。</p><h2 id="second">原理</h2><p>如何建立数据库索引。</p>`,
+		Content: `<h2 id="first">概述</h2><p>准备工作。</p><h2 id="second">原理</h2>` +
+			strings.Repeat("<p>正文。</p>", 80) + `<p>如何建立数据库索引。Use the command line.</p>` + strings.Repeat("<p>附录。</p>", 40),
 		Headings: []SiteNavHeading{{Title: "概述", ID: "first"}, {Title: "原理", ID: "second"}},
 	})
 	if err := gen.Generate(dir); err != nil {
@@ -40,6 +41,22 @@ func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 	for _, query := range []string{"准备工作 数据库索引", "手册"} {
 		if got := runSearch(t, ctx, srv.URL+"/index.html", query); strings.Join(got.Titles, ",") != "手册" {
 			t.Errorf("%q should find the chapter once, got %v", query, got.Titles)
+		}
+	}
+	// The result links to the section. Its matching text can be several
+	// screens below that heading. The quotes themselves must not be painted.
+	for _, query := range []string{"“数据库索引”", `"command line"`} {
+		runSearch(t, ctx, srv.URL+"/index.html", query)
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(".search-result")),
+			chromedp.Poll[chromedp.Void](`(() => {
+				const range = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
+				if (range?.toString() !== "`+strings.Trim(query, "“”\"")+`") return false;
+				const box = range.getBoundingClientRect();
+				return box.top > document.querySelector('.page-header').getBoundingClientRect().bottom && box.bottom < innerHeight;
+			})()`),
+		); err != nil {
+			t.Fatalf("%q did not reach the matching phrase: %v", query, err)
 		}
 	}
 }

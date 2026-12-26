@@ -159,7 +159,8 @@
   }
   // The question tool is a file of its own. It loads when a reader first asks
   // for it, or with the page once a model is enabled for this book.
-  const bookId = JSON.stringify([root, book]);
+  const legacyBookId = JSON.stringify([root, book]);
+  const bookId = readerProject ? JSON.stringify([root, book, readerProject]) : legacyBookId;
   const askKeys = { local: 'mdpress:reader:ollama:' + bookId + ':' + root, cloud: 'mdpress:reader:cloud:book:' + bookId + ':' + root };
   function askEnabled() {
     if (window.mdpressAsk) return window.mdpressAsk.enabled();
@@ -187,7 +188,7 @@
   function loadChosenAsk() { if (askEnabled()) loadAsk().catch(() => {}); }
   window.mdpressReader = {
     root, t, openPanel, closePanel, headingSelector, headingFor, idOf, chapterOf,
-    bookId, askKeys,
+    bookId, legacyBookId, askKeys,
     get article() { return current(); },
     get sections() { return sections(); },
     get version() { return chapterOf().version; },

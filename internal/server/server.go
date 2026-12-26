@@ -117,6 +117,9 @@ type Server struct {
 	// names and the --host address are always allowed; see hostAllowed.
 	AllowedHosts []string
 
+	// RemoteProject identifies a book whose checkout directory changes on each run.
+	RemoteProject string
+
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
 
@@ -624,6 +627,16 @@ func (p previewFiles) Open(name string) (http.File, error) {
 // injectLiveReload injects live-reload JavaScript into HTML responses.
 func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 	reloadScript := s.liveReloadScript()
+	// Ports are reused across books. Give a local reader the same opaque
+	// project identifier across restarts, without putting a path in the site.
+	project := s.RemoteProject
+	if project == "" {
+		project = s.WatchDir
+		if real, err := filepath.EvalSymlinks(project); err == nil {
+			project = real
+		}
+	}
+	projectID := revision([]byte(project))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Proxy non-HTML requests directly. Missing *page* URLs are the one
@@ -680,18 +693,24 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		// Inject the reload script before </body>.
 		html := string(content)
 		scripts := reloadScript
-		if s.ReaderAI != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
-			html = strings.Replace(html, "<html ", "<html data-mdpress-reader-cloud ", 1)
-			scripts += readerCloudAssets
+		local := editorLocalRequest(r)
+		localChapter := local && editorChapterMarker.Match(content)
+		if localChapter {
+			attrs := `data-reader-project="` + projectID + `" `
+			if s.ReaderAI != nil {
+				attrs += "data-mdpress-reader-cloud "
+				scripts += readerCloudAssets
+			}
+			html = strings.Replace(html, "<html ", "<html "+attrs, 1)
 		}
-		if s.Editor != nil && editorLocalRequest(r) {
+		if s.Editor != nil && local {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)
 			if chapter {
 				scripts += editorAssets()
 			}
 		}
-		if s.PublishCheck != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
+		if s.PublishCheck != nil && localChapter {
 			scripts += publishCheckAssets
 		}
 		injected := setPagePolicy(w, strings.Replace(html, "</body>", scripts+"</body>", 1))

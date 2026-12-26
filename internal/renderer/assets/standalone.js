@@ -57,7 +57,9 @@
   var leftSidebar   = document.getElementById('left-sidebar');
   var mainContent   = document.getElementById('main-content');
   var sidebarOverlay = document.getElementById('sidebar-overlay');
-  var sidebarHidden = false;
+  var sidebarButton = document.getElementById('btn-sidebar');
+  var mobileSidebar = window.matchMedia('(max-width: 768px)');
+  var desktopCollapsed = false;
   var SIDEBAR_SCROLL_PREFIX = 'mdpress-sidebar-scroll-';
   // Layout can change the active chapter several times without the reader
   // moving. Keep their place in the sidebar until the reading pane moves.
@@ -69,29 +71,23 @@
   // Resizing the cover can change scrollTop while the same text stays put.
   window.addEventListener('resize', keepSidebarPosition);
 
-  function isMobile() { return window.innerWidth <= 768; }
-
-  function showSidebar() {
-    sidebarHidden = false;
-    if (isMobile()) {
-      leftSidebar.classList.add('mobile-open');
-      sidebarOverlay.classList.add('visible');
-    } else {
-      leftSidebar.classList.remove('sidebar-collapsed');
-      mainContent.classList.remove('left-expanded');
-    }
+  function setSidebar(open) {
+    var mobile = mobileSidebar.matches;
+    if (!mobile) desktopCollapsed = !open;
+    sidebarButton.setAttribute('aria-expanded', String(open));
+    leftSidebar.classList.toggle('mobile-open', mobile && open);
+    sidebarOverlay.classList.toggle('visible', mobile && open);
+    leftSidebar.classList.toggle('sidebar-collapsed', !mobile && !open);
+    mainContent.classList.toggle('left-expanded', !mobile && !open);
   }
 
-  function hideSidebar() {
-    sidebarHidden = true;
-    if (isMobile()) {
-      leftSidebar.classList.remove('mobile-open');
-      sidebarOverlay.classList.remove('visible');
-    } else {
-      leftSidebar.classList.add('sidebar-collapsed');
-      mainContent.classList.add('left-expanded');
-    }
+  // A phone opens the contents over the page. Keep the desktop choice
+  // separate so rotating a tablet never leaves the overlay over the book.
+  function resetSidebar() {
+    setSidebar(!mobileSidebar.matches && !desktopCollapsed);
   }
+  mobileSidebar.addEventListener('change', resetSidebar);
+  resetSidebar();
 
   // #left-sidebar is the element that scrolls; #sidebar-nav inside it never
   // does, so its scrollTop is always 0.
@@ -111,17 +107,17 @@
     } catch(e) {}
   }
 
-  document.getElementById('btn-sidebar').addEventListener('click', function() {
-    sidebarHidden ? showSidebar() : hideSidebar();
+  sidebarButton.addEventListener('click', function() {
+    setSidebar(sidebarButton.getAttribute('aria-expanded') !== 'true');
   });
 
-  sidebarOverlay.addEventListener('click', hideSidebar);
+  sidebarOverlay.addEventListener('click', function() { setSidebar(false); });
 
   // Auto-close sidebar on mobile when link is clicked
   leftSidebar.addEventListener('click', function(e) {
-    if (e.target.tagName === 'A' && isMobile()) {
+    if (e.target.closest('a') && mobileSidebar.matches) {
       saveSidebarScroll();
-      hideSidebar();
+      setSidebar(false);
     }
   });
 
@@ -267,10 +263,11 @@
       });
     }
 
-    syncActive = function() {
+    syncActive = function(target) {
       var pane = scrollContainer(), line = Math.max(0, pane.getBoundingClientRect().top) + 64;
       // The last sections of a book can be too short to reach the line.
-      if (pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) line = window.innerHeight / 2;
+      if (pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) line = pane.getBoundingClientRect().bottom;
+      if (target) line = target.getBoundingClientRect().top;
       var chapter = lastAbove(chapters, line) || chapters[0];
       var heading = lastAbove(headings.get(chapter), line);
       var newHeadingId = heading ? heading.id : '';
@@ -774,6 +771,8 @@
     // The chapter pane scrolls independently of the viewport. Its headings
     // and chapters already provide their own scroll margins.
     el.scrollIntoView({ block: 'start', behavior: scrollMotion(el.getBoundingClientRect().top) });
+    // A book that fits on the screen never sends a scroll event.
+    if (mainContent.scrollHeight <= mainContent.clientHeight) syncActive(el);
     return el;
   }
 

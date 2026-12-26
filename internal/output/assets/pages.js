@@ -86,10 +86,12 @@
   // A section goes to the next page with all that stands beside its title.
   function pageStarter(el) { return opensSection(el) ? el.parentNode : el; }
 
-  // Where a box is, as a page and a distance from the top of it.
+  // The dividing line is halfway across the gap between columns. A match
+  // or caret near the end of a line still belongs to the page it is on.
   function pageAt(rect) {
     var box = content.getBoundingClientRect();
-    return Math.floor((rect.left - box.left + content.scrollLeft + step / 4) / (step / 2));
+    var pitch = step / 2;
+    return Math.floor((rect.left - box.left + content.scrollLeft + (pitch - column) / 2) / pitch);
   }
   function firstBox(el) { return el.getClientRects()[0] || el.getBoundingClientRect(); }
   function lastBox(el) {
@@ -689,8 +691,7 @@
     var caret = caretBox();
     placeAfloat();
     if (!caret) return;
-    // It can be at the far end of a line, unlike the boxes pageAt is for.
-    var to = Math.floor((caret.left - content.getBoundingClientRect().left + content.scrollLeft + (step / 2 - column) / 2) / step);
+    var to = Math.floor(pageAt(caret) / 2);
     if (to !== spread && to >= 0 && to < count) go(to);
   }
   // Where the text cursor of the open passage is.
@@ -983,8 +984,12 @@
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
     if (window.ResizeObserver) new ResizeObserver(later).observe(main);
     window.addEventListener('resize', later);
-    // A panel beside the text takes room from it.
-    document.addEventListener('reader-modal-change', later);
+    // Finish reflow before a link in the panel focuses a passage. Otherwise
+    // entering two pages after the jump restores the previous spread.
+    document.addEventListener('reader-modal-change', function() {
+      if (wanted && !resting) layout();
+      else later();
+    });
     window.addEventListener('scroll', followScroll, { passive: true });
     // Text is edited where it stands. Only a whole chapter of Markdown, or a
     // passage much longer than a page, takes one column.
