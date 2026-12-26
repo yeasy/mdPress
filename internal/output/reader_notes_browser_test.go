@@ -214,7 +214,8 @@ func TestReaderNoteDraftAndConcurrentChanges(t *testing.T) {
 	if err := chromedp.Do(first, run(`press('Edit note'); write('newer edit'); press('Save note')`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(second, run(`press('Save note');
+	// What one tab stores reaches the other a moment later.
+	if err := chromedp.Do(second, chromedp.Poll[chromedp.Void](`notes()[0] === 'newer edit'`), run(`press('Save note');
 			if (notes()[0] !== 'newer edit' || document.querySelector('.reader-note-input')?.value !== 'unfinished in tab two' ||
 				!document.querySelector('#reader-panel [role=alert]')?.textContent.includes('newer edit')) throw Error('lost a concurrent edit');
 			press('Replace saved note');
@@ -229,7 +230,7 @@ func TestReaderNoteDraftAndConcurrentChanges(t *testing.T) {
 		run(`press('Delete note')`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(second, run(`press('Save note');
+	if err := chromedp.Do(second, chromedp.Poll[chromedp.Void](`!notes().length`), run(`press('Save note');
 			if (notes().length || document.querySelector('.reader-note-input')?.value !== 'still editing') throw Error('resurrected a deleted note');
 			press('Restore note');
 			if (notes()[0] !== 'still editing') throw Error('could not restore the draft')`)); err != nil {

@@ -315,7 +315,7 @@ func TestFinishSVGSanitizesAndRejectsHTMLLabels(t *testing.T) {
 }
 
 func TestFinishSVGNamespacesStrayIDs(t *testing.T) {
-	raw := `<svg id="c" viewBox="0 0 10 10"><defs><linearGradient id="linearGradient-4"></linearGradient>` +
+	raw := `<svg id="c" viewBox="0 0 10 10" aria-labelledby="chart-title-c other" aria-describedby="chart-desc-c"><title id="chart-title-c">T</title><desc id="chart-desc-c">D</desc><defs><linearGradient id="linearGradient-4"></linearGradient>` +
 		`<symbol id="computer"></symbol><marker id="c_arrow"></marker></defs>` +
 		`<style>#c .link{stroke:url(#linearGradient-4)}</style>` +
 		`<path stroke="url(#linearGradient-4)" marker-end="url(#c_arrow)"></path><use href="#computer"></use><g id="c-node_1"></g><path id="c-node_1"></path></svg>`
@@ -323,8 +323,8 @@ func TestFinishSVGNamespacesStrayIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="c-1"`, `id="c-2"`, `id="c_arrow"`, `stroke="url(#c-1)"`,
-		`url(#c-1)}`, `href="#c-2"`, `marker-end="url(#c_arrow)"`, `<g id="c-node_1">`, `<path id="c-dup1">`} {
+	for _, want := range []string{`<title id="c-1">`, `aria-labelledby="c-1 other"`, `<desc id="c-2">`, `aria-describedby="c-2"`,
+		`id="c-3"`, `id="c-4"`, `id="c_arrow"`, `stroke="url(#c-3)"`, `url(#c-3)}`, `href="#c-4"`, `marker-end="url(#c_arrow)"`, `<g id="c-node_1">`, `<path id="c-dup1">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in %s", want, out)
 		}
