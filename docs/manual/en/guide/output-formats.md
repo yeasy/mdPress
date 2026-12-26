@@ -146,7 +146,9 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 ### Text size
 
-Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
+A site's text is 18px, or 17px on a phone, with the default theme; it is 1px larger with `elegant` and 1px smaller with `minimal`. Set another size for the book with `style.font_size`.
+
+Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 ⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
 
@@ -158,7 +160,7 @@ This works on sites, in `mdpress serve` and in the Mac app, also while you edit 
 
 ### Line spacing
 
-Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
+Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once). Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
 
 ### Touch screens and increased contrast
 
@@ -168,19 +170,19 @@ When the system asks for more contrast (**Increase contrast** on a Mac), the sit
 
 ### Two facing pages
 
-On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer share it, whichever port each one is on.
+On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 The first time the window has room for two pages, the header says so; click the hint to switch. Left alone, it goes away after a few seconds and never returns. It takes only free space in the header, so it neither covers nor moves the text.
 
 - The sections of a chapter follow one another from its introduction to its last section, with no empty pages between them. Only a new chapter starts on a new page. The address, the contents and the name in the header follow the section you are reading; click the text of another section on the same pages to move to it.
 - Press ← / →, Space or Page Up / Page Down, turn the mouse wheel, swipe sideways, or click the outer margins to turn both pages. The pages change at once, and one swipe turns them once, however fast it is. Past the last page comes the next chapter, and before the first page the last page of the previous one. Home and End go to the start and the end of the whole chapter.
 - A chapter that fits on one page stands in the middle, with no empty page beside it. At the end of a chapter, where there is room, a link leads on to the next chapter.
-- The foot of the page shows its number and how many the whole chapter has, unless it has only one. The outline of the present section is in the menu under its name in the header.
+- The foot of the page shows its number and how many the whole chapter has, unless it has only one. The site's footer, where the page has one, is on the same line below the last page of the chapter. The outline of the present section is in the menu under its name in the header.
 - A heading never stays alone at the foot of a page, nor does a single line of a paragraph go to another page. Pictures, short code and small tables stay whole where they can; long code and tables go on over the page. A figure or table is always on one page with its caption, and right after the paragraph that leads up to it where there is room. If the rest of the page is too short, a picture is first drawn a little smaller. If that is not enough, the text after it fills the page, as in a printed book, and the figure or table moves to the facing page or the next one. It never comes before the paragraph that leads up to it, stays in its section, and lets the text go past one subheading at most. Text that says “the figure above” or “the table below” does not go past it, and a figure without a caption stays in its place. A table is divided only when one page has no room for it all, or when most of a page would stay empty otherwise. It is divided between rows, and its caption stays with the last one. A line of code that goes on below is set in. A line stays free after a list. The lines of facing pages are level.
 - When the window, the type or the line spacing changes, the pages are divided anew and you stay at the words you were reading.
 - In a preview you can edit, click the text to edit it in the pages; they turn when the caret goes to another one. The source of a whole chapter, or a code block much longer than a page, takes one column until you finish.
 
-Where a page would hold less than about 26 Chinese characters or 40 letters in a line, or fewer than 12 lines, at the book's own text size, the chapter scrolls as usual until the window is wider. Larger text does not change that, unless a line would hold fewer than 18 Chinese characters. Single-file HTML, PDF and EPUB do not have this option.
+Where a page would hold less than about 23 Chinese characters or 36 letters in a line, or fewer than 11 lines, at the book's own text size, the chapter scrolls as usual until the window is wider. Larger text does not change that, unless a line would hold fewer than 16 Chinese characters. Single-file HTML, PDF and EPUB do not have this option.
 
 Chapters come from the book's contents: an entry and everything below it are one chapter. Where most of the entries below it have entries of their own, it is a part, and each of those entries is a chapter. In a chapter of more than 40 web pages, and in a site opened straight from disk, each section still starts on a page of its own.
 

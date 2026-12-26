@@ -14,6 +14,11 @@ a.mdpress-editable-link { cursor: text; }
 }
 :is(.mdpress-edit-trigger,.mdpress-title-trigger) svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 :is(.mdpress-edit-trigger,.mdpress-title-trigger):is(:hover,[aria-expanded="true"]) { color: var(--reader-link); background: var(--reader-soft); border-color: var(--reader-line); }
+/* The button takes no room in the line. Beside a title as wide as its column it
+   went to a line of its own, an empty one until the title was pointed at. On a
+   phone the title itself is tapped. */
+.mdpress-title-trigger { box-sizing: border-box; width: 30px; margin-inline-end: calc(-30px - .5rem); }
+@media (max-width: 600px) { .mdpress-title-trigger { display: none; } }
 @media (hover: hover) and (pointer: fine) {
   :is(.mdpress-edit-trigger,.mdpress-title-trigger) { opacity: 0; }
   :is(h2,h3,h4,h5,h6):is(:hover,:focus-within) .mdpress-edit-trigger,

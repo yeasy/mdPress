@@ -23,7 +23,7 @@
   html.two-pages #mdpress-leaves#mdpress-leaves {
     display: block; position: relative; box-sizing: content-box;
     width: calc(2 * var(--page-column) + var(--page-gap)); max-width: none; height: var(--page-tall);
-    margin: var(--page-top) auto 0; padding: 0;
+    margin: var(--page-top) auto 0; padding: 0 0 40px;
     columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
     overflow: hidden; touch-action: pan-y pinch-zoom;
   }
@@ -73,6 +73,14 @@
   @supports (font: -apple-system-body) { html.two-pages #mdpress-leaves :is(p, li, dd) { orphans: 3; widows: 3; } }
   html.two-pages #mdpress-leaves :is(tr, img, svg, figure, .katex-display, .page-whole) { break-inside: avoid; }
 
+  /* The footer is level with the page numbers, below the last page with text,
+     and takes no room from it. One of more lines grows upwards. */
+  html.two-pages #mdpress-leaves > .content > .page-foot.page-foot {
+    position: absolute; top: auto; bottom: 4px; left: var(--page-end, 0px); box-sizing: border-box;
+    width: var(--page-column); margin: 0; padding-inline: 4em; font-size: var(--size-12); line-height: 1.5;
+  }
+  html.two-pages #mdpress-leaves .page-foot > * { font-size: inherit; }
+
   /* At the end of a chapter one quiet line leads on to the next. */
   html.two-pages #mdpress-leaves > .content > .page-nav {
     display: block; margin: var(--page-line) 0 0; border-top: 1px solid var(--reader-line); break-inside: avoid; line-height: 1.5;
@@ -114,7 +122,7 @@
   /* Not while it is measured: another height would have the pages divided again and again. */
   html.two-pages #mdpress-leaves:not(.page-measure) tr.page-row > :is(td, th) { padding-top: calc(8px + var(--page-row)); }
   html.two-pages #mdpress-leaves :is(img, figure img) {
-    max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: auto !important; max-width: 100%; object-fit: contain;
+    max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: var(--page-wide, auto) !important; max-width: 100%; object-fit: contain;
   }
   html.two-pages #mdpress-leaves p > a:not(:only-child) > :is(img, svg) { max-height: 20px !important; }
   html.two-pages #mdpress-leaves :is(.mermaid, .mermaid-diagram, .plantuml-diagram) > svg {
@@ -177,8 +185,10 @@
     width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
     opacity: 0; transition: opacity var(--quick);
   }
-  .page-turn:is(:hover, :focus-visible) svg { opacity: 1; }
-  .page-turn:focus-visible { outline: 2px solid var(--reader-link); outline-offset: -4px; }
+  .page-turn:hover svg, html:not([data-pointer]) .page-turn:focus-visible svg { opacity: 1; }
+  /* The margin is as high as the window: the ring goes around the arrow. */
+  .page-turn.page-turn:focus-visible { outline: none; }
+  html:not([data-pointer]) .page-turn:focus-visible svg { outline: 2px solid var(--reader-link); outline-offset: 8px; border-radius: var(--corner-s); }
 
   /* The page outline is in the menu under the chapter's name, as in a narrow
      window (site.css). */

@@ -39,10 +39,6 @@ type Target struct {
 	PageFilename string
 }
 
-// Match complete attributes so quoted text such as title="see href='guide.md'"
-// cannot be mistaken for a second attribute. Changed tags keep authored quoting.
-var tagAttributePattern = regexp.MustCompile(`\s+([^\s="'<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?`)
-
 // titleAttrPattern detects an existing title attribute.
 var titleAttrPattern = regexp.MustCompile(`(?i)\stitle\s*=`)
 
@@ -114,7 +110,7 @@ func RebaseSitePageLinks(content, fromPage, toPage string) string {
 		return content
 	}
 	return rewriteHTMLHrefs(content, true, func(href string, _ *nethtml.Tokenizer) hrefResult {
-		ref, err := url.Parse(html.UnescapeString(href))
+		ref, err := url.Parse(href)
 		if err != nil || ref.IsAbs() || ref.Host != "" || strings.HasPrefix(ref.Path, "/") ||
 			!strings.EqualFold(filepath.Ext(ref.Path), ".html") {
 			return hrefResult{}
@@ -122,7 +118,7 @@ func RebaseSitePageLinks(content, fromPage, toPage string) string {
 		target := filepath.Join(fromDir, filepath.FromSlash(ref.Path))
 		ref.Path = relativeSiteTarget(toPage, target)
 		ref.RawPath = ""
-		return hrefResult{href: html.EscapeString(ref.String()), ok: true}
+		return hrefResult{href: ref.String(), ok: true}
 	})
 }
 
@@ -174,7 +170,7 @@ func RewriteGlossaryLinks(content, glossaryPage, titleAnchor string) string {
 		return content
 	}
 	var local map[string]bool
-	page := html.EscapeString((&url.URL{Path: glossaryPage}).EscapedPath())
+	page := (&url.URL{Path: glossaryPage}).EscapedPath()
 	return rewriteHTMLHrefs(content, true, func(href string, tag *nethtml.Tokenizer) hrefResult {
 		if !strings.HasPrefix(href, "#glossary-") {
 			return hrefResult{}
@@ -199,13 +195,13 @@ func RewriteGlossaryLinks(content, glossaryPage, titleAnchor string) string {
 					local[id] = true
 				}
 			}
-			fragment, err := url.PathUnescape(html.UnescapeString(href[1:]))
+			fragment, err := url.PathUnescape(href[1:])
 			if err != nil || local[fragment] {
 				return hrefResult{}
 			}
 		}
 		if page == "" {
-			return hrefResult{href: href, ok: true, singleTarget: GlossaryChapterID + html.UnescapeString(href)}
+			return hrefResult{href: href, ok: true, singleTarget: GlossaryChapterID + href}
 		}
 		return hrefResult{href: page + href, ok: true}
 	})
@@ -317,28 +313,11 @@ func UnlinkUnresolved(htmlContent string) string {
 
 // rewriteTag rewrites the href attribute of a single start tag.
 func rewriteTag(tag string, rewrite func(string) hrefResult) string {
-	var m []int
-	for _, attr := range tagAttributePattern.FindAllStringSubmatchIndex(tag, -1) {
-		if strings.EqualFold(tag[attr[2]:attr[3]], "href") {
-			m = attr
-			break
-		}
-	}
-	if m == nil {
+	attr, ok := utils.FindHTMLAttribute(tag, "href")
+	if !ok {
 		return tag
 	}
-	quote := `"`
-	href := ""
-	switch {
-	case m[4] >= 0:
-		href = tag[m[4]:m[5]]
-	case m[6] >= 0:
-		quote = "'"
-		href = tag[m[6]:m[7]]
-	case m[8] >= 0:
-		href = tag[m[8]:m[9]]
-	}
-	res := rewrite(href)
+	res := rewrite(attr.Value)
 	if !res.ok {
 		if !res.unresolved {
 			return tag
@@ -347,13 +326,13 @@ func rewriteTag(tag string, rewrite func(string) hrefResult) string {
 		if !titleAttrPattern.MatchString(tag) {
 			extra += unresolvedTitle
 		}
-		return tag[:m[1]] + extra + tag[m[1]:]
+		return tag[:attr.End] + extra + tag[attr.End:]
 	}
 	extra := ""
 	if res.singleTarget != "" {
 		extra = ` ` + SingleTargetAttr + `="` + html.EscapeString(res.singleTarget) + `"`
 	}
-	return tag[:m[0]] + ` href=` + quote + res.href + quote + extra + tag[m[1]:]
+	return tag[:attr.Start] + ` href=` + attr.Quote + html.EscapeString(res.href) + attr.Quote + extra + tag[attr.End:]
 }
 
 // NormalizePath normalizes a chapter file path for consistent map lookups.
@@ -440,7 +419,7 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 		if target.PageFilename == "" {
 			return hrefResult{unresolved: true}
 		}
-		page := html.EscapeString((&url.URL{Path: target.PageFilename}).EscapedPath())
+		page := (&url.URL{Path: target.PageFilename}).EscapedPath()
 		return hrefResult{href: withSuffix(page, "", fragment), ok: true}
 	case ModeSingle: // also handles unknown modes via default
 		fallthrough
@@ -466,7 +445,7 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 // rewriteProjectFileHref accepts links to existing Markdown files inside the
 // project. A relative target keeps its source spelling for the native list.
 func rewriteProjectFileHref(href, currentFile, projectRoot string) hrefResult {
-	ref, err := url.Parse(html.UnescapeString(href))
+	ref, err := url.Parse(href)
 	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.Path == "" || strings.HasPrefix(ref.Path, "/") {
 		return hrefResult{}
 	}
@@ -496,7 +475,7 @@ func rewriteProjectFileHref(href, currentFile, projectRoot string) hrefResult {
 		ref.Scheme, ref.Host = "mdpress-project", "file"
 		ref.Path, ref.RawPath = "/"+filepath.ToSlash(local), ""
 	}
-	return hrefResult{href: html.EscapeString(ref.String()), ok: true}
+	return hrefResult{href: ref.String(), ok: true}
 }
 
 // hrefResult is the outcome of rewriting one href.

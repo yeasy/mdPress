@@ -195,6 +195,23 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 		}
 	})
 
+	t.Run("HTML attribute and entity handling", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(book, "images", "R&D.png"), img, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		const input = `<IMG title="src='ignore.png'" SRC = '../images/R&amp;D.png' alt='R'>`
+		a := newAssetExtractor(t.TempDir())
+		got := a.ExtractLocalFiles(input, "chapters/ch1.html", book, "chapters", &pageReport{})
+		if !strings.Contains(got, `src="../assets/img-`) || !strings.Contains(got, `alt='R'`) {
+			t.Errorf("missing site asset: %s", got)
+		}
+		collector := &epubAssetCollector{ctx: t.Context(), cache: make(map[string]*epubAsset)}
+		got, assets, err := collectImageAssetsFromHTML(input, filepath.Join(book, "chapters"), book, book, "", collector)
+		if err != nil || len(assets) != 1 || !strings.Contains(got, `src="`+assets[0].Filename+`"`) || !strings.Contains(got, `alt='R'`) {
+			t.Errorf("missing EPUB asset: %s, %v", got, err)
+		}
+	})
+
 	t.Run("leaves references it must not publish", func(t *testing.T) {
 		outside := filepath.Join(t.TempDir(), "secret.png")
 		if err := os.WriteFile(outside, img, 0o644); err != nil {

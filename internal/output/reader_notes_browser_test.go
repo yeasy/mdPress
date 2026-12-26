@@ -165,6 +165,76 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 	`)
 }
 
+// A draft can become a highlight before it is finished. The same mark
+// can then be edited from both the list and a second tab.
+func TestReaderNoteDraftAndConcurrentChanges(t *testing.T) {
+	srv := httptest.NewServer(http.FileServer(http.Dir(browserTestSite(t))))
+	defer srv.Close()
+	first := newBrowser(t)
+	open := chromedp.Steps(
+		chromedp.EmulateViewport(1440, 900), chromedp.Navigate(srv.URL+"/intro.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		chromedp.Evaluate[chromedp.Void](`
+			window.choose = () => getSelection().selectAllChildren(document.querySelector('.content > p'));
+			window.press = text => [...document.querySelectorAll('#reader-panel button, .reader-note-bubble button')].find(b => b.textContent === text).click();
+			window.write = text => {
+				const input = document.querySelector('.reader-note-input');
+				input.value = text; input.dispatchEvent(new Event('input'));
+			};
+			window.notes = () => Object.keys(localStorage).filter(k => k.startsWith('mdpress:reader-notes:')).map(k => JSON.parse(localStorage[k]).body);
+		`))
+	run := func(js string) chromedp.Action[chromedp.Void] { return chromedp.Evaluate[chromedp.Void](js) }
+	if err := chromedp.Do(first, open,
+		run(`choose()`), chromedp.Click(chromedp.CSS(".reader-selection-tools [data-action=note]")),
+		run(`write('first draft')`), browsertest.Keys(kb.Escape),
+		run(`choose()`), chromedp.Click(chromedp.CSS(".reader-selection-tools [data-action=highlight]")),
+		run(`mdpressNotes.list(); press('Continue writing'); press('Save note');
+			if (notes().length !== 1 || notes()[0] !== 'first draft' || !document.querySelector('mark.note-end') ||
+				document.querySelectorAll('.reader-note-card').length !== 1) throw Error('duplicate passage: ' + notes())`),
+	); err != nil {
+		t.Fatalf("reopen the highlighted draft: %v", err)
+	}
+	second, closeTab := chromedp.NewContext(first)
+	defer closeTab()
+	if err := chromedp.Do(second, open, run(`mdpressNotes.list()`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(first, run(`press('Edit note'); write('second version'); press('Save note')`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(second,
+		chromedp.Poll[chromedp.Void](`document.querySelector('.reader-notes-list')?.textContent.includes('second version')`),
+		run(`press('Edit note');
+			if (document.querySelector('.reader-note-input').value !== 'second version') throw Error('stale note');
+			write('unfinished in tab two')`)); err != nil {
+		t.Fatalf("an open list should offer the latest text: %v", err)
+	}
+	if err := chromedp.Do(first, run(`press('Edit note'); write('newer edit'); press('Save note')`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(second, run(`press('Save note');
+			if (notes()[0] !== 'newer edit' || document.querySelector('.reader-note-input')?.value !== 'unfinished in tab two' ||
+				!document.querySelector('#reader-panel [role=alert]')?.textContent.includes('newer edit')) throw Error('lost a concurrent edit');
+			press('Replace saved note');
+			if (notes()[0] !== 'unfinished in tab two') throw Error('could not confirm the replacement')`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(second, run(`press('Edit note'); write('still editing')`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(first,
+		chromedp.Poll[chromedp.Void](`document.querySelector('.reader-notes-list')?.textContent.includes('unfinished in tab two')`),
+		run(`press('Delete note')`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(second, run(`press('Save note');
+			if (notes().length || document.querySelector('.reader-note-input')?.value !== 'still editing') throw Error('resurrected a deleted note');
+			press('Restore note');
+			if (notes()[0] !== 'still editing') throw Error('could not restore the draft')`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSiteReaderNotesFollowSection(t *testing.T) {
 	dir := t.TempDir()
 	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "en-US"})

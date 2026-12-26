@@ -1551,8 +1551,6 @@ func epubHref(filename string) string {
 	return utils.EscapeXML((&url.URL{Path: filename}).EscapedPath())
 }
 
-// epubImageSrcPattern reuses the shared img-src regex from pkg/utils.
-var epubImageSrcPattern = utils.ImgSrcRegex
 var dataURIImagePattern = regexp.MustCompile(`^data:([^;,]+);base64,(.+)$`)
 
 func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, error) {
@@ -1713,19 +1711,11 @@ func collectImageAssetsFromHTML(html string, sourceDir string, bookDir string, c
 	var collectErr error
 	assets := make([]*epubAsset, 0)
 
-	updated := epubImageSrcPattern.ReplaceAllStringFunc(html, func(match string) string {
+	updated := utils.RewriteHTMLImages(html, func(img utils.HTMLImage) string {
+		match, src := img.Tag, img.Src
 		if collectErr != nil {
 			return match
 		}
-
-		matches := epubImageSrcPattern.FindStringSubmatch(match)
-		if len(matches) < 4 {
-			return match
-		}
-
-		src := matches[2]
-		prefix := matches[1]
-		suffix := matches[3]
 
 		asset, created, err := collector.assetForSource(src, sourceDir, bookDir, containBase, remoteTempDir)
 		if err != nil {
@@ -1739,7 +1729,7 @@ func collectImageAssetsFromHTML(html string, sourceDir string, bookDir string, c
 		if created {
 			assets = append(assets, asset)
 		}
-		return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, asset.Filename, suffix)
+		return img.WithSource(asset.Filename)
 	})
 
 	if collectErr != nil {

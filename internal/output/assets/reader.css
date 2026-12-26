@@ -297,6 +297,9 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
 @media (max-width: 480px) {
   .page-header .chapter-location { min-width: 3rem; }
   .page-header .header-right { flex-shrink: 1; min-width: 0; }
+  /* Without an author's tools there is room for all buttons, and only a long
+     title gives way. The last button stood outside of the window. */
+  .page-header .header-right:not(:has(.header-author-tools)) { flex-shrink: 0; }
   .page-header .header-right > button:not([hidden]),
   .page-header .header-right > .header-author-tools > button:not([hidden]) {
     flex: 0 1 auto; width: 36px; min-width: 28px; height: 36px; padding-inline: 0;

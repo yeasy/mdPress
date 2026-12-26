@@ -13,9 +13,25 @@ struct ReaderNavigationWorkflows {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         defer { window.close() }
+        verifyTabLimit()
         await verifyTabs(in: window)
         try await verifyQuickOpen(in: window)
         print("Document tab visibility and Quick Open selection passed")
+    }
+
+    private static func verifyTabLimit() {
+        let tabs = ReaderPageTabs()
+        for number in 1...24 {
+            tabs.show(ReaderPage(id: "\(number)", title: "Chapter \(number)", keepsOpen: true), in: nil)
+        }
+        tabs.show(tabs.pages[0], in: nil)
+        tabs.show(ReaderPage(id: "25", title: "Chapter 25", keepsOpen: true), in: nil)
+        precondition(tabs.pages.count == 24 && tabs.activeID == "25" && tabs.pages.contains { $0.id == tabs.activeID })
+        precondition(tabs.recentlyClosed.count == 1 && tabs.recentlyClosed[0].id != "25")
+        let closed = tabs.reopenClosed()!
+        tabs.show(closed, in: nil)
+        precondition(tabs.activeID == closed.id && tabs.pages.contains { $0.id == closed.id })
+        precondition(tabs.close(closed.id) != nil, "Closing a reopened document must select another tab")
     }
 
     private static func find<T: NSView>(_ type: T.Type, in root: NSView) -> T? {

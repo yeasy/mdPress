@@ -46,9 +46,7 @@ func TestSiteParagraphFocusRing(t *testing.T) {
 		chromedp.Click(chromedp.CSS("#two")))
 	check("a key after the click", "two none", browsertest.Keys("x"))
 	check("copying after the click", "two none", browsertest.Keys("c", chromedp.ModifierCtrl))
-	check("arrow down", "three solid", browsertest.Keys(down))
-	check("arrow up", "two solid", browsertest.Keys(up))
-	check("a click on the ringed paragraph", "two none", chromedp.Click(chromedp.CSS("#two")))
+	check("arrow down after the click", "two none", browsertest.Keys(down))
 	check("a key after that click", "two none", browsertest.Keys("x"))
 	check("script focus after a key", "one none", browsertest.Keys("x"),
 		chromedp.Evaluate[chromedp.Void](`void document.querySelector('#one').focus()`))
@@ -60,4 +58,7 @@ func TestSiteParagraphFocusRing(t *testing.T) {
 			before.focus();
 		})()`),
 		browsertest.Keys("\t"))
+	check("arrow down", "three solid", browsertest.Keys(down))
+	check("arrow up", "two solid", browsertest.Keys(up))
+	check("a click on the ringed paragraph", "two none", chromedp.Click(chromedp.CSS("#two")))
 }

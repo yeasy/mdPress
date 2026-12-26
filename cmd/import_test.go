@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 // A 1×1 transparent PNG.
@@ -230,16 +232,18 @@ func writeImportTestEPUB(t *testing.T, name string) {
 <manifest>
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
-<item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+<item id="c1" href="text/discovery.xhtml" media-type="application/xhtml+xml"/>
 <item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
 <item id="img" href="images/pic.png" media-type="image/png" properties="cover-image"/>
 </manifest>
 <spine><itemref idref="cover"/><itemref idref="c1"/><itemref idref="c2"/></spine></package>`, zip.Deflate)
 	add("OEBPS/nav.xhtml", `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
 <nav epub:type="toc"><ol><li><a href="cover.xhtml">Cover</a></li><li><span>第一部</span><ol>
-<li><a href="text/ch1.xhtml">第一章</a></li><li><a href="text/ch2.xhtml">第二章</a></li></ol></li></ol></nav></body></html>`, zip.Deflate)
+<li><a href="text/discovery.xhtml">第一章</a></li><li><a href="text/ch2.xhtml">第二章</a></li></ol></li></ol></nav></body></html>`, zip.Deflate)
 	add("OEBPS/cover.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="images/pic.png" alt="cover"/></body></html>`, zip.Deflate)
-	add("OEBPS/text/ch1.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>第一章</h2>
+	// The first chapter's filename contains "cover". Only the preceding
+	// image-only cover should be replaced by the book's cover image.
+	add("OEBPS/text/discovery.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>第一章</h2>
 <p>开头的段落。<a href="ch2.xhtml#scene">跳到场景</a>，或<a href="ch2.xhtml#note">看注释</a>。</p>
 <p><img src="../images/pic.png" alt="插图"/></p></body></html>`, zip.Deflate)
 	add("OEBPS/text/ch2.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>第二章</h2>
@@ -282,6 +286,29 @@ func TestImportEPUB(t *testing.T) {
 	if !strings.Contains(config, "author: Lin") || !strings.Contains(config, "language: zh") ||
 		!strings.Contains(config, "image: images/") {
 		t.Fatalf("book.yaml = %s", config)
+	}
+}
+
+func TestEPUBCoverPage(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`<body epub:type="frontmatter cover"><h1>Title</h1></body>`, true},
+		{`<body> <section epub:type="cover"><h1>Title</h1><p>Author</p></section> </body>`, true},
+		{`<body><div><img src="../images/front.png"></div></body>`, true},
+		{`<body><svg><image xlink:href="../images/front.png"/></svg></body>`, true},
+		{`<body><img src="../images/map.png"></body>`, false},
+		{`<body><img role="doc-cover" src="../images/front.png"><p>Chapter one</p></body>`, false},
+		{`<body><h1>Cover crops</h1><p>Chapter one</p></body>`, false},
+	} {
+		doc, err := html.Parse(strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := isEPUBCoverPage(epubBody(doc), "text/cover.xhtml", "images/front.png"); got != tc.want {
+			t.Errorf("cover detection for %s = %t, want %t", tc.body, got, tc.want)
+		}
 	}
 }
 

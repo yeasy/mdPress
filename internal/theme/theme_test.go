@@ -1715,25 +1715,24 @@ func isValidColorName(color string) bool {
 	return cssColors[strings.ToLower(color)]
 }
 
-// TestScreenFontSizeCSS pins the site's screen type scale. Theme sizes are
-// print points — right for the PDF, but browsers map 11pt to 14.7px, two
-// sizes under the 16px screen norm. The point value is rescaled anchored at
-// 11pt→16px, preserving the themes' relative intent; an explicit
-// style.font_size override passes through verbatim.
-func TestScreenFontSizeCSS(t *testing.T) {
-	for th, want := range map[*Theme]string{
-		builtinTechnical(): "16px",
-		builtinElegant():   "17.45px",
-		builtinMinimal():   "14.55px",
+// TestScreenTypeCSS pins the size of a site's text: larger than the print
+// points, a little smaller on a phone, and an explicit style.font_size as the
+// author wrote it.
+func TestScreenTypeCSS(t *testing.T) {
+	for th, want := range map[*Theme][2]string{
+		builtinTechnical(): {"18px", "17px"},
+		builtinElegant():   {"19px", "18px"},
+		builtinMinimal():   {"17px", "16px"},
 	} {
-		if got := th.ScreenFontSizeCSS(); got != want {
-			t.Errorf("%s: ScreenFontSizeCSS() = %q, want %q", th.Name, got, want)
+		got := th.ScreenTypeCSS()
+		if !strings.HasPrefix(got, ":root { --text-base: "+want[0]+"; }") || !strings.Contains(got, "(max-width: 768px) { :root { --text-base: "+want[1]+"; } }") {
+			t.Errorf("%s: ScreenTypeCSS() = %q, want %v", th.Name, got, want)
 		}
 	}
 
 	th := builtinTechnical()
 	th.ApplyTypography(TypographyOverride{FontSize: "13pt"})
-	if got := th.ScreenFontSizeCSS(); got != "13pt" {
+	if got := th.ScreenTypeCSS(); got != "body { font-size: 13pt; }" {
 		t.Errorf("explicit override should pass through verbatim, got %q", got)
 	}
 }

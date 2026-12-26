@@ -30,7 +30,7 @@ func TestServeCodeThemeInEveryMode(t *testing.T) {
 			}
 			if err := chromedp.Do(ctx,
 				chromedp.EmulateViewport(1200, 900), chromedp.Navigate(url), ready,
-				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`localStorage.setItem('mdpress-theme', %q)`, mode)), chromedp.Reload(),
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__setTheme(%q)`, mode)), chromedp.Reload(),
 				ready,
 			); err != nil {
 				t.Fatal(err)

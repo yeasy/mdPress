@@ -38,7 +38,22 @@ struct ReaderNote: Codable, Equatable, Identifiable {
     }
 }
 
+/// The version the writer started from. A new note expects the passage to
+/// have no annotation, even if another tab adds one while the sheet is open.
+struct ReaderNoteDraft: Identifiable {
+    let id = UUID()
+    let target: ReaderNoteTarget
+    let original: ReaderNote?
+    var body: String { original?.body ?? "" }
+
+    func note(with text: String) -> ReaderNote {
+        ReaderNote(id: original?.id ?? id, target: original?.target ?? target, body: text)
+    }
+}
+
 struct ReaderNotes {
+    struct Conflict: Error {}
+
     private struct Book: Codable, Equatable {
         let identity: FolderIdentity
         var notes: [ReaderNote]
@@ -55,19 +70,21 @@ struct ReaderNotes {
         return try storage.read().first { $0.identity.matches(identity) }?.notes ?? []
     }
 
-    func save(_ note: ReaderNote, for folder: URL) throws -> [ReaderNote] {
+    func save(_ note: ReaderNote, for folder: URL, replacing original: ReaderNote? = nil) throws -> [ReaderNote] {
         let identity = try readerFolderIdentity(folder)
         return try storage.update { books in
             guard let index = books.firstIndex(where: { $0.identity.matches(identity) }) else {
+                guard original == nil else { throw Conflict() }
                 books.append(Book(identity: identity, notes: [note]))
                 return [note]
             }
             var notes = books[index].notes
-            if let existing = notes.firstIndex(where: { $0.id == note.id }) {
+            if let original {
+                guard original.id == note.id, let existing = notes.firstIndex(of: original) else { throw Conflict() }
                 notes.remove(at: existing)
-            } else if let duplicate = notes.firstIndex(where: { $0.target.matches(note.target) }) {
+            } else if notes.contains(where: { $0.id == note.id || $0.target.matches(note.target) }) {
                 if note.body.isEmpty { return notes }
-                notes.remove(at: duplicate)
+                throw Conflict()
             }
             notes.insert(note, at: 0)
             books[index].notes = notes
@@ -75,11 +92,14 @@ struct ReaderNotes {
         }
     }
 
-    func remove(_ id: UUID, from folder: URL) throws -> [ReaderNote] {
+    func remove(_ note: ReaderNote, from folder: URL) throws -> [ReaderNote] {
         let identity = try readerFolderIdentity(folder)
         return try storage.update { books in
             guard let index = books.firstIndex(where: { $0.identity.matches(identity) }) else { return [] }
-            books[index].notes.removeAll { $0.id == id }
+            if let item = books[index].notes.firstIndex(where: { $0.id == note.id }) {
+                guard books[index].notes[item] == note else { throw Conflict() }
+                books[index].notes.remove(at: item)
+            }
             if books[index].notes.isEmpty {
                 books.remove(at: index)
                 return []

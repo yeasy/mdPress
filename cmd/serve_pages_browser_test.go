@@ -277,7 +277,7 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 	root := t.TempDir()
 	var body strings.Builder
 	for i := range 14 {
-		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", i%3+4))
+		fmt.Fprintf(&body, "第 %d 段。%s\n\n", i, strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间。", i%3+3))
 	}
 	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+body.String())
 	url := startBrowserPreview(t, root, true)
@@ -386,7 +386,7 @@ func TestServeOnePageGrowsIntoTwo(t *testing.T) {
 	if err != nil || moved != "" {
 		t.Errorf("opening a passage moved %q, %v", moved, err)
 	}
-	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("接着写下去的文字，", 130)),
+	if err := chromedp.Do(ctx, browsertest.Keys(strings.Repeat("接着写下去的文字，", 100)),
 		chromedp.Poll[chromedp.Void](`!`+alone+` && document.documentElement.classList.contains('two-pages') && (() => { const [x] = caret(); return x > innerWidth / 2 && x < innerWidth; })()`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 		pollSavedMarkdown("index.html", "接着写下去的文字，接着", false, 8*time.Second), browsertest.Keys(kb.Escape),

@@ -27,6 +27,24 @@ func TestNormalizePath(t *testing.T) {
 	}
 }
 
+func TestRewriteLinksHTMLEntities(t *testing.T) {
+	targets := map[string]Target{"ch/R&D.md": {ChapterID: "research", PageFilename: "ch/R&D.html"}}
+	const input = `<a href="R&amp;D.md?a=1&amp;b=2#design">Design</a>`
+	for mode, want := range map[Mode]string{
+		ModeSite:   `<a href="R&amp;D.html?a=1&amp;b=2#design">Design</a>`,
+		ModeSingle: `<a href="#design" data-mdpress-target="research#design">Design</a>`,
+		ModeEpub:   `<a href="ch/R&amp;D.html#design">Design</a>`,
+	} {
+		if got := RewriteLinks(input, "ch/start.md", targets, mode); got != want {
+			t.Errorf("%s: %q, want %q", mode, got, want)
+		}
+	}
+	// The editor supplies an authored URL, not an HTML attribute.
+	if got, ok := SiteDestination("R&D.md#design", "ch/start.md", "ch/start.html", targets); !ok || got != "R&D.html#design" {
+		t.Errorf("editor link = %q, ok = %t", got, ok)
+	}
+}
+
 func TestRewriteLinks_SingleMode(t *testing.T) {
 	targets := map[string]Target{
 		"chapter01/README.md": {ChapterID: "ch01"},

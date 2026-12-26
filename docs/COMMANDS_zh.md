@@ -159,7 +159,7 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 | --- | --- | --- |
 | `output.site_url` | 未设置 | 部署站点的公开基础 URL（如 `https://user.github.io/repo`）。设置后生成符合规范的 `sitemap.xml`；不设置则不生成。 |
 | `output.edit_base` | 未设置 | "编辑此页"链接的基础 URL（如 `https://github.com/user/repo/edit/main/`）。 |
-| `output.footer_html` | 未设置 | 替换站点页脚默认的 "Built with mdPress" 一行。显式设为空字符串会彻底移除该行。按原始 HTML 输出。 |
+| `output.footer_html` | 未设置 | 站点每一页页脚中的一行，取代默认只在全书最后一页出现的“使用 mdPress 构建”。显式设为空字符串会彻底移除该行。按原始 HTML 输出。 |
 | `output.head_html` | 未设置 | 加在每个站点页面 `<head>` 末尾的原始 HTML。 |
 | `output.sidebar_html` | 未设置 | 显示在站点侧边栏书名上方的原始 HTML。 |
 | `output.menu_html` | 未设置 | 加在工具栏**更多**菜单里工具一组开头的原始 HTML。 |

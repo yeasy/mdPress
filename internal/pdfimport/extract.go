@@ -176,7 +176,9 @@ func readText(worker pdfium.Pdfium, page requests.Page) (Page, error) {
 			return Page{}, err
 		}
 		if strings.TrimSpace(raw.Text) != "" {
-			return layout(raw.Text, worker, text.TextPage), nil
+			// PDFium joins lines at a hyphen and leaves U+FFFE in its
+			// place. Restore the printed character in both text and Markdown.
+			return layout(strings.ReplaceAll(raw.Text, "\ufffe", "-"), worker, text.TextPage), nil
 		}
 	}
 	return Page{}, nil

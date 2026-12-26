@@ -31,6 +31,12 @@ When previewing a GitHub repository, `--branch` selects the branch:
 mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 ```
 
+## Several books at once
+
+Each `mdpress serve` has a port of its own, and all of them share how you like to read: the theme, text size, line spacing, two pages and the width of the sidebar. Set them in one book, and the next one you open has them too. A book that is already open takes them over when you come back to its tab or window, and stays at the words you were reading. While you are editing, it waits until you are done.
+
+The browser keeps these settings, so another browser has its own. So do the addresses `127.0.0.1` and `localhost`: open your books at the same one. Your place, notes, recent pages and whether the sidebar is hidden belong to each book.
+
 ## Edit in the preview
 
 From the folder containing your book, start the preview with editing enabled and open the address it prints. Add `--open` to open the browser automatically.

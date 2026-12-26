@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -29,11 +30,13 @@ func newOfflineStandaloneBrowser(t *testing.T) context.Context {
 	if err := pdf.CheckChromiumAvailable(); err != nil {
 		t.Skipf("Chrome/Chromium not available: %v", err)
 	}
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"),
-			chromedp.Flag("disable-component-update", true),
-		)...)
+	options := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"),
+		chromedp.Flag("disable-component-update", true))
+	if executable := cmp.Or(os.Getenv("MDPRESS_CHROME_PATH"), os.Getenv("CHROME_BIN")); executable != "" {
+		options = append(options, chromedp.ExecPath(executable))
+	}
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), options...)
 	t.Cleanup(cancelAlloc)
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancelBrowser)

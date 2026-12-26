@@ -12,6 +12,7 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
@@ -99,6 +100,61 @@ var reloadJoinedChapter = chromedp.Steps(
 	chromedp.Evaluate[chromedp.Void](`window.wasHere = true; setTimeout(() => location.reload())`),
 	browsertest.ReloadUntil(`document.readyState === 'complete' && !window.wasHere && mdpress.sections.all.length === 3 && !document.documentElement.hasAttribute('data-pages-wait')`),
 	chromedp.Sleep(300*time.Millisecond))
+
+// A chapter without a page outline must still have room for My notes.
+// At this width the open panel temporarily replaces two pages with one.
+func TestReaderReturnToPassageAfterPanelReflow(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "诗词", Language: "zh-CN"})
+	var text strings.Builder
+	for i := range 180 {
+		fmt.Fprintf(&text, "<p>段%03d：此处有一些文字，空山新雨后。例%03d。</p>", i, i)
+	}
+	gen.AddChapter(SiteChapter{Title: "例句", Filename: "article.html", Content: text.String()})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1500, 850), chromedp.Navigate(srv.URL+"/article.html"),
+		chromedp.Click(chromedp.CSS("#reader-notes")),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#reader-panel').getBoundingClientRect().top < innerHeight`),
+		chromedp.Click(chromedp.CSS("#reader-close")),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('mdpress-pages').click()`),
+		chromedp.Poll[chromedp.Void](`mdpress.pages.active`),
+		// The end of a line on the right page belongs to this spread.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const pages = document.getElementById('mdpress-leaves'), box = pages.getBoundingClientRect();
+			const rows = [...pages.querySelectorAll('.content > p')].filter(p => {
+				const r = p.getBoundingClientRect();
+				return r.left > box.left + box.width / 2 && r.right <= box.right + 1;
+			});
+			const row = rows[3], input = document.querySelector('.search-input');
+			window.openSearch();
+			input.value = row.textContent.match(/例\d+/)[0];
+			input.dispatchEvent(new Event('input', {bubbles:true}));
+		})()`),
+		chromedp.Click(chromedp.CSS(".search-results:not([inert]) .search-result:has(mark)")),
+		chromedp.Poll[chromedp.Void](`(() => {
+			const hit = [...(CSS.highlights.get('mdpress-search-current') || [])][0]?.getBoundingClientRect();
+			const box = document.getElementById('mdpress-leaves').getBoundingClientRect();
+			return hit?.left > box.left + box.width / 2 && hit.right <= box.right + 1;
+		})()`),
+		browsertest.Keys(kb.Escape),
+		chromedp.Evaluate[chromedp.Void](`getSelection().selectAllChildren(document.querySelector('.content > p'))`),
+		chromedp.Click(chromedp.CSS(`.reader-selection-tools [data-action="highlight"]`)),
+		browsertest.Keys(kb.End),
+		chromedp.Poll[chromedp.Void](`mdpress.pages.top > 0`),
+		chromedp.Click(chromedp.CSS("#reader-notes")),
+		chromedp.Poll[chromedp.Void](`!mdpress.pages.active`),
+		chromedp.Evaluate[chromedp.Void](`[...document.querySelectorAll('#reader-panel button')].find(b => b.textContent === '回到原文').click()`),
+		chromedp.Poll[chromedp.Void](`mdpress.pages.active && mdpress.pages.top === 0 && document.activeElement.matches('mark.reader-mark')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Marks and notes show in every section of the chapter,
 // and each is kept under the section it is in.

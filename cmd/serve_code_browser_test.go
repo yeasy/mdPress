@@ -103,3 +103,30 @@ func TestServeEditsCodeAndTablesWhereClicked(t *testing.T) {
 		})
 	}
 }
+
+// A click between two lines of a paragraph is a click on the paragraph.
+func TestServeOpensBetweenLines(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 书\n\n"+strings.Repeat("一段很长的正文，要占好几行。", 20)+"\n")
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 900), chromedp.Navigate(url),
+		chromedp.WaitReady(chromedp.CSS(".mdpress-source-toggle"))); err != nil {
+		t.Fatal(err)
+	}
+	at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](`(() => {
+		const range = document.createRange();
+		range.selectNodeContents(document.querySelector('.content > p'));
+		const lines = [...range.getClientRects()].filter(box => box.width > 9), next = lines.find(box => box.top > lines[0].top + 5);
+		return [next.left + 100, (lines[0].bottom + next.top) / 2];
+	})()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1]),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.mdpress-inline-edit .cm-content')`, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+		t.Fatalf("a click between two lines opens nothing: %v", err)
+	}
+}

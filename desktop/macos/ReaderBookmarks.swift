@@ -101,7 +101,7 @@ struct ReaderCollectionFile<Book: Codable & Equatable> {
         }
     }
 
-    func update<Value>(_ change: (inout [Book]) -> Value) throws -> Value {
+    func update<Value>(_ change: (inout [Book]) throws -> Value) throws -> Value {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Lock the read and replacement together if two app instances save at the same time.
         var coordinationError: NSError?
@@ -111,7 +111,7 @@ struct ReaderCollectionFile<Book: Codable & Equatable> {
             result = Result {
                 let previous = try read(file)
                 var books = previous
-                let value = change(&books)
+                let value = try change(&books)
                 if books != previous {
                     try JSONEncoder().encode(books).write(to: file, options: .atomic)
                 }

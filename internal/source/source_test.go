@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestGitHubProjectIsStableAcrossClones(t *testing.T) {
+	const repo = "https://github.com/Example/Book.git"
+	id := GitHubProject(repo, Options{Branch: "draft", SubDir: "zh"})
+	alias := GitHubProject("github.com/example/book/tree/main?view=1", Options{Branch: "draft", SubDir: "./zh/"})
+	if id == "" || id != alias || strings.Contains(id, "view") {
+		t.Fatalf("inconsistent book names %q and %q", id, alias)
+	}
+	for _, opts := range []Options{{Branch: "main", SubDir: "zh"}, {Branch: "draft", SubDir: "en"}} {
+		if id == GitHubProject(repo, opts) {
+			t.Errorf("another book shares the identifier for %v", opts)
+		}
+	}
+}
+
 // TestIsGitHubURL tests GitHub URL detection (table-driven)
 func TestIsGitHubURL(t *testing.T) {
 	tests := []struct {

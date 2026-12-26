@@ -8,6 +8,7 @@ package htmlmd
 
 import (
 	"encoding/json"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -185,13 +186,10 @@ func validAttributeID(id string) bool {
 
 func (c *converter) list(n *html.Node) string {
 	ordered := n.DataAtom == atom.Ol
-	number := 1
-	if start, err := strconv.Atoi(attr(n, "start")); ordered && err == nil && start >= 0 && start < 1_000_000_000 {
-		number = start
-	}
+	reversed := ordered && hasAttr(n, "reversed")
 	type item struct {
-		marker string
-		blocks []string
+		value, ordinal string
+		blocks         []string
 	}
 	var items []item
 	tight := true
@@ -203,9 +201,11 @@ func (c *converter) list(n *html.Node) string {
 			continue
 		}
 		var blocks []string
+		var value string
 		switch child.DataAtom {
 		case atom.Li:
 			blocks = c.listItem(child)
+			value = attr(child, "value")
 		case atom.Ul, atom.Ol:
 			// Some pages nest a list directly inside a list; attach it to the previous item.
 			if nested := c.list(child); nested != "" && len(items) > 0 {
@@ -225,13 +225,27 @@ func (c *converter) list(n *html.Node) string {
 				blocks = []string{text}
 			}
 		}
-		items = append(items, item{blocks: blocks})
+		items = append(items, item{blocks: blocks, value: value})
 	}
-	var lines []string
+	number, step := int64(1), int64(1)
+	if reversed {
+		number, step = int64(len(items)), -1
+	}
+	if start, err := strconv.ParseInt(strings.TrimSpace(attr(n, "start")), 10, 32); ordered && err == nil {
+		number = start
+	}
+	// Markdown derives each ordinal from the first marker. Keep the ordinal
+	// as editable list-item text when counting down or skipping a number.
+	explicit := reversed
 	for index, it := range items {
-		marker := "-"
 		if ordered {
-			marker = strconv.Itoa(number+index) + "."
+			if value, err := strconv.ParseInt(strings.TrimSpace(it.value), 10, 32); err == nil {
+				explicit = explicit || index > 0 && value != number
+				number = value
+			}
+			explicit = explicit || number < 0 || number >= 1_000_000_000
+			items[index].ordinal = strconv.FormatInt(number, 10)
+			number += step
 		}
 		var paragraphs int
 		for _, block := range it.blocks {
@@ -242,10 +256,9 @@ func (c *converter) list(n *html.Node) string {
 		if paragraphs > 1 {
 			tight = false
 		}
-		items[index].marker = marker
 	}
+	var lines []string
 	for index, it := range items {
-		width := len(it.marker) + 1
 		var body strings.Builder
 		for i, block := range it.blocks {
 			if i > 0 {
@@ -258,9 +271,16 @@ func (c *converter) list(n *html.Node) string {
 			body.WriteString(block)
 		}
 		text := body.String()
-		entry := it.marker + " " + indent(text, strings.Repeat(" ", width))
+		marker := "-"
+		if explicit {
+			text = strings.TrimSuffix(it.ordinal+`\. `+text, " ")
+		} else if ordered {
+			marker = it.ordinal + "."
+		}
+		width := len(marker) + 1
+		entry := marker + " " + indent(text, strings.Repeat(" ", width))
 		if text == "" {
-			entry = it.marker
+			entry = marker
 		}
 		if index > 0 && !tight {
 			lines = append(lines, "")
@@ -397,11 +417,20 @@ func (c *converter) media(n *html.Node) []string {
 // table writes a GFM table, or the cell contents as blocks when the table
 // is used for layout.
 func (c *converter) table(n *html.Node) []string {
-	var rows [][]*html.Node
+	type tableCell struct {
+		node   *html.Node
+		column int
+	}
+	var rows [][]tableCell
+	var columns, cellCount int
 	var caption *html.Node
 	layout := false
 	var collect func(*html.Node)
 	collect = func(node *html.Node) {
+		// Each thead, tbody and tfoot starts a new row group. A rowspan
+		// reserves its columns until the given row or the end of this group.
+		reserved := make(map[int]int)
+		row := 0
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
 			if child.Type != html.ElementNode {
 				continue
@@ -412,57 +441,59 @@ func (c *converter) table(n *html.Node) []string {
 			case atom.Thead, atom.Tbody, atom.Tfoot:
 				collect(child)
 			case atom.Tr:
-				var cells []*html.Node
+				var cells []tableCell
+				column := 0
 				for cell := child.FirstChild; cell != nil; cell = cell.NextSibling {
-					if cell.Type == html.ElementNode && (cell.DataAtom == atom.Td || cell.DataAtom == atom.Th) {
-						cells = append(cells, cell)
-						if hasDescendant(cell, atom.Table) || countBlocks(cell) > 3 {
-							layout = true
+					if cell.Type != html.ElementNode || (cell.DataAtom != atom.Td && cell.DataAtom != atom.Th) {
+						continue
+					}
+					for reserved[column] > row {
+						column++
+					}
+					cells = append(cells, tableCell{cell, column})
+					width := columnSpan(cell)
+					if until := rowSpanEnd(cell, row); until > row+1 {
+						for offset := range width {
+							reserved[column+offset] = until
 						}
 					}
+					column += width
+					if hasDescendant(cell, atom.Table) || countBlocks(cell) > 3 {
+						layout = true
+					}
 				}
+				row++
 				if len(cells) > 0 {
 					rows = append(rows, cells)
+					cellCount += len(cells)
+					columns = max(columns, column)
 				}
 			}
 		}
 	}
 	collect(n)
-	columns := 0
-	for _, row := range rows {
-		width := 0
-		for _, cell := range row {
-			width += span(cell)
-		}
-		columns = max(columns, width)
-	}
 	if len(rows) == 0 {
 		return nil
 	}
-	if layout || columns < 2 {
+	// Expanding staggered spans into a rectangular table can otherwise
+	// produce quadratically many empty cells.
+	if layout || columns < 2 || columns > maxColumnSpan*cellCount/len(rows) {
 		var out []string
 		if caption != nil {
 			out = append(out, c.block(caption)...)
 		}
 		for _, row := range rows {
 			for _, cell := range row {
-				out = append(out, c.blocks(cell)...)
+				out = append(out, c.blocks(cell.node)...)
 			}
 		}
 		return out
 	}
-	render := func(row []*html.Node) string {
-		var cells []string
+	render := func(row []tableCell) string {
+		cells := make([]string, columns)
 		for _, cell := range row {
-			text := strings.Join(strings.Fields(c.inlineNodes(children(cell), true)), " ")
-			text = escapePipes(text)
-			cells = append(cells, text)
-			for range span(cell) - 1 {
-				cells = append(cells, "")
-			}
-		}
-		for len(cells) < columns {
-			cells = append(cells, "")
+			text := strings.Join(strings.Fields(c.inlineNodes(children(cell.node), true)), " ")
+			cells[cell.column] = escapePipes(text)
 		}
 		return "| " + strings.Join(cells, " | ") + " |"
 	}
@@ -470,13 +501,13 @@ func (c *converter) table(n *html.Node) []string {
 	separator := make([]string, columns)
 	for i := range separator {
 		separator[i] = "---"
-		if i < len(rows[0]) {
-			switch strings.ToLower(attr(rows[0][i], "align") + styleAlign(attr(rows[0][i], "style"))) {
-			case "center":
-				separator[i] = ":---:"
-			case "right":
-				separator[i] = "---:"
-			}
+	}
+	for _, cell := range rows[0] {
+		switch strings.ToLower(attr(cell.node, "align") + styleAlign(attr(cell.node, "style"))) {
+		case "center":
+			separator[cell.column] = ":---:"
+		case "right":
+			separator[cell.column] = "---:"
 		}
 	}
 	lines = append(lines, "| "+strings.Join(separator, " | ")+" |")
@@ -518,11 +549,25 @@ func styleAlign(style string) string {
 	return ""
 }
 
-func span(cell *html.Node) int {
-	if value, err := strconv.Atoi(attr(cell, "colspan")); err == nil && value > 1 && value <= 64 {
+const maxColumnSpan = 64
+
+func columnSpan(cell *html.Node) int {
+	if value, err := strconv.Atoi(strings.TrimSpace(attr(cell, "colspan"))); err == nil && value > 1 && value <= maxColumnSpan {
 		return value
 	}
 	return 1
+}
+
+func rowSpanEnd(cell *html.Node, row int) int {
+	height, err := strconv.Atoi(strings.TrimSpace(attr(cell, "rowspan")))
+	switch {
+	case err != nil || height < 0:
+		return row + 1
+	case height == 0:
+		return math.MaxInt // through the end of the row group
+	default:
+		return row + min(height, 65534)
+	}
 }
 
 func countBlocks(n *html.Node) int {
@@ -978,9 +1023,6 @@ func hasAttr(n *html.Node, key string) bool {
 	}
 	return false
 }
-
-// TextContent returns the text of n and its descendants.
-func TextContent(n *html.Node) string { return textContent(n) }
 
 func textContent(n *html.Node) string {
 	if n.Type == html.TextNode {

@@ -4,6 +4,51 @@
   // Reading in two facing pages (pages.js). A shared chapter does not have it.
   var pages = mdpress.pages || { active: false, show: function() { return false; }, changed: function() {}, arrived: function() {} };
 
+  // The address of a relative link changes when another chapter takes its
+  // place in this page, and the browser would look for the icon again.
+  document.querySelectorAll('link[rel~="icon"]').forEach(function(link) { link.href = link.href; });
+
+  // The fonts of formulas, before a chapter with formulas is turned to: text
+  // around them moved when their fonts arrived.
+  if (document.querySelector('link[href*="katex"]') && document.fonts) window.addEventListener('load', function() {
+    var load = function() {
+      document.fonts.forEach(function(font) {
+        if (/^["']?KaTeX_(Main|Math|AMS|Size[1-4])/.test(font.family)) font.load().catch(function() {});
+      });
+    };
+    if (window.requestIdleCallback) requestIdleCallback(load, { timeout: 2000 });
+    else setTimeout(load, 300);
+  });
+
+  /* ===== The reader's choices ===== */
+  // A browser keeps settings by port, and each book previewed on this computer
+  // has its own. Cookies carry the choices between them: the script in the
+  // page's head reads them, and so does a page that is returned to.
+  var sharesChoices = !readingShare && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  function sharedChoice(key) {
+    try {
+      var found = sharesChoices && document.cookie.match('(?:^|; )' + key + '=([a-z0-9]+)');
+      return found ? found[1] : null;
+    } catch (e) { return null; }
+  }
+  function shareChoice(key, value) {
+    try {
+      if (sharesChoices) document.cookie = key + '=' + value + '; path=/; max-age=31536000; samesite=lax';
+    } catch (e) { /* Kept for this port only. */ }
+  }
+  // Keeps a choice for the next page. A value of null is the usual state,
+  // which has a name of its own in the cookie.
+  function keepChoice(key, value, shared) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch (e) { /* Kept for this page only. */ }
+    shareChoice(key, shared);
+  }
+  // For each cookie, what a page that is open does with a choice made in
+  // another book. It answers with the change to make, or with nothing.
+  var takeChoice = {};
+
   /* ===== Theme Management ===== */
   function isDarkTheme() {
     return document.documentElement.getAttribute('data-theme') === 'dark';
@@ -50,14 +95,18 @@
     }
 
     function setTheme(mode) {
+      keepChoice('mdpress-theme', mode === 'system' ? null : mode, mode);
+      showTheme(mode);
+    }
+
+    function showTheme(mode) {
       stored = mode === 'system' ? null : mode;
-      try {
-        if (stored) localStorage.setItem('mdpress-theme', stored);
-        else localStorage.removeItem('mdpress-theme');
-      } catch (e) {}
       applyTheme(mode);
       updateToggleButtons(mode);
     }
+    takeChoice['mdpress-theme'] = function(mode) {
+      return /^(system|light|warm|dark)$/.test(mode) && mode !== (stored || 'system') && function() { showTheme(mode); };
+    };
 
     function updateToggleButtons(mode) {
       var buttons = document.querySelectorAll('.theme-toggle button');
@@ -162,9 +211,11 @@
 
   /* Reader state is kept per book: two books on one origin (GitHub Pages
      project sites, /en/ and /zh/ trees) must not share recent pages, scroll
-     positions or sidebar layout. The theme stays origin-wide on purpose. */
+     positions or sidebar layout. The theme stays origin-wide on purpose.
+     Previews on this computer share the width of the sidebar as well. */
+  var readerProject = document.documentElement.dataset.readerProject;
   function siteStorageKey(name) {
-    return siteRoot ? name + ':' + siteRoot.pathname : name;
+    return name + (siteRoot ? ':' + siteRoot.pathname : '') + (readerProject ? ':' + readerProject : '');
   }
   var managesHistory = !localPreview && !readingPreview && !readingShare;
   // The Mac app serves a book's pages itself, so they can be fetched, and is
@@ -485,11 +536,17 @@
       Array.from(document.getElementsByName(id)).find(el => el.tagName === 'A');
   }
 
+  // A place close by is glided to, which shows where it is. One farther away is
+  // gone to at once: a long chapter would rush past for two seconds.
+  function scrollMotion(distance) {
+    return readingPreview || prefersReducedMotion || Math.abs(distance) > window.innerHeight * 1.5 ? 'instant' : 'smooth';
+  }
+
   function scrollToHashTarget(hash) {
     showRest();
     var target = hashTarget(hash);
     if (target) {
-      if (!pages.show(target)) target.scrollIntoView({behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start'});
+      if (!pages.show(target)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
     } else if (!/^#mdpress-(mark|reread)-/.test(hash)) {
       scrollToTopImmediate();
     }
@@ -786,7 +843,7 @@
           target.focus({ preventScroll: true });
         }
         visitSection('#' + link.getAttribute('data-toc-target'));
-        if (!pages.show(target)) target.scrollIntoView({ behavior: readingPreview || prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+        if (!pages.show(target)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
       }
     });
   }
@@ -801,7 +858,7 @@
     }
     if (location.hash) visitSection(location.pathname + location.search);
     if (pages.active) pages.top = 0;
-    else window.scrollTo({ top: 0, behavior: readingPreview || prefersReducedMotion ? 'auto' : 'smooth' });
+    else window.scrollTo({ top: 0, behavior: scrollMotion(window.scrollY) });
   });
 
   function headingTextForTOC(heading) {
@@ -1085,6 +1142,9 @@
 
   function parseFetchedPage(html, fallbackURL, rebuilding) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
+    // A different book may now be served on this port. It needs a fresh
+    // reader, even if both books have identical titles and menus.
+    if (doc.documentElement.dataset.readerProject !== readerProject) return null;
     var content = doc.querySelector('.content');
     if (!content) return null;
     var menu = null;
@@ -1221,6 +1281,10 @@
   // Takes in blocks until they fill the window, then measures them. Folding a
   // long one can make room for more.
   function measureFirstScreens() {
+    // A table or code block among them has been put in an element of its own.
+    var held = rest;
+    while (held && held.parentElement && held.parentElement !== mainContent) held = held.parentElement;
+    if (held !== rest) holdRest(held);
     function short() {
       return rest && rest.previousElementSibling.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight * 1.25;
     }
@@ -1235,7 +1299,7 @@
       from = rest;
     } while (short());
     if (!rest) return;
-    var held = rest;
+    held = rest;
     function show() { if (held === rest) showRest(); }
     // A page that is hidden draws no frames.
     requestAnimationFrame(function() { setTimeout(show); });
@@ -1898,6 +1962,15 @@
       e.target.closest?.('input, textarea, select, #reader-panel, .reader-selection-tools');
   }
 
+  // A browser rings the focus at the next key press, whatever the key: around
+  // what the pointer has pressed, and around whatever a script gave the focus
+  // to. The ring is for those who move with Tab.
+  document.documentElement.setAttribute('data-pointer', '');
+  document.addEventListener('pointerdown', function() { document.documentElement.setAttribute('data-pointer', ''); }, true);
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Tab') document.documentElement.removeAttribute('data-pointer');
+  }, true);
+
   // Where the page can be edited an arrow key moves the caret, and one press
   // too many must not turn the page. A published book keeps the bare arrows
   // its readers expect; the chord turns the page everywhere.
@@ -2228,7 +2301,7 @@
     // opens returns focus to "more" rather than to a hidden item.
     moreMenu.addEventListener('click', function(e) {
       var item = e.target.closest('button');
-      if (!item || item.closest('.theme-toggle, .spacing-toggle')) return;
+      if (!item || item.closest('.theme-toggle, .spacing-toggle, .text-size')) return;
       toggle.focus({ preventScroll: true });
       setOpen(false);
     }, true);
@@ -2437,7 +2510,9 @@
     }, true);
   })();
 
-  // Escape dismisses only the frontmost control.
+  // Escape dismisses only the frontmost control. The contents beside the text
+  // are not one: Escape also clears the marks of a search, and closing them
+  // moved the whole page.
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && sidebar) {
       if (readerOwnsKey(e) || document.querySelector('dialog[open], #reader-panel:not([hidden])')) return;
@@ -2445,8 +2520,6 @@
         if (sidebar.contains(document.activeElement)) toggleSidebar(false);
       } else if (usesSidebarDrawer()) {
         if (sidebar.classList.contains('open')) toggleSidebar(false);
-      } else if (!body.classList.contains('sidebar-collapsed')) {
-        toggleSidebar(true);
       }
     }
   });
@@ -2479,16 +2552,23 @@
     var sidebarWidthKey = siteStorageKey('mdpress-sidebar-width');
     var minW = 200, maxW = Math.floor(window.innerWidth * 0.5);
 
-    // Restore saved width
-    var saved;
-    try { saved = localStorage.getItem(sidebarWidthKey); } catch (e) {}
-    if (saved) {
-      var w = parseInt(saved, 10);
-      if (w >= minW && w <= maxW) {
-        sidebar.style.width = w + 'px';
-        document.documentElement.style.setProperty('--sidebar-width', w + 'px');
-      }
+    // Restore saved width. 0 is the width that the sidebar has by itself.
+    var shown = 0;
+    function show(w) {
+      shown = w;
+      sidebar.style.width = w ? w + 'px' : '';
+      document.documentElement.style.setProperty('--sidebar-width', (w || 280) + 'px');
     }
+    var saved = sharedChoice('mdpress-sidebar-width'), shared = saved !== null;
+    try { if (!shared) saved = localStorage.getItem(sidebarWidthKey); } catch (e) {}
+    var w = parseInt(saved, 10);
+    if (w >= minW && w <= maxW) show(w);
+    if (w && !shared) shareChoice('mdpress-sidebar-width', w);
+    takeChoice['mdpress-sidebar-width'] = function(value) {
+      var w = parseInt(value, 10);
+      maxW = Math.floor(window.innerWidth * 0.5);
+      return w !== shown && (w === 0 || w >= minW && w <= maxW) && function() { show(w); };
+    };
 
     var startX, startW;
     function onMouseMove(e) {
@@ -2502,7 +2582,10 @@
       handle.classList.remove('active');
       document.body.classList.remove('sidebar-resizing');
       var finalW = parseInt(sidebar.style.width, 10);
-      try { if (finalW) localStorage.setItem(sidebarWidthKey, finalW); } catch (e) {}
+      if (!finalW) return;
+      shown = finalW;
+      try { localStorage.setItem(sidebarWidthKey, finalW); } catch (e) {}
+      shareChoice('mdpress-sidebar-width', finalW);
     }
     handle.addEventListener('mousedown', function(e) {
       e.preventDefault();
@@ -2516,9 +2599,9 @@
     });
     // Double-click to reset width
     handle.addEventListener('dblclick', function() {
-      sidebar.style.width = '';
-      document.documentElement.style.setProperty('--sidebar-width', '280px');
+      show(0);
       try { localStorage.removeItem(sidebarWidthKey); } catch (e) {}
+      shareChoice('mdpress-sidebar-width', 0);
     });
   })();
 
@@ -2533,6 +2616,7 @@
     var searchIndexRequest = null;
     var readyIndex = null; // The whole index, once it has arrived.
     var resultChosen = false; // The reader is already picking a result.
+    var openFirst = false; // Return was pressed before the results were there.
     var indexFailed = false;
     var activeIdx = -1;
     var searchFrame;
@@ -2632,7 +2716,8 @@
     function saveRecentPage() {
       if (readingShare) return;
       try {
-        var titleNode = mainContent?.querySelector('.chapter-title, h1');
+        var titleNode = mainContent?.querySelector('.chapter-title, h1')?.cloneNode(true);
+        titleNode?.querySelector('.header-anchor')?.remove();
         var title = titleNode ? titleNode.textContent.trim() : (document.title || '').replace(/\s+-\s+.*$/, '');
         var href = getFileFromPathname(window.location.pathname);
         if (href === 'index.html') return;
@@ -2665,8 +2750,10 @@
       CSS.highlights.set('mdpress-search-current', new Highlight(range));
       if (scroll && pages.show(range, true)) return;
       var box = range.getBoundingClientRect();
-      if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top < 72)) {
-        window.scrollBy({ top: box.top - window.innerHeight * 0.35, behavior: 'smooth' });
+      var top = document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0;
+      if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top < top)) {
+        var way = box.top - window.innerHeight * 0.35;
+        window.scrollBy({ top: way, behavior: scrollMotion(way) });
       }
     }
     window.__mdpressSearchMatch = function(step) {
@@ -2678,22 +2765,27 @@
     function markSearchMatches(query, content, target) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
-      var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-      if (terms.indexOf(query.toLowerCase()) < 0) terms.unshift(query.toLowerCase());
-      var ranges = [], first = null;
+      // Use the same phrases as the index. Quotes delimit a phrase and
+      // are not part of the text to find on the page.
+      var terms = parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
+      if (terms.length > 1) terms.unshift(terms.join(' '));
+      var ranges = [], limit = 400, foundAtTarget = false;
       var runs = mdpress.textRuns(content, { acceptNode: function(node) {
         var parent = node.parentElement;
         return !parent || parent.closest('script,style,textarea,button,.mdpress-inline-edit,.page-nav,.build-meta,.reader-preview-toggle,svg')
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       } });
-      for (var r = 0; r < runs.length && ranges.length < 400; r++) {
-        var node = runs[r].nodes[0].node, text = runs[r].text.toLowerCase();
+      // Start at the selected heading so earlier matches cannot exhaust
+      // the limit. Wrap once to fill any remaining slots in n/N order.
+      var start = 0;
+      while (start < runs.length &&
+          (target.compareDocumentPosition(runs[start].nodes[0].node) & Node.DOCUMENT_POSITION_PRECEDING)) start++;
+      for (var offset = 0; offset < runs.length && ranges.length < limit; offset++) {
+        var r = (start + offset) % runs.length, text = runs[r].text.toLowerCase();
         for (var i = 0; i < terms.length; i++) {
-          for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < 400; at = text.indexOf(terms[i], at + terms[i].length)) {
-            var range = mdpress.runRange(runs[r], at, at + terms[i].length);
-            ranges.push(range);
-            if (!first && (target === content || target.contains(node) ||
-                (target.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))) first = range;
+          for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < limit; at = text.indexOf(terms[i], at + terms[i].length)) {
+            ranges.push(mdpress.runRange(runs[r], at, at + terms[i].length));
+            if (r >= start) foundAtTarget = true;
           }
           if (i === 0 && ranges.length && terms.length > 1 && text.indexOf(terms[0]) >= 0) break; // the whole phrase covers its words
         }
@@ -2705,8 +2797,8 @@
       searchMatches = ranges;
       // The jump lands on the section's heading. When the match sits further
       // down than the screen shows, go to the match itself.
-      if (first) setTimeout(function() {
-        if (searchMatches === ranges) showSearchMatch(ranges.indexOf(first), true);
+      if (foundAtTarget) setTimeout(function() {
+        if (searchMatches === ranges) showSearchMatch(0, true);
       }, 350);
     }
     document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });
@@ -2819,6 +2911,7 @@
       };
     }
 
+    overlay.addEventListener('close', function() { openFirst = false; });
     overlay.addEventListener('click', function(e) {
       const rect = overlay.getBoundingClientRect();
       if (e.target === overlay && (e.clientX < rect.left || e.clientX > rect.right)) closeSearch();
@@ -2844,6 +2937,10 @@
 
     modalInput.addEventListener('keydown', function(e) {
       if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' && activeIdx < 0 && resultsBox.inert) {
+        e.preventDefault();
+        openFirst = true;
+      }
       if (activeIdx < 0) return;
       var items = resultsBox.querySelectorAll('.search-result');
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') resultChosen = true;
@@ -2876,6 +2973,7 @@
       resultsBox.inert = true;
       cancelAnimationFrame(searchFrame);
       activeIdx = -1;
+      openFirst = false;
       if (!event?.isComposing) searchFrame = requestAnimationFrame(doSearch);
     }
     modalInput.addEventListener('input', scheduleSearch);
@@ -3071,6 +3169,7 @@
         resultsBox.innerHTML = html;
         activeIdx = 0;
         updateActive(resultsBox.querySelectorAll('.search-result'));
+        if (openFirst) resultsBox.querySelector('.search-result').click();
       }
     }
 
@@ -3246,7 +3345,33 @@
         ['tabindex', 'role', 'aria-label', 'data-mdpress-scroll'].forEach(function(name) { el.removeAttribute(name); });
       }
     }
+    // An inline formula can break between parts, never inside one. The
+    // parts change size with the type, and their line with the layout.
+    var formulaBlock = 'p,li,dd,dt,blockquote,figcaption,h1,h2,h3,h4,h5,h6,.content';
+    var formulaObserver = window.ResizeObserver && new ResizeObserver(function(entries) {
+      var blocks = new Set(entries.map(function(entry) { return entry.target.closest(formulaBlock); }));
+      requestAnimationFrame(function() {
+        blocks.forEach(function(block) { if (block?.isConnected) markWideFormulas(block); });
+      });
+    });
+    function markWideFormulas(root, includes, watch) {
+      var formulas = (root || document).querySelectorAll('.content .katex');
+      var sizes = [];
+      formulas.forEach(function(formula) {
+        if (formula.closest('.katex-display, .table-scroll') || (includes && !includes(formula))) return;
+        var block = formula.closest(formulaBlock), style = getComputedStyle(block);
+        var room = block.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        var parts = Array.from(formula.querySelectorAll('.katex-base'));
+        if (watch && formulaObserver) {
+          formulaObserver.observe(block);
+          parts.forEach(function(part) { formulaObserver.observe(part); });
+        }
+        sizes.push([formula, parts.some(function(part) { return part.offsetWidth > room; })]);
+      });
+      sizes.forEach(function(pair) { pair[0].classList.toggle('katex-wide', pair[1]); });
+    }
     function markScrollRegions(root, includes) {
+      markWideFormulas(root, includes, true);
       var regions = Array.from((root || document).querySelectorAll('.content pre, .content .table-scroll'));
       if (includes) regions = regions.filter(includes);
       markRegions(regions);
@@ -3427,17 +3552,6 @@
       window.scrollBy({ top: now.top + part * now.height - from, behavior: 'instant' });
     });
   })();
-  // Keeps a choice for the next page. The previews on this computer's other
-  // ports read the cookie in the page's head.
-  function keepChoice(key, value, cookie) {
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-      if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
-        document.cookie = key + '=' + cookie + '; path=/; max-age=31536000; samesite=lax';
-      }
-    } catch (e) { /* Kept for this page only. */ }
-  }
   function changeType(change) {
     document.dispatchEvent(new Event('mdpress-typography-start'));
     change();
@@ -3460,16 +3574,20 @@
       group.querySelector('[data-text-step="-1"]').setAttribute('aria-disabled', String(at === sizes[0]));
       group.querySelector('[data-text-step="1"]').setAttribute('aria-disabled', String(at === sizes[sizes.length - 1]));
     }
+    function show(at) {
+      if (at === 100) root.removeAttribute('data-text-size');
+      else root.setAttribute('data-text-size', at);
+      mark();
+    }
     function step(by) {
       var at = by ? sizes[Math.max(0, Math.min(sizes.length - 1, sizes.indexOf(size()) + by))] : 100;
       if (at === size()) return;
-      changeType(function() {
-        if (at === 100) root.removeAttribute('data-text-size');
-        else root.setAttribute('data-text-size', at);
-      });
-      mark();
+      changeType(function() { show(at); });
       keepChoice(key, at === 100 ? null : at, at);
     }
+    takeChoice[key] = function(value) {
+      return sizes.indexOf(+value) >= 0 && +value !== size() && function() { show(+value); };
+    };
     group.addEventListener('click', function(e) {
       var button = e.target.closest('button');
       if (button) step(+button.getAttribute('data-text-step'));
@@ -3505,17 +3623,60 @@
       var button = e.target.closest('button');
       if (!button) return;
       var choice = button.getAttribute('data-spacing');
-      changeType(function() {
-        if (choice === 'standard') root.removeAttribute('data-spacing');
-        else root.setAttribute('data-spacing', choice);
-      });
-      try {
-        if (choice === 'standard') localStorage.removeItem(key);
-        else localStorage.setItem(key, choice);
-      } catch (e) { /* Kept for this page only. */ }
-      mark();
+      changeType(function() { show(choice); });
+      keepChoice(key, choice === 'standard' ? null : choice, choice);
     });
+    function show(choice) {
+      if (choice === 'standard') root.removeAttribute('data-spacing');
+      else root.setAttribute('data-spacing', choice);
+      mark();
+    }
+    takeChoice[key] = function(choice) {
+      return /^(compact|standard|relaxed)$/.test(choice) && choice !== (root.getAttribute('data-spacing') || 'standard') && function() { show(choice); };
+    };
     mark();
+  })();
+
+  /* ===== Choices made in another book ===== */
+  // They are taken over when the reader comes back to this page, all at once,
+  // and the page stays at the words being read. While text is being edited
+  // the page stays as it is.
+  if (sharesChoices && !readingPreview) (function() {
+    var waiting = 0, pressed = false;
+    function busy() {
+      var at = document.activeElement;
+      return pressed || !!(at && at.closest('input, textarea, select, [contenteditable="true"]')) ||
+        !!document.querySelector('.mdpress-inline-edit, .mdpress-title-field, #mdpress-inline-editor, .sidebar-resizing');
+    }
+    function changes(keys) {
+      return keys.map(function(key) {
+        var value = sharedChoice(key);
+        return value !== null && takeChoice[key] && takeChoice[key](value);
+      }).filter(Boolean);
+    }
+    function run(change) { change(); }
+    function take() {
+      clearTimeout(waiting);
+      if (document.hidden) return;
+      var type = changes(['mdpress-text-size', 'mdpress-spacing', 'mdpress-sidebar-width']);
+      var rest = changes(['mdpress-theme', 'mdpress-pages']);
+      if (!type.length && !rest.length) return;
+      if (busy()) { waiting = setTimeout(take, 1000); return; }
+      if (type.length) changeType(function() { type.forEach(run); });
+      // Two pages keep the place themselves.
+      rest.forEach(run);
+    }
+    document.addEventListener('visibilitychange', take);
+    window.addEventListener('pageshow', take);
+    // A click in a window behind brings it to the front and is then for the
+    // text under the pointer, which stays there until the click is over.
+    ['pointerdown', 'pointerup', 'pointercancel'].forEach(function(type) {
+      window.addEventListener(type, function() { pressed = type === 'pointerdown'; }, true);
+    });
+    window.addEventListener('focus', function() {
+      clearTimeout(waiting);
+      waiting = setTimeout(take, 250);
+    });
   })();
 
   /* ===== Two facing pages (pages.js) ===== */
@@ -3540,6 +3701,9 @@
       });
     }
     window.__setPages = choose;
+    takeChoice[key] = function(value) {
+      return (value === '2') !== wanted && function() { choose(!wanted); };
+    };
     // The first page is shown with its chapter, unless that takes long.
     pages.hold(wanted);
     pages.start({

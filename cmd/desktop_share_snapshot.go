@@ -147,7 +147,7 @@ func buildDesktopShareSnapshot(ctx context.Context, source, destination string) 
 		Title: book.Title, Subtitle: book.Subtitle, Author: book.Author, Description: book.Description,
 		Language: book.Language, Copyright: book.Copyright,
 	})
-	site.SetCSS(builtin.ToCSS() + "\nbody { font-size: " + builtin.ScreenFontSizeCSS() + "; }\n" +
+	site.SetCSS(builtin.ToCSS() + "\n" + builtin.ScreenTypeCSS() + "\n" +
 		markdown.HighlightCSSLight(builtin.CodeTheme) + "\n" + markdown.HighlightCSSDark(builtin.CodeTheme))
 	site.Chapters = shareSiteTree(outline, rendered, 0)
 	if err := site.GenerateReadingShare(staging); err != nil {

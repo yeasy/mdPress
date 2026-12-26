@@ -8,8 +8,11 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/yeasy/mdpress/internal/assets"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
@@ -103,6 +106,46 @@ func readChapterSource(cfg *config.BookConfig, path string) (content []byte, unk
 	// the reader, and gives the author nothing to search for.
 	content, unknownVars = variables.ExpandWithUnknown(content, cfg)
 	return content, unknownVars, nil
+}
+
+// ChapterImage is a local image named by a chapter, with its line of use.
+type ChapterImage struct {
+	Path  string
+	Line  int
+	Found bool
+}
+
+// LocalImages applies the same preprocessing, parser options and file lookup
+// as publication, without running the renderer or downloading remote assets.
+func (p *ChapterParser) LocalImages(path string) ([]ChapterImage, error) {
+	source, _, err := readChapterSource(p.cfg, path)
+	if err != nil {
+		return nil, err
+	}
+	refs := p.parser.ImageReferences(source)
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	dir := filepath.Dir(path)
+	root, book := dir, ""
+	if p.cfg != nil {
+		root, book = imageRoot(p.cfg), p.cfg.BaseDir()
+	}
+	var images []ChapterImage
+	for _, ref := range refs {
+		src := strings.TrimSpace(ref.Destination)
+		if src == "" || strings.HasPrefix(src, "#") || utils.IsExternalAssetRef(src) {
+			continue
+		}
+		src = assets.Decode(src)
+		image := ChapterImage{Path: src, Line: ref.Line}
+		if file, err := assets.Resolve(root, book, dir, src); err == nil {
+			info, err := os.Stat(file)
+			image.Found = err == nil && info.Mode().IsRegular()
+		}
+		images = append(images, image)
+	}
+	return images, nil
 }
 
 // Load reads, preprocesses and parses the chapter at path. name is the

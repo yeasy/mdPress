@@ -108,7 +108,8 @@ type SiteMeta struct {
 	Logo    string
 	// Copyright is rendered in each page's footer above the mdPress line.
 	Copyright string
-	// FooterHTML replaces the default "Built with mdPress" line. nil keeps the
+	// FooterHTML is a line in each page's footer. It replaces the default "Built
+	// with mdPress", which is on the last page of the book only. nil keeps the
 	// default; a non-nil empty string removes the line altogether.
 	FooterHTML *string
 	// ShowThemeBadge renders the theme name in the sidebar. Off by default.
@@ -839,7 +840,8 @@ type pageData struct {
 	LogoHref    string // empty renders no sidebar logo
 	Copyright   string
 	// FooterHTML is a custom footer line, emitted as raw HTML. When empty,
-	// ShowDefaultFooter decides whether the "Built with mdPress" line appears.
+	// ShowDefaultFooter decides whether the "Built with mdPress" line appears,
+	// which it does on the last page of the book.
 	FooterHTML        string
 	ShowDefaultFooter bool
 	ShowThemeBadge    bool
@@ -1108,7 +1110,8 @@ func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename 
 	d.Copyright = strings.TrimSpace(g.Meta.Copyright)
 	d.ShowThemeBadge = g.Meta.ShowThemeBadge
 	if g.Meta.FooterHTML == nil {
-		d.ShowDefaultFooter = !g.ReadingPreview
+		// Once, at the end of the book, as printers have it.
+		d.ShowDefaultFooter = !g.ReadingPreview && d.CurrentPage == d.TotalPages
 		return
 	}
 	// Configured, possibly to the empty string, which means "no footer line".

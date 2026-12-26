@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -115,6 +116,9 @@ type Server struct {
 	// answers to, for example a reverse-proxy or tunnel host name. Loopback
 	// names and the --host address are always allowed; see hostAllowed.
 	AllowedHosts []string
+
+	// RemoteProject identifies a book whose checkout directory changes on each run.
+	RemoteProject string
 
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
@@ -623,6 +627,16 @@ func (p previewFiles) Open(name string) (http.File, error) {
 // injectLiveReload injects live-reload JavaScript into HTML responses.
 func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 	reloadScript := s.liveReloadScript()
+	// Ports are reused across books. Give a local reader the same opaque
+	// project identifier across restarts, without putting a path in the site.
+	project := s.RemoteProject
+	if project == "" {
+		project = s.WatchDir
+		if real, err := filepath.EvalSymlinks(project); err == nil {
+			project = real
+		}
+	}
+	projectID := revision([]byte(project))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Proxy non-HTML requests directly. Missing *page* URLs are the one
@@ -679,21 +693,28 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		// Inject the reload script before </body>.
 		html := string(content)
 		scripts := reloadScript
-		if s.ReaderAI != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
-			html = strings.Replace(html, "<html ", "<html data-mdpress-reader-cloud ", 1)
-			scripts += readerCloudAssets
+		local := editorLocalRequest(r)
+		localChapter := local && editorChapterMarker.Match(content)
+		if localChapter {
+			attrs := `data-reader-project="` + projectID + `" `
+			if s.ReaderAI != nil {
+				attrs += "data-mdpress-reader-cloud "
+				scripts += readerCloudAssets
+			}
+			html = strings.Replace(html, "<html ", "<html "+attrs, 1)
 		}
-		if s.Editor != nil && editorLocalRequest(r) {
+		if s.Editor != nil && local {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)
 			if chapter {
 				scripts += editorAssets()
 			}
 		}
-		if s.PublishCheck != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
+		if s.PublishCheck != nil && localChapter {
 			scripts += publishCheckAssets
 		}
 		injected := setPagePolicy(w, strings.Replace(html, "</body>", scripts+"</body>", 1))
+		renewReadingChoices(w, r)
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -701,6 +722,29 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			s.logger.Debug("Failed to write HTTP response", slog.Any("error", err))
 		}
 	})
+}
+
+// readingChoices are the cookies in which the pages of a book keep how a
+// reader likes to read. Cookies are shared by all ports, and so by all books
+// previewed on this computer. See keepChoice in site.js.
+var readingChoices = []string{"mdpress-theme", "mdpress-spacing", "mdpress-text-size", "mdpress-pages", "mdpress-sidebar-width"}
+
+var readingChoiceValue = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+
+// renewReadingChoices keeps the choices for another year when a page is
+// opened. Browsers may give a cookie set by a script only a week. A page that
+// is fetched ahead of its reading is left alone: its answer could arrive after
+// a new choice and undo it.
+func renewReadingChoices(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" || !isLoopbackName(splitRequestHost(r.Host)) {
+		return
+	}
+	for _, name := range readingChoices {
+		if c, err := r.Cookie(name); err == nil && readingChoiceValue.MatchString(c.Value) {
+			// The page's script reads and changes it, over plain HTTP.
+			http.SetCookie(w, &http.Cookie{Name: name, Value: c.Value, Path: "/", MaxAge: 365 * 24 * 60 * 60, SameSite: http.SameSiteLaxMode}) //nolint:gosec // a display setting, not a secret
+		}
+	}
 }
 
 // staticAssetExts are the extensions whose requests keep the file server's own
