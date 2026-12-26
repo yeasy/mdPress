@@ -113,6 +113,7 @@ v0.38.1  ███████████████████████�
 v0.39.0  █████████████████████████████████████████ released (2026-12-25)
 v0.40.0  █████████████████████████████████████████ released (2026-12-25)
 v0.41.0  █████████████████████████████████████████ released (2026-12-26)
+v0.41.1  █████████████████████████████████████████ released (2026-12-26)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1594,6 +1595,10 @@ A click on a picture shows it as large as the window allows. Highlights and note
 ## v0.41.0 — The book stays put
 
 A site can no longer be built over the manuscript, which could delete chapters. Text on the web is larger, pages hold still as they turn, and a blue frame appears only for the Tab key. Places far down a chapter are shown at once. Drafts and notes survive closed tabs and other windows, and imports keep the whole text.
+
+## v0.41.1 — Where you left off
+
+Two pages stay where you turned to when you come back from another window, and a search result is shown at its words in one step. On a touch screen the first screen moves less as a page opens. EPUB books pass EPUBCheck with diagrams that have a title and with function names as indexes.
 
 ## v1.0.0 - Stable Release
 

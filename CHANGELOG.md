@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.1] - 2026-12-26
+
 ### Fixed
 
 - Two pages that became one column in a narrow window come back at the words you were reading, also after the text size changed in between. They could open a page or two earlier.
@@ -2593,7 +2597,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.1...HEAD
+[0.41.1]: https://github.com/yeasy/mdpress/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/yeasy/mdpress/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/yeasy/mdpress/compare/v0.38.1...v0.39.0
