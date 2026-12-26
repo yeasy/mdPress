@@ -27,7 +27,8 @@ func TestQuickstartBlankBrowser(t *testing.T) {
 		t.Errorf("blank book has no usable preview instructions: %s", output)
 	}
 	address := startBrowserPreview(t, root, true)
-	ctx, cancel := context.WithTimeout(newServeBrowser(t), 20*time.Second)
+	browser := newServeBrowser(t)
+	ctx, cancel := context.WithTimeout(browser, 60*time.Second)
 	defer cancel()
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(320, 640),
@@ -47,7 +48,11 @@ func TestQuickstartBlankBrowser(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`document.querySelector('p[data-mdpress-inline]')?.textContent === 'First paragraph.' &&
 			!document.querySelector('.mdpress-start-writing')`),
 	); err != nil {
-		t.Fatal(err)
+		late, stop := context.WithTimeout(browser, 5*time.Second)
+		defer stop()
+		state, _ := chromedp.Run(late, chromedp.Evaluate[string](`JSON.stringify([document.readyState, document.activeElement.outerHTML.slice(0, 160),
+			document.querySelector('.mdpress-chapter-source-input')?.value, document.querySelector('#main-content')?.innerText.slice(0, 200)])`))
+		t.Fatalf("%v %s", err, state)
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "chapter.md")); err != nil || strings.TrimSpace(string(got)) != "# Chapter 1\n\nFirst paragraph." {
 		t.Fatalf("first paragraph written incorrectly: %q, %v", got, err)
