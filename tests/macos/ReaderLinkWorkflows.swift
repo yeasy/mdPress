@@ -239,7 +239,7 @@ struct ReaderLinkWorkflows {
             }
             let word = pause == nil ? "n" : "ni"
             do {
-                try await wait("the input method to compose \(word)") {
+                try await wait("the input method to compose \(word)", for: .seconds(10)) {
                     (try? await javascript(view, "return window.__composed.at(-1);")) as? String == word
                 }
             } catch {

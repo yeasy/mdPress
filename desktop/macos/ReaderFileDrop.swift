@@ -70,6 +70,8 @@ final class FileDropWebView: WKWebView {
     /// Counts the times the page was asked whether it is done with a key.
     private var pageChecks = 0
     private var isPageHandlingKey = false
+    /// The editor is open, and its keys wait for WebKit to know it.
+    private var isReplayingKeys = false
     private var dropSequence: Int?
 
     /// Drops the keys meant for a page that is going away.
@@ -107,8 +109,8 @@ final class FileDropWebView: WKWebView {
     /// instead of going to the page.
     private func hold(_ event: NSEvent) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        if let since = holdingSince, now - since >= Self.keyLifetime { holdingSince = nil }
-        typedKeys.removeAll { now - $0.timestamp >= Self.keyLifetime }
+        if !isReplayingKeys, let since = holdingSince, now - since >= Self.keyLifetime { holdingSince = nil }
+        if !isReplayingKeys { typedKeys.removeAll { now - $0.timestamp >= Self.keyLifetime } }
         // One press arrives both as a key equivalent and as a key.
         if typedKeys.last === event { return holdingSince != nil || waitingKeys.last === event }
         guard Self.replacesSelection(event) else {
@@ -184,15 +186,20 @@ final class FileDropWebView: WKWebView {
     /// inline editor. WebKit learns a moment later that the focus is in text.
     /// Until then the view has no input context, and a key would skip the
     /// input method: the first letter of a Pinyin word came out as a letter.
+    /// A busy Mac can take seconds, and no key gets old or overtakes meanwhile.
     func replayKeys() async {
+        let opened = ProcessInfo.processInfo.systemUptime
+        typedKeys.removeAll { opened - $0.timestamp >= Self.keyLifetime }
         window?.makeFirstResponder(self)
-        let deadline = ContinuousClock.now + .seconds(1)
-        while !acceptsComposition, ContinuousClock.now < deadline {
+        holdingSince = opened
+        isReplayingKeys = true
+        defer { isReplayingKeys = false }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !acceptsComposition, holdingSince != nil, window?.firstResponder === self, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(4))
         }
         holdingSince = nil
-        let now = ProcessInfo.processInfo.systemUptime
-        let keys = typedKeys.filter { now - $0.timestamp < Self.keyLifetime }
+        let keys = typedKeys
         typedKeys.removeAll()
         guard window?.firstResponder === self else { return }
         keys.forEach(send)

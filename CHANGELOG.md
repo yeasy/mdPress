@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Two pages that became one column in a narrow window come back at the words you were reading, also after the text size changed in between. They could open a page or two earlier.
+- In the Mac app, a word typed over a selection with an input method such as Pinyin is composed from its first letter on a busy Mac too. The letters could go into the text as they were.
 
 ---
 
