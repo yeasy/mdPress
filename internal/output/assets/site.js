@@ -3398,6 +3398,7 @@
     wrapTables(document);
     mdpress.wrapPhrases(mainContent);
     mdpress.wrapPhrases(sidebarNav);
+    document.documentElement.removeAttribute('data-phrases-wait');
     window.__wrapTables = wrapTables;
     window.__addCopyButtons = addCopyButtons;
     // Measures the blocks in root, or only those that includes accepts.

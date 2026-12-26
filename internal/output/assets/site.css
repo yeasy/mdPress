@@ -520,6 +520,8 @@ html[data-spacing] .content { line-height: calc(var(--line-height, 1.75) * var(-
   font-size: .875em; white-space: pre; word-break: normal;
 }
 /* Safari leaves the padding at the end of a justified line out of it. */
+/* Until the page's script has chosen the lines, for a moment at most. */
+html[data-phrases-wait] .content { visibility: hidden; }
 .content .phrase-set code { -webkit-box-decoration-break: slice; box-decoration-break: slice; }
 .content pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; display: block; }
 
@@ -797,6 +799,10 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
 @media (scripting: none) {
   .chapter-location, .reader-bookmark-slot { display: none; }
   .chapter-menu { display: contents; }
+  .content pre { max-width: 100%; overflow-x: auto; }
+  .content table { display: block; overflow-x: auto; }
+  .nav-children { grid-template-rows: 1fr; opacity: 1; }
+  .nav-toggle, .sidebar-close { visibility: hidden; }
 }
 
 @media (max-width: 768px) {
@@ -828,6 +834,18 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
     font-size: var(--size-14);
   }
   .search-inline { width: 100%; }
+}
+
+/* No script opens the contents on a phone: they follow the page. */
+@media (scripting: none) and (max-width: 768px) {
+  body { display: flex; flex-direction: column; }
+  .main { min-width: 0; }
+  .sidebar, .sidebar:not(.open) {
+    order: 1; position: static; width: auto; height: auto; max-width: none; transform: none; pointer-events: auto;
+    border: 0; border-top: 1px solid var(--reader-line);
+  }
+  .sidebar-toggle, .search-inline { display: none; }
+  .page-header { padding-left: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

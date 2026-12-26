@@ -169,7 +169,7 @@ output:
 
 ### Switching languages
 
-Readers see one language at a time. In a two-language book, every site page has a quiet switch in the toolbar, such as `EN` or `中`. On a phone, and in a book with three or more languages, the languages are listed under **More** (⋯).
+Readers see one language at a time. In a two-language book, every site page has a quiet switch in the toolbar, such as `EN` or `中`. On a phone, and in a book with three or more languages, the languages are listed under **More** (⋯). Without scripts, they are always listed in the toolbar.
 
 The switch opens the **same page** in the other language, at the section being read when both pages have the same headings. Pages correspond by file name: `en/guide/setup.md` and `zh/guide/setup.md` are one page in two languages, with nothing to configure. A page that is not translated leads to the opening page of its chapter (`guide/README.md`), or else to the other language's home page.
 

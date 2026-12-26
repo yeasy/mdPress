@@ -34,6 +34,8 @@ try{if(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))[['theme','s
 try{var z=localStorage.getItem('mdpress-text-size');if(/^(90|1[1-4]0)$/.test(z))d.setAttribute('data-text-size',z)}catch(e){}
 {{end}}/* On a touch screen a button follows each link to a chapter. Its room is kept until the page's script adds it. */
 d.setAttribute('data-previews-wait','');addEventListener('load',function(){d.removeAttribute('data-previews-wait')});
+/* The lines of Chinese text are chosen by the page's script. Shown before, the text would move; it does not wait longer than one notices. */
+if(/^zh/i.test(d.lang)&&window.Intl&&Intl.Segmenter){d.setAttribute('data-phrases-wait','');setTimeout(function(){d.removeAttribute('data-phrases-wait')},150)}
 /* Two facing pages are laid out by the page's script; until then the scrolling page stays hidden. */
 try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttribute('data-pages-wait','');setTimeout(function(){d.removeAttribute('data-pages-wait')},2000)}}catch(e){}})();
 </script>{{end}}

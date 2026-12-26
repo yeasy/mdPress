@@ -1,12 +1,21 @@
 package output
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
@@ -60,5 +69,106 @@ func TestFirstScreenKeepsItsPlaceOnTouch(t *testing.T) {
 		if alone != "" {
 			t.Errorf("%dpx: a button has a line to itself in %s", width, alone)
 		}
+	}
+}
+
+// Chinese text is shown once its lines are chosen, so it does not move. When
+// the script takes long, the text does not wait for it.
+func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "书", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "一", Filename: "one.html", Content: `<h1 id="one">一</h1><p>` + strings.Repeat("本章先介绍版本号的含义、依赖版本的选择，以及如何用锁文件固定选定的版本。", 6) + `</p>`})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	var delay atomic.Int64
+	files := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".js") {
+			time.Sleep(time.Duration(delay.Load()))
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	ctx := newBrowser(t)
+	// Each frame is looked at, for the first that shows the text. Without the
+	// time limit the text waits for the script, however slow the machine is.
+	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, target *chromedp.Target) error {
+		_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{
+			Source: `if (location.search === '?slow=false') { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => ms === 150 ? 0 : later(run, ms, ...rest); }
+				requestAnimationFrame(function look() {
+					const text = document.querySelector('.content p');
+					if (!text || getComputedStyle(text).visibility !== 'visible') return requestAnimationFrame(look);
+					window.shownText = text.querySelector('.phrase-set') || text.matches('.phrase-set') ? 'with its lines' : 'before its lines';
+				});`})
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	for _, slow := range []bool{false, true} {
+		delay.Store(int64(100 * time.Millisecond))
+		if slow {
+			delay.Store(int64(3 * time.Second))
+		}
+		var shown string
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(768, 900),
+			// Does not wait for the page to load, as Navigate does.
+			chromedp.Func(func(c context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(c, target, cdppage.Navigate, cdppage.NavigateParams{URL: srv.URL + "/one.html?slow=" + strconv.FormatBool(slow)})
+				return err
+			}),
+			waitUntil(`location.search === '?slow=`+strconv.FormatBool(slow)+`' && window.shownText`),
+			evalInto(`window.shownText`, &shown)); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]string{false: "with its lines", true: "before its lines"}[slow]; shown != want {
+			t.Errorf("slow script %t: the text is shown %s, want %s", slow, shown, want)
+		}
+	}
+}
+
+// Without scripts a phone still gets to the other pages, and wide content
+// scrolls by itself.
+func TestPhoneReadsWithoutScripts(t *testing.T) {
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en-US"})
+	wide := strings.Repeat("<td>ConfigurationValue</td>", 9)
+	gen.AddChapter(SiteChapter{Title: "One", Filename: "one.html", Content: `<h1 id="one">One</h1><table><tbody><tr>` + wide + `</tr></tbody></table><pre><code>` + strings.Repeat("mdpress build ", 30) + `</code></pre>`})
+	gen.AddChapter(SiteChapter{Title: "Two", Filename: "two.html", Content: `<h1 id="two">Two</h1>`,
+		Children: []SiteChapter{{Title: "Inner", Filename: "inner.html", Content: `<h1 id="inner">Inner</h1>`}}})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	// What a build in several languages puts into the slot of the menu.
+	file := filepath.Join(dir, "one.html")
+	page, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = bytes.Replace(page, []byte(`<template id="mdpress-language-menu" hidden></template>`),
+		[]byte(`<nav class="header-languages" aria-label="Language"><span>English</span><a href="../zh/one.html">中文</a></nav>`), 1)
+	if err := os.WriteFile(file, page, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Width                                 int
+		Language, Next, Inner, Toggle, Search bool
+	}
+	ctx := newBrowser(t)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(375, 812),
+		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+			_, err := cdp.Call(c, t, emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true})
+			return err
+		}),
+		chromedp.Navigate(siteFileURL(dir, "one.html", "")), chromedp.WaitReady("body"),
+		evalInto(`(() => {
+			const seen = s => { const e = document.querySelector(s), r = e?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= 375 && getComputedStyle(e).visibility === 'visible'; };
+			return {Width: document.documentElement.scrollWidth, Language: seen('.header-languages a'), Next: seen('.sidebar a[href="two.html"]'),
+				Inner: seen('.sidebar a[href="inner.html"]'), Toggle: seen('.sidebar-toggle'), Search: seen('.header-search-btn')};
+		})()`, &got)); err != nil {
+		t.Fatal(err)
+	}
+	if got.Width > 375 || !got.Language || !got.Next || !got.Inner || got.Toggle || got.Search {
+		t.Errorf("a phone without scripts shows %+v, want a page 375 wide with the languages and the contents, and no button that does nothing", got)
 	}
 }
