@@ -409,7 +409,7 @@ func TestPressedMarginHasNoRing(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Navigate(srv.URL+"/one.html"),
 		waitUntil(`document.readyState === 'complete' && document.documentElement.classList.contains('two-pages')`),
 		chromedp.MouseClickXY(1480, 500), browsertest.Keys(kb.ArrowRight), evalInto(ring, &pressed),
-		browsertest.Keys(kb.Tab), chromedp.Evaluate[chromedp.Void](`document.querySelector('.page-turn[data-turn="1"]').focus()`), evalInto(ring, &tabbed)); err != nil {
+		browsertest.Keys(kb.Tab, chromedp.ModifierShift), browsertest.Keys(kb.Tab), evalInto(ring, &tabbed)); err != nil {
 		t.Fatal(err)
 	}
 	if pressed != "page-turn true none none" {
