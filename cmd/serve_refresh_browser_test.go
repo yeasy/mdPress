@@ -17,6 +17,14 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+// Use CodeMirror's history keymap. Ctrl-Shift-Z is a Linux-only alias.
+func redoPassageEdit() chromedp.Action[chromedp.Void] {
+	if runtime.GOOS == "darwin" {
+		return browsertest.Keys("z", chromedp.ModifierMeta, chromedp.ModifierShift)
+	}
+	return browsertest.Keys("y", chromedp.ModifierCtrl)
+}
+
 // The page is refreshed in a pause of an edit, not at its end: the passage goes
 // on in the rebuilt page, with its caret, its undo history and what is typed next.
 func TestServeRefreshesDuringEdit(t *testing.T) {
@@ -85,7 +93,7 @@ func TestServeRefreshesDuringEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved(strings.NewReplacer("ZYXMiddle", "ZYMiddle", "After-new-word", "After-newer-word").Replace(final))
-	if err := chromedp.Do(ctx, browsertest.Keys("z", modifier, chromedp.ModifierShift)); err != nil {
+	if err := chromedp.Do(ctx, redoPassageEdit()); err != nil {
 		t.Fatal(err)
 	}
 	saved(strings.Replace(final, "After-new-word", "After-newer-word", 1))
@@ -319,7 +327,7 @@ func TestServeDoesNotMoveAnEditAcrossPassages(t *testing.T) {
 			case tc.word == "Refused.":
 				action = browsertest.Keys("z", modifier)
 			case tc.name == "redo after a label moved down":
-				action = browsertest.Keys("z", modifier, chromedp.ModifierShift)
+				action = redoPassageEdit()
 			case tc.name == "compose":
 				action = chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 					if _, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
