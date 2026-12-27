@@ -1,6 +1,8 @@
 package renderer
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,8 +13,8 @@ import (
 // Headings and code must scale with the reader, without covering any prose.
 func TestStandaloneReadingTypeAndControls(t *testing.T) {
 	ctx := newOfflineStandaloneBrowser(t)
-	path := writeStandalone(t, "<h2>初次使用 Getting started</h2>"+
-		"<pre><code>mdpress serve</code></pre>"+strings.Repeat("<p>段落示例。A paragraph of text.</p>", 60))
+	content := "<h2>初次使用 Getting started</h2>" +
+		"<pre><code>mdpress serve</code></pre>" + strings.Repeat("<p>段落示例。A paragraph of text.</p>", 60)
 	const check = `(() => {
 		const root = document.documentElement, pane = document.getElementById('main-content');
 		const one = selector => pane.querySelector(selector);
@@ -26,12 +28,10 @@ func TestStandaloneReadingTypeAndControls(t *testing.T) {
 		if (parseFloat(getComputedStyle(p).lineHeight) < 1.5 * body) throw Error('crowded lines');
 		if (pane.scrollWidth > pane.clientWidth || root.scrollWidth > innerWidth) throw Error('horizontal overflow');
 		if (innerWidth > 1400 && !pane.style.fontSize) {
-			root.lang = 'en';
-			const english = p.clientWidth / body;
-			root.lang = 'zh-CN';
-			const chinese = p.clientWidth / body;
-			if (english < 30 || english > 38 || chinese <= english || chinese > 45)
-				throw Error('reading measures in em: ' + [english, chinese]);
+			const measure = p.clientWidth / body;
+			const expected = root.lang === 'en' ? 36 : 44;
+			if (Math.abs(measure - expected) > 1)
+				throw Error(root.lang + ' reading measure in em: ' + measure);
 		}
 		if (pane.style.fontSize && (body !== 24 || !getComputedStyle(p).fontFamily.includes('Georgia')))
 			throw Error('reader typeface or size lost');
@@ -42,11 +42,31 @@ func TestStandaloneReadingTypeAndControls(t *testing.T) {
 				Number(getComputedStyle(btn).opacity) === 0) throw Error('unusable control: ' + btn.outerHTML);
 		}
 	})()`
-	for _, width := range []int64{1500, 320} {
+	// Render separate books: changing :lang() on an already laid out page
+	// is not how the language links switch between editions.
+	for _, tc := range []struct {
+		lang  string
+		width int64
+	}{{"en", 1500}, {"zh-CN", 1500}, {"zh-CN", 320}} {
+		cfg := newTestConfig()
+		cfg.Book.Language = tc.lang
+		r, err := NewStandaloneHTMLRenderer(cfg, newTestTheme(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{{Title: "A", ID: "a", Content: content}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "book.html")
+		if err := os.WriteFile(path, []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := chromedp.Do(ctx,
-			chromedp.EmulateViewport(width, 700),
+			chromedp.EmulateViewport(tc.width, 700),
 			chromedp.Navigate("file://"+path),
 			chromedp.WaitReady(chromedp.CSS(".code-copy-btn")),
+			chromedp.Evaluate[chromedp.Void](`if (document.documentElement.lang !== "`+tc.lang+`") throw Error('wrong book language')`),
 			chromedp.Evaluate[chromedp.Void](check),
 			chromedp.Evaluate[chromedp.Void](`(() => {
 				const pane = document.getElementById('main-content');
@@ -66,7 +86,7 @@ func TestStandaloneReadingTypeAndControls(t *testing.T) {
 			chromedp.Click(chromedp.CSS("#back-to-top")),
 			chromedp.Poll[chromedp.Void](`document.querySelector('#main-content').scrollTop === 0`),
 		); err != nil {
-			t.Fatalf("reading at %dpx: %v", width, err)
+			t.Fatalf("reading %s at %dpx: %v", tc.lang, tc.width, err)
 		}
 	}
 }

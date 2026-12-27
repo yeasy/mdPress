@@ -2004,7 +2004,6 @@
         : window.__mdpressCreatePassageEditor(host, value, options);
       if (table) {
         s.host = s.passage.element;
-        s.block.hidden = true;
         s.startTop = s.host.getBoundingClientRect().top;
       }
       article.style.minHeight = '';

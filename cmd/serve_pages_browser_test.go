@@ -179,13 +179,24 @@ func TestServeEditBreaksCodeWhereThePageDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	divided := 0
-	for height := int64(620); height <= 1040; height += 28 {
+	for i := int64(0); i < 16; i++ {
 		type click struct {
 			X, Y    float64
 			Divided bool
 		}
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, height), chromedp.Sleep(400*time.Millisecond)); err != nil {
-			t.Fatal(err)
+		// The window can already be taller while the columns still break at
+		// the previous height. Wait for the frame, even on a step that adds
+		// no line. A one-pixel width change must also recenter the gutter.
+		width, height := 1440+i%2, 620+i*28
+		ready := fmt.Sprintf(`(() => {
+			const root = document.documentElement, head = document.querySelector('.page-header');
+			return root.clientWidth === %d && root.clientHeight === %d &&
+				parseInt(root.style.getPropertyValue('--page-room')) === root.clientHeight - head.offsetHeight &&
+				document.querySelector('.page-frame').offsetWidth === document.querySelector('.main').clientWidth;
+		})()`, width, height)
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, height),
+			chromedp.Poll[chromedp.Void](ready, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+			t.Fatalf("waiting for pages at %d x %d: %v", width, height, err)
 		}
 		if _, err := chromedp.Run(ctx, chromedp.Evaluate[int](pagesSetup)); err != nil {
 			t.Fatal(err)

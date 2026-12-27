@@ -165,10 +165,12 @@ func TestServeEditsTableCells(t *testing.T) {
 			load(t, width)
 			// Capture the first layout before a ResizeObserver can correct it.
 			do(t, "watch the first cell", chromedp.Evaluate[chromedp.Void](`(() => {
-				const width = tables()[0].getBoundingClientRect().width;
+				const original = tables()[0], width = original.getBoundingClientRect().width;
 				document.addEventListener('focusin', event => {
 					const table = event.target.closest('.mdpress-table-edit');
-					if (table) window.firstWidthChange ??= table.getBoundingClientRect().width - width;
+					if (!table || window.firstWidthChange !== undefined) return;
+					window.bothVisible = original.checkVisibility();
+					window.firstWidthChange = table.getBoundingClientRect().width - width;
 				});
 			})()`))
 			for table, rows := range []int{5, 2, 2} {
@@ -184,6 +186,9 @@ func TestServeEditsTableCells(t *testing.T) {
 			}
 			if change := text(t, `Math.abs(window.firstWidthChange) <= 1 ? '' : String(window.firstWidthChange)`); change != "" {
 				t.Errorf("table width changed by %s on first focus", change)
+			}
+			if text(t, `String(window.bothVisible)`) == "true" {
+				t.Error("the original table still took up room on first focus")
 			}
 			leave(t)
 			if moved := text(t, `moved()`); moved != "" {

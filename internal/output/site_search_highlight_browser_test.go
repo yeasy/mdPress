@@ -469,12 +469,13 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 			t.Fatalf("show %q inside its scrollable block: %v", term, err)
 		}
 		if term == "finalflag" {
-			// Two rotations can clamp scrollLeft at an intermediate width
-			// even if the final line is as long as the original.
+			// The first rotation is still waiting for layout when a second
+			// clamps scrollLeft and restores the original line width.
 			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 				const hit = [...CSS.highlights.get('mdpress-search-current')][0];
 				const code = hit.startContainer.parentElement.closest('code');
 				const pane = code.closest('pre'), left = pane.scrollLeft;
+				window.dispatchEvent(new Event('resize'));
 				code.style.fontSize = '7px';
 				const clamped = pane.scrollLeft;
 				code.style.removeProperty('font-size');
@@ -499,6 +500,8 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 					pane.dispatchEvent(wheel());
 				}
 				window.dispatchEvent(new Event('resize'));
+				// A second resize must not forget the scroll just delivered.
+				pane.addEventListener('scroll', () => window.dispatchEvent(new Event('resize')), {once:true});
 				pane.scrollLeft = 0;
 			})()`),
 			waitUntil(`!mdpress.pages.following`)); err != nil {

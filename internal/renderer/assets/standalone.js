@@ -71,9 +71,10 @@
   // Resizing the cover can change scrollTop while the same text stays put.
   window.addEventListener('resize', function() {
     keepSidebarPosition();
-    // A pair of rotations can clamp a table's horizontal scroll without
-    // changing the final pane size. ResizeObserver won't run in that case.
-    if (currentMatch && matchSize === paneSize()) mdpress.revealInline(currentMatch);
+    // Two rotations can clamp a table's scroll even if the pane ends up
+    // at its original width. Reveal the words before a pending observer
+    // can mistake that clamping for the reader scrolling away.
+    if (currentMatch) mdpress.revealInline(currentMatch);
   });
 
   function setSidebar(open) {
@@ -843,11 +844,12 @@
   mainContent.addEventListener('wheel', onReadingGesture, { passive: true });
   mainContent.addEventListener('touchmove', onReadingGesture, { passive: true });
   mainContent.addEventListener('scroll', function(event) {
-    if (!currentMatch || matchSize !== paneSize()) return;
+    if (!currentMatch) return;
     if (event.target !== mainContent) {
-      if (mdpress.scrolledPast(event.target, currentMatch)) clearMatch();
+      if (mdpress.movedInline(currentMatch)) clearMatch();
       return;
     }
+    if (matchSize !== paneSize()) return;
     var box = currentMatch.getBoundingClientRect(), pane = mainContent.getBoundingClientRect();
     if (box.bottom <= pane.top || box.top >= pane.bottom) clearMatch();
   }, { passive: true, capture: true });

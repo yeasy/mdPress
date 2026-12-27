@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - In two-page and scrolling views, changing the text size, resizing the window or rotating a phone keeps the current search match in view. Turning the page or scrolling away lets you continue reading from your new position.
+- Small window changes keep the gutter and page numbers aligned even when the same number of lines fit. Scrolling away just after following a link no longer pulls you back.
+- Opening a table for editing in a preview or the Mac app no longer briefly shifts the columns sideways.
 - Follow a footnote, change the text size and use Back to return to the same occurrence of the word you found. Footnote links in scrolling view now land below the page header.
 - Chinese line breaks and changes to notes or highlights preserve the words you found. Search also reveals matches inside folded sections, wide tables and long lines of code.
 - On a phone, the chapter arrow no longer covers the search notice. Long words and titles wrap in single-file search results so the matched text stays visible.

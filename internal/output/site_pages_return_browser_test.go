@@ -90,3 +90,40 @@ func TestTwoPagesStayWhereTheReaderIs(t *testing.T) {
 		t.Errorf("pages: found on %q, turned to %q, after another window %q", landed, turned, back)
 	}
 }
+
+// WebKit can announce the scroll back to a link after a pending layout
+// has run. The layout must not move the link between mouse down and up.
+func TestReaderCanScrollAwayFromAnAnchorBeforeLayout(t *testing.T) {
+	run := openPages(t, `<h1>First</h1><p><a id="jump" href="#far">Within chapter</a></p><div id="before">`+
+		strings.Repeat("<p>Intervening paragraph.</p>", 60)+`</div><h2 id="far">Same section</h2>`)
+	if got := run(`(async () => {
+		mdpress.pages.set(false);
+		const link = document.getElementById("jump");
+		link.click();
+		await new Promise(requestAnimationFrame);
+		if (scrollY < innerHeight || mdpress.pages.visibleDestination?.id !== "far") return "missed the anchor";
+
+		// A quick rotation and back can shorten the page and clamp scrollY
+		// even though the browser reports only the final, original size.
+		const before = document.getElementById("before");
+		before.hidden = true;
+		const clamped = scrollY;
+		before.hidden = false;
+		if (clamped >= innerHeight || document.getElementById("far").getBoundingClientRect().top < innerHeight)
+			return "expected the browser to clamp the scroll position";
+		window.dispatchEvent(new Event("resize"));
+		for (let end = performance.now() + 3000; !mdpress.pages.visibleDestination && performance.now() < end;)
+			await new Promise(requestAnimationFrame);
+		if (!mdpress.pages.visibleDestination) return "lost the anchor after rotation";
+
+		// The reader now scrolls back to the link while layout is pending.
+		window.dispatchEvent(new Event("resize"));
+		link.scrollIntoView({block: "center", behavior: "instant"});
+		// Let layout run before the next scroll event.
+		document.dispatchEvent(new Event("mdpress-typography"));
+		if (mdpress.pages.following || link.getBoundingClientRect().bottom <= 0) return "returned to the old anchor";
+		return "";
+	})()`); got != "" {
+		t.Error(got)
+	}
+}

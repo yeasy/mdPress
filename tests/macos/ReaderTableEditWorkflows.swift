@@ -61,6 +61,15 @@ struct ReaderTableEditWorkflows {
     private static func verifyPlaces(_ reader: Reader) async throws {
         defer { reader.close() }
         try await reader.load()
+        // Measure the first layout before a ResizeObserver can correct it.
+        _ = try await reader.javascript(#"""
+            const opened = new MutationObserver(() => {
+                opened.disconnect();
+                window.firstMove = moved();
+            });
+            opened.observe(shown().parentElement, { childList: true });
+            return null;
+            """#)
         for row in 0..<5 {
             for column in 0..<3 {
                 let cell = "cell \(row), \(column) at \(Int(reader.window.frame.width))"
@@ -68,7 +77,7 @@ struct ReaderTableEditWorkflows {
                 try await reader.click(row, column)
                 try await reader.wait("\(cell) to open") { try await reader.caret()?.starts(with: "\(row),\(column) ") == true }
                 try await Task.sleep(for: .milliseconds(60))
-                let moved = try await reader.javascript("return moved();") as? String
+                let moved = try await reader.javascript("return firstMove || moved();") as? String
                 try require(moved == "", "\(cell): \(moved ?? "nil")")
             }
         }

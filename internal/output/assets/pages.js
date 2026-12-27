@@ -16,7 +16,7 @@
   var spread = 0, count = 1, columns = 1;   // the spread shown, how many, and their pages
   var column = 0, step = 0, tall = 0, line = 0;
   var place = null;                         // the text at the top of the spread the reader turned to
-  var destination = null, arriving = false; // the words the reader jumped to, and a smooth scroll still going there
+  var destination = null, landing = null;   // the words the reader jumped to and where they came into view
   var frame = null, measured = '', waiting = 0, resumes = 0;
   var followed = false, moved = 0, put = -1, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
@@ -532,6 +532,14 @@
     });
   }
 
+  // Even a resize too small to gain a character or a line moves the
+  // middle of the spread and the page numbers.
+  function sizeFrame(space) {
+    root.style.setProperty('--page-top', space.top + 'px');
+    root.style.setProperty('--page-room', space.height + 'px');
+    root.style.setProperty('--page-width', space.width + 'px');
+  }
+
   function layout(replaced) {
     if (!content || !main || !body) return;
     if (!replaced) onScroll();
@@ -554,8 +562,9 @@
     line = space.line;
     tall = space.tall;
     step = 2 * (column + 2 * space.margin);
-    [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line], ['--page-top', space.top],
-      ['--page-room', space.height], ['--page-width', space.width]].forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
+    sizeFrame(space);
+    [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line]]
+      .forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = place;
     opened = null;
     content.classList.add('page-measure');
@@ -656,8 +665,12 @@
   // the new heading's scroll to its margin must be allowed to finish.
   function resizing(event) {
     // Successive rotations can arrive as one resize at the original width.
-    // The browser may already have clamped an inner scroll in between.
-    if (event && destination && !waiting) mdpress.rememberInline(destination);
+    // The browser may have clamped the window or an inner scroll in between.
+    if (event && destination) {
+      landing = null;
+      checkLanding();
+      mdpress.rememberInline(destination);
+    }
     if (!active && destination) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
     later();
   }
@@ -672,7 +685,9 @@
   function changed() {
     onScroll();
     var space = room();
-    if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line) return true;
+    if (!space.fits || space.column !== column || space.tall !== tall || space.line !== line ||
+        step !== 2 * (column + 2 * space.margin)) return true;
+    sizeFrame(space);
     if (content.querySelector(editing)) { keepWriting(); return false; }
     content.classList.add('page-measure');
     layAnew();
@@ -743,16 +758,29 @@
 
   function headerEdge() { return document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0; }
 
-  function inWindow(target) {
-    var box = firstBox(target);
+  function inWindow(box) {
     return box.bottom > headerEdge() && box.top < window.innerHeight;
+  }
+
+  // A deferred layout can run after the reader has scrolled away, but
+  // before the browser sends the scroll event. Wait for a smooth jump to
+  // reach its words, then distinguish scrolling past them from a resize
+  // or a new line break moving them out of sight.
+  function checkLanding() {
+    if (active || !destination) return;
+    var box = firstBox(destination), y = window.scrollY, top = box.top + y;
+    if (inWindow(box)) {
+      landing = { y: y, top: top, width: window.innerWidth, height: window.innerHeight };
+    } else if (landing && Math.abs(landing.y - y) >= 2 && Math.abs(landing.top - top) < 2 &&
+               landing.width === window.innerWidth && landing.height === window.innerHeight) release();
   }
 
   function follow(target) {
     destination = target;
+    landing = null;
     if (target && !active) {
       mdpress.revealInline(target);
-      arriving = !inWindow(target);
+      checkLanding();
     }
   }
 
@@ -772,7 +800,7 @@
     if (box.top < top || box.bottom > window.innerHeight - 24) {
       window.scrollBy({ top: box.top - Math.max(top, window.innerHeight * .35), behavior: 'instant' });
     }
-    arriving = false;
+    checkLanding();
     settled();
     return true;
   }
@@ -916,6 +944,7 @@
   }
   function go(to, target) {
     destination = target || null;
+    landing = null;
     show(to);
     remember();
     turned();
@@ -1025,6 +1054,7 @@
     // Before laying out the text again, honor a scroll inside a wide block
     // even if the browser hasn't delivered its scroll event yet.
     if (destination && mdpress.movedInline(destination)) release();
+    checkLanding();
     if (!active || touch) return;
     if (content.scrollTop) content.scrollTop = 0;
     var near = Math.round(content.scrollLeft / step);
@@ -1058,9 +1088,8 @@
     content.addEventListener('touchcancel', onTouchEnd);
     content.addEventListener('scroll', onScroll);
     content.addEventListener('scroll', function(e) {
-      // Rotating a phone can clamp a table's scrollLeft before the pending
-      // layout has had a chance to reveal the match at the new width.
-      if (destination && !waiting && e.target !== content && mdpress.scrolledPast(e.target, destination)) release();
+      // A reader can scroll between two resizes before the next layout.
+      if (destination && e.target !== content && mdpress.movedInline(destination)) release();
     }, true);
     content.addEventListener('focusin', onFocus);
     window.addEventListener('blur', onLeave);
@@ -1137,10 +1166,7 @@
   // While one column is shown in place of two pages, the place changes only
   // when the reader scrolls: not when the text flows into another width.
   function followScroll() {
-    if (!active && destination && Math.abs(window.scrollY - put) >= 2) {
-      if (inWindow(destination)) arriving = false;
-      else if (!waiting && !arriving) release();
-    }
+    checkLanding();
     if (!wanted || active || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
     clearTimeout(following);
     following = setTimeout(function() { if (wanted && !active) remember(); }, 120);
@@ -1161,7 +1187,7 @@
     get following() { return !!destination; },
     get visibleDestination() {
       var target = currentDestination();
-      return target && (active ? spreadAt(target) === spread : inWindow(target)) ? target : null;
+      return target && (active ? spreadAt(target) === spread : inWindow(firstBox(target))) ? target : null;
     },
     release: release,
     get active() { return active; },

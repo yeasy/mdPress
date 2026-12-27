@@ -907,6 +907,9 @@ export function createTableEditor(createPassage, block, markdownSource, { origin
     return null;
   }
 
+  // Two copies can give the page a scroll bar. Measure the columns with
+  // only the editable table in place, before the first cell takes focus.
+  block.hidden = true;
   block.before(host);
   if (!table) openSource();
   else {
@@ -971,6 +974,7 @@ export function createTableEditor(createPassage, block, markdownSource, { origin
       stop();
       source?.editor.destroy();
       active?.editor.destroy();
+      block.hidden = false;
     },
   };
 }

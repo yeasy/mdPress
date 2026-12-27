@@ -272,6 +272,8 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 			chromedp.Evaluate[chromedp.Void](`(() => {
 				const range = CSS.highlights.get('mdpress-search-current').values().next().value;
 				const pane = range.startContainer.parentElement.closest('pre,.table-wrapper');
+				// A simultaneous height change can still be waiting for the observer.
+				document.getElementById('main-content').style.height = '570px';
 				// Rotating a phone twice in one frame can leave the same pane
 				// width but reduce its scroll offset at the wider intermediate size.
 				const left = pane.scrollLeft;
