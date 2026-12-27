@@ -271,6 +271,22 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 			chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
 			chromedp.Evaluate[chromedp.Void](`(() => {
 				const range = CSS.highlights.get('mdpress-search-current').values().next().value;
+				const pane = range.startContainer.parentElement.closest('pre,.table-wrapper');
+				// Rotating a phone twice in one frame can leave the same pane
+				// width but reduce its scroll offset at the wider intermediate size.
+				const left = pane.scrollLeft;
+				pane.style.width = '960px';
+				pane.style.maxWidth = 'none';
+				const clamped = pane.scrollLeft;
+				pane.style.removeProperty('width');
+				pane.style.removeProperty('max-width');
+				if (clamped >= left || range.getBoundingClientRect().left <= pane.getBoundingClientRect().right)
+					throw Error('expected the wider pane to clamp the scroll offset');
+				window.dispatchEvent(new Event('resize'));
+			})()`),
+			chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const range = CSS.highlights.get('mdpress-search-current').values().next().value;
 				range.startContainer.parentElement.closest('pre,.table-wrapper').scrollLeft = 0;
 				// Resize can reach the observer before the pending scroll event.
 				document.getElementById('main-content').style.height = '490px';

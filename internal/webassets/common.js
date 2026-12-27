@@ -241,9 +241,19 @@ var mdpress = (function() {
       if (hit.left < left || hit.right > left + el.clientWidth) {
         el.scrollLeft += hit.left - left - Math.max(0, (el.clientWidth - hit.width) / 2);
       }
-      positions.push({ pane: el, left: el.scrollLeft, width: el.clientWidth, total: el.scrollWidth });
+      positions.push({ pane: el });
     }
     inlinePositions.set(target, positions);
+    rememberInline(target);
+  }
+
+  function rememberInline(target) {
+    inlinePositions.get(target)?.forEach(function(position) {
+      var pane = position.pane;
+      position.left = pane.scrollLeft;
+      position.width = pane.clientWidth;
+      position.total = pane.scrollWidth;
+    });
   }
 
   // A resize may run before the scrollbar's scroll event. Rotating a phone
@@ -295,6 +305,7 @@ var mdpress = (function() {
     fitTallBlocks: fitTallBlocks,
     reveal: reveal,
     revealInline: revealInline,
+    rememberInline: rememberInline,
     movedInline: movedInline,
     scrolledPast: scrolledPast,
     singleTouch: singleTouch,

@@ -469,23 +469,20 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 			t.Fatalf("show %q inside its scrollable block: %v", term, err)
 		}
 		if term == "finalflag" {
-			// During rotation WebKit can clamp scrollLeft to an intermediate
-			// line width before applying the new font size.
+			// Two rotations can clamp scrollLeft at an intermediate width
+			// even if the final line is as long as the original.
 			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 				const hit = [...CSS.highlights.get('mdpress-search-current')][0];
 				const code = hit.startContainer.parentElement.closest('code');
 				const pane = code.closest('pre'), left = pane.scrollLeft;
 				code.style.fontSize = '7px';
 				const clamped = pane.scrollLeft;
-				code.style.fontSize = '14px';
+				code.style.removeProperty('font-size');
 				window.dispatchEvent(new Event('resize'));
 				if (clamped >= left || clamped <= 0 || pane.scrollLeft >= pane.scrollWidth - pane.clientWidth ||
 					hit.getBoundingClientRect().left <= pane.getBoundingClientRect().right) {
 					throw Error('expected reflow to leave the match offscreen');
 				}
-			})()`), waitUntil(visible), chromedp.Evaluate[chromedp.Void](`(() => {
-				document.querySelector('pre code').style.removeProperty('font-size');
-				window.dispatchEvent(new Event('resize'));
 			})()`), waitUntil(visible)); err != nil {
 				t.Fatalf("keep %q visible after automatic scroll clamping: %v", term, err)
 			}

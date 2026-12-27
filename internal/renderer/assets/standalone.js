@@ -69,7 +69,12 @@
     readingTopAtSidebarScroll = mainContent.scrollTop;
   }
   // Resizing the cover can change scrollTop while the same text stays put.
-  window.addEventListener('resize', keepSidebarPosition);
+  window.addEventListener('resize', function() {
+    keepSidebarPosition();
+    // A pair of rotations can clamp a table's horizontal scroll without
+    // changing the final pane size. ResizeObserver won't run in that case.
+    if (currentMatch && matchSize === paneSize()) mdpress.revealInline(currentMatch);
+  });
 
   function setSidebar(open) {
     var mobile = mobileSidebar.matches;

@@ -654,7 +654,10 @@
   // Stop a smooth jump before resizing: the browser can deliver one more
   // frame at the old coordinates. An observer also fires on navigation, when
   // the new heading's scroll to its margin must be allowed to finish.
-  function resizing() {
+  function resizing(event) {
+    // Successive rotations can arrive as one resize at the original width.
+    // The browser may already have clamped an inner scroll in between.
+    if (event && destination && !waiting) mdpress.rememberInline(destination);
     if (!active && destination) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
     later();
   }
