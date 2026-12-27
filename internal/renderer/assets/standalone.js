@@ -251,9 +251,9 @@
     }
 
     syncActive = function(target) {
-      var pane = scrollContainer(), line = Math.max(0, pane.getBoundingClientRect().top) + 64;
+      var pane = scrollContainer(), area = readingArea(pane), line = Math.max(0, area.top) + 64;
       // The last sections of a book can be too short to reach the line.
-      if (pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) line = pane.getBoundingClientRect().bottom;
+      if (pane.scrollTop > 0 && pane.scrollTop + area.height >= pane.scrollHeight - 2) line = area.bottom;
       if (target) line = target.getBoundingClientRect().top;
       var chapter = lastAbove(chapters, line) || chapters[0];
       var heading = lastAbove(headings.get(chapter), line);
@@ -344,6 +344,12 @@
   // appeared. Fall back to the document for safety.
   function scrollContainer() {
     return document.getElementById('main-content') || document.documentElement;
+  }
+
+  // Borders and scrollbars occupy part of the pane's outer rectangle.
+  function readingArea(pane) {
+    var top = pane.getBoundingClientRect().top + pane.clientTop, height = pane.clientHeight;
+    return { top: top, height: height, bottom: top + height };
   }
 
   // onScroll handles reading progress bar (GPU-accelerated with transform)
@@ -792,7 +798,7 @@
     // positioning the match, or WebKit can later clamp the pane's scrollTop.
     if (matchSize && matchSize !== paneSize()) mdpress.setPhraseLines();
     mdpress.revealInline(currentMatch);
-    var box = currentMatch.getBoundingClientRect(), pane = mainContent.getBoundingClientRect();
+    var box = currentMatch.getBoundingClientRect(), pane = readingArea(mainContent);
     matchSize = paneSize();
     if (!box.height) return clearMatch();
     var top = heading?.getBoundingClientRect().top;
@@ -829,7 +835,7 @@
       return;
     }
     if (matchSize !== paneSize()) return;
-    var box = currentMatch.getBoundingClientRect(), pane = mainContent.getBoundingClientRect();
+    var box = currentMatch.getBoundingClientRect(), pane = readingArea(mainContent);
     if (box.bottom <= pane.top || box.top >= pane.bottom) clearMatch();
   }, { passive: true, capture: true });
 

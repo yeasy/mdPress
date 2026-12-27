@@ -270,8 +270,8 @@ var mdpress = (function() {
   // A reader can move on inside a table without scrolling the page.
   function scrolledPast(pane, target) {
     if (!pane.contains(target.startContainer || target) || pane.scrollWidth <= pane.clientWidth) return false;
-    var hit = target.getBoundingClientRect(), view = pane.getBoundingClientRect();
-    return hit.right <= view.left || hit.left >= view.right;
+    var hit = target.getBoundingClientRect(), left = pane.getBoundingClientRect().left + pane.clientLeft;
+    return hit.right <= left || hit.left >= left + pane.clientWidth;
   }
 
   function singleTouch(event) {

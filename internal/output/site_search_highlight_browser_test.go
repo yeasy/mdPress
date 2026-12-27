@@ -460,8 +460,8 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 			const hit = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
 			const pane = hit?.startContainer.parentElement.closest('pre, .table-scroll');
 			if (!pane || !mdpress.pages.following || pane.scrollLeft <= 0) return false;
-			const box = hit.getBoundingClientRect(), view = pane.getBoundingClientRect();
-			return box.width > 0 && box.left >= view.left - 1 && box.right <= view.right + 1;
+			const box = hit.getBoundingClientRect(), left = pane.getBoundingClientRect().left + pane.clientLeft;
+			return box.width > 0 && box.left >= left - 1 && box.right <= left + pane.clientWidth + 1;
 		})()`
 		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")), waitUntil(visible),
 			chromedp.Evaluate[chromedp.Void](pressTextSize), chromedp.Evaluate[chromedp.Void](`press('+'); press('+')`),
@@ -499,6 +499,12 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 					if (!mdpress.pages.following) throw Error('unrelated scrolling lost the match');
 					pane.dispatchEvent(wheel());
 				}
+				// A match just inside the frame can be completely covered by
+				// a scrollbar. Check the inner edge before scrolling to the start.
+				pane.style.borderRight = '20px solid transparent';
+				pane.scrollLeft += hit.getBoundingClientRect().left - pane.getBoundingClientRect().right + 5;
+				if (!mdpress.scrolledPast(pane, hit)) throw Error('match hidden behind the border');
+				pane.style.removeProperty('border-right');
 				window.dispatchEvent(new Event('resize'));
 				// A second resize must not forget the scroll just delivered.
 				pane.addEventListener('scroll', () => window.dispatchEvent(new Event('resize')), {once:true});

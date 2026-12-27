@@ -131,7 +131,7 @@ struct EPUBReaderWorkflows {
                     const p = document.querySelector('p'), text = getComputedStyle(p), box = p.getBoundingClientRect();
                     return text.fontFamily.includes('Georgia') && text.fontSize === '20px'
                         && Math.abs(parseFloat(text.lineHeight) - 44) < 0.1
-                        && box.width < 840 && Math.abs(innerWidth - box.right - box.left) < 2
+                        && box.width < 840 && Math.abs(document.documentElement.clientWidth - box.right - box.left) < 2
                         && getComputedStyle(document.documentElement).backgroundColor === 'rgb(23, 32, 43)'
                         && text.color === 'rgb(217, 225, 234)';
                 })()
@@ -148,8 +148,9 @@ struct EPUBReaderWorkflows {
                 (() => {
                     const box = getSelection().getRangeAt(0).getBoundingClientRect();
                     const p = document.querySelector('p'), text = getComputedStyle(p);
-                    return innerWidth <= 440 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight
-                        && p.getBoundingClientRect().left >= 14 && document.documentElement.scrollWidth <= innerWidth
+                    const root = document.documentElement;
+                    return innerWidth <= 440 && box.height > 0 && box.top >= 0 && box.bottom <= root.clientHeight
+                        && p.getBoundingClientRect().left >= 14 && root.scrollWidth <= root.clientWidth
                         && text.fontSize === '26px' && text.color === 'rgb(45, 53, 42)';
                 })()
                 """)
@@ -193,7 +194,7 @@ struct EPUBReaderWorkflows {
             try await wait("Preserve the author's colors and font for \(rule)") {
                 (try? await sample.evaluateJavaScript("""
                     getComputedStyle(document.body).fontSize === '20px'
-                        && document.documentElement.scrollWidth <= innerWidth
+                        && document.documentElement.scrollWidth <= document.documentElement.clientWidth
                         && getComputedStyle(document.body).fontFamily.includes('Courier')
                         && getComputedStyle(document.querySelector('span')).color === '\(ink)'
                         && getComputedStyle(document.documentElement).backgroundColor === 'rgba(0, 0, 0, 0)'

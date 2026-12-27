@@ -252,11 +252,15 @@ enum ReaderFindPosition {
                     const page = pane === document.scrollingElement;
                     if (!page && pane.clientHeight >= pane.scrollHeight && pane.clientWidth >= pane.scrollWidth) continue;
                     const style = getComputedStyle(pane), box = match.getBoundingClientRect();
-                    const area = page ? {top: 0, left: 0, width: innerWidth, height: innerHeight} : pane.getBoundingClientRect();
+                    // A permanent scrollbar or a border belongs to the frame,
+                    // but a match behind it is outside the readable area.
+                    const frame = page ? {top: 0, left: 0} : pane.getBoundingClientRect();
                     const offset = (at, end, start, size) => at < start || end > start + size
                         ? at - start - Math.max(0, (size - (end - at)) / 2) : 0;
-                    const y = page || /auto|scroll/.test(style.overflowY) ? offset(box.top, box.bottom, area.top, area.height) : 0;
-                    const x = page || /auto|scroll/.test(style.overflowX) ? offset(box.left, box.right, area.left, area.width) : 0;
+                    const y = page || /auto|scroll/.test(style.overflowY)
+                        ? offset(box.top, box.bottom, frame.top + pane.clientTop, pane.clientHeight) : 0;
+                    const x = page || /auto|scroll/.test(style.overflowX)
+                        ? offset(box.left, box.right, frame.left + pane.clientLeft, pane.clientWidth) : 0;
                     if (x || y) pane.scrollTo({top: pane.scrollTop + y, left: pane.scrollLeft + x, behavior: "instant"});
                     if (page) break;
                 }

@@ -759,7 +759,7 @@
   function headerEdge() { return document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0; }
 
   function inWindow(box) {
-    return box.bottom > headerEdge() && box.top < window.innerHeight;
+    return box.bottom > headerEdge() && box.top < root.clientHeight;
   }
 
   // A deferred layout can run after the reader has scrolled away, but
@@ -795,10 +795,10 @@
     var target = currentDestination();
     if (!target) return false;
     mdpress.revealInline(target);
-    var box = target.getBoundingClientRect(), top = headerEdge();
-    if (box.height > window.innerHeight - top - 24) box = firstBox(target);
-    if (box.top < top || box.bottom > window.innerHeight - 24) {
-      window.scrollBy({ top: box.top - Math.max(top, window.innerHeight * .35), behavior: 'instant' });
+    var box = target.getBoundingClientRect(), top = headerEdge(), height = root.clientHeight;
+    if (box.height > height - top - 24) box = firstBox(target);
+    if (box.top < top || box.bottom > height - 24) {
+      window.scrollBy({ top: box.top - Math.max(top, height * .35), behavior: 'instant' });
     }
     checkLanding();
     settled();

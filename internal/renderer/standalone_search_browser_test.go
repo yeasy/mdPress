@@ -212,10 +212,11 @@ func TestStandaloneSearchKeepsTheMatchingWords(t *testing.T) {
 		`<details><summary>Example</summary><p>Try the <b>command</b> line.</p></details>`+filler)
 	const visible = `(() => {
 		const hit = CSS.highlights.get('mdpress-search-current')?.values().next().value;
-		const pane = document.getElementById('main-content').getBoundingClientRect();
+		const pane = document.getElementById('main-content');
+		const top = pane.getBoundingClientRect().top + pane.clientTop;
 		if (!hit || hit.toString() !== 'command line') return false;
 		const box = hit.getBoundingClientRect();
-		return box.top >= pane.top && box.bottom <= pane.bottom && box.height > 0;
+		return box.top >= top && box.bottom <= top + pane.clientHeight && box.height > 0;
 	})()`
 	var raw string
 	if err := chromedp.Do(ctx,
@@ -238,8 +239,24 @@ func TestStandaloneSearchKeepsTheMatchingWords(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('main-content').style.overflowAnchor = 'none';
 			document.querySelector('.cover-hero').style.height = '2400px'`),
 		chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+		// A border, like a non-overlay scrollbar, takes space inside the
+		// pane's outer bounds. Move the last pixels of the match behind it.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const pane = document.getElementById('main-content'), cover = document.querySelector('.cover-hero');
+			const hit = CSS.highlights.get('mdpress-search-current').values().next().value;
+			pane.style.borderBlock = '20px solid transparent';
+			const shift = pane.getBoundingClientRect().bottom - hit.getBoundingClientRect().bottom - 5;
+			cover.style.height = parseFloat(cover.style.height) + shift + 'px';
+		})()`),
+		chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+		// Scroll the whole match just past the inner top edge.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const pane = document.getElementById('main-content');
+			const hit = CSS.highlights.get('mdpress-search-current').values().next().value;
+			pane.scrollTop += hit.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 5;
+		})()`),
+		chromedp.Poll[chromedp.Void](`!CSS.highlights.has('mdpress-search-current')`, chromedp.WithPollingTimeout(3*time.Second)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('main-content').scrollTop = 0`),
-		chromedp.Poll[chromedp.Void](`!CSS.highlights.has('mdpress-search-current')`),
 		chromedp.EmulateViewport(420, 760),
 		chromedp.Poll[chromedp.Void](`document.getElementById('main-content').scrollTop === 0`),
 	); err != nil {

@@ -208,7 +208,7 @@ struct StandaloneReaderWorkflows {
                 document.documentElement.dataset.theme === "warm" && innerWidth === 410
                     && getComputedStyle(document.querySelector(".chapter-content p")).fontSize === "26px"
                     && getComputedStyle(document.querySelector("pre code")).fontSize === "22.75px"
-                    && document.getElementById("main-content").scrollWidth <= innerWidth
+                    && document.getElementById("main-content").scrollWidth <= document.getElementById("main-content").clientWidth
                 """)) as? Bool == true
         }
         _ = try await view.evaluateJavaScript("""
@@ -269,14 +269,30 @@ struct StandaloneReaderWorkflows {
                 let shown = try? await view.evaluateJavaScript("""
                     (() => {
                         const box = document.getElementById("sample").getBoundingClientRect();
-                        const pane = document.getElementById("main-content").getBoundingClientRect();
-                        return innerWidth <= \(maxWidth) && box.top >= pane.top && box.bottom <= pane.bottom;
+                        const pane = document.getElementById("main-content");
+                        const top = pane.getBoundingClientRect().top + pane.clientTop;
+                        return innerWidth <= \(maxWidth) && box.top >= top && box.bottom <= top + pane.clientHeight;
                     })()
                     """)
                 return shown as? Bool == true
             }
         }
         try await checkResult("The native selection is visible", maxWidth: 640)
+        // Reproduce the space a permanent scrollbar takes up, including on
+        // systems that draw it over the page. The match is inside the outer
+        // frame but clipped by the edge of the readable area.
+        _ = try await view.evaluateJavaScript("""
+            (() => {
+                const pane = document.getElementById("main-content");
+                pane.style.boxSizing = "border-box";
+                pane.style.borderBottom = "32px solid transparent";
+                const box = getSelection().getRangeAt(0).getBoundingClientRect();
+                const bottom = pane.getBoundingClientRect().top + pane.clientTop + pane.clientHeight;
+                pane.scrollTop += box.bottom - bottom - 12;
+                window.dispatchEvent(new Event("resize"));
+            })()
+            """)
+        try await checkResult("The selection clears the clipping edge", maxWidth: 640)
         window.setContentSize(NSSize(width: 410, height: 480))
         try await checkResult("The selection after narrowing the reader", maxWidth: 410)
         view.pageZoom = 1.3
