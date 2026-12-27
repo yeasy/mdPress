@@ -217,9 +217,22 @@ struct StandaloneReaderWorkflows {
             return (updated as? Bool) == true
         }
         actions.back()
+        actions.openFind()
+        actions.query = "Synthetic local book"
+        actions.find(backwards: false)
+        actions.closeFind()
         try await wait("Backward navigation") { view.title == "Local book" && actions.canGoForward }
+        try require(actions.matchFound == nil, "Closing Find must cancel a pending page search")
         actions.forward()
+        actions.openFind()
+        actions.query = "Updated guide content"
+        actions.find(backwards: true)
         try await wait("Forward navigation") { view.title == "Local guide" && actions.canGoBack }
+        try await wait("Find immediately after Forward") {
+            guard actions.matchFound == true else { return false }
+            return (try? await view.evaluateJavaScript("getSelection().toString()")) as? String == actions.query
+        }
+        actions.closeFind()
 
         var reopenedPosition: LocalHTMLPosition?
         let reopened = NSHostingView(rootView: LocalHTMLReader(document: document, actions: LocalHTMLActions(), position: saved) {

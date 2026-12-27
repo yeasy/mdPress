@@ -13,6 +13,7 @@ final class LocalHTMLActions: ObservableObject {
         didSet {
             if oldValue != query {
                 findTask?.cancel()
+                pendingFind = nil
                 if matchFound == true { ReaderFindPosition.clear(in: view) }
                 matchFound = nil
             }
@@ -21,6 +22,7 @@ final class LocalHTMLActions: ObservableObject {
     fileprivate weak var view: WKWebView?
     fileprivate var reloadPage: (() -> Void)?
     private var findTask: Task<Void, Never>?
+    private var pendingFind: (page: URL?, backwards: Bool)?
 
     func back() { view?.goBack() }
     func forward() { view?.goForward() }
@@ -42,6 +44,23 @@ final class LocalHTMLActions: ObservableObject {
     func find(backwards: Bool) {
         guard let view, !query.isEmpty else { return }
         findTask?.cancel()
+        // The URL changes before WebKit replaces the searchable document.
+        if view.isLoading || view.url == nil {
+            pendingFind = (view.url, backwards)
+            return
+        }
+        performFind(in: view, backwards: backwards)
+    }
+
+    fileprivate func finishLoading(_ view: WKWebView) {
+        guard self.view === view, let pendingFind else { return }
+        self.pendingFind = nil
+        if pendingFind.page == nil || pendingFind.page == view.url {
+            performFind(in: view, backwards: pendingFind.backwards)
+        }
+    }
+
+    private func performFind(in view: WKWebView, backwards: Bool) {
         let text = query
         let page = view.url
         let options = WKFindConfiguration()
@@ -60,6 +79,7 @@ final class LocalHTMLActions: ObservableObject {
         guard self.view === view else { return }
         canGoBack = view.canGoBack
         canGoForward = view.canGoForward
+        if failed { pendingFind = nil }
         self.failed = failed
     }
 }
@@ -277,6 +297,7 @@ struct LocalHTMLReader: NSViewRepresentable {
                 remember(LocalHTMLPosition(page: page, fraction: 0))
             }
             startingPosition = nil
+            actions?.finishLoading(view)
         }
 
         func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {

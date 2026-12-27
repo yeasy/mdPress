@@ -250,11 +250,40 @@ var mdpress = (function() {
     return hit.right <= view.left || hit.left >= view.right;
   }
 
+  function singleTouch(event) {
+    var point = event.touches[0];
+    return event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+  }
+
+  // Scroll may arrive after resize, when a layout change and a deliberate
+  // movement already look alike. Ignore zoom and unrelated inner scrollers.
+  function movesMatch(event, target, root, finger) {
+    if (!target || event.ctrlKey || event.metaKey || event.defaultPrevented) return false;
+    var x = event.deltaX, y = event.deltaY;
+    if (event.touches) {
+      if (!finger || event.touches.length !== 1) return false;
+      x = finger.x - event.touches[0].clientX;
+      y = finger.y - event.touches[0].clientY;
+      if (Math.max(Math.abs(x), Math.abs(y)) < 8) return false;
+    }
+    var horizontal = Math.abs(x) > Math.abs(y);
+    for (var box = event.target; box && box !== root; box = box.parentElement) {
+      if (horizontal ? box.scrollWidth <= box.clientWidth : box.scrollHeight <= box.clientHeight) continue;
+      var style = getComputedStyle(box);
+      if (/auto|scroll/.test(horizontal ? style.overflowX : style.overflowY)) {
+        return box.contains(target.startContainer || target);
+      }
+    }
+    return !horizontal && !!y;
+  }
+
   return {
     fitTallBlocks: fitTallBlocks,
     reveal: reveal,
     revealInline: revealInline,
     scrolledPast: scrolledPast,
+    singleTouch: singleTouch,
+    movesMatch: movesMatch,
     escapeHTML: escapeHTML,
     escapeRegExp: escapeRegExp,
     highlightText: highlightText,

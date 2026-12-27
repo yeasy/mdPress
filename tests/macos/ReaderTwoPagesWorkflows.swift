@@ -133,6 +133,13 @@ struct ReaderTwoPagesWorkflows {
             guard await !paged(view) else { return false }
             return (try? await javascript(view, matchVisible)) as? Bool == true
         }
+        // Another result can arrive while split view still holds the previous
+        // page's top line. Follow this range even after the first is cleared.
+        let another = try await javascript(view, """
+            return window.__mdpressRevealSearch(window.__mdpressCapturePosition().session,
+                { text: "第 26 段。", before: "", after: "" });
+            """) as? Bool
+        try require(another == true, "A new match during a split")
         try require(await split.restore(in: window.contentView!), "Restored the split")
         try require(try await javascript(view, matchVisible) as? Bool == true, "The old top line does not displace the match")
         window.setContentSize(NSSize(width: 1400, height: 800))
@@ -144,7 +151,21 @@ struct ReaderTwoPagesWorkflows {
         }
         try await press(.rightArrow, in: window, view)
         try require(try await javascript(view, matchVisible) as? Bool == false, "Turning away releases the search match")
-        _ = try await javascript(view, "return window.__mdpressRevealSearch(window.__mdpressCapturePosition().session, null);")
+        let cancelled = try await javascript(view, """
+            const image = document.createElement('img');
+            document.querySelector('#main-content p').append(image);
+            const id = window.__mdpressCapturePosition().session;
+            await window.__mdpressRevealSearch(id, {text: '第 33 段。', before: '', after: ''});
+            image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"/>');
+            const pending = window.__mdpressRevealSearch(id, {text: '第 47 段。', before: '', after: ''});
+            window.__mdpressRevealSearch(id, null);
+            await pending;
+            image.remove();
+            return !CSS.highlights.has('mdpress-folder-result');
+            """) as? Bool
+        try require(cancelled == true, "A picture finishing must not reopen a cancelled search")
+        try require(try await javascript(view, "return !mdpress.pages.following;", world: .page) as? Bool == true,
+                    "The page must release a cancelled native match")
         defaults.removeObject(forKey: "readerZoom")
         try await wait("The normal size after the search") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
 

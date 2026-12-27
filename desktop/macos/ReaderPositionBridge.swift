@@ -118,6 +118,7 @@ enum ReaderPositionBridge {
             const graphemes = new Intl.Segmenter();
             let session;
             let timer;
+            let search;
             let searchBlock;
             let editBlocks = "p, li, pre, blockquote, th, td, dt, dd, figcaption, h1, h2, h3, h4, h5, h6";
             let editDelay = 0;
@@ -727,9 +728,15 @@ enum ReaderPositionBridge {
                     searchBlock.setAttribute("data-mdpress-search-target", "");
                 }
                 scrollTo(scrolled() + bounds.top - readingInset() - (paged() ? 0 : 8));
-                // The page and the native bridge have separate script worlds
-                // but share the document and its CSS highlight ranges.
-                document.dispatchEvent(new Event("mdpress-folder-result"));
+                // WebKit's other script world can see an outdated highlight
+                // registry. The text nodes and numeric UIEvent offsets cross
+                // that boundary, unlike a Range in CustomEvent.detail.
+                if (range) {
+                    range.startContainer.dispatchEvent(new UIEvent("mdpress-folder-start", { bubbles: true, detail: range.startOffset }));
+                    range.endContainer.dispatchEvent(new UIEvent("mdpress-folder-result", { bubbles: true, detail: range.endOffset }));
+                } else {
+                    document.dispatchEvent(new Event("mdpress-folder-result"));
+                }
                 return true;
             }
 
@@ -742,11 +749,12 @@ enum ReaderPositionBridge {
             };
             window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
                 const first = !session;
+                search = { id, hit };
                 window.__mdpressConfigureInline?.(inline);
                 manuscriptLinkHint = inline?.linkHint;
                 const show = () => {
                     if (saved) restore(saved);
-                    if (hit) revealSearch(hit);
+                    if (search.id === id && search.hit) revealSearch(search.hit);
                     session = id;
                     editDelay = clickDelay;
                     return report();
@@ -788,9 +796,13 @@ enum ReaderPositionBridge {
                 });
             };
             window.__mdpressRevealSearch = (id, hit) => {
-                if (session !== id) return false;
+                if (search?.id !== id) return false;
+                // A chapter can still be waiting for its pictures. Replace or
+                // cancel the pending hit without cancelling position restoration.
+                search.hit = hit;
+                if (session !== id) return true;
                 if (!hit) { clearSearch(); return true; }
-                return whenSettled(() => revealSearch(hit) && report());
+                return whenSettled(() => search.hit === hit && revealSearch(hit) && report());
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
             // Facing pages may still be on their way when they say they turned.

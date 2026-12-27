@@ -176,15 +176,13 @@
     // themselves: the current hit and the page layout refer to the same range.
     function searchRanges(p) {
       const found = [];
-      for (const name of ['mdpress-search', 'mdpress-folder-result']) {
-        for (const range of window.CSS?.highlights?.get(name) || []) {
-          if (range.collapsed || !p.contains(range.commonAncestorContainer)) continue;
-          const before = document.createRange();
-          before.selectNodeContents(p);
-          before.setEnd(range.startContainer, range.startOffset);
-          const start = before.toString().length;
-          found.push({range, p, start, end: start + range.toString().length});
-        }
+      for (const range of window.CSS?.highlights?.get('mdpress-search') || []) {
+        if (range.collapsed || !p.contains(range.commonAncestorContainer)) continue;
+        const before = document.createRange();
+        before.selectNodeContents(p);
+        before.setEnd(range.startContainer, range.startOffset);
+        const start = before.toString().length;
+        found.push({range, p, start, end: start + range.toString().length});
       }
       return found;
     }

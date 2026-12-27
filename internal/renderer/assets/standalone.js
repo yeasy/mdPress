@@ -740,6 +740,9 @@
       closeSearch();
       return;
     }
+    if (currentMatch && !e.defaultPrevented && !e.target.closest?.('input, textarea, [contenteditable], [role="dialog"], #left-sidebar, #right-toc-nav') &&
+        (['Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown'].includes(e.key) ||
+          (e.key === ' ' && !e.target.closest?.('button, summary')))) leaveMatch();
     if (!searchOverlay.classList.contains('visible')) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); moveFocus(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveFocus(-1); }
@@ -815,6 +818,25 @@
     }
   }
 
+  function leaveMatch() {
+    // A wheel can already have moved the pane by the time resize arrives.
+    // Keep that movement through the temporary height of unmeasured lines.
+    if (matchSize !== paneSize()) {
+      var top = mainContent.scrollTop;
+      mdpress.setPhraseLines();
+      mainContent.scrollTop = top;
+    }
+    clearMatch();
+  }
+  var finger;
+  mainContent.addEventListener('touchstart', function(event) {
+    finger = mdpress.singleTouch(event);
+  }, { passive: true });
+  function onReadingGesture(event) {
+    if (mdpress.movesMatch(event, currentMatch, mainContent, finger)) leaveMatch();
+  }
+  mainContent.addEventListener('wheel', onReadingGesture, { passive: true });
+  mainContent.addEventListener('touchmove', onReadingGesture, { passive: true });
   mainContent.addEventListener('scroll', function(event) {
     if (!currentMatch || matchSize !== paneSize()) return;
     if (event.target !== mainContent) {

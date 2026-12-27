@@ -281,3 +281,48 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 		}
 	}
 }
+
+// The browser can deliver scroll and resize together, after the new dimensions
+// already apply. The reader's own movement still takes priority over reflow.
+func TestStandaloneSearchLeavesBeforeResize(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	path := writeStandalone(t, `<div style="height:2800px"></div><pre>`+strings.Repeat("example", 80)+
+		`</pre><p id="hit">Landing point</p><div style="height:2800px"></div>`)
+	var raw string
+	const shown = `CSS.highlights.has('mdpress-search-current')`
+	for _, event := range []string{
+		`new WheelEvent('wheel', {deltaY: 1600})`,
+		`new KeyboardEvent('keydown', {key: 'End', bubbles: true})`,
+		`new TouchEvent('touchmove', {touches: [new Touch({identifier:1,target:pane})]})`,
+	} {
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(1250, 610),
+			chromedp.Navigate("file://"+path),
+			chromedp.WaitReady(chromedp.CSS("#search-input")),
+			evalInto(strings.Replace(standaloneSearchProbeJS, "%s", `"Landing point"`, 1), &raw,
+				func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+			chromedp.Click(chromedp.CSS(".search-result")),
+			chromedp.Poll[chromedp.Void](shown),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const pane = document.getElementById('main-content');
+				pane.dispatchEvent(new WheelEvent('wheel', {ctrlKey:true,deltaY:100}));
+				const touch = (box,x,y) => new Touch({identifier:1,target:box,clientX:x,clientY:y});
+				const code = document.querySelector('pre');
+				code.dispatchEvent(new TouchEvent('touchstart', {bubbles:true,touches:[touch(code,220,100)]}));
+				code.dispatchEvent(new TouchEvent('touchmove', {bubbles:true,touches:[touch(code,20,100)]}));
+				if (!CSS.highlights.has('mdpress-search-current')) throw Error('scrolling code lost the match');
+				const finger = touch(pane,0,210);
+				pane.dispatchEvent(new TouchEvent('touchstart', {touches:[finger]}));
+				pane.dispatchEvent(new TouchEvent('touchmove', {touches:[finger,finger]}));
+				if (!CSS.highlights.has('mdpress-search-current')) throw Error('zoom lost the match');
+				pane.dispatchEvent(`+event+`);
+				pane.scrollTop += 1600;
+				pane.style.height = '530px';
+			})()`),
+			chromedp.Poll[chromedp.Void](`!`+shown+` && document.getElementById('hit').getBoundingClientRect().bottom < 0`,
+				chromedp.WithPollingTimeout(2*time.Second)),
+		); err != nil {
+			t.Fatalf("manual scroll followed by resize should stay away from the match (%s): %v", event, err)
+		}
+	}
+}

@@ -652,6 +652,9 @@
     blocks.forEach(function(el) { if (el.matches(':not(p, ul, ol, h1, h2, h3, h4, h5, h6), :has(img, svg, details)')) watched.observe(el); });
   }
   function later() {
+    // A smooth jump is heading for the old coordinates. Stop it before
+    // measuring: the browser can still deliver one frame of that scroll.
+    if (!active && destination) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
     if (waiting) return;
     waiting = setTimeout(function() {
       if (!active || changed()) layout();
@@ -733,12 +736,16 @@
 
   function headerEdge() { return document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0; }
 
+  function inWindow(target) {
+    var box = firstBox(target);
+    return box.bottom > headerEdge() && box.top < window.innerHeight;
+  }
+
   function follow(target) {
     destination = target;
     if (target && !active) {
       mdpress.revealInline(target);
-      var box = firstBox(target);
-      arriving = box.bottom <= headerEdge() || box.top >= window.innerHeight;
+      arriving = !inWindow(target);
     }
   }
 
@@ -922,7 +929,10 @@
   var pulled = 0, spent = 0, spentAt = 0, made = 0, seen = 0, most = 0, least = 0, growing = 0, steady = 0, size = 0;
   function onWheel(e) {
     if ((!active && !destination) || e.ctrlKey || e.metaKey) return;
-    if (scrollsItself(e.target, e.deltaX, e.deltaY)) return;
+    if (scrollsItself(e.target, e.deltaX, e.deltaY)) {
+      if (mdpress.movesMatch(e, destination, main)) release();
+      return;
+    }
     if (!active) { if (e.deltaY) release(); return; }
     e.preventDefault();
     var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -962,13 +972,14 @@
   }
 
   // A finger carries the page along.
-  var touch = null;
+  var touch = null, finger = null;
   function onTouchStart(e) {
-    touch = active && e.touches.length === 1 && !scrollsItself(e.target, 1, 0) && !scrollsItself(e.target, -1, 0)
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: 0 } : null;
+    finger = mdpress.singleTouch(e);
+    touch = active && finger && !scrollsItself(e.target, 1, 0) && !scrollsItself(e.target, -1, 0)
+      ? { x: finger.x, y: finger.y, moved: 0 } : null;
   }
   function onTouchMove(e) {
-    if (!active && e.touches.length === 1) release();
+    if ((!active || !touch) && mdpress.movesMatch(e, destination, main, finger)) release();
     if (!touch || !getSelection().isCollapsed) return;
     touch.moved = e.touches[0].clientX - touch.x;
     if (Math.abs(touch.moved) < 8) return;
@@ -1045,12 +1056,22 @@
     window.addEventListener('blur', onLeave);
     window.addEventListener('focus', onReturn);
     content.addEventListener('load', later, true);
-    document.addEventListener('mdpress-typography', function() { if (wanted || destination) layout(); });
-    // The native Mac reader paints its search range in a separate script world.
-    var folderResult = null;
-    document.addEventListener('mdpress-folder-result', function() {
-      var match = window.CSS?.highlights?.get('mdpress-folder-result')?.values().next().value ||
-        document.querySelector('[data-mdpress-search-target]');
+    document.addEventListener('mdpress-typography', function() {
+      if (!active && destination) later();
+      if (wanted || destination) layout();
+    });
+    // The Mac reader sends the two ends of a match from its isolated script
+    // world. Its highlight registry can go stale here after the first match.
+    var folderResult = null, folderStart;
+    document.addEventListener('mdpress-folder-start', function(e) {
+      folderStart = document.createRange();
+      folderStart.setStart(e.target, e.detail);
+    });
+    document.addEventListener('mdpress-folder-result', function(e) {
+      var match = folderStart;
+      folderStart = null;
+      if (match) match.setEnd(e.target, e.detail);
+      else match = document.querySelector('[data-mdpress-search-target]');
       if (match) {
         mdpress.pages.show(match, true);
       } else if (folderResult) release(folderResult);
@@ -1107,8 +1128,7 @@
   // when the reader scrolls: not when the text flows into another width.
   function followScroll() {
     if (!active && destination && Math.abs(window.scrollY - put) >= 2) {
-      var box = firstBox(destination);
-      if (box.bottom > headerEdge() && box.top < window.innerHeight) arriving = false;
+      if (inWindow(destination)) arriving = false;
       else if (!waiting && !arriving) release();
     }
     if (!wanted || active || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
@@ -1129,6 +1149,10 @@
     set: set,
     settled: settled,
     get following() { return !!destination; },
+    get visibleDestination() {
+      var target = currentDestination();
+      return target && (active ? spreadAt(target) === spread : inWindow(target)) ? target : null;
+    },
     release: release,
     get active() { return active; },
     // Whether two pages have room, and the chapter is long enough to gain from them.

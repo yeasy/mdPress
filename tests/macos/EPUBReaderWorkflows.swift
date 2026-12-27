@@ -22,6 +22,8 @@ struct EPUBReaderWorkflows {
         let filler = String(repeating: "This printed paragraph wraps to different lengths in a narrow chapter. \n\n", count: 80)
         try ("# Preface\n\n" + filler + "A unique example.\n\n" + filler)
             .write(to: project.appendingPathComponent("preface.md"), atomically: true, encoding: .utf8)
+        try ("# Chapter One\n\n" + filler + "Another passage.\n\n" + filler)
+            .write(to: project.appendingPathComponent("chapter01/README.md"), atomically: true, encoding: .utf8)
         let source = scratch.appendingPathComponent("Sample.epub")
         let export = Process()
         export.executableURL = executable
@@ -128,6 +130,21 @@ struct EPUBReaderWorkflows {
                 """)
             return shown as? Bool == true
         }
+
+        // Search as soon as the chapter changes. Neither an earlier chapter
+        // nor an earlier query can supply the result.
+        var superseded = false
+        actions.nextChapter()
+        actions.find("Another passage", backwards: false) { _ in superseded = true }
+        actions.previousChapter()
+        actions.nextChapter()
+        actions.find("unique example", backwards: false) { _ in superseded = true }
+        var latest: Bool?
+        actions.find("Another passage", backwards: true) { latest = $0 }
+        try await wait("The new chapter did not answer Find") { latest != nil && !view.isLoading }
+        let selected = try await view.evaluateJavaScript("getSelection().toString()")
+        try check(latest == true && !superseded && selected as? String == "Another passage",
+                  "The latest Find must run in the requested chapter")
     }
 
     private static func check(_ success: Bool, _ explanation: String) throws {

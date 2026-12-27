@@ -13,8 +13,10 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - In two-page and scrolling views, changing the text size, resizing the window or rotating a phone keeps the current search match in view. Turning the page or scrolling away lets you continue reading from your new position.
+- Follow a footnote, change the text size and use Back to return to the same occurrence of the word you found. Footnote links in scrolling view now land below the page header.
 - Chinese line breaks and changes to notes or highlights preserve the words you found. Search also reveals matches inside folded sections, wide tables and long lines of code.
-- In a single HTML file, choosing a search result takes you to the matching words, even far below the section heading. The Mac reader keeps a match in view when you resize a reading pane or adjust EPUB text.
+- In a single HTML file, choosing a search result takes you to the matching words, even far below the section heading. Scrolling away while the cover loads or the window changes size no longer pulls you back.
+- The Mac reader keeps the latest match in view when you resize a reading pane or adjust EPUB text. A search started while a chapter opens waits for that chapter. Canceling a search also cancels a pending highlight.
 
 ---
 

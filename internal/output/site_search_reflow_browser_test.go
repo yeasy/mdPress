@@ -169,17 +169,35 @@ func TestSiteSearchKeepsMatchAfterRotation(t *testing.T) {
 	})()`
 	// n glides to a nearby match. The scroll events during the glide
 	// should not be mistaken for the reader leaving that match.
+	const second = visible + ` && document.getElementById('second').contains([...CSS.highlights.get('mdpress-search-current')][0].startContainer)`
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")),
-		waitUntil(visible), browsertest.Keys("n"),
-		waitUntil(visible+` && document.getElementById('second').contains([...CSS.highlights.get('mdpress-search-current')][0].startContainer)`),
+		waitUntil(visible), browsertest.Keys("n"), waitUntil(second),
 		chromedp.Evaluate[chromedp.Void](pressTextSize)); err != nil {
 		t.Fatalf("open the result: %v", err)
 	}
+	// The first frame at the new width may still be moving towards the
+	// old coordinates. Check the words once the scroll has stopped.
+	const still = `(() => {
+		const position = innerWidth + ':' + scrollY;
+		if (window.hitAt !== position) { window.hitAt = position; window.stillFrames = 0; }
+		return ++window.stillFrames >= 4;
+	})()`
 	for _, view := range [][2]int64{{844, 390}, {390, 844}} {
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(view[0], view[1]),
-			chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
-			t.Fatalf("keep the match visible at %dx%d: %v", view[0], view[1], err)
+			chromedp.Poll[chromedp.Void](still+" && "+second, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+			var state string
+			_ = chromedp.Do(ctx, evalInto(`JSON.stringify({x:scrollX, y:scrollY, following:mdpress.pages.following,
+				header:document.querySelector('.page-header').getBoundingClientRect().bottom,
+				match:[...(CSS.highlights.get('mdpress-search-current') || [])][0]?.getBoundingClientRect()})`, &state))
+			t.Fatalf("keep the match visible at %dx%d: %v, %s", view[0], view[1], err, state)
 		}
+	}
+	// A text-size key changes the layout synchronously, even if an earlier
+	// resize is still pending when the reader presses n.
+	if err := chromedp.Do(ctx, browsertest.Keys("N"), waitUntil(still+" && "+visible),
+		browsertest.Keys("n"), chromedp.Evaluate[chromedp.Void](`press('-')`),
+		chromedp.Poll[chromedp.Void](still+" && "+second, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+		t.Fatalf("reduce the text while moving to the second match: %v", err)
 	}
 
 	// The reader went to the end. Resizing should not take them back to
@@ -192,4 +210,68 @@ func TestSiteSearchKeepsMatchAfterRotation(t *testing.T) {
 		evalInto(`[...CSS.highlights.get('mdpress-search-current')][0].getBoundingClientRect().bottom < 0`, &away)); err != nil || !away {
 		t.Fatalf("resizing after leaving the result: away=%t, %v", away, err)
 	}
+}
+
+// A history entry may point to the nth match, far from the heading in
+// the URL. Changing the type size at a footnote moves both destinations.
+func TestSiteHistoryReturnsToTheSearchMatch(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Guide", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "Home", Filename: "intro.html", Content: "<p>Home.</p>"})
+	filler := strings.Repeat("<p>Read another line.</p>", 120)
+	gen.AddChapter(SiteChapter{Title: "Body", Filename: "guide.html",
+		Content: "<p>First needle</p>" + filler +
+			`<p id="second">Second needle<sup id="fnref:1"><a class="footnote-ref" href="#fn:1">1</a></sup></p>` + filler +
+			`<ol><li id="fn:1">Note <a class="footnote-backref" href="#fnref:1">Back</a></li></ol>` + filler})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	run := func(step string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		if err := chromedp.Do(ctx, actions...); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+	}
+	js := func(code string) chromedp.Action[chromedp.Void] { return chromedp.Evaluate[chromedp.Void](code) }
+	see := func(expr string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingTimeout(3*time.Second))
+	}
+	run("two pages", chromedp.EmulateViewport(1500, 850), chromedp.Navigate(srv.URL+"/intro.html"),
+		js(`document.getElementById('mdpress-pages').click()`))
+	runSearch(t, ctx, srv.URL+"/intro.html", "needle")
+	const second = `(() => {
+		const hit = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
+		return hit?.toString() === 'needle' && document.getElementById('second')?.contains(hit.startContainer) && visible(hit);
+	})()`
+	run("second match", js(pressTextSize), js(`window.visible = target => {
+		const box = target.getBoundingClientRect();
+		const view = mdpress.pages.active ? document.getElementById('mdpress-leaves').getBoundingClientRect() :
+			{left:0, right:innerWidth, top:document.querySelector('.page-header').getBoundingClientRect().bottom, bottom:innerHeight};
+		return box.left >= view.left-1 && box.right <= view.right+1 && box.top >= view.top-1 && box.bottom <= view.bottom+1;
+	}; ''`), chromedp.Click(chromedp.CSS(".search-result")),
+		see(`mdpress.pages.active && CSS.highlights.has('mdpress-search-current')`), browsertest.Keys("n"), see(second))
+	run("footnote", chromedp.Click(chromedp.CSS(".footnote-ref")),
+		see(`location.hash === '#fn:1' && visible(document.getElementById('fn:1'))`), js(`press('+'); press('+'); press('+')`))
+	run("back to the same match", js(`history.back()`), see(second))
+	run("preceding chapter", js(`history.back()`), see(`location.pathname === '/intro.html' && !document.getElementById('second')`),
+		js(`press('0')`))
+	run("forward to the same match", js(`history.forward()`), see(second))
+	// Leave the highlighted words by hand. This time Forward should
+	// restore the page the reader turned to, even at the same URL.
+	const folio = `document.querySelector('.page-folio').textContent`
+	var before, turned, returned string
+	run("turn away", evalInto(folio, &before), browsertest.Keys(kb.ArrowRight), evalInto(folio, &turned))
+	run("back and forward after turning", js(`history.back()`),
+		see(`location.pathname === '/intro.html' && !document.getElementById('second')`), js(`history.forward()`),
+		see(`mdpress.pages.active && !!document.getElementById('second')`), evalInto(folio, &returned))
+	if turned == before || returned != turned {
+		t.Fatalf("match on page %s, turned to %s, Forward took us to %s", before, turned, returned)
+	}
+	run("forward to the footnote in one column", js(`document.getElementById('mdpress-pages').click()`),
+		see(`!mdpress.pages.active`), js(`history.forward()`), see(`location.hash === '#fn:1' && visible(document.getElementById('fn:1'))`))
+	run("footnote backlink below the header", chromedp.Click(chromedp.CSS(".footnote-backref")),
+		see(`location.hash === '#fnref:1' && visible(document.getElementById('fnref:1'))`))
 }

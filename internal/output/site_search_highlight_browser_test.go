@@ -459,8 +459,18 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 			chromedp.Evaluate[chromedp.Void](pressTextSize), chromedp.Evaluate[chromedp.Void](`press('+'); press('+')`),
 			chromedp.EmulateViewport(335, 780), waitUntil(visible),
 			// The user scrolls the box back to its left edge, then enlarges the text.
-			chromedp.Evaluate[chromedp.Void](`[...CSS.highlights.get('mdpress-search-current')][0]
-				.startContainer.parentElement.closest('pre, .table-scroll').scrollLeft = 0`),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const hit = [...CSS.highlights.get('mdpress-search-current')][0];
+				const pane = hit.startContainer.parentElement.closest('pre, .table-scroll');
+				if (pane.matches('.table-scroll')) {
+					const wheel = () => new WheelEvent('wheel', {bubbles:true, deltaX:-1200});
+					document.querySelector('pre').dispatchEvent(wheel());
+					if (!mdpress.pages.following) throw Error('unrelated scrolling lost the match');
+					pane.dispatchEvent(wheel());
+					window.dispatchEvent(new Event('resize'));
+				}
+				pane.scrollLeft = 0;
+			})()`),
 			waitUntil(`!mdpress.pages.following`), chromedp.Evaluate[chromedp.Void](`press('0')`),
 			waitUntil(`[...CSS.highlights.get('mdpress-search-current')][0].getBoundingClientRect().left > innerWidth`)); err != nil {
 			t.Fatalf("show %q inside its scrollable block: %v", term, err)

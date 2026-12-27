@@ -225,6 +225,7 @@
   var swapsPages = managesHistory || !!askApp;
   var scrollStoreKey = siteStorageKey('mdpress-site-scroll');
   var positions = [];
+  var jumps = [], searchHistory;
   var visit = history.state?.mdpressVisit;
 
   /* Search results and the index URL come from data files, so only page-like
@@ -454,14 +455,22 @@
     else window.scrollTo({ top: top, behavior: 'instant' });
   }
 
+  // A size change while away can move a jump to a different spread. Keep
+  // its address only in this document, never a DOM node or a stored query.
+  // Once the reader moves on, the ordinary scroll position wins again.
+  function rememberVisit(top) {
+    var target = top === undefined && pages.visibleDestination;
+    jumps[visit] = target && (target.id || searchHistory?.save(target));
+    positions[visit] = top === undefined ? readingTop() : top;
+  }
   function pushVisit(href, top) {
     if (!managesHistory) {
       history.pushState(null, '', href);
       return;
     }
-    positions[visit] = top === undefined ? readingTop() : top;
+    rememberVisit(top);
     // Pushing a new link after Back discards the browser's forward entries.
-    positions.length = visit + 1;
+    positions.length = jumps.length = visit + 1;
     history.pushState({mdpressVisit: ++visit}, '', href);
   }
   window.__mdpressPushHash = function(hash) {
@@ -475,6 +484,11 @@
 
   function restoreVisit(hash) {
     if (hasSavedScroll()) {
+      var jump = jumps[visit];
+      if (typeof jump === 'string') {
+        var target = document.getElementById(jump);
+        if (target && mainContent.contains(target)) return showAnchor(target, true);
+      } else if (jump && searchHistory.restore(jump)) return;
       goTo(positions[visit]);
     } else if (hash) {
       scrollToHashTarget(hash);
@@ -543,11 +557,17 @@
     return readingPreview || prefersReducedMotion || Math.abs(distance) > window.innerHeight * 1.5 ? 'instant' : 'smooth';
   }
 
+  function showAnchor(target, instant) {
+    if (pages.show(target, true)) return;
+    // Footnotes and their return links have no heading margin to clear the header.
+    target.scrollIntoView({ behavior: instant ? 'instant' : scrollMotion(target.getBoundingClientRect().top),
+      block: target.matches('sup[id^="fnref"],li[id^="fn:"]') ? 'center' : 'start' });
+  }
   function scrollToHashTarget(hash) {
     showRest();
     var target = hashTarget(hash);
     if (target) {
-      if (!pages.show(target, true)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
+      showAnchor(target);
     } else if (!/^#mdpress-(mark|reread)-/.test(hash)) {
       scrollToTopImmediate();
     }
@@ -845,7 +865,7 @@
           target.focus({ preventScroll: true });
         }
         visitSection('#' + link.getAttribute('data-toc-target'));
-        if (!pages.show(target, true)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
+        showAnchor(target);
       }
     });
   }
@@ -1967,7 +1987,7 @@
     var target = getClientNavigation({href: location.href});
     if (!target) return;
     // The URL has changed, but the outgoing chapter is still on screen.
-    positions[visit] = readingTop();
+    rememberVisit();
     if (history.state?.mdpressVisit == null) {
       history.replaceState({mdpressVisit: positions.length}, '');
     }
@@ -2761,7 +2781,16 @@
     // Paint the words searched for on the page a result led to, and bring the
     // first one in the chosen section into view. Highlights are painted over
     // live ranges, so the page's own markup stays as the editor expects it.
-    var searchMatches = [], searchMatch = -1;
+    var searchMatches = [], searchMatch = -1, searchQuery, searchStart;
+    searchHistory = {
+      save: function(target) {
+        if (target === searchMatches[searchMatch]) return { query: searchQuery, start: searchStart, index: searchMatch };
+      },
+      restore: function(jump) {
+        var start = jump.start ? document.getElementById(jump.start) : mainContent;
+        return start && mainContent.contains(start) && markSearchMatches(jump.query, mainContent, start, jump.index);
+      }
+    };
     function clearSearchMatches() {
       if (searchMatch >= 0) pages.release?.(searchMatches[searchMatch]);
       searchMatches = [];
@@ -2805,7 +2834,7 @@
       }
       return offsets;
     }
-    function markSearchMatches(query, content, target) {
+    function markSearchMatches(query, content, target, index) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
       // Use the same phrases as the index. Quotes delimit a phrase and
@@ -2839,6 +2868,13 @@
       ranges.forEach(function(range) { highlight.add(range); });
       CSS.highlights.set('mdpress-search', highlight);
       searchMatches = ranges;
+      searchQuery = query;
+      searchStart = target.id;
+      if (index !== undefined) {
+        if (!ranges[index]) return false;
+        showSearchMatch(index, true, true);
+        return true;
+      }
       // The jump lands on the section's heading. When the match sits further
       // down than the screen shows, go to the match itself, in the same step.
       if (!foundAtTarget) return;

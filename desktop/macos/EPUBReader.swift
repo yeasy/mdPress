@@ -330,6 +330,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         private var pendingNavigation: WKNavigation?
         private var visibleSession: String?
         private var findRequest = 0
+        private var pendingFind: (() -> Void)?
         private var typography: ReaderTypography?
 
         init(book: EPUBBook, actions: EPUBReaderActions) {
@@ -402,6 +403,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
             self.index = index
             self.fragment = fragment
             self.fraction = fraction
+            pendingFind = nil
             visibleSession = nil
             display()
             // The fragment is restored by our bridge once the new document finishes.
@@ -417,11 +419,21 @@ private struct EPUBReaderPage: NSViewRepresentable {
         }
 
         func clearFind() {
+            pendingFind = nil
             findRequest += 1
             ReaderFindPosition.clear(in: view)
         }
 
         func find(_ query: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+            // WebKit can still search the previous document while loading a
+            // chapter. Run only the latest request once the new one is ready.
+            if pendingNavigation != nil {
+                pendingFind = { [weak self] in
+                    self?.find(query, backwards: backwards, completion: completion)
+                }
+                return
+            }
+            guard let visibleSession else { return }
             findRequest += 1
             let request = findRequest
             let config = WKFindConfiguration()
@@ -450,16 +462,20 @@ private struct EPUBReaderPage: NSViewRepresentable {
                 return
             }
             guard action.targetFrame?.isMainFrame == true, url == pendingURL else { decisionHandler(.cancel); return }
-            pendingURL = nil
             decisionHandler(.allow)
         }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
             guard navigation === pendingNavigation, let index,
                   view.url.flatMap(book.localPath(for:)) == book.chapters[index].path else { return }
+            // A rapid Next, Previous, Next can ask about the same URL twice.
+            // Only the navigation we kept can finish that request.
+            pendingURL = nil
             pendingNavigation = nil
             typography?.apply(to: view, page: .document, world: Self.world)
             restore(in: view)
+            pendingFind?()
+            pendingFind = nil
         }
 
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
@@ -473,6 +489,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) { failed() }
 
         private func failed() {
+            pendingFind = nil
             pendingNavigation = nil
             pendingURL = nil
             visibleSession = nil
