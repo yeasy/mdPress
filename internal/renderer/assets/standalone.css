@@ -893,6 +893,11 @@
       font-weight: 500;
     }
 
+    ::highlight(mdpress-search-current) {
+      background-color: var(--reader-find-now, #ffd65c);
+      color: var(--reader-on-find, #263342);
+    }
+
     .search-no-results {
       padding: 2rem 1rem;
       text-align: center;

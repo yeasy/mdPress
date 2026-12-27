@@ -32,6 +32,9 @@ final class EPUBReaderActions: ObservableObject {
         showsFind = true
         findRequest += 1
     }
+    func find(_ query: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+        navigation?.find(query, backwards: backwards, completion: completion)
+    }
 
     fileprivate func display(_ index: Int, fragment: String?, fraction: Double, previous: Bool, next: Bool) {
         if chapterIndex != index { chapterIndex = index }
@@ -91,6 +94,7 @@ struct EPUBReader: View {
         .onChange(of: actions.findRequest) { _ in findFocused = true }
         .onChange(of: actions.showsFind) { showing in
             if !showing {
+                actions.navigation?.clearFind()
                 findState.query = ""
                 findState.found = nil
             }
@@ -178,7 +182,10 @@ struct EPUBReader: View {
             TextField(words("Find in This Chapter", "在本章查找"), text: $findState.query)
                 .textFieldStyle(.plain)
                 .focused($findFocused)
-                .onChange(of: findState.query) { _ in findState.found = nil }
+                .onChange(of: findState.query) { _ in
+                    actions.navigation?.clearFind()
+                    findState.found = nil
+                }
                 .onSubmit { find(backwards: false) }
                 .onExitCommand { actions.showsFind = false }
             if findState.found == false {
@@ -202,7 +209,7 @@ struct EPUBReader: View {
     private func find(backwards: Bool) {
         guard !findState.query.isEmpty else { return }
         let search = findState.query
-        actions.navigation?.find(search, backwards: backwards) { match in
+        actions.find(search, backwards: backwards) { match in
             if findState.query == search { findState.found = match }
         }
     }
@@ -322,6 +329,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         private var pendingURL: URL?
         private var pendingNavigation: WKNavigation?
         private var visibleSession: String?
+        private var findRequest = 0
         private var typography: ReaderTypography?
 
         init(book: EPUBBook, actions: EPUBReaderActions) {
@@ -384,6 +392,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
             // The trusted script handles fragments in the same chapter too. No reload is
             // needed and a repeated click can return to an anchor after scrolling away.
             if index == self.index, pendingNavigation == nil, visibleSession != nil {
+                clearFind()
                 self.fragment = fragment
                 self.fraction = fraction
                 display()
@@ -407,11 +416,23 @@ private struct EPUBReaderPage: NSViewRepresentable {
                              previous: neighbor(-1) != nil, next: neighbor(1) != nil)
         }
 
+        func clearFind() {
+            findRequest += 1
+            ReaderFindPosition.clear(in: view)
+        }
+
         func find(_ query: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+            findRequest += 1
+            let request = findRequest
             let config = WKFindConfiguration()
             config.backwards = backwards
             config.wraps = true
-            view?.find(query, configuration: config) { result in completion(result.matchFound) }
+            view?.find(query, configuration: config) { [weak self, visibleSession] result in
+                guard let self, let view = self.view, self.visibleSession == visibleSession, self.findRequest == request else { return }
+                if result.matchFound { ReaderFindPosition.follow(in: view) }
+                else { ReaderFindPosition.clear(in: view) }
+                completion(result.matchFound)
+            }
         }
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,

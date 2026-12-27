@@ -197,7 +197,7 @@
     get chapterNumber() { return chapterOf().chapterNumber; },
     get chapterUrl() { return chapterOf().chapterUrl; },
     // Brings a passage into view, scrolling or turning pages.
-    show(el, how) { if (!mdpress.pages.show(el)) el.scrollIntoView(how); },
+    show(el, how) { if (!mdpress.pages.show(el, true)) el.scrollIntoView(how); },
     aiEnabled: askEnabled,
     ask: (quote, el) => withAsk(ask => ask.open(quote,el)),
     // With an action, such as undo, the message waits longer, and while the

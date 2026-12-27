@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
@@ -192,6 +193,91 @@ func TestStandaloneSearchAcrossInlineMarkup(t *testing.T) {
 			if r.Target != tc.sections[i] || !strings.Contains(r.Excerpt, "<mark>"+tc.query+"</mark>") {
 				t.Errorf("search %q in %q returned %+v", tc.query, tc.sections[i], r)
 			}
+		}
+	}
+}
+
+// The section title labels each result, but in a long section it can be
+// several screens away from the words in the excerpt.
+func TestStandaloneSearchKeepsTheMatchingWords(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	// Chinese line measurement can temporarily reduce the scroll height
+	// when switching from a phone to a desktop width.
+	filler := strings.Repeat("<p>"+strings.Repeat("分布式系统需要在一致性与可用性之间权衡。", 4)+"</p>", 35)
+	path := writeStandalone(t, `<h2 id="use">Use</h2>`+filler+
+		`<details><summary>Example</summary><p>Try the <b>command</b> line.</p></details>`+filler)
+	const visible = `(() => {
+		const hit = CSS.highlights.get('mdpress-search-current')?.values().next().value;
+		const pane = document.getElementById('main-content').getBoundingClientRect();
+		if (!hit || hit.toString() !== 'command line') return false;
+		const box = hit.getBoundingClientRect();
+		return box.top >= pane.top && box.bottom <= pane.bottom && box.height > 0;
+	})()`
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1400, 800),
+		chromedp.Navigate("file://"+path),
+		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('main-content').insertAdjacentHTML('afterbegin','<section class="cover-hero"></section>')`),
+		evalInto(strings.Replace(standaloneSearchProbeJS, "%s", `"command line"`, 1), &raw,
+			func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('search-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`),
+		chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.EmulateViewport(390, 670),
+		chromedp.Poll[chromedp.Void](visible),
+		chromedp.EmulateViewport(1250, 700),
+		chromedp.Poll[chromedp.Void](visible),
+		chromedp.Click(chromedp.CSS("#btn-sidebar")),
+		chromedp.Poll[chromedp.Void](visible),
+		// A cover image can settle after the jump without changing the
+		// size of the chapter containing the match.
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('main-content').style.overflowAnchor = 'none';
+			document.querySelector('.cover-hero').style.height = '2400px'`),
+		chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('main-content').scrollTop = 0`),
+		chromedp.Poll[chromedp.Void](`!CSS.highlights.has('mdpress-search-current')`),
+		chromedp.EmulateViewport(420, 760),
+		chromedp.Poll[chromedp.Void](`document.getElementById('main-content').scrollTop === 0`),
+	); err != nil {
+		t.Fatalf("search should follow a match through reflow until the reader moves on: %v (%s)", err, raw)
+	}
+}
+
+func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	prefix := strings.Repeat("longUnbrokenValue", 14)
+	path := writeStandalone(t, "<pre><code>"+prefix+"EndOfCode</code></pre>"+
+		"<table><tr><td>"+prefix+"</td><td>EndOfTable</td></tr></table>")
+	if err := chromedp.Do(ctx, chromedp.Navigate("file://"+path), chromedp.WaitReady(chromedp.CSS(".table-wrapper"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"EndOfCode", "EndOfTable"} {
+		var raw string
+		const visible = `(() => {
+			const range = CSS.highlights.get('mdpress-search-current')?.values().next().value;
+			if (!range) return false;
+			const box = range.getBoundingClientRect();
+			const scroller = range.startContainer.parentElement.closest('pre,.table-wrapper');
+			const bounds = scroller.getBoundingClientRect();
+			return scroller.scrollLeft > 0 && box.left >= bounds.left && box.right <= bounds.right;
+		})()`
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(1200, 780),
+			evalInto(strings.Replace(standaloneSearchProbeJS, "%s", `"`+query+`"`, 1), &raw,
+				func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+			chromedp.Click(chromedp.CSS(".search-result")),
+			chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.EmulateViewport(390, 680),
+			chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const range = CSS.highlights.get('mdpress-search-current').values().next().value;
+				range.startContainer.parentElement.closest('pre,.table-wrapper').scrollLeft = 0;
+			})()`),
+			chromedp.Poll[chromedp.Void](`!CSS.highlights.has('mdpress-search-current')`, chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.EmulateViewport(1200, 780),
+			chromedp.Poll[chromedp.Void](`[...document.querySelectorAll('pre,.table-wrapper')].every(box => !box.scrollLeft)`),
+		); err != nil {
+			t.Fatalf("match %q should be visible in its own scroll container: %v (%s)", query, err, raw)
 		}
 	}
 }

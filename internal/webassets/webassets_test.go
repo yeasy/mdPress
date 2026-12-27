@@ -50,7 +50,7 @@ func TestCommonJSExports(t *testing.T) {
 	if !strings.Contains(js, "\nvar mdpress = (function() {") {
 		t.Error(`common.js must define the global "mdpress"`)
 	}
-	for _, name := range []string{"escapeHTML", "escapeRegExp", "highlightText", "copyText", "markAssetFailure"} {
+	for _, name := range []string{"escapeHTML", "escapeRegExp", "highlightText", "copyText", "markAssetFailure", "reveal", "revealInline", "scrolledPast"} {
 		if !strings.Contains(js, "function "+name+"(") || !strings.Contains(js, name+": "+name) {
 			t.Errorf("common.js should define and export %s", name)
 		}

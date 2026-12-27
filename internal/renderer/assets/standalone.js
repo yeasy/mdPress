@@ -79,6 +79,8 @@
     sidebarOverlay.classList.toggle('visible', mobile && open);
     leftSidebar.classList.toggle('sidebar-collapsed', !mobile && !open);
     mainContent.classList.toggle('left-expanded', !mobile && !open);
+    // Settle the width now, before a scroll following the click can arrive.
+    if (currentMatch) placeMatch();
   }
 
   // A phone opens the contents over the page. Keep the desktop choice
@@ -679,6 +681,7 @@
   }
 
   function openSearch() {
+    clearMatch();
     searchOverlay.classList.add('visible');
     searchPrevFocus = document.activeElement;
     searchInput.focus();
@@ -733,6 +736,7 @@
     }
     if (e.key === 'Escape') {
       if (lightbox.classList.contains('visible')) { closeLightbox(); return; }
+      clearMatch();
       closeSearch();
       return;
     }
@@ -753,10 +757,7 @@
   function activateFocused() {
     if (searchFrame) { cancelAnimationFrame(searchFrame); doSearch(); }
     var item = searchResultsList.querySelector('.search-result.focused') || searchResultsList.querySelector('.search-result');
-    if (item) {
-      scrollToId(item.getAttribute('data-target'));
-      closeSearch();
-    }
+    if (item) item.click();
   }
 
   // Only a place close by is glided to. The whole book would rush past on the
@@ -768,6 +769,7 @@
   function scrollToId(id) {
     var el = document.getElementById(id);
     if (!el) return null;
+    clearMatch();
     // The chapter pane scrolls independently of the viewport. Its headings
     // and chapters already provide their own scroll margins.
     el.scrollIntoView({ block: 'start', behavior: scrollMotion(el.getBoundingClientRect().top) });
@@ -779,6 +781,62 @@
   var escapeRe = mdpress.escapeRegExp;
   var escapeText = mdpress.escapeHTML;
   var highlightText = mdpress.highlightText;
+
+  // A section can be many screens long. Keep the words from this particular
+  // excerpt in view as the reading pane changes width, until the reader moves on.
+  var currentMatch, matchSize;
+  var matchObserver = window.ResizeObserver && new ResizeObserver(function() { placeMatch(); });
+  function clearMatch() {
+    if (!currentMatch) return;
+    currentMatch = null;
+    matchSize = null;
+    matchObserver?.disconnect();
+    CSS.highlights?.delete('mdpress-search-current');
+  }
+
+  function paneSize() {
+    return [mainContent.clientWidth, mainContent.clientHeight, mainContent.scrollHeight].join('/');
+  }
+
+  function placeMatch(heading) {
+    if (!currentMatch) return;
+    // Measuring Chinese lines briefly shortens the book. Finish it before
+    // positioning the match, or WebKit can later clamp the pane's scrollTop.
+    if (matchSize && matchSize !== paneSize()) mdpress.setPhraseLines();
+    mdpress.revealInline(currentMatch);
+    var box = currentMatch.getBoundingClientRect(), pane = mainContent.getBoundingClientRect();
+    matchSize = paneSize();
+    if (!box.height) return clearMatch();
+    var top = heading?.getBoundingClientRect().top;
+    if (heading && top <= box.top && box.bottom - top + 24 <= pane.height) {
+      mainContent.scrollTop += top - pane.top - 24;
+    } else if (box.top < pane.top || box.bottom > pane.bottom) {
+      mainContent.scrollTop += box.top - pane.top - Math.max(0, (pane.height - box.height) / 2);
+    }
+  }
+
+  mainContent.addEventListener('scroll', function(event) {
+    if (!currentMatch || matchSize !== paneSize()) return;
+    if (event.target !== mainContent) {
+      if (mdpress.scrolledPast(event.target, currentMatch)) clearMatch();
+      return;
+    }
+    var box = currentMatch.getBoundingClientRect(), pane = mainContent.getBoundingClientRect();
+    if (box.bottom <= pane.top || box.top >= pane.bottom) clearMatch();
+  }, { passive: true, capture: true });
+
+  function showMatch(result) {
+    closeSearch();
+    currentMatch = result.range;
+    var start = currentMatch.startContainer.parentElement;
+    mdpress.reveal(start);
+    if (CSS.highlights) CSS.highlights.set('mdpress-search-current', new Highlight(currentMatch));
+    placeMatch(result.heading);
+    if (!currentMatch) return;
+    matchObserver?.observe(mainContent);
+    // An earlier chapter or the cover may grow as a late image arrives.
+    for (var section of mainContent.children) matchObserver?.observe(section);
+  }
 
   var searchFrame;
   function scheduleSearch(event) {
@@ -844,7 +902,8 @@
           var key = targetId + '|' + excerpt.slice(0, 20);
           if (!seen.has(key)) {
             seen.add(key);
-            results.push({ title: itemTitle, excerpt: excerpt, targetId: targetId });
+            results.push({ title: itemTitle, excerpt: excerpt, targetId: targetId, heading: nearH || chapter,
+              range: mdpress.runRange(runs[i], match.index, re.lastIndex) });
           }
         }
         re.lastIndex = 0;
@@ -884,8 +943,7 @@
       div.appendChild(titleContainer);
       div.appendChild(excerpt);
       div.addEventListener('click', function() {
-        scrollToId(r.targetId);
-        closeSearch();
+        showMatch(r);
       });
       searchResultsList.appendChild(div);
     });
@@ -895,6 +953,7 @@
   // Back-to-top button with smooth fade and scroll animation
   // ============================================================
   document.getElementById('back-to-top').addEventListener('click', function() {
+    clearMatch();
     // Scroll the pane that actually scrolls; window.scrollTo is a no-op here.
     scrollContainer().scrollTo({ top: 0, behavior: scrollMotion(scrollContainer().scrollTop) });
   });

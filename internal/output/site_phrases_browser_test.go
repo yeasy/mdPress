@@ -517,3 +517,27 @@ func TestSiteShortCommandsStayWhole(t *testing.T) {
 		t.Errorf("%s of 114 commands are cut in two", cut)
 	}
 }
+
+// Some lines end halfway through a word. Joining its two text nodes again
+// must keep a live match in the second half of that word.
+func TestSearchRangeSurvivesJoiningALine(t *testing.T) {
+	run := openPages(t, "<h1>乐曲</h1><p id=piece>"+strings.Repeat("高山流水", 14)+"</p>")
+	if got := run(`(() => {
+		const p = document.getElementById('piece');
+		for (let width = 7; width < 25; width++) {
+			p.style.width = width + 'em';
+			mdpress.setPhraseLines();
+			const split = [...p.querySelectorAll('.phrase-line')].find(el =>
+				el.previousSibling?.textContent === '高山' && el.nextSibling?.textContent === '流水');
+			if (!split) continue;
+			const hit = document.createRange();
+			hit.selectNodeContents(split.nextSibling);
+			p.style.width = '24em';
+			mdpress.setPhraseLines();
+			return hit.toString();
+		}
+		return 'no split';
+	})()`); got != "流水" {
+		t.Fatalf("after rewrapping: %q", got)
+	}
+}

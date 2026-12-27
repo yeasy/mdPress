@@ -16,6 +16,7 @@
   var spread = 0, count = 1, columns = 1;   // the spread shown, how many, and their pages
   var column = 0, step = 0, tall = 0, line = 0;
   var place = null;                         // the text at the top of the spread the reader turned to
+  var destination = null, arriving = false; // the words the reader jumped to, and a smooth scroll still going there
   var frame = null, measured = '', waiting = 0, resumes = 0;
   var followed = false, moved = 0, put = -1, following = 0; // whether place is where the reader is
   var written = false;                      // whether text was edited since the pages were divided
@@ -582,8 +583,11 @@
     root.classList.toggle('one-page', columns === 1);
     content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
     watch(all);
-    var target = spot && find(spot);
+    var jump = currentDestination();
+    if (jump) mdpress.revealInline(jump);
+    var target = jump || spot && find(spot);
     show(target ? spreadAt(target) : anew ? startOf(section()) : Math.min(spread, count - 1));
+    if (jump) remember();
     if (entering) document.dispatchEvent(new Event('mdpress-pages'));
   }
 
@@ -612,7 +616,7 @@
 
   function leave() {
     root.removeAttribute('data-pages-wait');
-    if (!active) return;
+    if (!active) { keepDestination(); return; }
     active = false;
     var spot = place && find(place), from = spread - startOf(section());
     // One column shows the section being read alone.
@@ -622,12 +626,11 @@
     clear();
     content.scrollLeft = 0;
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
-    if (!spot) window.scrollTo({ top: 0, behavior: 'instant' });
-    else {
+    if (!keepDestination()) {
       // The line that was at the top of the page is at the top of the window.
       var header = document.querySelector('.page-header');
-      var top = window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24;
-      window.scrollTo({ top: from > 0 ? Math.max(0, top) : 0, behavior: 'instant' });
+      var top = spot && from > 0 ? window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24 : 0;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
     }
     settled();
     document.dispatchEvent(new Event('mdpress-pages'));
@@ -643,6 +646,9 @@
     if (!watched) return;
     watched.disconnect();
     watched.observe(main);
+    // The window stays the same size when a late font rewraps the text.
+    // Watch the sections rather than each paragraph in a long chapter.
+    content.querySelectorAll(':scope > .content').forEach(function(el) { watched.observe(el); });
     blocks.forEach(function(el) { if (el.matches(':not(p, ul, ol, h1, h2, h3, h4, h5, h6), :has(img, svg, details)')) watched.observe(el); });
   }
   function later() {
@@ -716,6 +722,46 @@
   }
 
   // ---- The place being read ----
+
+  // Keep the actual range, not the paragraph containing it. A paragraph can
+  // span several spreads. Never carry it into replacement text or an editor.
+  function currentDestination() {
+    if (destination && (destination.collapsed || !section()?.contains(destination.startContainer || destination) ||
+        !destination.getClientRects().length)) destination = null;
+    return destination;
+  }
+
+  function headerEdge() { return document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0; }
+
+  function follow(target) {
+    destination = target;
+    if (target && !active) {
+      mdpress.revealInline(target);
+      var box = firstBox(target);
+      arriving = box.bottom <= headerEdge() || box.top >= window.innerHeight;
+    }
+  }
+
+  function release(target) {
+    if (destination && (!target || destination === target)) {
+      destination = null;
+      if (!active) followed = false;
+    }
+  }
+
+  function keepDestination() {
+    var target = currentDestination();
+    if (!target) return false;
+    mdpress.revealInline(target);
+    var box = target.getBoundingClientRect(), top = headerEdge();
+    if (box.height > window.innerHeight - top - 24) box = firstBox(target);
+    if (box.top < top || box.bottom > window.innerHeight - 24) {
+      window.scrollBy({ top: box.top - Math.max(top, window.innerHeight * .35), behavior: 'instant' });
+    }
+    arriving = false;
+    settled();
+    return true;
+  }
 
   // The first character on the spread, as a passage and an offset into it. It
   // is kept when the reader turns a page, not when the pages are divided
@@ -854,7 +900,8 @@
     chapter.click();
     return true;
   }
-  function go(to) {
+  function go(to, target) {
+    destination = target || null;
     show(to);
     remember();
     turned();
@@ -874,8 +921,9 @@
   // busy. Neither does a gap between two that waited for the page.
   var pulled = 0, spent = 0, spentAt = 0, made = 0, seen = 0, most = 0, least = 0, growing = 0, steady = 0, size = 0;
   function onWheel(e) {
-    if (!active || e.ctrlKey || e.metaKey) return;
+    if ((!active && !destination) || e.ctrlKey || e.metaKey) return;
     if (scrollsItself(e.target, e.deltaX, e.deltaY)) return;
+    if (!active) { if (e.deltaY) release(); return; }
     e.preventDefault();
     var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (e.deltaMode) delta *= 40;
@@ -920,6 +968,7 @@
       ? { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: 0 } : null;
   }
   function onTouchMove(e) {
+    if (!active && e.touches.length === 1) release();
     if (!touch || !getSelection().isCollapsed) return;
     touch.moved = e.touches[0].clientX - touch.x;
     if (Math.abs(touch.moved) < 8) return;
@@ -987,11 +1036,32 @@
     content.addEventListener('touchend', onTouchEnd);
     content.addEventListener('touchcancel', onTouchEnd);
     content.addEventListener('scroll', onScroll);
+    content.addEventListener('scroll', function(e) {
+      // Rotating a phone can clamp a table's scrollLeft before the pending
+      // layout has had a chance to reveal the match at the new width.
+      if (destination && !waiting && e.target !== content && mdpress.scrolledPast(e.target, destination)) release();
+    }, true);
     content.addEventListener('focusin', onFocus);
     window.addEventListener('blur', onLeave);
     window.addEventListener('focus', onReturn);
     content.addEventListener('load', later, true);
-    document.addEventListener('mdpress-typography', function() { if (wanted) layout(); });
+    document.addEventListener('mdpress-typography', function() { if (wanted || destination) layout(); });
+    // The native Mac reader paints its search range in a separate script world.
+    var folderResult = null;
+    document.addEventListener('mdpress-folder-result', function() {
+      var match = window.CSS?.highlights?.get('mdpress-folder-result')?.values().next().value ||
+        document.querySelector('[data-mdpress-search-target]');
+      if (match) {
+        mdpress.pages.show(match, true);
+      } else if (folderResult) release(folderResult);
+      folderResult = match;
+    });
+    // Restoring the former page top after a Mac split-view resize would
+    // displace a more precise destination in this same document.
+    document.addEventListener('mdpress-restore-reading-position', function(e) {
+      if (currentDestination()) e.preventDefault();
+    });
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') release(); });
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
     if (window.ResizeObserver) new ResizeObserver(later).observe(main);
     window.addEventListener('resize', later);
@@ -1006,6 +1076,7 @@
     // passage much longer than a page, takes one column.
     new MutationObserver(function() {
       var edited = content.querySelector(editing), whole = content.querySelector(source);
+      if (edited || whole) destination = null;
       clearTimeout(resumes);
       if (resting) {
         // The next paragraph may be opened right after this one.
@@ -1035,6 +1106,11 @@
   // While one column is shown in place of two pages, the place changes only
   // when the reader scrolls: not when the text flows into another width.
   function followScroll() {
+    if (!active && destination && Math.abs(window.scrollY - put) >= 2) {
+      var box = firstBox(destination);
+      if (box.bottom > headerEdge() && box.top < window.innerHeight) arriving = false;
+      else if (!waiting && !arriving) release();
+    }
     if (!wanted || active || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
     clearTimeout(following);
     following = setTimeout(function() { if (wanted && !active) remember(); }, 120);
@@ -1052,6 +1128,8 @@
     start: start,
     set: set,
     settled: settled,
+    get following() { return !!destination; },
+    release: release,
     get active() { return active; },
     // Whether two pages have room, and the chapter is long enough to gain from them.
     get inviting() {
@@ -1066,9 +1144,11 @@
     turn: turn,
     key: onKey,
     // show turns to an element or a range. It answers whether it did.
-    show: function(target) {
-      if (!active) return false;
-      go(spreadAt(target));
+    show: function(target, keep) {
+      var jump = keep ? target : null;
+      if (!active) { follow(jump); return false; }
+      if (jump) mdpress.revealInline(jump);
+      go(spreadAt(target), jump);
       return true;
     },
     // Of these headings, the first on the spread, or the last one before it.
@@ -1095,7 +1175,7 @@
     link: link,
     // The chapter has other text now.
     changed: function(fresh) {
-      if (fresh) { afresh = true; place = null; }
+      if (fresh) { afresh = true; place = null; destination = null; }
       resting = !!content.querySelector(source);
       layout(true);
     },

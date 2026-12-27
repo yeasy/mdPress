@@ -8,6 +8,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.41.4] - 2026-12-27
+
+### Fixed
+
+- In two-page and scrolling views, changing the text size, resizing the window or rotating a phone keeps the current search match in view. Turning the page or scrolling away lets you continue reading from your new position.
+- Chinese line breaks and changes to notes or highlights preserve the words you found. Search also reveals matches inside folded sections, wide tables and long lines of code.
+- In a single HTML file, choosing a search result takes you to the matching words, even far below the section heading. The Mac reader keeps a match in view when you resize a reading pane or adjust EPUB text.
+
+---
+
 ## [0.41.3] - 2026-12-27
 
 ### Fixed
@@ -2634,7 +2644,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.3...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.4...HEAD
+[0.41.4]: https://github.com/yeasy/mdpress/compare/v0.41.3...v0.41.4
 [0.41.3]: https://github.com/yeasy/mdpress/compare/v0.41.2...v0.41.3
 [0.41.2]: https://github.com/yeasy/mdpress/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/yeasy/mdpress/compare/v0.41.0...v0.41.1

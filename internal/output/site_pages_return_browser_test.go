@@ -13,6 +13,31 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+// A late font can change the width of every word without a window resize
+// or a font loadingdone event in WebKit. Simulate its effect on the lines.
+func TestTwoPagesFollowMatchAfterTextRewraps(t *testing.T) {
+	run := openPages(t, `<h1>Chapter</h1>`+strings.Repeat(`<p class="intro">`+
+		strings.Repeat("Little cities and high hills. ", 4)+`</p>`, 60)+
+		`<p id="found">Destination</p>`+strings.Repeat("<p>More.</p>", 90))
+	if got := run(`(async () => {
+		const range = document.createRange(), leaves = document.getElementById("mdpress-leaves");
+		range.selectNodeContents(document.getElementById("found"));
+		mdpress.pages.show(range, true);
+		const before = leaves.scrollLeft;
+		const style = document.createElement("style");
+		style.textContent = "#main-content p.intro { letter-spacing: .35em }";
+		document.head.appendChild(style);
+		for (let end = performance.now() + 3000; performance.now() < end;) {
+			await new Promise(requestAnimationFrame);
+			const box = range.getBoundingClientRect(), view = leaves.getBoundingClientRect();
+			if (leaves.scrollLeft > before && box.left >= view.left - 1 && box.right <= view.right + 1) return "";
+		}
+		return "text moved to " + range.getBoundingClientRect().left + " while the spread stayed at " + leaves.scrollLeft;
+	})()`); got != "" {
+		t.Error(got)
+	}
+}
+
 // Two pages stay where the reader left them: at the words a search found, and
 // at the pages turned to before the reader went to another window.
 func TestTwoPagesStayWhereTheReaderIs(t *testing.T) {

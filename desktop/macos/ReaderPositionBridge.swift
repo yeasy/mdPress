@@ -679,9 +679,11 @@ enum ReaderPositionBridge {
             }
 
             function clearSearch() {
+                if (!searchBlock && !CSS.highlights?.has("mdpress-folder-result")) return;
                 searchBlock?.removeAttribute("data-mdpress-search-target");
                 searchBlock = undefined;
                 CSS.highlights?.delete("mdpress-folder-result");
+                document.dispatchEvent(new Event("mdpress-folder-result"));
             }
 
             function revealSearch(hit) {
@@ -725,6 +727,9 @@ enum ReaderPositionBridge {
                     searchBlock.setAttribute("data-mdpress-search-target", "");
                 }
                 scrollTo(scrolled() + bounds.top - readingInset() - (paged() ? 0 : 8));
+                // The page and the native bridge have separate script worlds
+                // but share the document and its CSS highlight ranges.
+                document.dispatchEvent(new Event("mdpress-folder-result"));
                 return true;
             }
 

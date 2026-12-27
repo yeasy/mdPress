@@ -13,6 +13,7 @@ final class LocalHTMLActions: ObservableObject {
         didSet {
             if oldValue != query {
                 findTask?.cancel()
+                if matchFound == true { ReaderFindPosition.clear(in: view) }
                 matchFound = nil
             }
         }
@@ -50,6 +51,8 @@ final class LocalHTMLActions: ObservableObject {
             guard let view, let result = try? await view.find(text, configuration: options) else { return }
             guard !Task.isCancelled, let self, self.view === view, view.url == page, self.query == text else { return }
             self.matchFound = result.matchFound
+            if result.matchFound { ReaderFindPosition.follow(in: view) }
+            else { ReaderFindPosition.clear(in: view) }
         }
     }
 

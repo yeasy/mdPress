@@ -207,7 +207,11 @@
   var running = ':is(p, li, dd, li > span[data-mdpress-inline]).phrase-wrapped';
   var layouts = new Map();
   var resized = window.ResizeObserver && new ResizeObserver(function(entries) {
-    layoutBlocks(entries.map(function(entry) { return entry.target; }));
+    // Choosing different line endings can change the paragraph's own height.
+    // Finish delivering the size changes before writing back to those blocks.
+    requestAnimationFrame(function() {
+      layoutBlocks(entries.map(function(entry) { return entry.target; }));
+    });
   });
   // Formulas and themes bring fonts of their own, which arrive later.
   // Safari does not tell when it has read them from the page itself.
@@ -430,11 +434,15 @@
   }
 
   function removeEnds(layout) {
+    var split = false;
     (layout.ends || []).forEach(function(end) {
       var before = end.previousSibling, after = end.nextSibling;
       end.remove();
-      if (before && after && before.nodeType === 3 && after.nodeType === 3) { before.appendData(after.data); after.remove(); }
+      if (before && after && before.nodeType === 3 && after.nodeType === 3) split = true;
     });
+    // normalize moves live range endpoints into the joined text node. Copying
+    // and removing its second half would collapse matches after a line break.
+    if (split) layout.block.normalize();
     layout.ends = [];
     layout.block.classList.remove('phrase-set');
   }

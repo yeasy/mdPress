@@ -116,6 +116,7 @@ v0.41.0  ███████████████████████�
 v0.41.1  █████████████████████████████████████████ released (2026-12-26)
 v0.41.2  █████████████████████████████████████████ released (2026-12-26)
 v0.41.3  █████████████████████████████████████████ released (2026-12-27)
+v0.41.4  █████████████████████████████████████████ released (2026-12-27)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1609,6 +1610,10 @@ A saved chapter is on the page in under half a second, in a book in several lang
 ## v0.41.3 — Keeping edits and downloads safe
 
 The preview keeps your draft if someone else changes a chapter title or deletes a passage. Building a site protects linked attachments, and refreshing a multilingual preview keeps the downloads for each language. Search finds phrases across emphasis and notes. PDF import on Mac preserves identifiers split at a hyphen.
+
+## v0.41.4 — Keeping a search match in view
+
+The words you found stay in view when you adjust the type size, resize a window or switch between one and two pages. Once you turn the page, the reader keeps your new place. In a single HTML file, search takes you straight to the matching words.
 
 ## v1.0.0 - Stable Release
 

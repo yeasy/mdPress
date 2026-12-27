@@ -298,6 +298,9 @@ struct ReaderSplitPosition {
     private static let restoreWebPosition = ReaderPositionBridge.facingPages + #"""
         const content = document.querySelector('#main-content') ?? document.body;
         if (!content || !document.scrollingElement || document.readyState !== 'complete' || Date.now() > deadline) return false;
+        // A still-active Find result takes precedence over the old top line.
+        // A newly mounted view, or a reader who moved on, has no such result.
+        if (!document.dispatchEvent(new Event("mdpress-restore-reading-position", {cancelable: true}))) return true;
         let rect;
         if (Array.isArray(position.path)) {
             const node = position.path.reduce((parent, index) => parent?.childNodes[index], content);

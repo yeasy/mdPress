@@ -172,7 +172,24 @@
       return found;
     }
 
+    // Adding or removing a mark replaces text nodes. Keep the search ranges
+    // themselves: the current hit and the page layout refer to the same range.
+    function searchRanges(p) {
+      const found = [];
+      for (const name of ['mdpress-search', 'mdpress-folder-result']) {
+        for (const range of window.CSS?.highlights?.get(name) || []) {
+          if (range.collapsed || !p.contains(range.commonAncestorContainer)) continue;
+          const before = document.createRange();
+          before.selectNodeContents(p);
+          before.setEnd(range.startContainer, range.startOffset);
+          const start = before.toString().length;
+          found.push({range, p, start, end: start + range.toString().length});
+        }
+      }
+      return found;
+    }
     function render(p, entries) {
+      const matches = searchRanges(p);
       // Only unwrap our own nodes. Authored links, emphasis, inline code and
       // event handlers stay attached to their original DOM elements.
       // Phrase breaks come off first: a highlight is one mark, not one per word.
@@ -181,6 +198,7 @@
       p.normalize();
       if (entries.length) markPassages(p, entries);
       if (wrapped) mdpress.wrapPhrases(p);
+      for (const match of matches) setRange(match, match.range);
     }
     function markPassages(p, entries) {
       const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
@@ -221,8 +239,11 @@
     }
     // The text of a passage as a range, whether or not it is marked.
     function rangeOf(i) {
-      const place = locate(i); if (!place) return null;
-      const range = document.createRange(), walker = document.createTreeWalker(place.p, NodeFilter.SHOW_TEXT);
+      const place = locate(i);
+      return place && setRange(place, document.createRange());
+    }
+    function setRange(place, range) {
+      const walker = document.createTreeWalker(place.p, NodeFilter.SHOW_TEXT);
       let offset = 0, started = false;
       for (let n = walker.nextNode(); n; offset += n.length, n = walker.nextNode()) {
         if (!started && place.start < offset + n.length) { range.setStart(n, place.start - offset); started = true; }

@@ -110,6 +110,44 @@ struct ReaderTwoPagesWorkflows {
         try await wait("the size before, in two pages") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
         try await require(first, view, "The size before")
 
+        // A match from the folder search is painted in the native reader's
+        // isolated script world. The book lays out its pages in another.
+        let found = try await javascript(view, """
+            const box = document.getElementById('mdpress-leaves').getBoundingClientRect();
+            const target = [...document.querySelectorAll('#main-content p')].findLast(p => {
+                const rect = p.getClientRects()[0];
+                return rect.left > box.left + box.width / 2 && rect.left < box.right;
+            });
+            const text = target.textContent.match(/^第 [0-9]+ 段。/)[0];
+            return window.__mdpressRevealSearch(window.__mdpressCapturePosition().session, { text, before: '', after: '' });
+            """) as? Bool
+        try require(found == true, "Folder search reaches a passage on the right page")
+        let matchVisible = """
+            const match = CSS.highlights.get('mdpress-folder-result')?.values().next().value;
+            const rect = match?.getClientRects()[0];
+            return !!rect && rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+            """
+        let split = await ReaderSplitPosition.capture(in: window.contentView!)
+        window.setContentSize(NSSize(width: 700, height: 600))
+        try await wait("The same folder match in a single column") {
+            guard await !paged(view) else { return false }
+            return (try? await javascript(view, matchVisible)) as? Bool == true
+        }
+        try require(await split.restore(in: window.contentView!), "Restored the split")
+        try require(try await javascript(view, matchVisible) as? Bool == true, "The old top line does not displace the match")
+        window.setContentSize(NSSize(width: 1400, height: 800))
+        try await wait("Two pages with the folder match") { await paged(view) }
+        defaults.set(1.3, forKey: "readerZoom")
+        try await wait("A larger match on the new pages") {
+            guard (try? await javascript(view, size)) as? Double ?? 0 > normal * 1.29 else { return false }
+            return (try? await javascript(view, matchVisible)) as? Bool == true
+        }
+        try await press(.rightArrow, in: window, view)
+        try require(try await javascript(view, matchVisible) as? Bool == false, "Turning away releases the search match")
+        _ = try await javascript(view, "return window.__mdpressRevealSearch(window.__mdpressCapturePosition().session, null);")
+        defaults.removeObject(forKey: "readerZoom")
+        try await wait("The normal size after the search") { abs(((try? await javascript(view, size)) as? Double ?? 0) - normal) < 0.01 }
+
         // Back over the first page of a chapter is the last page of the one before.
         try require(await go(actions, ReadingPosition(chapter: "second.html")), "Open the second chapter")
         try await press(.leftArrow, in: window, view)

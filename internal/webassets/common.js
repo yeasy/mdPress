@@ -223,12 +223,38 @@ var mdpress = (function() {
   // reveal opens the folded block around a node that is about to be shown.
   function reveal(node) {
     var element = node.nodeType === 1 ? node : node.parentElement;
-    if (element) element.dispatchEvent(new Event('mdpress-reveal', { bubbles: true }));
+    if (!element) return;
+    for (var fold = element.closest('details:not([open])'); fold; fold = fold.parentElement?.closest('details:not([open])')) {
+      fold.open = true;
+    }
+    element.dispatchEvent(new Event('mdpress-reveal', { bubbles: true }));
+  }
+
+  // A line of code or a wide table scrolls inside the page. Move just that
+  // box, leaving the vertical position and the choice of spread to the reader.
+  function revealInline(target) {
+    var node = target.startContainer || target;
+    for (var el = node.parentElement; el && !el.matches('#main-content, .chapter-content, .content'); el = el.parentElement) {
+      if (!el.clientWidth || el.scrollWidth <= el.clientWidth || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+      var hit = target.getBoundingClientRect(), left = el.getBoundingClientRect().left + el.clientLeft;
+      if (hit.left < left || hit.right > left + el.clientWidth) {
+        el.scrollLeft += hit.left - left - Math.max(0, (el.clientWidth - hit.width) / 2);
+      }
+    }
+  }
+
+  // A reader can move on inside a table without scrolling the page.
+  function scrolledPast(pane, target) {
+    if (!pane.contains(target.startContainer || target) || pane.scrollWidth <= pane.clientWidth) return false;
+    var hit = target.getBoundingClientRect(), view = pane.getBoundingClientRect();
+    return hit.right <= view.left || hit.left >= view.right;
   }
 
   return {
     fitTallBlocks: fitTallBlocks,
     reveal: reveal,
+    revealInline: revealInline,
+    scrolledPast: scrolledPast,
     escapeHTML: escapeHTML,
     escapeRegExp: escapeRegExp,
     highlightText: highlightText,

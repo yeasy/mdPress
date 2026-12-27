@@ -120,6 +120,58 @@ struct ReaderTypography: Equatable {
     }
 }
 
+/// WebKit scrolls to a native Find result once. In a local HTML document or
+/// EPUB chapter the same selection can move several screens when text reflows.
+@MainActor
+enum ReaderFindPosition {
+    static func clear(in view: WKWebView?) {
+        view?.evaluateJavaScript("window.__mdpressFindPosition?.abort()", in: nil, in: .defaultClient)
+    }
+
+    static func follow(in view: WKWebView) {
+        view.callAsyncJavaScript("""
+            window.__mdpressFindPosition?.abort();
+            const selected = getSelection();
+            // WebKit has already matched accents, soft hyphens and spaces.
+            // Keep its exact range until the reader selects something else.
+            if (!selected.rangeCount || selected.isCollapsed) return;
+            const match = selected.getRangeAt(0);
+            const watcher = window.__mdpressFindPosition = new AbortController();
+            const stop = () => watcher.abort();
+            const current = () => selected.rangeCount && selected.getRangeAt(0) === match && !match.collapsed;
+            const keep = event => {
+                if (!current()) return stop();
+                if (event?.cancelable) event.preventDefault();
+                // A standalone book scrolls in its reading pane. Tables and
+                // code can have a smaller horizontal scroller of their own.
+                for (let pane = match.startContainer.parentElement; pane; pane = pane.parentElement) {
+                    const page = pane === document.scrollingElement;
+                    if (!page && pane.clientHeight >= pane.scrollHeight && pane.clientWidth >= pane.scrollWidth) continue;
+                    const style = getComputedStyle(pane), box = match.getBoundingClientRect();
+                    const area = page ? {top: 0, left: 0, width: innerWidth, height: innerHeight} : pane.getBoundingClientRect();
+                    const offset = (at, end, start, size) => at < start || end > start + size
+                        ? at - start - Math.max(0, (size - (end - at)) / 2) : 0;
+                    const y = page || /auto|scroll/.test(style.overflowY) ? offset(box.top, box.bottom, area.top, area.height) : 0;
+                    const x = page || /auto|scroll/.test(style.overflowX) ? offset(box.left, box.right, area.left, area.width) : 0;
+                    if (x || y) pane.scrollTo({top: pane.scrollTop + y, left: pane.scrollLeft + x, behavior: "instant"});
+                    if (page) break;
+                }
+            };
+            const options = { signal: watcher.signal, passive: true };
+            addEventListener("resize", keep, options);
+            document.addEventListener("mdpress-typography", keep, options);
+            document.addEventListener("mdpress-restore-reading-position", keep, { signal: watcher.signal });
+            document.addEventListener("selectionchange", () => { if (!current()) stop(); }, options);
+            for (const event of ["pointerdown", "hashchange"]) addEventListener(event, stop, options);
+            addEventListener("wheel", event => { if (!event.ctrlKey && !event.metaKey) stop(); }, options);
+            addEventListener("keydown", event => {
+                if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", " ", "Home", "End", "Escape"].includes(event.key)) stop();
+            }, options);
+            keep();
+            """, arguments: [:], in: nil, in: .defaultClient, completionHandler: nil)
+    }
+}
+
 struct ReaderTypographyPreferences: DynamicProperty {
     @AppStorage("readerFontFamily") var family = ""
     @AppStorage("readerFontSize") var size = ReaderTypography.defaultSize

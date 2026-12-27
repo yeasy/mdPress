@@ -427,3 +427,43 @@ func TestSiteSearchKeepsUnicodeOffsets(t *testing.T) {
 		}
 	}
 }
+
+// The right page is not enough if a clipped table or code line still hides the words.
+func TestSiteSearchRevealsWideContent(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "Home", Filename: "intro.html", Content: "<p>Home</p>"})
+	gen.AddChapter(SiteChapter{Title: "Details", Filename: "guide.html", Content: "<h1>Details</h1>" +
+		"<pre><code>" + strings.Repeat("value = ", 35) + "finalflag</code></pre>" +
+		`<div class="table-scroll"><table><tbody><tr>` + strings.Repeat("<td>identifier12345</td>", 12) +
+		"<td>lastcolumn</td></tr></tbody></table></div>"})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for _, term := range []string{"finalflag", "lastcolumn"} {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844)); err != nil {
+			t.Fatal(err)
+		}
+		runSearch(t, ctx, srv.URL+"/intro.html", term)
+		const visible = `(() => {
+			const hit = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
+			const pane = hit?.startContainer.parentElement.closest('pre, .table-scroll');
+			if (!pane || pane.scrollLeft <= 0) return false;
+			const box = hit.getBoundingClientRect(), view = pane.getBoundingClientRect();
+			return box.width > 0 && box.left >= view.left - 1 && box.right <= view.right + 1;
+		})()`
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")), waitUntil(visible),
+			chromedp.Evaluate[chromedp.Void](pressTextSize), chromedp.Evaluate[chromedp.Void](`press('+'); press('+')`),
+			chromedp.EmulateViewport(335, 780), waitUntil(visible),
+			// The user scrolls the box back to its left edge, then enlarges the text.
+			chromedp.Evaluate[chromedp.Void](`[...CSS.highlights.get('mdpress-search-current')][0]
+				.startContainer.parentElement.closest('pre, .table-scroll').scrollLeft = 0`),
+			waitUntil(`!mdpress.pages.following`), chromedp.Evaluate[chromedp.Void](`press('0')`),
+			waitUntil(`[...CSS.highlights.get('mdpress-search-current')][0].getBoundingClientRect().left > innerWidth`)); err != nil {
+			t.Fatalf("show %q inside its scrollable block: %v", term, err)
+		}
+	}
+}

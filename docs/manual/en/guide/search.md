@@ -10,12 +10,14 @@ On a published site, open **Search** or press ⌘K on Mac or Ctrl+K on Windows o
 - For equally close matches, titles and chapter paths come first. A body match links to the section that contains it. When your words span multiple sections, the result links to the chapter. Copy the address after opening the result to share the link to that heading.
 - If nothing matches, remove the quotes, use fewer words, or try a term the book is likely to use.
 
+After opening a result, press `n` for the next match or `N` for the previous one. The highlighted words stay in view when you adjust the text size, resize the window or switch between one and two pages. Turn the page or scroll away to continue reading from a new position. Press Escape to clear the highlights.
+
 ## Search online or offline
 
 | What you are reading | How search works |
 | --- | --- |
 | Multi-page website (`site`) | The browser loads a search index when you first open Search. On a hosted site it reads `search-index.json`. When opened from disk, it loads `search-index.js`. Keep the exported folder together. |
-| Single HTML file (`html`) | The search box looks for the text you type in the open document. Results take you to the corresponding section. You can send just the HTML file. |
+| Single HTML file (`html`) | The search box looks for the text you type in the open document. Select a result to jump to the matching words. You can send just the HTML file. |
 | PDF or EPUB | Use the Find or Search command in the PDF viewer or e-reader. |
 
 If the index fails to load, close and reopen Search to try again. If the problem persists on a published site, open `search-index.json` next to the site's `index.html` to check that the host serves it. If search fails in a copy opened from disk, check for `search-index.js` in that folder. If either file is missing, rebuild with `mdpress build --format site` and copy the whole website.

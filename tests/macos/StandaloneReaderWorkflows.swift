@@ -33,9 +33,12 @@ struct StandaloneReaderWorkflows {
             <!doctype html><meta charset="UTF-8"><title>Local book</title>
             <link rel="stylesheet" href="/assets/reader.css">
             <script>document.title = "Unexpected script"</script>
-            <p id="sample">Synthetic local book</p><img id="asset" src="assets/图像.svg">
+            <header style="height: 60px">Local book</header>
+            <main id="main-content" style="height: calc(100vh - 76px); overflow: auto">
+            \(String(repeating: "<p>Words that wrap on a narrower screen and at a larger size. More words on the same line.</p>", count: 70))
+            <p id="sample">Synthetic local&nbsp;book</p><img id="asset" src="assets/图像.svg">
             <img id="outside" src="assets/escape.svg">
-            <p><a id="next" href="guide/#part">Next</a></p>
+            <p><a id="next" href="guide/#part">Next</a></p><div style="height: 1600px"></div></main>
             """, in: site, as: "index.html")
         try write("#sample { color: rgb(12, 34, 56); }", in: site, as: "assets/reader.css")
         let image = """
@@ -155,7 +158,41 @@ struct StandaloneReaderWorkflows {
         actions.query = "Synthetic local book"
         actions.find(backwards: false)
         try await wait("Native webpage find") { actions.matchFound == true }
+        func checkResult(_ step: String, maxWidth: Int) async throws {
+            try await wait(step) {
+                let shown = try? await view.evaluateJavaScript("""
+                    (() => {
+                        const box = document.getElementById("sample").getBoundingClientRect();
+                        const pane = document.getElementById("main-content").getBoundingClientRect();
+                        return innerWidth <= \(maxWidth) && box.top >= pane.top && box.bottom <= pane.bottom;
+                    })()
+                    """)
+                return shown as? Bool == true
+            }
+        }
+        try await checkResult("The native selection is visible", maxWidth: 640)
+        window.setContentSize(NSSize(width: 410, height: 480))
+        try await checkResult("The selection after narrowing the reader", maxWidth: 410)
+        view.pageZoom = 1.3
+        try await checkResult("The selection after zoom", maxWidth: 320)
+        _ = try await view.evaluateJavaScript("""
+            getSelection().selectAllChildren(document.getElementById("next"));
+            document.getElementById('main-content').scrollTop = 0;
+            """)
+        view.pageZoom = 1
+        window.setContentSize(NSSize(width: 640, height: 480))
+        try await wait("A new selection does not become a search match") {
+            (try? await view.evaluateJavaScript("innerWidth === 640 && document.getElementById('main-content').scrollTop === 0")) as? Bool == true
+        }
+        actions.query = "Synthetic"
+        actions.find(backwards: true)
+        try await wait("Previous result") { actions.matchFound == true }
         actions.closeFind()
+        _ = try await view.evaluateJavaScript("document.getElementById('main-content').scrollTop = 0")
+        window.setContentSize(NSSize(width: 440, height: 480))
+        try await wait("Closing find releases the match") {
+            (try? await view.evaluateJavaScript("innerWidth === 440 && document.getElementById('main-content').scrollTop === 0")) as? Bool == true
+        }
 
         _ = try await view.evaluateJavaScript("document.querySelector('#next').click()")
         try await wait("Nested page and backward history") {

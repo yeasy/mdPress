@@ -449,6 +449,7 @@
   // How far into the chapter the reader is, scrolling or turning pages.
   function readingTop() { return pages.active ? pages.top : window.scrollY; }
   function goTo(top) {
+    pages.release?.();
     if (pages.active) pages.top = top;
     else window.scrollTo({ top: top, behavior: 'instant' });
   }
@@ -546,7 +547,7 @@
     showRest();
     var target = hashTarget(hash);
     if (target) {
-      if (!pages.show(target)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
+      if (!pages.show(target, true)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
     } else if (!/^#mdpress-(mark|reread)-/.test(hash)) {
       scrollToTopImmediate();
     }
@@ -568,6 +569,7 @@
   }
 
   function scrollToTopImmediate() {
+    pages.release?.();
     if (pages.active) { pages.top = 0; return; }
     // Temporarily disable CSS scroll-behavior:smooth so the jump is instant.
     var root = document.documentElement;
@@ -843,7 +845,7 @@
           target.focus({ preventScroll: true });
         }
         visitSection('#' + link.getAttribute('data-toc-target'));
-        if (!pages.show(target)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
+        if (!pages.show(target, true)) target.scrollIntoView({ behavior: scrollMotion(target.getBoundingClientRect().top), block: 'start' });
       }
     });
   }
@@ -857,6 +859,7 @@
       chapterLocation.focus({ preventScroll: true });
     }
     if (location.hash) visitSection(location.pathname + location.search);
+    pages.release?.();
     if (pages.active) pages.top = 0;
     else window.scrollTo({ top: 0, behavior: scrollMotion(window.scrollY) });
   });
@@ -2022,6 +2025,9 @@
       openSearch('');
     } else if (readingKey(e)) {
       e.preventDefault();
+    } else if (!pages.active && !readerOwnsKey(e) && !e.target.closest?.('button, summary, dialog') &&
+        ['Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
+      pages.release?.();
     }
   });
 
@@ -2033,6 +2039,7 @@
   // glide is stepped here because a browser's own smooth scroll, restarted
   // mid-flight, loses part of the distance.
   function readingScroll(delta, held) {
+    pages.release?.();
     var limit = document.documentElement.scrollHeight - window.innerHeight;
     scrollGoal = Math.max(0, Math.min(limit, (scrollGoal === null ? window.scrollY : scrollGoal) + delta));
     if (held || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -2071,7 +2078,7 @@
     case 'k': readingScroll(-72, e.repeat); return true;
     case 'd': readingScroll(page / 2, e.repeat); return true;
     case 'u': readingScroll(-page / 2, e.repeat); return true;
-    case 'G': scrollGoal = null; window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); return true;
+    case 'G': scrollGoal = null; goTo(document.documentElement.scrollHeight); return true;
     case 'g':
       if (first) { scrollGoal = null; goTo(0); }
       else pendingG = Date.now();
@@ -2756,6 +2763,7 @@
     // live ranges, so the page's own markup stays as the editor expects it.
     var searchMatches = [], searchMatch = -1;
     function clearSearchMatches() {
+      if (searchMatch >= 0) pages.release?.(searchMatches[searchMatch]);
       searchMatches = [];
       searchMatch = -1;
       if (window.CSS && CSS.highlights) {
@@ -2836,15 +2844,6 @@
       if (!foundAtTarget) return;
       if (!pages.active && location.hash) target.scrollIntoView({ behavior: 'instant', block: 'start' });
       showSearchMatch(0, true, true);
-      // What arrives late, such as a font, can move the match. Go after it
-      // unless the reader has gone on.
-      var stay = true, inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
-      function leave() { stay = false; }
-      inputs.forEach(function(type) { document.addEventListener(type, leave, { capture: true, passive: true }); });
-      setTimeout(function() {
-        inputs.forEach(function(type) { document.removeEventListener(type, leave, true); });
-        if (stay && searchMatches === ranges) showSearchMatch(0, true, true);
-      }, 350);
     }
     document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });
     document.addEventListener('keydown', function(e) { if (e.key === 'Escape') clearSearchMatches(); });
@@ -3575,7 +3574,7 @@
     }
     document.addEventListener('mdpress-typography-start', function() {
       first = null;
-      if (pages.active || !mainContent || window.scrollY <= 0) return;
+      if (pages.active || pages.following || !mainContent || window.scrollY <= 0) return;
       var top = edge();
       // Where text is edited, the place is there.
       var edited = mainContent.contains(document.activeElement) && document.activeElement.closest('.mdpress-inline-edit, [contenteditable="true"]');
@@ -3822,6 +3821,7 @@
     }
     if (!pages.active) { pages.hold(false); return; }
     function goToPlace() {
+      if (pages.following) return;
       if (languagePlace) pages.show(languagePlace);
       else if (location.hash && !hasSavedScroll()) scrollToHashTarget(location.hash);
     }

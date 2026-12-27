@@ -1,4 +1,6 @@
-import Foundation
+import AppKit
+import SwiftUI
+import WebKit
 
 private struct EPUBWorkflowFailure: Error {
     let detail: String
@@ -17,6 +19,9 @@ struct EPUBReaderWorkflows {
         defer { try? files.removeItem(at: scratch) }
         let engine = DesktopExport(executable: executable)
         let project = try await engine.makeSample(in: scratch)
+        let filler = String(repeating: "This printed paragraph wraps to different lengths in a narrow chapter. \n\n", count: 80)
+        try ("# Preface\n\n" + filler + "A unique example.\n\n" + filler)
+            .write(to: project.appendingPathComponent("preface.md"), atomically: true, encoding: .utf8)
         let source = scratch.appendingPathComponent("Sample.epub")
         let export = Process()
         export.executableURL = executable
@@ -41,6 +46,7 @@ struct EPUBReaderWorkflows {
         try check(document.mime == "application/xhtml+xml", "chapter MIME type missing")
         let chapterContent = try String(contentsOf: document.file, encoding: .utf8)
         try check(chapterContent.contains("<html"), "sample chapter did not unpack")
+        try await verifySearch(in: book, chapter: chapter)
         try check(book.resource(for: URL(fileURLWithPath: document.file.path)) == nil, "file URLs must not resolve")
         let otherHost = URL(string: "mdpress-epub://other/\(chapterURL.path)")!
         try check(book.resource(for: otherHost) == nil, "untrusted scheme host must not resolve")
@@ -75,6 +81,52 @@ struct EPUBReaderWorkflows {
             throw EPUBWorkflowFailure(detail: "invalid EPUB opened successfully")
         } catch EPUBBook.OpenError.invalid {
             // Malformed publications must return a format-specific error.
+        }
+    }
+
+    @MainActor
+    private static func verifySearch(in book: EPUBBook, chapter: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let actions = EPUBReaderActions()
+        actions.prepareContents(for: book, position: EPUBPosition(path: chapter, fraction: 0))
+        actions.toggleContents()
+        let host = NSHostingView(rootView: EPUBReader(book: book, actions: actions))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1050, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            UserDefaults.standard.removeObject(forKey: "epubReadingPosition." + book.identity)
+        }
+        func webView(in view: NSView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap { webView(in: $0) }.first
+        }
+        func wait(_ failure: String, until ready: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw EPUBWorkflowFailure(detail: failure)
+        }
+        try await wait("Find chapter did not open") {
+            guard let view = webView(in: host), !view.isLoading else { return false }
+            return (try? await view.evaluateJavaScript("document.body.textContent.includes('A unique example')")) as? Bool == true
+        }
+        guard let view = webView(in: host) else { throw EPUBWorkflowFailure(detail: "Missing chapter view") }
+        var found = false
+        actions.find("unique example", backwards: false) { found = $0 }
+        try await wait("Chapter search did not select the words") { found }
+        window.setContentSize(NSSize(width: 440, height: 560))
+        try await wait("The matched words moved out of view when the chapter narrowed") {
+            let shown = try? await view.evaluateJavaScript("""
+                (() => {
+                    const box = getSelection().getRangeAt(0).getBoundingClientRect();
+                    return innerWidth <= 440 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
+                })()
+                """)
+            return shown as? Bool == true
         }
     }
 
