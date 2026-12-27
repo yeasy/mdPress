@@ -34,13 +34,13 @@
     document.documentElement.classList.toggle('dark', dark);
     themeBtn.innerHTML = themeSvgs[t];
     themeBtn.title = __ui.themeTitle.replace('%s', themeLabels[t]);
-    themeBtn.classList.add('icon-rotating');
-    setTimeout(function() { themeBtn.classList.remove('icon-rotating'); }, 300);
   }
 
   themeBtn.addEventListener('click', function() {
     var idx = themes.indexOf(currentTheme);
     applyTheme(themes[(idx + 1) % themes.length]);
+    themeBtn.classList.add('icon-rotating');
+    setTimeout(function() { themeBtn.classList.remove('icon-rotating'); }, 300);
   });
 
   // Listen to system theme changes (only effective in system mode)
@@ -783,7 +783,6 @@
 
   var escapeRe = mdpress.escapeRegExp;
   var escapeText = mdpress.escapeHTML;
-  var highlightText = mdpress.highlightText;
 
   // A section can be many screens long. Keep the words from this particular
   // excerpt in view as the reading pane changes width, until the reader moves on.
@@ -803,6 +802,7 @@
 
   function placeMatch(heading) {
     if (!currentMatch) return;
+    if (mdpress.movedInline(currentMatch)) return clearMatch();
     // Measuring Chinese lines briefly shortens the book. Finish it before
     // positioning the match, or WebKit can later clamp the pane's scrollTop.
     if (matchSize && matchSize !== paneSize()) mdpress.setPhraseLines();
@@ -873,6 +873,7 @@
     searchFrame = null;
     var query = searchInput.value.trim().replace(/\s+/g, ' ');
     searchResultsList.innerHTML = '';
+    searchResultsList.scrollTop = 0;
     if (!query) { searchCountLabel.textContent = ''; return; }
 
     var firstWord = new RegExp(escapeRe(query.split(' ', 1)[0]), 'i');
@@ -896,7 +897,6 @@
       // every body match used to resolve to the top of the chapter.
       var headings = content.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
       var headingIdx = -1;
-      var seen = new Set();
       for (var i = 0; i < runs.length && results.length < 50; i++) {
         var text = runs[i].text, node = runs[i].nodes[0].node;
         if (!re.test(text)) continue;
@@ -914,19 +914,20 @@
         var match;
         while ((match = re.exec(text)) !== null && results.length < 50) {
           var s = Math.max(0, match.index - 40);
-          var e = Math.min(text.length, match.index + query.length + 40);
-          var excerpt = (s > 0 ? '…' : '') + text.slice(s, e) + (e < text.length ? '…' : '');
+          var e = Math.min(text.length, re.lastIndex + 40);
 
           var nearH = headingIdx >= 0 ? headings[headingIdx] : null;
           var itemTitle  = nearH ? nearH.textContent : (chapter.querySelector('.chapter-content h1, .chapter-content h2, .chapter-content h3') || {textContent: chapter.id}).textContent;
           var targetId   = nearH ? nearH.id : chapter.id;
 
-          var key = targetId + '|' + excerpt.slice(0, 20);
-          if (!seen.has(key)) {
-            seen.add(key);
-            results.push({ title: itemTitle, excerpt: excerpt, targetId: targetId, heading: nearH || chapter,
-              range: mdpress.runRange(runs[i], match.index, re.lastIndex) });
-          }
+          // Two occurrences can share a heading and the entire excerpt.
+          // Mark only the occurrence the reader will reach by choosing it.
+          results.push({
+            title: itemTitle, targetId: targetId, heading: nearH || chapter,
+            before: (s > 0 ? '…' : '') + text.slice(s, match.index),
+            match: match[0], after: text.slice(re.lastIndex, e) + (e < text.length ? '…' : ''),
+            range: mdpress.runRange(runs[i], match.index, re.lastIndex)
+          });
         }
         re.lastIndex = 0;
       }
@@ -960,7 +961,9 @@
 
       var excerpt = document.createElement('div');
       excerpt.className = 'search-result-excerpt';
-      excerpt.innerHTML = highlightText(r.excerpt, query);
+      var mark = document.createElement('mark');
+      mark.textContent = r.match;
+      excerpt.append(r.before, mark, r.after);
 
       div.appendChild(titleContainer);
       div.appendChild(excerpt);
@@ -972,7 +975,7 @@
   }
 
   // ============================================================
-  // Back-to-top button with smooth fade and scroll animation
+  // Back-to-top button
   // ============================================================
   document.getElementById('back-to-top').addEventListener('click', function() {
     clearMatch();

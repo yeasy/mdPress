@@ -9,6 +9,7 @@ body {
 }
 
 pre {
+  font-size: .875em;
   white-space: pre;
   overflow-wrap: normal;
   word-break: normal;

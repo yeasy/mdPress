@@ -146,9 +146,9 @@ The file can set anything under `book` and `output`. In a multi-language project
 
 ### Text size
 
-A site's text is 18px, or 17px on a phone, with the default theme; it is 1px larger with `elegant` and 1px smaller with `minimal`. Set another size for the book with `style.font_size`.
+Text on a site or in a single HTML file is 18px, or 17px on a phone, with the default theme; it is 1px larger with `elegant` and 1px smaller with `minimal`. Set another size for the book with `style.font_size`.
 
-Press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
+On a site, press ⌘+ or ⌘− (Ctrl + or Ctrl − on Windows and Linux) to make the text larger or smaller, or open **More** (⋯) in the header and use **Text size**. There are six sizes, from 90% to 140%. Only the text of the chapter changes: headings, code, tables and captions keep their proportions, and the lines break anew. The column, the pictures, the sidebar and the header stay as they are, and two pages stay two pages. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).
 
 ⌘0 (Ctrl 0) goes back to the book's own size, and resets the browser's zoom too. To enlarge the whole page with its pictures, use the zoom in the browser's menu. Single-file HTML, PDF and EPUB do not have this option, and print keeps the book's size. For the Mac app, see [Edit and publish on macOS](desktop.md).
 

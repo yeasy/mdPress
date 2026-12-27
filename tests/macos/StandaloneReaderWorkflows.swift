@@ -40,7 +40,7 @@ struct StandaloneReaderWorkflows {
             <img id="outside" src="assets/escape.svg">
             <p><a id="next" href="guide/#part">Next</a></p><div style="height: 1600px"></div></main>
             """, in: site, as: "index.html")
-        try write("#sample { color: rgb(12, 34, 56); }", in: site, as: "assets/reader.css")
+        try write("#sample { color: rgb(12, 34, 56); font-family: Courier; font-size: 19px; }", in: site, as: "assets/reader.css")
         let image = """
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>
             """
@@ -129,6 +129,109 @@ struct StandaloneReaderWorkflows {
         try require(firstTab.position?.html?.fraction == 0.25 && secondTab.position?.html?.fraction == 0.75,
                     "Same-site tabs keep separate reload positions")
         try await checkWebView(document)
+        try await checkBook(in: root, defaults: defaults)
+    }
+
+    private static func checkBook(in root: URL, defaults: UserDefaults) async throws {
+        let book = root.appendingPathComponent("manuscript", isDirectory: true)
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: false)
+        try write("""
+            book:
+              title: 阅读测试
+              language: zh-CN
+            chapters:
+              - title: 一
+                file: chapter.md
+            """, in: book, as: "book.yaml")
+        try write("""
+            # 一
+
+            ## 测试
+
+            ~~~
+            example
+            ~~~
+
+            \(String(repeating: "这是演练用的正文。 A long chapter.\n\n", count: 90))
+            """, in: book, as: "chapter.md")
+        let file = root.appendingPathComponent("Book.html")
+        // check-macos passes the engine. The standalone CI build puts it
+        // beside this test executable and compiles just the reader sources.
+        let engine = Process()
+        engine.executableURL = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("mdpress")
+        engine.arguments = ["build", book.path, "--format", "html", "--output", file.path, "--quiet"]
+        try engine.run()
+        engine.waitUntilExit()
+        try require(engine.terminationStatus == 0, "Build the standalone book")
+        guard case .document(.html(let document))? = ReaderSelection(file) else { throw Failure("Exported book") }
+        defaults.set("dark", forKey: ReaderAppearance.preference)
+        defaults.set("Georgia", forKey: "readerFontFamily")
+        defaults.set(20, forKey: "readerFontSize")
+        defaults.set(2.2, forKey: "readerLineHeight")
+        defaults.set(40, forKey: "readerLineLength")
+        let actions = LocalHTMLActions()
+        var position: LocalHTMLPosition?
+        let host = NSHostingView(rootView: LocalHTMLReader(document: document, actions: actions, position: nil) {
+            position = $0
+        }.defaultAppStorage(defaults))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1320, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await wait("Exported HTML uses the reader's column, fonts, leading and palette") {
+            guard let view = findWebView(in: host), !view.isLoading else { return false }
+            let ready = try? await view.evaluateJavaScript("""
+                (() => {
+                    const p = document.querySelector('.chapter-content p'), text = getComputedStyle(p);
+                    const size = s => parseFloat(getComputedStyle(document.querySelector('#main-content ' + s)).fontSize);
+                    return document.documentElement.dataset.theme === 'dark'
+                        && getComputedStyle(document.body).backgroundColor === 'rgb(23, 32, 43)'
+                        && [...document.querySelectorAll('header.toolbar button')].every(button => !button.getClientRects().length)
+                        && document.querySelector('.toolbar-brand').getClientRects().length > 0
+                        && document.querySelector('#left-sidebar a').getClientRects().length > 0
+                        && text.fontFamily.includes('Georgia') && text.fontSize === '20px'
+                        && Math.abs(parseFloat(text.lineHeight) - 44) < 0.1
+                        && Math.abs(p.getBoundingClientRect().width - 800) <= 1
+                        && size('h1') > size('h2') && size('h2') > 20 && size('pre code') >= 17;
+                })()
+                """)
+            return ready as? Bool == true
+        }
+        guard let view = findWebView(in: host) else { throw Failure("Book view") }
+        defaults.set("warm", forKey: ReaderAppearance.preference)
+        defaults.set(26, forKey: "readerFontSize")
+        window.setContentSize(NSSize(width: 410, height: 560))
+        try await wait("A narrow book follows changes without overflowing") {
+            (try? await view.evaluateJavaScript("""
+                document.documentElement.dataset.theme === "warm" && innerWidth === 410
+                    && getComputedStyle(document.querySelector(".chapter-content p")).fontSize === "26px"
+                    && getComputedStyle(document.querySelector("pre code")).fontSize === "22.75px"
+                    && document.getElementById("main-content").scrollWidth <= innerWidth
+                """)) as? Bool == true
+        }
+        _ = try await view.evaluateJavaScript("""
+            const pane = document.getElementById("main-content");
+            pane.scrollTop = (pane.scrollHeight - pane.clientHeight) * .42;
+            """)
+        try await wait("Saved the inner reading pane") { abs((position?.fraction ?? 0) - 0.42) < 0.01 }
+        // An older export identifies itself by its toolbar and chapter markup.
+        let export = try String(contentsOf: file, encoding: .utf8)
+        try export.replacingOccurrences(of: " data-mdpress-standalone", with: "")
+            .write(to: file, atomically: true, encoding: .utf8)
+        actions.reload()
+        try await wait("Restored the pane of an older standalone book") {
+            guard !view.isLoading else { return false }
+            return (try? await view.evaluateJavaScript("""
+                (() => {
+                    const pane = document.getElementById("main-content");
+                    return !document.documentElement.hasAttribute("data-mdpress-standalone")
+                        && document.documentElement.dataset.theme === "warm"
+                        && Math.abs(pane.scrollTop / (pane.scrollHeight - pane.clientHeight) - 0.42) < .01;
+                })()
+                """)) as? Bool == true
+        }
     }
 
     private static func checkWebView(_ document: LocalHTMLDocument) async throws {
@@ -148,6 +251,9 @@ struct StandaloneReaderWorkflows {
             let result = try? await view.evaluateJavaScript("""
                 document.title === 'Local book'
                     && getComputedStyle(document.querySelector('#sample')).color === 'rgb(12, 34, 56)'
+                    && getComputedStyle(document.querySelector('#sample')).fontFamily.includes('Courier')
+                    && getComputedStyle(document.querySelector('#sample')).fontSize === '19px'
+                    && !document.documentElement.hasAttribute('data-theme')
                     && document.querySelector('#asset').naturalWidth === 20
                     && document.querySelector('#outside').complete
                     && document.querySelector('#outside').naturalWidth === 0

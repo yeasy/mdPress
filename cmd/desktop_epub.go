@@ -62,9 +62,10 @@ type desktopEPUB struct {
 }
 
 type epubReadingChapter struct {
-	Path   string `json:"path"`
-	Title  string `json:"title"`
-	Linear bool   `json:"linear"`
+	Path        string `json:"path"`
+	Title       string `json:"title"`
+	Linear      bool   `json:"linear"`
+	FixedLayout bool   `json:"fixedLayout,omitempty"`
 }
 
 type epubTOCEntry struct {
@@ -343,14 +344,19 @@ type epubPackage struct {
 		Titles    []string `xml:"title"`
 		Creators  []string `xml:"creator"`
 		Languages []string `xml:"language"`
+		Meta      []struct {
+			Property string `xml:"property,attr"`
+			Value    string `xml:",chardata"`
+		} `xml:"meta"`
 	} `xml:"metadata"`
 	Items []epubManifestItem `xml:"manifest>item"`
 	Spine struct {
 		Direction string `xml:"page-progression-direction,attr"`
 		TOC       string `xml:"toc,attr"`
 		Refs      []struct {
-			ID     string `xml:"idref,attr"`
-			Linear string `xml:"linear,attr"`
+			ID         string `xml:"idref,attr"`
+			Linear     string `xml:"linear,attr"`
+			Properties string `xml:"properties,attr"`
 		} `xml:"itemref"`
 	} `xml:"spine"`
 }
@@ -425,6 +431,13 @@ func describeDesktopEPUB(members map[string]*zip.File) (*desktopEPUB, error) {
 		}
 	}
 
+	// EPUB 3 can mix fixed pages and reflowable chapters in one spine.
+	fixed := false
+	for _, meta := range opf.Metadata.Meta {
+		if meta.Property == "rendition:layout" {
+			fixed = strings.TrimSpace(meta.Value) == "pre-paginated"
+		}
+	}
 	chapterPaths := make(map[string]bool)
 	for _, ref := range opf.Spine.Refs {
 		item := items[ref.ID]
@@ -435,7 +448,11 @@ func describeDesktopEPUB(members map[string]*zip.File) (*desktopEPUB, error) {
 		}
 		if isEPUBChapter(item.MIME) && !chapterPaths[item.Href] {
 			chapterPaths[item.Href] = true
-			book.Chapters = append(book.Chapters, epubReadingChapter{Path: item.Href, Linear: ref.Linear != "no"})
+			book.Chapters = append(book.Chapters, epubReadingChapter{
+				Path: item.Href, Linear: ref.Linear != "no",
+				FixedLayout: containsEPUBToken(ref.Properties, "rendition:layout-pre-paginated") ||
+					(fixed && !containsEPUBToken(ref.Properties, "rendition:layout-reflowable")),
+			})
 		}
 	}
 	if len(book.Chapters) == 0 {

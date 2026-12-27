@@ -56,7 +56,7 @@ func (t *Theme) ResolvedFontSize() string {
 	return fmt.Sprintf("%dpt", t.FontSize)
 }
 
-// ScreenTypeCSS returns the rules for the body size the SITE should use. Theme
+// ScreenTypeCSS returns the rules for the body size on a site or in a single HTML file. Theme
 // sizes are print points: 11pt is a book on paper, but 14.7px in a browser,
 // which is far smaller than the same page held in the hand. On a screen 11pt
 // becomes 18px, and 17px on a phone, which is held closer and has short lines.

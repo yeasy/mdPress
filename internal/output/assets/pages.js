@@ -651,10 +651,14 @@
     content.querySelectorAll(':scope > .content').forEach(function(el) { watched.observe(el); });
     blocks.forEach(function(el) { if (el.matches(':not(p, ul, ol, h1, h2, h3, h4, h5, h6), :has(img, svg, details)')) watched.observe(el); });
   }
-  function later() {
-    // A smooth jump is heading for the old coordinates. Stop it before
-    // measuring: the browser can still deliver one frame of that scroll.
+  // Stop a smooth jump before resizing: the browser can deliver one more
+  // frame at the old coordinates. An observer also fires on navigation, when
+  // the new heading's scroll to its margin must be allowed to finish.
+  function resizing() {
     if (!active && destination) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+    later();
+  }
+  function later() {
     if (waiting) return;
     waiting = setTimeout(function() {
       if (!active || changed()) layout();
@@ -1015,6 +1019,9 @@
   // gets the focus, and may stop between two spreads.
   // The desktop app moves them to where the reader was.
   function onScroll() {
+    // Before laying out the text again, honor a scroll inside a wide block
+    // even if the browser hasn't delivered its scroll event yet.
+    if (destination && mdpress.movedInline(destination)) release();
     if (!active || touch) return;
     if (content.scrollTop) content.scrollTop = 0;
     var near = Math.round(content.scrollLeft / step);
@@ -1057,7 +1064,7 @@
     window.addEventListener('focus', onReturn);
     content.addEventListener('load', later, true);
     document.addEventListener('mdpress-typography', function() {
-      if (!active && destination) later();
+      if (!active && destination) resizing();
       if (wanted || destination) layout();
     });
     // The Mac reader sends the two ends of a match from its isolated script
@@ -1085,7 +1092,7 @@
     document.addEventListener('keydown', function(e) { if (e.key === 'Escape') release(); });
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', later);
     if (window.ResizeObserver) new ResizeObserver(later).observe(main);
-    window.addEventListener('resize', later);
+    window.addEventListener('resize', resizing);
     // Finish reflow before a link in the panel focuses a passage. Otherwise
     // entering two pages after the jump restores the previous spread.
     document.addEventListener('reader-modal-change', function() {
@@ -1169,6 +1176,14 @@
     key: onKey,
     // show turns to an element or a range. It answers whether it did.
     show: function(target, keep) {
+      // Finish an earlier resize before taking on a new jump. Otherwise its
+      // timer can pull the reader back after they have scrolled past it.
+      if (!active && waiting) {
+        clearTimeout(waiting);
+        waiting = 0;
+        release();
+        layout();
+      }
       var jump = keep ? target : null;
       if (!active) { follow(jump); return false; }
       if (jump) mdpress.revealInline(jump);

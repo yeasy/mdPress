@@ -109,7 +109,7 @@ struct LocalHTMLReader: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
-        context.coordinator.updateTypography(typography.value, in: view)
+        context.coordinator.updateTypography(typography.document, in: view)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
@@ -160,13 +160,19 @@ struct LocalHTMLReader: NSViewRepresentable {
         private static var restrictionTask: Task<WKContentRuleList?, Never>?
         static let scrollScript = WKUserScript(source: """
             (() => {
+              // A standalone export scrolls inside its grid, including books
+              // published before the standalone marker was added.
+              const book = document.documentElement.hasAttribute("data-mdpress-standalone")
+                || (document.querySelector("header.toolbar #btn-theme") && document.querySelector("nav#left-sidebar")
+                    && document.querySelector("main#main-content > .chapter > .chapter-content"));
+              const pane = globalThis.__mdpressReadingPane = book ? document.getElementById("main-content") : null;
+              const page = pane || document.scrollingElement;
               let scheduled = false;
-              addEventListener("scroll", () => {
+              (pane || window).addEventListener("scroll", () => {
                 if (scheduled) return;
                 scheduled = true;
                 setTimeout(() => {
                   scheduled = false;
-                  const page = document.scrollingElement;
                   const height = page.scrollHeight - page.clientHeight;
                   const value = height > 0 ? Math.min(1, Math.max(0, page.scrollTop / height)) : 0;
                   webkit.messageHandlers.position.postMessage({ page: location.href, value });
@@ -284,13 +290,13 @@ struct LocalHTMLReader: NSViewRepresentable {
         }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-            typography?.apply(to: view, page: .document, world: Self.world)
+            typography?.applyDocument(to: view, world: Self.world)
             actions?.update(in: view)
             guard let page = view.url else { return }
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
                 remember(saved)
                 view.callAsyncJavaScript("""
-                    const page = document.scrollingElement;
+                    const page = globalThis.__mdpressReadingPane || document.scrollingElement;
                     page.scrollTop = fraction * (page.scrollHeight - page.clientHeight);
                     """, arguments: ["fraction": saved.fraction], in: nil, in: Self.world, completionHandler: nil)
             } else {
@@ -303,7 +309,7 @@ struct LocalHTMLReader: NSViewRepresentable {
         func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {
             guard self.typography != typography else { return }
             self.typography = typography
-            typography.apply(to: view, page: .document, world: Self.world)
+            typography.applyDocument(to: view, world: Self.world)
         }
 
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

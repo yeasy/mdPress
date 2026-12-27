@@ -239,6 +239,14 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		// Typing can span several frames. Only the completed query is clickable.
 		chromedp.Click(chromedp.CSS(".search-results:not([inert]) .search-result[href*='#']")),
 		chromedp.WaitVisible(chromedp.CSS(".search-jump-notice")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const notice = document.querySelector('.chapter-location .search-jump-notice');
+			// The transformed chapter chevron paints over an unlayered notice.
+			if (!notice || !(Number(getComputedStyle(notice).zIndex) > 0) ||
+				notice.getBoundingClientRect().right > document.querySelector('.header-search-btn').getBoundingClientRect().left) {
+				throw Error('search feedback overlaps the chapter arrow or controls');
+			}
+		})()`),
 		chromedp.Poll[chromedp.Void](`(() => {
 		  const heading = document.getElementById("发布前检查");
 		  if (!heading || document.activeElement !== heading) return false;
@@ -451,15 +459,40 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 		const visible = `(() => {
 			const hit = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
 			const pane = hit?.startContainer.parentElement.closest('pre, .table-scroll');
-			if (!pane || pane.scrollLeft <= 0) return false;
+			if (!pane || !mdpress.pages.following || pane.scrollLeft <= 0) return false;
 			const box = hit.getBoundingClientRect(), view = pane.getBoundingClientRect();
 			return box.width > 0 && box.left >= view.left - 1 && box.right <= view.right + 1;
 		})()`
 		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")), waitUntil(visible),
 			chromedp.Evaluate[chromedp.Void](pressTextSize), chromedp.Evaluate[chromedp.Void](`press('+'); press('+')`),
-			chromedp.EmulateViewport(335, 780), waitUntil(visible),
-			// The user scrolls the box back to its left edge, then enlarges the text.
-			chromedp.Evaluate[chromedp.Void](`(() => {
+			chromedp.EmulateViewport(335, 780), waitUntil(visible)); err != nil {
+			t.Fatalf("show %q inside its scrollable block: %v", term, err)
+		}
+		if term == "finalflag" {
+			// During rotation WebKit can clamp scrollLeft to an intermediate
+			// line width before applying the new font size.
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+				const hit = [...CSS.highlights.get('mdpress-search-current')][0];
+				const code = hit.startContainer.parentElement.closest('code');
+				const pane = code.closest('pre'), left = pane.scrollLeft;
+				code.style.fontSize = '7px';
+				const clamped = pane.scrollLeft;
+				code.style.fontSize = '14px';
+				window.dispatchEvent(new Event('resize'));
+				if (clamped >= left || clamped <= 0 || pane.scrollLeft >= pane.scrollWidth - pane.clientWidth ||
+					hit.getBoundingClientRect().left <= pane.getBoundingClientRect().right) {
+					throw Error('expected reflow to leave the match offscreen');
+				}
+			})()`), waitUntil(visible), chromedp.Evaluate[chromedp.Void](`(() => {
+				document.querySelector('pre code').style.removeProperty('font-size');
+				window.dispatchEvent(new Event('resize'));
+			})()`), waitUntil(visible)); err != nil {
+				t.Fatalf("keep %q visible after automatic scroll clamping: %v", term, err)
+			}
+		}
+		// The reader scrolls left during a resize. The deferred layout can
+		// run before the browser delivers the scrollbar's scroll event.
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 				const hit = [...CSS.highlights.get('mdpress-search-current')][0];
 				const pane = hit.startContainer.parentElement.closest('pre, .table-scroll');
 				if (pane.matches('.table-scroll')) {
@@ -467,13 +500,16 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 					document.querySelector('pre').dispatchEvent(wheel());
 					if (!mdpress.pages.following) throw Error('unrelated scrolling lost the match');
 					pane.dispatchEvent(wheel());
-					window.dispatchEvent(new Event('resize'));
 				}
+				window.dispatchEvent(new Event('resize'));
 				pane.scrollLeft = 0;
 			})()`),
-			waitUntil(`!mdpress.pages.following`), chromedp.Evaluate[chromedp.Void](`press('0')`),
+			waitUntil(`!mdpress.pages.following`)); err != nil {
+			t.Fatalf("stop following %q after scrolling away: %v", term, err)
+		}
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`press('0')`),
 			waitUntil(`[...CSS.highlights.get('mdpress-search-current')][0].getBoundingClientRect().left > innerWidth`)); err != nil {
-			t.Fatalf("show %q inside its scrollable block: %v", term, err)
+			t.Fatalf("text size change pulled the reader back to %q: %v", term, err)
 		}
 	}
 }

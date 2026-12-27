@@ -517,7 +517,9 @@ struct ReaderTwoPagesWorkflows {
             return at < 0 ? "" : text(now.slice(at, at + 8)) + " by " + (now[at][1] - before[at][1]) + ", " + (now[at][2] - before[at][2]);
         };
         const caret = () => {
-            const drawn = document.querySelector(".mdpress-inline-edit:not(.mdpress-divided) .cm-cursor-primary")?.getBoundingClientRect();
+            // A background window can have a hidden cursor. Use the selection
+            // below when the cursor has no box, not a zero rect at the origin.
+            const drawn = document.querySelector(".mdpress-inline-edit:not(.mdpress-divided) .cm-cursor-primary")?.getClientRects()[0];
             const { focusNode, focusOffset } = getSelection(), range = document.createRange();
             range.setStart(focusNode, focusOffset);
             const box = drawn ?? range.getClientRects()[0] ?? focusNode.parentElement.getClientRects()[0];

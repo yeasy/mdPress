@@ -347,14 +347,18 @@ func TestSiteHistoryReturnsToThePassageRead(t *testing.T) {
 			await document.fonts.ready;
 			await tick();
 			const first = await move(1650);
-			// Revisit the very same section after reading further down.
+			// Revisit the same section while an earlier resize is pending,
+			// then read past its heading before the next frame.
+			window.dispatchEvent(new Event('resize'));
 			document.querySelector('.content p a').click();
 			const second = await move(2040);
+			await tick(); await tick();
+			if (Math.abs(scrollY-second) > 1) throw Error('Pending resize moved the reader from ' + second + ' to ' + scrollY);
 			const changed = new Promise(resolve => document.addEventListener('reader-page-change', resolve, {once:true}));
 			document.querySelector('.nav-chapter[data-file="other.html"]').click();
 			await changed;
 			const other = await move(470);
-			if (first < 1600 || second < 2000 || other < 450) throw Error('page did not reach the test passages');
+			if (first < 1600 || second < 2000 || other < 450) throw Error('page did not reach the test passages: ' + [first, second, other]);
 			await go(-1, 'intro', second);
 			await go(-1, 'intro', first);
 			await go(1, 'intro', second);

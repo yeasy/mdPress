@@ -835,8 +835,16 @@ func TestSiteLineHolds44CharactersOfAnyWidth(t *testing.T) {
 
 	const lines = `(async () => {
 		document.body.style.letterSpacing = SPACING;
-		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 		const paragraphs = [...document.querySelectorAll('.content > p')], range = document.createRange();
+		// The ruler can change the column width during resize delivery. Wait
+		// for the current width and the line breaks queued for it by phrases.js.
+		await new Promise(done => {
+			new ResizeObserver(([entry], observer) => {
+				if (entry.borderBoxSize[0].inlineSize !== entry.target.getBoundingClientRect().width) return;
+				observer.disconnect();
+				requestAnimationFrame(done);
+			}).observe(paragraphs[0]);
+		});
 		const lines = paragraphs.map(p => {
 			range.selectNodeContents(p);
 			return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;

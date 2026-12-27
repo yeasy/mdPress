@@ -277,7 +277,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.pageZoom != zoom { view.pageZoom = zoom }
-        context.coordinator.updateTypography(typography.value, in: view)
+        context.coordinator.updateTypography(typography.document, in: view)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
@@ -341,7 +341,9 @@ private struct EPUBReaderPage: NSViewRepresentable {
         func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {
             guard self.typography != typography else { return }
             self.typography = typography
-            typography.apply(to: view, page: .document, world: Self.world)
+            if let index, visibleSession != nil, book.chapters[index].fixedLayout != true {
+                typography.applyDocument(to: view, world: Self.world, epub: true)
+            }
         }
 
         func start(in view: WKWebView) {
@@ -472,7 +474,9 @@ private struct EPUBReaderPage: NSViewRepresentable {
             // Only the navigation we kept can finish that request.
             pendingURL = nil
             pendingNavigation = nil
-            typography?.apply(to: view, page: .document, world: Self.world)
+            if book.chapters[index].fixedLayout != true {
+                typography?.applyDocument(to: view, world: Self.world, epub: true)
+            }
             restore(in: view)
             pendingFind?()
             pendingFind = nil

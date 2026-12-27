@@ -6,6 +6,7 @@ final class EPUBBook {
         let path: String
         let title: String
         let linear: Bool
+        let fixedLayout: Bool?
     }
 
     struct ContentsEntry: Decodable {

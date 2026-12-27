@@ -885,6 +885,7 @@ func TestStandaloneDarkModeSpecificity(t *testing.T) {
 func TestStandaloneWebResetOrdering(t *testing.T) {
 	cfg := newTestConfig()
 	thm := newTestTheme(t)
+	thm.FontSizeCSS = "125%"
 	r, err := NewStandaloneHTMLRenderer(cfg, thm)
 	if err != nil {
 		t.Fatalf("NewStandaloneHTMLRenderer failed: %v", err)
@@ -920,6 +921,9 @@ func TestStandaloneWebResetOrdering(t *testing.T) {
 	}
 	if customIdx < resetIdx {
 		t.Error("custom CSS must come after the web reset")
+	}
+	if size := strings.Index(html, "body { font-size: 125%; }"); size <= resetIdx || size >= customIdx {
+		t.Error("the book's screen size must override the web reset and still allow custom CSS")
 	}
 
 	// The reset must undo the PDF-oriented code wrapping and table framing.

@@ -34,6 +34,11 @@ enum ReaderLook {
     // For styles put into pages that may not be mdPress's own, which lack the
     // names. The page's color comes first.
     static let markCSS = "color: var(--reader-mark-ink, #493b12); background-color: var(--reader-mark, #ffedac);"
-    static let findCSS = "color: var(--reader-on-find, #263342); background-color: var(--reader-find, #ffd65c);"
+    static let findCSS = "color: var(--reader-on-find, #263342); background-color: var(--reader-find-now, var(--reader-find, #ffe18b));"
     static let badCSS = "color: var(--reader-bad, #a72d38);"
+
+    /// Reflowable documents without their own page colors.
+    static let darkChapter = "html { color-scheme: dark; color: #d9e1ea; background: #17202b; }"
+    static let warmChapter = "html { color-scheme: light; color: #2d352a; background: #eaf0df; }"
+    static let lightChapter = "html { color-scheme: light; color: #263342; background: #ffffff; }"
 }

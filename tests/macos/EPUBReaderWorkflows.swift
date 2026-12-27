@@ -92,7 +92,15 @@ struct EPUBReaderWorkflows {
         let actions = EPUBReaderActions()
         actions.prepareContents(for: book, position: EPUBPosition(path: chapter, fraction: 0))
         actions.toggleContents()
-        let host = NSHostingView(rootView: EPUBReader(book: book, actions: actions))
+        let suite = "mdpress.epub.style.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("dark", forKey: ReaderAppearance.preference)
+        defaults.set("Georgia", forKey: "readerFontFamily")
+        defaults.set(20, forKey: "readerFontSize")
+        defaults.set(2.2, forKey: "readerLineHeight")
+        defaults.set(40, forKey: "readerLineLength")
+        let host = NSHostingView(rootView: EPUBReader(book: book, actions: actions).defaultAppStorage(defaults))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1050, height: 560),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
@@ -117,15 +125,32 @@ struct EPUBReaderWorkflows {
             return (try? await view.evaluateJavaScript("document.body.textContent.includes('A unique example')")) as? Bool == true
         }
         guard let view = webView(in: host) else { throw EPUBWorkflowFailure(detail: "Missing chapter view") }
+        try await wait("The chapter did not adopt the reading measure, type and dark paper") {
+            (try? await view.evaluateJavaScript("""
+                (() => {
+                    const p = document.querySelector('p'), text = getComputedStyle(p), box = p.getBoundingClientRect();
+                    return text.fontFamily.includes('Georgia') && text.fontSize === '20px'
+                        && Math.abs(parseFloat(text.lineHeight) - 44) < 0.1
+                        && box.width < 840 && Math.abs(innerWidth - box.right - box.left) < 2
+                        && getComputedStyle(document.documentElement).backgroundColor === 'rgb(23, 32, 43)'
+                        && text.color === 'rgb(217, 225, 234)';
+                })()
+                """)) as? Bool == true
+        }
         var found = false
         actions.find("unique example", backwards: false) { found = $0 }
         try await wait("Chapter search did not select the words") { found }
+        defaults.set("warm", forKey: ReaderAppearance.preference)
+        defaults.set(26, forKey: "readerFontSize")
         window.setContentSize(NSSize(width: 440, height: 560))
         try await wait("The matched words moved out of view when the chapter narrowed") {
             let shown = try? await view.evaluateJavaScript("""
                 (() => {
                     const box = getSelection().getRangeAt(0).getBoundingClientRect();
-                    return innerWidth <= 440 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
+                    const p = document.querySelector('p'), text = getComputedStyle(p);
+                    return innerWidth <= 440 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight
+                        && p.getBoundingClientRect().left >= 14 && document.documentElement.scrollWidth <= innerWidth
+                        && text.fontSize === '26px' && text.color === 'rgb(45, 53, 42)';
                 })()
                 """)
             return shown as? Bool == true
@@ -145,6 +170,36 @@ struct EPUBReaderWorkflows {
         let selected = try await view.evaluateJavaScript("getSelection().toString()")
         try check(latest == true && !superseded && selected as? String == "Another passage",
                   "The latest Find must run in the requested chapter")
+
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let sample = WKWebView(frame: view.frame, configuration: config)
+        let styles = ["body { color: black }", "p { color: black }", ".last { color: black }",
+                      ".last span { color: black }", "pre { background: white }", "code { color: black }",
+                      ".last { color: rgb(1, 2, 3) }"]
+        for (i, rule) in styles.enumerated() {
+            let xhtml = """
+                <html xmlns="http://www.w3.org/1999/xhtml"><head><title>\(i)</title>
+                <style>html { font-family: Courier } body { margin: 0; width: 100%; } \(rule)</style></head>
+                <body><p></p><p>Intro</p><p class="last"><span>Author's ink</span></p>
+                <pre><code>sample</code></pre></body></html>
+                """
+            sample.load(Data(xhtml.utf8), mimeType: "application/xhtml+xml",
+                        characterEncodingName: "UTF-8", baseURL: URL(string: "about:blank")!)
+            try await wait("Author's EPUB failed to load") { !sample.isLoading && sample.title == String(i) }
+            ReaderTypography(family: "", size: 20, lineHeight: 1.8, appearance: .dark)
+                .applyDocument(to: sample, world: .defaultClient, epub: true)
+            let ink = rule.contains("rgb") ? "rgb(1, 2, 3)" : "rgb(0, 0, 0)"
+            try await wait("Preserve the author's colors and font for \(rule)") {
+                (try? await sample.evaluateJavaScript("""
+                    getComputedStyle(document.body).fontSize === '20px'
+                        && document.documentElement.scrollWidth <= innerWidth
+                        && getComputedStyle(document.body).fontFamily.includes('Courier')
+                        && getComputedStyle(document.querySelector('span')).color === '\(ink)'
+                        && getComputedStyle(document.documentElement).backgroundColor === 'rgba(0, 0, 0, 0)'
+                    """)) as? Bool == true
+            }
+        }
     }
 
     private static func check(_ success: Bool, _ explanation: String) throws {

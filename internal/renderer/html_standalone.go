@@ -201,6 +201,12 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	cssBuilder.WriteString("\n")
 	cssBuilder.WriteString(standaloneWebReset)
+	if r.theme != nil {
+		// Use the same screen type scale and explicit book sizes as the site.
+		cssBuilder.WriteString("\n@media screen {\n")
+		cssBuilder.WriteString(r.theme.ScreenTypeCSS())
+		cssBuilder.WriteString("\n}")
+	}
 	cssBuilder.WriteString("\n")
 	// book.cover.background applies to every other format; honor it here too.
 	// It has to override the dark and warm palettes as well, hence all three selectors.

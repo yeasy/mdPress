@@ -143,9 +143,9 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 
 ### 字号
 
-站点正文默认 18px，手机上 17px；`elegant` 主题大 1px，`minimal` 主题小 1px。要为整本书换一个字号，设置 `style.font_size`。
+站点和单文件 HTML 的正文默认 18px，手机上 17px；`elegant` 主题大 1px，`minimal` 主题小 1px。要为整本书换一个字号，设置 `style.font_size`。
 
-按 ⌘+ / ⌘−（Windows 和 Linux 上是 Ctrl + / Ctrl −）放大或缩小正文，或打开页首的**更多**（⋯），在**字号**一栏调整，从 90% 到 140% 共六档。变的只有这一章的文字：标题、代码、表格和图注按同样的比例缩放，文字重新换行；栏宽、图片、侧栏和页首保持原样，双页仍是双页。调整后停在正在读的地方，浏览器会记住这个选择；在本机预览的几本书[共用同一个选择](live-preview.md#several-books-at-once)。
+在站点中，按 ⌘+ / ⌘−（Windows 和 Linux 上是 Ctrl + / Ctrl −）放大或缩小正文，或打开页首的**更多**（⋯），在**字号**一栏调整，从 90% 到 140% 共六档。变的只有这一章的文字：标题、代码、表格和图注按同样的比例缩放，文字重新换行；栏宽、图片、侧栏和页首保持原样，双页仍是双页。调整后停在正在读的地方，浏览器会记住这个选择；在本机预览的几本书[共用同一个选择](live-preview.md#several-books-at-once)。
 
 ⌘0（Ctrl 0）恢复原字号，也会恢复浏览器自己的缩放。需要连图片一起放大整个页面时，用浏览器菜单里的缩放。单文件 HTML、PDF 和 EPUB 没有这个选项，打印也不受影响；Mac 应用见[在 Mac 上编辑和导出书稿](desktop.md)。
 

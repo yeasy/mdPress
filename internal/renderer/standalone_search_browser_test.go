@@ -272,6 +272,8 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 			chromedp.Evaluate[chromedp.Void](`(() => {
 				const range = CSS.highlights.get('mdpress-search-current').values().next().value;
 				range.startContainer.parentElement.closest('pre,.table-wrapper').scrollLeft = 0;
+				// Resize can reach the observer before the pending scroll event.
+				document.getElementById('main-content').style.height = '490px';
 			})()`),
 			chromedp.Poll[chromedp.Void](`!CSS.highlights.has('mdpress-search-current')`, chromedp.WithPollingTimeout(3*time.Second)),
 			chromedp.EmulateViewport(1200, 780),

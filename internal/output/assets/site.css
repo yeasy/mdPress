@@ -1052,16 +1052,18 @@ html[data-pointer] :focus-visible:not(textarea, select, input:not(.search-input)
 ::highlight(mdpress-search-current) { background-color: var(--reader-find-now); color: var(--reader-on-find); }
 .search-jump-notice {
   /* As long as its words: a short chapter title gives it too little room. */
-  position: absolute; inset: 0 auto 0 0; pointer-events: none;
+  position: absolute; inset: 0 auto 0 0; pointer-events: none; z-index: 1;
   width: max-content; min-width: 100%; max-width: max(100%, min(24rem, 45vw));
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   margin: 0;
-  padding-inline: 5px; align-content: center;
+  padding-inline: 8px; align-content: center;
   border-left: 3px solid var(--color-accent, var(--reader-link));
   border-radius: var(--corner-l);
   background: var(--reader-soft);
   color: var(--reader-muted);
   font-size: var(--size-13);
+  font-weight: 500;
+  text-align: start;
 }
 .search-footer {
   padding: 8px 16px;

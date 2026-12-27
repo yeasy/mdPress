@@ -10,13 +10,19 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [0.41.4] - 2026-12-27
 
+### Changed
+
+- A single HTML file uses the same text sizes as the site. Lines stay shorter on wide screens, and headings and code scale with the text. The toolbar now holds the back-to-top button so it never covers a line. Copy buttons are visible on touch screens.
+- On Mac, reading preferences apply to mdPress HTML files and reflowable EPUB chapters. Fixed-layout pages keep their original layout.
+
 ### Fixed
 
 - In two-page and scrolling views, changing the text size, resizing the window or rotating a phone keeps the current search match in view. Turning the page or scrolling away lets you continue reading from your new position.
 - Follow a footnote, change the text size and use Back to return to the same occurrence of the word you found. Footnote links in scrolling view now land below the page header.
 - Chinese line breaks and changes to notes or highlights preserve the words you found. Search also reveals matches inside folded sections, wide tables and long lines of code.
-- In a single HTML file, choosing a search result takes you to the matching words, even far below the section heading. Scrolling away while the cover loads or the window changes size no longer pulls you back.
-- The Mac reader keeps the latest match in view when you resize a reading pane or adjust EPUB text. A search started while a chapter opens waits for that chapter. Canceling a search also cancels a pending highlight.
+- On a phone, the chapter arrow no longer covers the search notice. Long words and titles wrap in single-file search results so the matched text stays visible.
+- In a single HTML file, each occurrence gets a result, even when two excerpts start the same way. Choosing a result takes you to those words, even far below the section heading. Scrolling away while the cover loads or the window changes size no longer pulls you back.
+- The Mac reader restores your place when you reopen a single HTML file. It keeps the latest match in view when you resize a reading pane or adjust EPUB text. A search started while a chapter opens waits for that chapter. Canceling a search also cancels a pending highlight.
 
 ---
 

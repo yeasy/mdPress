@@ -15,6 +15,14 @@ enum ReaderAppearance: String, CaseIterable {
         }
     }
 
+    var chapterPalette: String {
+        switch self {
+        case .dark: ReaderLook.darkChapter
+        case .warm: ReaderLook.warmChapter
+        case .light, .system: ReaderLook.lightChapter
+        }
+    }
+
     var colorScheme: ColorScheme? {
         switch self {
         case .system: nil
@@ -49,6 +57,7 @@ struct ReaderTypography: Equatable {
     /// Enlarges the text of a book over the size in the settings.
     var textScale = 1.0
     var limitsLineLength = true
+    var appearance: ReaderAppearance = .system
 
     @MainActor var font: NSFont {
         let size = CGFloat(size)
@@ -65,11 +74,10 @@ struct ReaderTypography: Equatable {
     }
 
     enum Page {
-        case manuscript, liveMarkdown, document
+        case manuscript, liveMarkdown
     }
 
     private func css(for page: Page) -> String {
-        let prose = "font-family: \(cssFamily); font-size: \(size)px; line-height: \(lineHeight);"
         switch page {
         case .manuscript:
             // The column stays as wide as it was and holds fewer characters.
@@ -91,17 +99,6 @@ struct ReaderTypography: Equatable {
             .prose-ruler { font: \(Double(size) * editorScale)px \(cssFamily); }
             .cm-editor.md-source .cm-content { font-size: \(14 * editorScale)px; }
             """
-        case .document:
-            return """
-            body { \(prose) }
-            body :is(p, li, dt, dd, blockquote, h1, h2, h3, h4, h5, h6) {
-              font-family: \(cssFamily) !important;
-            }
-            body :is(p, li, dt, dd, blockquote) {
-              font-size: \(size)px !important;
-              line-height: \(lineHeight) !important;
-            }
-            """
         }
     }
 
@@ -117,6 +114,113 @@ struct ReaderTypography: Equatable {
             document.dispatchEvent(new Event("mdpress-typography"));
             """, arguments: ["css": css(for: page)],
             in: nil, in: world, completionHandler: nil)
+    }
+
+    /// Standalone books use an inner scrolling column. The local reader leaves
+    /// page scripts off, so the generated right outline is always empty.
+    private var standaloneCSS: String {
+        """
+        @media (min-width: 769px) { body { grid-template-columns: 250px minmax(0, 1fr); } }
+        #right-toc-nav, .toolbar > button.toolbar-btn { display: none; }
+        body { transition: none; color: inherit; background-color: inherit; }
+        html[data-theme] #main-content {
+          font: \(size)px/\(lineHeight) \(cssFamily); --line-height: \(lineHeight);
+          max-width: none; min-width: 0; padding-inline: min(4vw, 2.5rem);
+        }
+        #main-content > .chapter { margin-inline: auto; }
+        \(measure("#main-content > .chapter"))
+        /* Older exports used root-relative sizes for headings and code. */
+        html:not([data-mdpress-standalone]) #main-content :is(p, li, blockquote) { line-height: \(lineHeight); }
+        html:not([data-mdpress-standalone]) #main-content h1 { font-size: 1.85em; }
+        html:not([data-mdpress-standalone]) #main-content h2 { font-size: 1.4em; }
+        html:not([data-mdpress-standalone]) #main-content h3 { font-size: 1.2em; }
+        html:not([data-mdpress-standalone]) #main-content h4 { font-size: 1.1em; }
+        html:not([data-mdpress-standalone]) #main-content :is(h5, h6) { font-size: 1em; }
+        html:not([data-mdpress-standalone]) #main-content pre { font-size: .875em; }
+        html:not([data-mdpress-standalone]) #main-content pre code { font-size: inherit; }
+        """
+    }
+
+    private func measure(_ column: String) -> String {
+        let latin = Int((Double(lineLength) * 1.45).rounded())
+        return """
+        \(column) { max-width: \(latin)ch; }
+        \(column):is(:lang(zh), :lang(ja), :lang(ko)) { max-width: calc(\(lineLength)em + 1px); }
+        """
+    }
+
+    /// Only ordinary reflowable prose gets a reading column. Keep the author's
+    /// fonts and layout above the defaults in the cascade.
+    private var chapterCSS: String {
+        """
+        @layer mdpress {
+          /* A book may already give the body a width of 100%. */
+          html {
+            font-family: \(cssFamily); font-size: \(size)px;
+            box-sizing: border-box; padding-inline: min(4vw, 2.5rem);
+          }
+          body { margin: 0 auto; padding-block: 1.5em; overflow-wrap: anywhere; }
+          :where(a:any-link) { color: inherit; }
+          \(measure("body"))
+        }
+        body { line-height: \(lineHeight); \(family.isEmpty ? "" : "font-family: \(cssFamily);") }
+        """
+    }
+
+    @MainActor
+    func applyDocument(to view: WKWebView, world: WKContentWorld, epub: Bool = false) {
+        view.callAsyncJavaScript("""
+            if (!document.head || !document.body) return;
+            const root = document.documentElement;
+            const standalone = globalThis.__mdpressReadingPane;
+            const viewport = document.querySelector('meta[name="viewport" i]')?.content ?? "";
+            if (/(width|height)\\s*=\\s*\\d/i.test(viewport)) return;
+            if (!standalone && !Array.prototype.some.call(document.querySelectorAll("p, li, blockquote, dd"),
+                    node => node.textContent.trim())) return;
+            const style = globalThis.__mdpressTypographySheet ??= document.createElement("style");
+            let sheet = css;
+            if (standalone) {
+                root.dataset.theme = theme;
+                sheet += palette;
+            } else if (epub) {
+                // Test inheritance once before choosing a page color. Black ink
+                // can be an explicit choice, even in just one later paragraph.
+                // Skip drawings and code with an opaque background of its own.
+                if (!style.isConnected) {
+                    const prose = document.querySelectorAll("html, body, body :not(svg, svg *, math, math *)");
+                    document.head.prepend(style);
+                    const inherits = probe => {
+                        style.textContent = `@layer mdpress {
+                            :where(html) { color: ${probe}; }
+                            :where(a:any-link) { color: inherit; }
+                        }`;
+                        for (const node of prose) {
+                            const look = getComputedStyle(node);
+                            if (look.color === probe) {
+                                if (look.backgroundColor !== "rgba(0, 0, 0, 0)" || look.backgroundImage !== "none") return false;
+                            } else {
+                                const code = node.closest("pre") ?? node.closest("code");
+                                if (!code || !getComputedStyle(code).backgroundColor.startsWith("rgb(")) return false;
+                            }
+                        }
+                        return true;
+                    };
+                    // One color alone might be the author's own ink.
+                    globalThis.__mdpressPlainPaper = inherits("rgb(1, 2, 3)") && inherits("rgb(3, 2, 1)");
+                    style.remove();
+                }
+                if (globalThis.__mdpressPlainPaper) sheet += palette;
+            } else {
+                sheet = fallback;
+            }
+            if (style.textContent !== sheet) style.textContent = sheet;
+            if (!style.isConnected) document.head.appendChild(style);
+            document.dispatchEvent(new Event("mdpress-typography"));
+            """, arguments: [
+                "epub": epub, "css": epub ? chapterCSS : standaloneCSS, "theme": appearance.rawValue,
+                "palette": appearance.chapterPalette,
+                "fallback": "@layer mdpress { html { font: \(size)px/\(lineHeight) \(cssFamily); } }"
+            ], in: nil, in: world, completionHandler: nil)
     }
 }
 
@@ -177,6 +281,15 @@ struct ReaderTypographyPreferences: DynamicProperty {
     @AppStorage("readerFontSize") var size = ReaderTypography.defaultSize
     @AppStorage("readerLineHeight") var lineHeight = ReaderTypography.defaultLineHeight
     @AppStorage("readerLineLength") var lineLength = ReaderTypography.defaultLineLength
+
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @Environment(\.colorScheme) private var scheme
+
+    var document: ReaderTypography {
+        var document = value
+        document.appearance = appearance == .system ? (scheme == .dark ? .dark : .light) : appearance
+        return document
+    }
 
     var value: ReaderTypography {
         ReaderTypography(family: family, size: ReaderTypography.sizes.contains(size) ? size : ReaderTypography.defaultSize,

@@ -133,6 +133,28 @@ func TestDesktopEPUBSpineContentsAndAssets(t *testing.T) {
 	}
 }
 
+func TestDesktopEPUBMixedLayout(t *testing.T) {
+	for _, fixed := range []bool{false, true} {
+		entries := epubFixture()
+		entries[2].body = strings.NewReplacer(
+			`<itemref idref="one"`, `<itemref idref="one" properties="page-spread-left rendition:layout-pre-paginated"`,
+			`<itemref idref="two"`, `<itemref idref="two" properties="rendition:layout-reflowable"`,
+		).Replace(entries[2].body)
+		if fixed {
+			entries[2].body = strings.Replace(entries[2].body, "</metadata>",
+				`<meta property="rendition:layout"> pre-paginated </meta></metadata>`, 1)
+		}
+		source, output := writeEPUBFixture(t, entries)
+		book, err := openDesktopEPUB(context.Background(), source, output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(book.Chapters) != 3 || !book.Chapters[0].FixedLayout || book.Chapters[1].FixedLayout != fixed || book.Chapters[2].FixedLayout {
+			t.Errorf("fixed default %t: %+v", fixed, book.Chapters)
+		}
+	}
+}
+
 func TestDesktopEPUBReadsLegacyNCX(t *testing.T) {
 	entries := epubFixture(epubFixtureEntry{
 		name: "OPS/toc.ncx",

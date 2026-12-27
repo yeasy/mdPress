@@ -232,15 +232,29 @@ var mdpress = (function() {
 
   // A line of code or a wide table scrolls inside the page. Move just that
   // box, leaving the vertical position and the choice of spread to the reader.
+  var inlinePositions = new WeakMap();
   function revealInline(target) {
-    var node = target.startContainer || target;
+    var node = target.startContainer || target, positions = [];
     for (var el = node.parentElement; el && !el.matches('#main-content, .chapter-content, .content'); el = el.parentElement) {
       if (!el.clientWidth || el.scrollWidth <= el.clientWidth || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
       var hit = target.getBoundingClientRect(), left = el.getBoundingClientRect().left + el.clientLeft;
       if (hit.left < left || hit.right > left + el.clientWidth) {
         el.scrollLeft += hit.left - left - Math.max(0, (el.clientWidth - hit.width) / 2);
       }
+      positions.push({ pane: el, left: el.scrollLeft, width: el.clientWidth, total: el.scrollWidth });
     }
+    inlinePositions.set(target, positions);
+  }
+
+  // A resize may run before the scrollbar's scroll event. Rotating a phone
+  // can clamp the offset before the new line and viewport widths settle.
+  function movedInline(target) {
+    var positions = inlinePositions.get(target);
+    return !!positions && positions.some(function(position) {
+      var pane = position.pane;
+      return Math.abs(pane.scrollLeft - position.left) > 1 && pane.clientWidth === position.width &&
+        pane.scrollWidth === position.total && scrolledPast(pane, target);
+    });
   }
 
   // A reader can move on inside a table without scrolling the page.
@@ -281,6 +295,7 @@ var mdpress = (function() {
     fitTallBlocks: fitTallBlocks,
     reveal: reveal,
     revealInline: revealInline,
+    movedInline: movedInline,
     scrolledPast: scrolledPast,
     singleTouch: singleTouch,
     movesMatch: movesMatch,
