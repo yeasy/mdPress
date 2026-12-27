@@ -86,7 +86,14 @@ func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
 	// time limit the text waits for the script, however slow the machine is.
 	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, target *chromedp.Target) error {
 		_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{
-			Source: `if (location.search === '?slow=false') { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => ms === 150 ? 0 : later(run, ms, ...rest); }
+			Source: `const later = window.setTimeout;
+				window.setTimeout = (run, ms, ...rest) => {
+					if (document.documentElement?.hasAttribute('data-phrases-wait') && window.lineDelay === undefined) {
+						window.lineDelay = ms;
+						if (location.search === '?slow=false') return 0;
+					}
+					return later(run, ms, ...rest);
+				};
 				requestAnimationFrame(function look() {
 					const text = document.querySelector('.content p');
 					if (!text) return requestAnimationFrame(look);
@@ -126,8 +133,12 @@ func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
 			t.Fatal(err)
 		}
 		var shown string
-		if err := chromedp.Do(ctx, waitUntil("window.shownText"), evalInto(`window.shownText`, &shown)); err != nil {
+		var delay int
+		if err := chromedp.Do(ctx, waitUntil("window.shownText"), evalInto(`window.lineDelay || 0`, &delay), evalInto(`window.shownText`, &shown)); err != nil {
 			t.Fatal(err)
+		}
+		if delay != 150 {
+			t.Errorf("script fallback set to %dms, want 150ms", delay)
 		}
 		if want := map[bool]string{false: "with its lines", true: "before its lines"}[slow]; shown != want {
 			t.Errorf("slow script %t: the text is shown %s, want %s", slow, shown, want)
