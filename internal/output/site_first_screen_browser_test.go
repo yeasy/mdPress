@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,15 +80,7 @@ func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
 	}
-	var delay atomic.Int64
 	files := http.FileServer(http.Dir(dir))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".js") {
-			time.Sleep(time.Duration(delay.Load()))
-		}
-		files.ServeHTTP(w, r)
-	}))
-	defer srv.Close()
 	ctx := newBrowser(t)
 	// Each frame is looked at, for the first that shows the text. Without the
 	// time limit the text waits for the script, however slow the machine is.
@@ -98,7 +89,9 @@ func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
 			Source: `if (location.search === '?slow=false') { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => ms === 150 ? 0 : later(run, ms, ...rest); }
 				requestAnimationFrame(function look() {
 					const text = document.querySelector('.content p');
-					if (!text || getComputedStyle(text).visibility !== 'visible') return requestAnimationFrame(look);
+					if (!text) return requestAnimationFrame(look);
+					window.firstTextFrame = true;
+					if (getComputedStyle(text).visibility !== 'visible') return requestAnimationFrame(look);
 					window.shownText = text.querySelector('.phrase-set') || text.matches('.phrase-set') ? 'with its lines' : 'before its lines';
 				});`})
 		return err
@@ -106,19 +99,34 @@ func TestChineseTextWaitsForItsLinesOnlyBriefly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, slow := range []bool{false, true} {
-		delay.Store(int64(100 * time.Millisecond))
+		// A new origin keeps Chrome from reusing the previous script. Hold
+		// the response through the first frame with text in the DOM, or
+		// through the first visible frame when the script is slow.
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, ".js") {
+				<-release
+			}
+			files.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		frame := "window.firstTextFrame"
 		if slow {
-			delay.Store(int64(3 * time.Second))
+			frame = "window.shownText"
 		}
-		var shown string
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(768, 900),
+		err := chromedp.Do(ctx, chromedp.EmulateViewport(768, 900),
 			// Does not wait for the page to load, as Navigate does.
 			chromedp.Func(func(c context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(c, target, cdppage.Navigate, cdppage.NavigateParams{URL: srv.URL + "/one.html?slow=" + strconv.FormatBool(slow)})
 				return err
 			}),
-			waitUntil(`location.search === '?slow=`+strconv.FormatBool(slow)+`' && window.shownText`),
-			evalInto(`window.shownText`, &shown)); err != nil {
+			waitUntil(`location.search === '?slow=`+strconv.FormatBool(slow)+`' && `+frame))
+		close(release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shown string
+		if err := chromedp.Do(ctx, waitUntil("window.shownText"), evalInto(`window.shownText`, &shown)); err != nil {
 			t.Fatal(err)
 		}
 		if want := map[bool]string{false: "with its lines", true: "before its lines"}[slow]; shown != want {

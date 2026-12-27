@@ -964,7 +964,14 @@ func TestSitePreparedChapterIsTheSamePage(t *testing.T) {
 		const link = document.querySelector('.page-nav a.next');
 		if (POINT) {
 			link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-			await wait(400);
+			// Hover schedules preparation after the fetch. A click before
+			// then legitimately opens a fresh chapter, even on localhost.
+			const chapter = await window.__mdpressPreviewPage(new URL(link.href));
+			const start = Date.now();
+			while (!chapter.prepared) {
+				if (Date.now() - start > 10000) throw Error('hover did not prepare the next chapter');
+				await wait(10);
+			}
 		}
 		link.click();
 		main.click(); // The old chapter takes no clicks any more.
