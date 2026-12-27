@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -235,11 +234,22 @@ type Resources struct {
 	// the same. The caller keeps it from one build to the next.
 	Memory           *PreviewMemory
 	pages            *output.PageMemory // Memory's part for the site being built.
+	siteRoot         string             // The entire published tree, including other languages.
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust TrustPolicy
 	// Run holds the command's reporting and preview switches.
 	Run RunSettings
+}
+
+func (r Resources) publishedDir(dir string) string {
+	if r.Memory != nil && r.Memory.dir != "" {
+		return r.Memory.dir
+	}
+	if r.siteRoot != "" {
+		return r.siteRoot
+	}
+	return dir
 }
 
 // executeBuildWithResources is executeBuildForConfig with shared resources.
@@ -299,6 +309,15 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	if err != nil {
 		progress.Fail()
 		return buildCanceledOr(ctx, err)
+	}
+	outputs := PredictedOutputPaths(baseOutput, siteDir, formats)
+	var siteRoot string
+	if index := outputs["site"]; index != "" {
+		siteRoot = shared.publishedDir(filepath.Dir(index))
+	}
+	if err := checkDownloadSources(cfg, siteRoot, book, outputs); err != nil {
+		progress.Fail()
+		return err
 	}
 	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {
@@ -391,7 +410,6 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	// after_build runs once for each format written, with its path: the file,
 	// or for the site its directory.
-	outputs := PredictedOutputPaths(baseOutput, siteDir, formats)
 	for _, format := range formats {
 		path := outputs[format]
 		if format == "site" {
@@ -880,30 +898,15 @@ func formatOutputPath(format, baseName, siteDir string) string {
 }
 
 func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {
-	html, site := paths["html"], paths["site"]
-	if site != "" {
-		if err := checkSiteSources(filepath.Dir(site), cfg); err != nil {
+	if site := paths["site"]; site != "" {
+		dir := filepath.Dir(site)
+		if err := checkSiteSources(dir, cfg); err != nil {
 			return err
 		}
 		if err := checkExistingHome(site, siteGenerator); err != nil {
 			return err
 		}
-	}
-	if html == "" || site == "" || filepath.Dir(html) != filepath.Dir(site) {
-		return nil
-	}
-	// An explicit output directory can contain the standalone book, the site
-	// entry and named chapter pages. Each must keep its own filename.
-	var sources []string
-	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
-		sources = append(sources, chapter.File)
-	}
-	names := append(sitePageFilenames(sources), "index.html", "404.html")
-	base := filepath.Base(html)
-	for _, name := range names {
-		if base == name || ((runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(base, name)) {
-			return fmt.Errorf("html and site both target %s; choose a different output.filename or build the site separately", html)
-		}
+		return checkSiteExportPaths(dir, cfg, paths)
 	}
 	return nil
 }

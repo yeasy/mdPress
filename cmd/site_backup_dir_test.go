@@ -572,3 +572,388 @@ func TestSiteRebuildProtectsAddedPicture(t *testing.T) {
 		writeTestFile(t, filepath.Join(book, "_book", "mine.png"), "mine")
 	}
 }
+
+// An attachment is a source even when the site publishes a different file
+// at its name. The refusal must precede writes by the sibling format too.
+func TestSiteProtectsLinkedDocuments(t *testing.T) {
+	for _, ext := range []string{"csv", "tsv", "txt", "PDF", "zip", "docx", "xlsx", "pptx", "odt", "ods", "odp", "py"} {
+		t.Run(ext, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book := t.TempDir()
+			name := "data & notes." + ext
+			writeProject(t, book, map[string]string{
+				"SUMMARY.md":        "* [Part](part/chapter.md)\n",
+				"part/chapter.md":   "# Part\n\n[Data][table]\n\n[table]: <../downloads/data%20%26%20notes." + ext + "#page=2>\n",
+				"downloads/" + name: "original",
+				"static/" + name:    "a different document",
+			})
+			out := filepath.Join(book, "downloads")
+			rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site,html"})
+			if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+				t.Errorf("expected to refuse the attachment directory, got %v", err)
+			}
+			if got := readProjectFile(t, out, name); got != "original" {
+				t.Errorf("overwrote the source with %q", got)
+			}
+			if files, err := os.ReadDir(out); err != nil || len(files) != 1 {
+				t.Errorf("unexpected output in the source directory: %v, %v", files, err)
+			}
+		})
+	}
+}
+
+func TestSiteProtectsLinkedDocumentInEarlierSite(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	out := filepath.Join(book, "public")
+	writeProject(t, book, map[string]string{
+		"README.md":        "# Handbook\n\n[Data](parts.csv)\n",
+		"static/parts.csv": "first",
+	})
+	build := func() error {
+		rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site"})
+		return rootCmd.Execute()
+	}
+	for _, text := range []string{"first", "second"} {
+		writeTestFile(t, filepath.Join(book, "static", "parts.csv"), text)
+		if err := build(); err != nil || readProjectFile(t, out, "parts.csv") != text {
+			t.Fatalf("normal static update: %v", err)
+		}
+	}
+	// The author now links directly to an original inside the output tree.
+	writeProject(t, book, map[string]string{
+		"public/assets/parts.csv": "original",
+		"README.md":               "# Handbook\n\n[Data](public/assets/parts.csv)\n",
+	})
+	if err := build(); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Fatalf("expected to protect the document, got %v", err)
+	}
+	for _, edit := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := executeServe(ctx, book, serveOptions{Host: "127.0.0.1", OutputDir: out, PortChanged: true, Edit: edit})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "--output") {
+			t.Fatalf("serve edit=%t must refuse the document directory: %v", edit, err)
+		}
+	}
+	if got := readProjectFile(t, out, "assets/parts.csv"); got != "original" {
+		t.Fatalf("lost the linked document: %q", got)
+	}
+	// An attachment in the book and its copy in the site are different files.
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n\n[Data](parts.csv)\n")
+	if err := os.Remove(filepath.Join(book, "static", "parts.csv")); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"third", "fourth"} {
+		writeTestFile(t, filepath.Join(book, "parts.csv"), text)
+		if err := build(); err != nil || readProjectFile(t, book, "parts.csv") != text {
+			t.Fatalf("normal document update: %v", err)
+		}
+	}
+}
+
+func TestServeKeepsLanguageExports(t *testing.T) {
+	for _, tc := range []struct{ name, first, published, english, config string }{
+		{"root", "", "", "en/", ""},
+		{"siblings", "zh/", "zh/", "en/", ""},
+		{"nested", "", "books/zh/", "books/en/", "  language_paths:\n    .: books/zh/\n    en: books/en/\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			book := t.TempDir()
+			out := filepath.Join(book, "_book")
+			writeProject(t, book, map[string]string{
+				"LANGS.md":              "* [Chinese](" + filepath.Clean(tc.first) + ")\n* [English](en/)\n",
+				tc.first + "book.yaml":  "book:\n  title: Chinese\noutput:\n  cover: false\n" + tc.config,
+				tc.first + "README.md":  "# Chinese\n\nOriginal.\n",
+				tc.first + "SUMMARY.md": "* [Chinese](README.md)\n",
+				"en/book.yaml":          "book:\n  title: English\noutput:\n  cover: false\n",
+				"en/README.md":          "# English\n\nOriginal.\n",
+				"en/SUMMARY.md":         "* [English](README.md)\n",
+			})
+			rootCmd.SetArgs([]string{"build", book, "-o", out + string(filepath.Separator), "-f", "site,html,epub"})
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			exports := map[string]string{}
+			for _, base := range []string{tc.published + "Chinese", tc.english + "English"} {
+				for _, ext := range []string{".epub", ".html"} {
+					exports[base+ext] = readProjectFile(t, out, base+ext)
+				}
+			}
+			address := startBrowserPreview(t, book, false)
+			ws, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(address, "http")+"/__mdpress_ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.Close() //nolint:errcheck
+			if err := ws.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			exports[tc.english+"notes.pdf"] = "added while previewing"
+			writeTestFile(t, filepath.Join(out, tc.english, "notes.pdf"), "added while previewing")
+			for _, lang := range []string{tc.first, "en/"} {
+				writeTestFile(t, filepath.Join(book, lang, "README.md"), "# New\n\nChanged.\n")
+				for {
+					_, msg, err := ws.ReadMessage()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(string(msg), "reload") {
+						break
+					}
+				}
+				published := tc.published
+				if lang == "en/" {
+					published = tc.english
+				}
+				if !strings.Contains(readProjectFile(t, out, published+"index.html"), "Changed.") {
+					t.Fatal("expected the new page after a reload")
+				}
+				for name, want := range exports {
+					if got, err := os.ReadFile(filepath.Join(out, name)); err != nil || string(got) != want {
+						t.Errorf("lost %s: %v", name, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSiteProtectsDownloadAliases(t *testing.T) {
+	for _, tc := range []struct{ name, link, out, symlink string }{
+		{"raw anchor", "downloads/data.csv", "downloads", ""},
+		{"link to source", "other.csv", "downloads", "other.csv"},
+		{"link inside output", "downloads/other.csv", "downloads", "downloads/other.csv"},
+		{"same folder with another case", "downloads/data.csv", "DOWNLOADS", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book := t.TempDir()
+			out := filepath.Join(book, tc.out)
+			writeProject(t, book, map[string]string{
+				"README.md":          "# Book\n\n<A HREF=\"" + tc.link + "\">Download</A>\n",
+				"downloads/data.csv": "source",
+				"static/data.csv":    "other content",
+			})
+			if _, err := os.Stat(out); os.IsNotExist(err) {
+				t.Skip("case-sensitive filesystem")
+			}
+			if tc.symlink != "" {
+				target := filepath.Join(book, "downloads/data.csv")
+				if strings.HasPrefix(tc.symlink, "downloads/") {
+					target = filepath.Join(book, "original.csv")
+					writeTestFile(t, target, "original")
+				}
+				if err := os.Symlink(target, filepath.Join(book, tc.symlink)); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site,html"})
+			if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+				t.Errorf("expected protection of the link and its target, got %v", err)
+			}
+			if got := readProjectFile(t, book, "downloads/data.csv"); got != "source" {
+				t.Errorf("overwrote the original: %q", got)
+			}
+		})
+	}
+}
+
+func TestMultilingualSiteChecksLaterLanguageDownloadsBeforeWriting(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeProject(t, book, map[string]string{
+		"LANGS.md":              "* [Chinese](.)\n* [English](en/)\n",
+		"README.md":             "# Chinese\n",
+		"SUMMARY.md":            "* [Chinese](README.md)\n",
+		"static/data.csv":       "new",
+		"en/README.md":          "# English\n\n[Source](documents/data.csv)\n",
+		"en/documents/data.csv": "original",
+	})
+	out := filepath.Join(book, "en", "documents")
+	rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site,html"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Errorf("expected the second language's document to be protected, got %v", err)
+	}
+	if got := readProjectFile(t, out, "data.csv"); got != "original" {
+		t.Errorf("first language overwrote the second language's document: %q", got)
+	}
+	if files, err := os.ReadDir(out); err != nil || len(files) != 1 {
+		t.Errorf("must check all languages before writing: %v, %v", files, err)
+	}
+}
+
+// A previous output may be linked to a document somewhere else in the book.
+// Writing through an existing name would truncate that original as well.
+func TestSiteDoesNotWriteThroughDownloadAliases(t *testing.T) {
+	for _, mode := range []string{"hard link", "symbolic link", "linked folder", "hard linked index", "symlinked index"} {
+		t.Run(mode, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book := t.TempDir()
+			out := filepath.Join(book, "public")
+			if err := os.Mkdir(out, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dest := "chart.csv"
+			index := strings.HasSuffix(mode, "index")
+			if mode == "linked folder" {
+				dest = "data/chart.csv"
+			}
+			writeProject(t, book, map[string]string{
+				"README.md":           "# Handbook\n\n[Data](downloads/chart.csv)\n",
+				"downloads/chart.csv": "original",
+			})
+			if index {
+				dest = "search-index.json"
+			} else {
+				writeProject(t, book, map[string]string{"static/" + dest: "published"})
+			}
+			source := filepath.Join(book, "downloads", "chart.csv")
+			target := filepath.Join(out, dest)
+			var err error
+			switch mode {
+			case "hard link", "hard linked index":
+				err = os.Link(source, target)
+			case "symbolic link", "symlinked index":
+				err = os.Symlink(source, target)
+			case "linked folder":
+				err = os.Symlink(filepath.Dir(source), filepath.Dir(target))
+			}
+			if err != nil {
+				t.Skipf("links unavailable: %v", err)
+			}
+			rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site,html"})
+			if err := rootCmd.Execute(); err != nil {
+				if !strings.Contains(err.Error(), "--output") {
+					t.Fatal(err)
+				}
+			} else if got := readProjectFile(t, out, dest); index && !strings.Contains(got, "Handbook") || !index && got != "published" {
+				t.Fatalf("wrong document in the site: %q", got)
+			}
+			if got := readProjectFile(t, book, "downloads/chart.csv"); got != "original" {
+				t.Fatalf("published through the %s, overwriting the original with %q", mode, got)
+			}
+		})
+	}
+}
+
+func TestServeProtectsUnpackagedDocuments(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Book\n")
+	out := filepath.Join(book, "downloads")
+	rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{"json", "py", "epub"} {
+		name := "chart." + ext
+		writeProject(t, book, map[string]string{
+			"README.md":         "# Book\n\n[Missing](missing.csv) and [Data](downloads/" + name + ")\n",
+			"downloads/" + name: "original",
+			"static/" + name:    "new",
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		err := executeServe(ctx, book, serveOptions{Host: "127.0.0.1", OutputDir: out, PortChanged: true})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "--output") || readProjectFile(t, out, name) != "original" {
+			t.Fatalf("preview did not protect %s: %v", name, err)
+		}
+	}
+}
+
+func TestBuildProtectsLinkedExportFiles(t *testing.T) {
+	for _, tc := range []struct{ format, file string }{
+		{"pdf", "Guide.pdf"}, {"typst", "Guide-typst.pdf"}, {"html", "Guide.html"}, {"epub", "Guide.epub"},
+		{"site,html", "Guide.html"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book := t.TempDir()
+			writeProject(t, book, map[string]string{
+				"README.md": "# Guide\n\n[Original](" + tc.file + ")\n",
+				tc.file:     "original document",
+			})
+			rootCmd.SetArgs([]string{"build", book, "-o", filepath.Join(book, "Guide.pdf"), "-f", tc.format})
+			if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+				t.Errorf("expected refusal before writing, got %v", err)
+			}
+			if got := readProjectFile(t, book, tc.file); got != "original document" {
+				t.Errorf("overwrote %s", tc.file)
+			}
+			if _, err := os.Stat(filepath.Join(book, "Guide_site")); !os.IsNotExist(err) {
+				t.Fatalf("the site should not have been written: %v", err)
+			}
+		})
+	}
+}
+
+func TestBuildAllowsRepeatedExportBesideDownloads(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeProject(t, book, map[string]string{
+		"README.md":      "# Guide\n\n[Original](docs/Guide.pdf)\n",
+		"docs/Guide.pdf": "original document",
+	})
+	for range 2 {
+		rootCmd.SetArgs([]string{"build", book, "-o", filepath.Join(book, "Guide.html"), "-f", "html"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMultilingualBuildProtectsAnotherLanguagesDownload(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeProject(t, book, map[string]string{
+		"LANGS.md":                  "* [Chinese](.)\n* [English](en/)\n",
+		"README.md":                 "# Chinese\n",
+		"SUMMARY.md":                "* [Chinese](README.md)\n",
+		"en/README.md":              "# English\n\n[Source](documents/Chinese.html)\n",
+		"en/documents/Chinese.html": "original",
+	})
+	out := filepath.Join(book, "en", "documents")
+	rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "html"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Errorf("expected protection of the linked file, got %v", err)
+	}
+	if got := readProjectFile(t, out, "Chinese.html"); got != "original" {
+		t.Errorf("first language overwrote the second language's document")
+	}
+}
+
+func TestSiteDoesNotWriteThroughAssetFolder(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	out := filepath.Join(book, "public")
+	originals := filepath.Join(book, "originals")
+	writeProject(t, book, map[string]string{
+		"README.md":           "# Handbook\n\n![Chart](originals/chart.svg)\n",
+		"originals/chart.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"></svg>`,
+	})
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(originals, filepath.Join(out, "assets")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rootCmd.SetArgs([]string{"build", book, "-o", out, "-f", "site,html"})
+	if err := rootCmd.Execute(); err == nil {
+		t.Error("published through a linked assets directory")
+	}
+	if files, err := os.ReadDir(originals); err != nil || len(files) != 1 {
+		t.Errorf("build wrote into original pictures: %v, %v", files, err)
+	}
+}

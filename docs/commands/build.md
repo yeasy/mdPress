@@ -105,8 +105,10 @@ The site reserves `index.html` for the first chapter, `404.html` for missing pag
 
 ### Site output safety
 
+Keep original attachments outside the output directory. For example, if a chapter links to `downloads/chart.csv`, mdPress refuses to build the site in `downloads/` to protect the original. Choose a separate directory such as `--output ./website`.
+
 - **Dedicated site directory.** By default mdPress builds the site in a temporary directory and replaces `_book/` when the build succeeds. This removes pages for renamed or deleted chapters. The same applies to a separate site directory specified with `--output`. A nonempty directory must be recognizable as a dedicated mdPress site. An `index.html` or `search-index.json` filename alone is insufficient.
-- **Shared output directory.** When you put the site and other formats in the same directory, mdPress writes the pages in place and keeps older files. To publish just the site later, use a separate directory such as `--output ./website`. This keeps existing downloads safe and leaves obsolete pages out of the new site.
+- **Shared output directory.** When you put the site and other formats in the same directory, mdPress writes the pages in place and keeps older files. To publish just the site later, use a separate directory such as `--output ./website`. This keeps obsolete pages out of the new site. If a new chapter or a static file would replace an existing book download, choose a separate directory or change the conflicting name.
 
 If a legacy `<name>_site/` directory from an older mdPress version sits next to a default `_book/` build, a hint is logged.
 

@@ -45,6 +45,8 @@ mdpress serve [source] [flags]
 
 在本地书稿目录运行 `mdpress serve --edit`，打开终端显示的地址。点击正文即可原地编辑。要修改整章，可以点击右上角的 **Markdown 源码** 图标。加上 `--open` 可自动打开浏览器。编辑多语言书时，先用 `--subdir` 选择一种语言，例如 `mdpress serve --subdir zh --edit --open`。回到终端按 Ctrl+C 可停止预览。
 
+如果另一处同时改了章名、删掉了你正在编辑的段落或调整了段落顺序，预览可能无法保存。请在关闭标签页前复制草稿，重新打开最新章节，核对位置后再粘贴。
+
 ### 自动发现范围
 
 没有识别到项目配置或目录时，`serve` 会扫描书稿目录下的 Markdown 文件。
@@ -65,7 +67,7 @@ mdpress serve --config ./docs/book.yaml ./docs
 
 ### 输出目录
 
-预览站点默认写入项目下的 `_book/`。重新构建时会整体替换这个目录。如果里面已有其他格式的成品或别的网站，请用 `--output ./preview` 指定单独的预览目录。
+预览默认写入项目下的 `_book/`。站点独占这个目录时，重建会整体替换目录。若之前同时导出了站点和单文件 HTML 或 EPUB，刷新预览会保留各语言的下载文件。请将原稿和附件放在预览目录之外。用 `--output ./preview` 可以单独指定预览目录。
 
 ```bash
 mdpress serve

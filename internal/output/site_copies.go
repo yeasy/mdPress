@@ -30,6 +30,16 @@ func PossibleSiteSource(file string) bool {
 		name == "book.yaml" || name == "book.json" || name == "mkdocs.yml" || markdownBackup.MatchString(name)
 }
 
+// An existing download is safe to refresh from static/ only if the site
+// actually supplied it. A newly added static file can have an export's name.
+func trackSiteCopy(file string) bool {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".html", ".pdf", ".epub":
+		return true
+	}
+	return PossibleSiteSource(file)
+}
+
 // A site's 404 page is always regenerated, including for in-place builds.
 // Leave only digests here: a book may provide its own site.json and should
 // not have to publish an inventory of the files it ships in static/.
@@ -168,7 +178,7 @@ func preserveStaticCopies(dir, staged string, keys *[]string) error {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && PossibleSiteSource(d.Name()) {
+		if d.Type().IsRegular() && trackSiteCopy(d.Name()) {
 			rel, err := filepath.Rel(dir, file)
 			if err != nil {
 				return err

@@ -19,7 +19,6 @@ import (
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/crossref"
-	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
@@ -562,6 +561,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		bc.Logger.Info("Overwriting the previous site; other files in the directory are kept", slog.String("output", outputDir))
 	}
 	if err := swapSiteDir(staging, outputDir, keepOthers, bc.Logger); err != nil {
+		// In-place generation would bypass the overlay's download checks.
+		if keepOthers {
+			return err
+		}
 		// Rename can fail across devices; fall back to building in place.
 		bc.Logger.Debug("site swap failed, rebuilding in place", slog.Any("error", err))
 		if genErr := generate(outputDir); genErr != nil {
@@ -593,9 +596,15 @@ func ensureReplaceableSiteDir(dir string, cfg *config.BookConfig) error {
 		return nil
 	}
 	home := sitePagePrefix(filepath.Join(dir, "index.html"), 64<<10)
-	owned := dedicatedSite(dir, home) || (cfg.LangsFile != "" && dedicatedMultilingualSite(dir, cfg, home))
-	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) && !languagesHaveExports(dir, cfg) {
-		return nil
+	owned := dedicatedSite(dir, home) || (cfg.LangsFile != "" && dedicatedMultilingualSite(dir, home))
+	if owned {
+		exports, err := siteExports(dir)
+		if err != nil {
+			return err
+		}
+		if len(exports) == 0 {
+			return nil
+		}
 	}
 	return &siteDirInUseError{dir: dir}
 }
@@ -623,7 +632,8 @@ func PlanSiteOutput(dir string, cfg *config.BookConfig) (keepOthers bool, err er
 		return false, nil
 	}
 	var inUse *siteDirInUseError
-	if errors.As(err, &inUse) && previousSite(dir) {
+	if errors.As(err, &inUse) && (previousSite(dir) ||
+		(cfg.LangsFile != "" && multilingualLanding(sitePagePrefix(filepath.Join(dir, "index.html"), 64<<10)))) {
 		return true, nil
 	}
 	return false, err
@@ -667,53 +677,6 @@ func dedicatedSite(dir, home string) bool {
 	}
 	index, err := os.Lstat(filepath.Join(dir, "search-index.json"))
 	return err == nil && index.Mode().IsRegular()
-}
-
-// Other exports can arrive after the site was built or under a different
-// book title. Files supplied by static/ are copied back by site generation.
-func hasBookExports(dir, source string, entries []os.DirEntry) bool {
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || name == "index.html" || name == "404.html" || name == "standalone.html" {
-			continue
-		}
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".html":
-			// Only sample the header. The standalone template puts the author
-			// directly after the viewport, ahead of even a long book description.
-			if !strings.Contains(sitePagePrefix(filepath.Join(dir, name), 512), `  <meta name="author" content="`) {
-				continue
-			}
-		case ".epub", ".pdf":
-		default:
-			continue
-		}
-		if src, err := os.Lstat(filepath.Join(source, "static", name)); err == nil && src.Mode().IsRegular() {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-// languagesHaveExports looks for exports in the folders that a language
-// published at the root has below its own site.
-func languagesHaveExports(dir string, cfg *config.BookConfig) bool {
-	if cfg.LangsFile == "" {
-		return false
-	}
-	langs, langErr, err := projectLanguages(cfg)
-	if langErr != nil || err != nil || !i18n.PublishesRoot(langs) {
-		return false
-	}
-	return slices.ContainsFunc(langs, func(lang i18n.LangDef) bool {
-		if lang.PublishedAt() == i18n.RootDir {
-			return false
-		}
-		site := filepath.Join(dir, filepath.FromSlash(lang.PublishedAt()))
-		entries, err := os.ReadDir(site)
-		return err == nil && hasBookExports(site, filepath.Join(cfg.BaseDir(), filepath.FromSlash(lang.Dir)), entries)
-	})
 }
 
 func sitePagePrefix(path string, limit int64) string {
@@ -805,28 +768,58 @@ func swapSiteDir(staging *SiteStaging, outputDir string, keepOthers bool, logger
 	return staging.Install(outputDir, logger)
 }
 
-// Overlay moves each top-level entry of the new site into outputDir, parking
-// the entry it replaces inside the staging area, and leaves every other entry
-// of outputDir alone.
+// Overlay replaces each entry the site writes and leaves the rest alone.
+// Each language can have its own downloads beside its pages. Merge down to
+// those roots, replacing generated subtrees such as assets/ as a unit.
 func (staging *SiteStaging) Overlay(outputDir string) error {
-	if err := output.KeepSiteCopies(outputDir, staging.Site); err != nil {
+	exports, err := siteExports(outputDir)
+	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(staging.Site)
+	merge := make(map[string]bool)
+	for _, name := range exports {
+		if _, err := os.Lstat(filepath.Join(staging.Site, name)); err == nil {
+			if !output.IsSiteCopy(nil, filepath.Join(outputDir, name), name, staging.Site) {
+				return fmt.Errorf("site would overwrite %s; choose a separate --output directory", filepath.Join(outputDir, name))
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+			merge[filepath.Join(staging.Site, dir)] = true
+		}
+	}
+	return overlaySite(staging.Site, outputDir, filepath.Join(staging.Root, "prev"), merge)
+}
+
+func overlaySite(site, outputDir, prevDir string, merge map[string]bool) error {
+	if _, err := os.Lstat(filepath.Join(site, "404.html")); err == nil {
+		if err := output.KeepSiteCopies(outputDir, site); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(site)
 	if err != nil {
 		return fmt.Errorf("read staged site: %w", err)
 	}
-	prevDir := filepath.Join(staging.Root, "prev")
 	if err := os.Mkdir(prevDir, 0o700); err != nil {
 		return fmt.Errorf("overlay site directory: %w", err)
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		dst, old := filepath.Join(outputDir, name), filepath.Join(prevDir, name)
+		src, dst, old := filepath.Join(site, name), filepath.Join(outputDir, name), filepath.Join(prevDir, name)
+		if merge[src] && entry.IsDir() {
+			if info, err := os.Lstat(dst); err == nil && info.IsDir() {
+				if err := overlaySite(src, dst, old, merge); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if err := os.Rename(dst, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("overlay site directory: %w", err)
 		}
-		if err := os.Rename(filepath.Join(staging.Site, name), dst); err != nil {
+		if err := os.Rename(src, dst); err != nil {
 			_ = os.Rename(old, dst)
 			return fmt.Errorf("overlay site directory: %w", err)
 		}

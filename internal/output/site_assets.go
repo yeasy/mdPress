@@ -572,18 +572,41 @@ func (a *assetExtractor) copyStaticFile(source, target, rel string) (key string,
 		return "", err
 	}
 	defer in.Close() //nolint:errcheck
-	out, err := os.Create(target)
-	if err != nil {
-		return "", err
-	}
-	if !PossibleSiteSource(rel) {
-		_, err = io.Copy(out, in)
-	} else {
+	err = writeSiteFile(target, func(out *os.File) error {
+		if !trackSiteCopy(rel) {
+			_, err := io.Copy(out, in)
+			return err
+		}
 		digest := sha256.New()
-		_, err = io.Copy(io.MultiWriter(out, digest), in)
+		_, err := io.Copy(io.MultiWriter(out, digest), in)
 		key = staticCopyKey(rel, digest.Sum(nil))
+		return err
+	})
+	return key, err
+}
+
+// Write a fresh site directly. In a shared directory an existing file could
+// be a hard link to a book source. Replace the name without truncating it.
+func writeSiteFile(target string, write func(*os.File) error) error {
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // Published site file.
+	replace := errors.Is(err, os.ErrExist)
+	if replace {
+		out, err = os.CreateTemp(filepath.Dir(target), ".mdpress-site-*")
 	}
-	return key, errors.Join(err, out.Close())
+	if err != nil {
+		return err
+	}
+	if replace {
+		defer os.Remove(out.Name())              //nolint:errcheck
+		if err := out.Chmod(0o644); err != nil { //nolint:gosec // Published site file.
+			_ = out.Close()
+			return err
+		}
+	}
+	if err := errors.Join(write(out), out.Close()); err != nil || !replace {
+		return err
+	}
+	return os.Rename(out.Name(), target)
 }
 
 // writeFile reuses identical data only in fresh preview directories.
@@ -594,7 +617,10 @@ func (a *assetExtractor) writeFile(dest string, data []byte) error {
 			return nil
 		}
 	}
-	return os.WriteFile(dest, data, 0o644)
+	return writeSiteFile(dest, func(out *os.File) error {
+		_, err := out.Write(data)
+		return err
+	})
 }
 
 // writePage writes one page of the site.

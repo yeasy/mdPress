@@ -151,7 +151,7 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 	}
 	params := url.Values{"page": {"chapter.html"}, "block": {match[1]}}
 	status, source := call(http.MethodGet, params, nil)
-	if status != http.StatusOK || source.Text == nil || *source.Text != "校正 **错子**。📚" {
+	if status != http.StatusOK || source.Text == nil || *source.Text != "校正 **错子**。📚" || !source.Unique {
 		t.Fatalf("read status=%d body=%+v", status, source)
 	}
 	params.Set("section", "发布")
@@ -175,7 +175,7 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 	}
 	const edit = "校正 **错字**。📚\n新增第二行。"
 	status, saved := call(http.MethodPut, params, payload(edit, source.Revision))
-	if status != http.StatusOK || !saved.Changed || saved.Revision == source.Revision || saved.Block == "" {
+	if status != http.StatusOK || !saved.Changed || saved.Revision == source.Revision || saved.Block == "" || !saved.Unique {
 		t.Fatalf("save status=%d body=%+v", status, saved)
 	}
 	want := strings.Replace(original, *source.Text, strings.ReplaceAll(edit, "\n", "\r\n"), 1)
@@ -191,14 +191,17 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 	params.Set("block", saved.Block)
 	if status, unchanged := call(http.MethodPut, params, payload(edit, saved.Revision)); status != http.StatusOK ||
 		unchanged.Changed || unchanged.Revision != saved.Revision || unchanged.Block != saved.Block ||
-		unchanged.PreviewRevision != saved.PreviewRevision {
+		unchanged.PreviewRevision != saved.PreviewRevision || !unchanged.Unique {
 		t.Fatalf("no-op status=%d body=%+v", status, unchanged)
 	}
-	for _, next := range []string{strings.Repeat("字", 8193), "", "重新写入。🚀\n再写一行。"} {
+	for _, next := range []string{strings.Repeat("字", 8193), "", "## 发布", "重新写入。🚀\n再写一行。"} {
 		block, rev := saved.Block, saved.Revision
 		status, saved = call(http.MethodPut, params, payload(next, rev))
 		if status != http.StatusOK || !saved.Changed || saved.Block == "" || saved.Block == block || saved.Revision == rev {
 			t.Fatalf("continuation save status=%d body=%+v", status, saved)
+		}
+		if saved.Unique != (next != "" && next != "## 发布") {
+			t.Fatalf("unexpected uniqueness after saving %d bytes: %v", len(next), saved.Unique)
 		}
 		want := strings.Replace(original, *source.Text, strings.ReplaceAll(next, "\n", "\r\n"), 1)
 		if actual, err := os.ReadFile(file); err != nil || string(actual) != want {
@@ -211,7 +214,7 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 			t.Fatalf("stale continuation status=%d", status)
 		}
 		params.Set("block", saved.Block)
-		if status, reread := call(http.MethodGet, params, nil); status != http.StatusOK || reread.Text == nil ||
+		if status, reread := call(http.MethodGet, params, nil); status != http.StatusOK || reread.Text == nil || reread.Unique != saved.Unique ||
 			*reread.Text != strings.ReplaceAll(next, "\n", "\r\n") {
 			t.Fatalf("continuation read status=%d text present=%t", status, reread.Text != nil)
 		}

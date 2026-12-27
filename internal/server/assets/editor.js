@@ -62,7 +62,7 @@
   let followingLink = false;
   let titleEdit = null;
   let turnHeld = false;
-  window.__mdpressEditorActive = () => !!current || !!selectionInput?.composing;
+  window.__mdpressEditorActive = () => !!current || !!titleEdit || !!selectionInput?.composing;
   // Listed with the page's own shortcuts wherever the page can be edited.
   window.__mdpressShortcuts = mac => !editablePage() ? [] : [
     [t('Move between paragraphs', '在段落间移动'), ['\u2191', '\u2193']],
@@ -398,6 +398,7 @@
         if (s.previewRevision !== data.previewRevision) s.staleRevisions.add(s.previewRevision);
         s.previewRevision = data.previewRevision;
         s.previewDelta += data.previewDelta ?? 0;
+        s.unique = data.unique;
         s.revision = data.revision;
         s.marker = data.block;
         s.original = text;
@@ -444,10 +445,61 @@
     return true;
   }
 
+  // Two chapters or sections can use the same subheading. Compare the
+  // whole heading path, including the levels of its parents.
+  function passageHeading(blocks, index) {
+    const path = [];
+    for (let i = 0; i < index; i++) {
+      const h = blocks[i];
+      if (!headingBlock(h)) continue;
+      const level = +h.tagName[1];
+      path.length = level;
+      path[level - 1] = h.id || h.dataset.heldId || '';
+    }
+    return JSON.stringify(path);
+  }
+
+  function visibleWords(block) {
+    return block.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  // A repeated label cannot tell us which passage moved.
+  function passagePositions(blocks) {
+    const positions = new Map();
+    blocks.forEach((block, i) => {
+      const words = visibleWords(block);
+      positions.set(words, positions.has(words) ? -1 : i);
+    });
+    return positions;
+  }
+
+  function passagePlace(block) {
+    const blocks = blocksIn(home(block)), index = blocks.indexOf(block);
+    return {index, count:blocks.length, heading:passageHeading(blocks, index), positions:passagePositions(blocks)};
+  }
+
+  // A deletion can leave a copy at exactly the old position. Require a
+  // unique match in the same section, at the same distance from either end.
+  // A surviving label like "Winter:" must not cross the passage, even when
+  // the page has as many paragraphs as before. Rewritten neighbors are fine.
+  function passageCandidates(place, blocks) {
+    if (!place || place.index < 0 || blocks.length < place.count) return [];
+    const positions = passagePositions(blocks);
+    const slots = new Set([place.index, place.index + blocks.length - place.count]);
+    return [...slots].filter(i => {
+      const words = visibleWords(blocks[i]);
+      if (positions.get(words) !== i || place.positions.has(words) && place.positions.get(words) !== place.index ||
+          passageHeading(blocks, i) !== place.heading) return false;
+      for (const [label, before] of place.positions) {
+        const after = positions.get(label);
+        if (label && before >= 0 && after >= 0 && (before - place.index) * (after - i) < 0) return false;
+      }
+      return true;
+    }).map(i => blocks[i]);
+  }
+
   function blockDestination(block, hit = null, select = null, edge = null) {
-    const text = block.textContent;
-    const peers = blocksIn(home(block)).filter(el => el.tagName === block.tagName && el.textContent === text);
-    return {page:page(home(block)), block, tag:block.tagName, text, occurrence:peers.indexOf(block), hit, select, edge};
+    return {page:page(home(block)), block, tag:block.tagName, text:block.textContent, hit, select, edge, place:passagePlace(block)};
   }
 
   // Native input keeps paste and IME preedit intact while a previous PUT,
@@ -478,15 +530,15 @@
     keepUnsaved([replacement, ...early].filter(Boolean).join('\n\n'));
   }
 
-  function keepUnsaved(text) {
+  function keepUnsaved(text, reason) {
     if (!text) return;
-    const previous = readDraft(pendingKey)?.text;
-    storeDraft(pendingKey, {text:previous ? previous + '\n\n' + text : text, revision:''});
+    const previous = readDraft(pendingKey);
+    storeDraft(pendingKey, {text:previous ? previous.text + '\n\n' + text : text, revision:'', reason:reason || previous?.reason});
     showUnsaved();
   }
 
   function showUnsaved() {
-    const text = readDraft(pendingKey)?.text;
+    const {text, reason} = readDraft(pendingKey) ?? {};
     if (!text) return;
     document.querySelector('.mdpress-unsaved')?.remove();
     const panel = element('div', 'mdpress-inline-tools mdpress-unsaved');
@@ -494,7 +546,7 @@
     draft.value = text;
     draft.readOnly = true;
     draft.setAttribute('aria-label', passageLabel);
-    const message = element('span', 'mdpress-inline-status', t('This text was not saved. Copy it before closing.',
+    const message = element('span', 'mdpress-inline-status', (reason ? reason + ' ' : '') + t('This text was not saved. Copy it before closing.',
       '这段文字尚未保存，请在关闭前复制。'));
     message.setAttribute('role', 'status');
     const tools = {form:panel, status:message, copyField:draft};
@@ -526,9 +578,8 @@
     let block = next.block?.isConnected ? next.block : null;
     if (!block) {
       const blocks = [...article.querySelectorAll(blockSelector)];
-      block = next.anchor
-        ? blocks.find(el => el.dataset.mdpressInline === next.anchor)
-        : blocks.filter(el => el.tagName === next.tag && el.textContent === next.text)[next.occurrence];
+      if (next.anchor) block = blocks.find(el => el.dataset.mdpressInline === next.anchor);
+      else block = passageCandidates(next.place, blocks).find(el => el.tagName === next.tag && el.textContent === next.text);
     }
     if (!block || (next.field && next.tag && (block.tagName !== next.tag || block.textContent !== next.text))) {
       recoverPassages();
@@ -650,18 +701,14 @@
       if (caret >= from && caret <= from + +length) candidates.push([block, from]);
     }
     if (!blocks[0]?.dataset.mdpressInline.startsWith(saved + ':')) {
-      const shown = blocksIn(home(s.block)), at = shown.indexOf(s.block);
-      const only = words => {
-        const same = blocks.filter(el => el.textContent === words);
-        return same.length === 1 ? blocks.indexOf(same[0]) : NaN;
-      };
-      const beside = new Set([only(shown[at - 1]?.textContent) + 1, only(shown[at + 1]?.textContent) - 1]);
-      // With new neighbors as well, it is still as far from the top or the end.
-      for (const i of [at, blocks.length - shown.length + at]) {
-        if (blocks[i] && only(blocks[i].textContent) === i) beside.add(i);
+      // Only our own save can safely split the edited text into pieces.
+      // After an external change require the whole Markdown in the same
+      // section, unique on both sides of the change.
+      if (!s.unique) return null;
+      for (const block of passageCandidates(passagePlace(s.block), blocks)) {
+        const length = +block.dataset.mdpressInline.split(':')[2];
+        if (block.tagName === s.block.tagName && (length === text.length || s.wrote && length < text.length)) candidates.push([block, null]);
       }
-      const places = [...beside].filter(i => blocks[i]);
-      for (let i = Math.min(...places); i <= Math.max(...places); i++) candidates.push([blocks[i], null]);
     }
     for (const [block, offset] of candidates) {
       const marker = block.dataset.mdpressInline;
@@ -669,7 +716,18 @@
         const {data} = await source({page:s.page, marker});
         if (data.file !== s.file || !data.revision || !data.text) continue;
         const from = offset ?? text.indexOf(data.text), to = from + data.text.length;
-        if (offset === null && (from < 0 || text.indexOf(data.text, from + 1) >= 0)) continue;
+        if (offset === null) {
+          if (!data.unique || from < 0 || text.lastIndexOf(data.text) !== from) continue;
+          // Our last save can include the line that introduces a callout,
+          // or more than one paragraph. Verify that entire range on disk
+          // before handing the caret to just one piece of it.
+          if (data.text !== text) {
+            const [base, start] = marker.split(':');
+            if (+start < from) continue;
+            const {data:full} = await source({page:s.page, marker:[base, start - from, text.length].join(':')});
+            if (full.file !== s.file || full.revision !== data.revision || !full.unique || full.text !== text) continue;
+          }
+        }
         if (text.slice(from, to) === data.text && caret >= from && caret <= to) {
           return {marker, data, from, caret, own:own.length ? own : null};
         }
@@ -1885,6 +1943,7 @@
       s.project = data.project;
       s.original = data.text;
       s.revision = data.revision;
+      s.unique = data.unique;
       const draft = s.resume ? null : readDraft(draftKey(s));
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
@@ -2269,20 +2328,11 @@
   }
   function titleText(h) {
     const copy = h.cloneNode(true);
-    copy.querySelectorAll(titleChrome + ', .mdpress-title-status').forEach(e => e.remove());
+    copy.querySelectorAll(titleChrome).forEach(e => e.remove());
     return copy.textContent.replace(/\s+/g, ' ').trim();
-  }
-  function titleStatus(h, message) {
-    h.parentNode.querySelector(':scope > .mdpress-title-status')?.remove();
-    if (!message) return;
-    const note = element('p', 'mdpress-title-status', message);
-    note.setAttribute('role', 'alert');
-    h.after(note);
-    setTimeout(() => note.remove(), 8000);
   }
   function editTitle(h) {
     if (titleEdit || current || !h.isConnected) return;
-    titleStatus(h);
     const from = titleText(h);
     const field = element('span', 'mdpress-title-field', from);
     field.contentEditable = 'true';
@@ -2303,7 +2353,7 @@
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Enter') commitTitle(state);
-        else restoreTitle(state, true);
+        else closeTitle(state, {focus:true});
       } else if ((event.metaKey || event.ctrlKey) && /^[biu]$/i.test(event.key)) event.preventDefault();
     });
     field.addEventListener('paste', event => {
@@ -2320,21 +2370,28 @@
     native.removeAllRanges();
     native.addRange(range);
   }
-  function restoreTitle(state, focus = false) {
+  function closeTitle(state, {focus = false, title} = {}) {
     if (titleEdit !== state) return;
     titleEdit = null;
     const {h, field, text} = state;
+    if (field.isConnected) {
+      // Keep a saved title in place until the rebuilt page replaces it.
+      if (title) {
+        field.replaceWith(title);
+        mdpress.wrapPhrases(h);
+      } else field.replaceWith(...text);
+      const trigger = h.querySelector(':scope > .mdpress-title-trigger');
+      trigger?.setAttribute('aria-expanded', 'false');
+      if (focus) trigger?.focus({preventScroll:true});
+    }
     followHeldTurn();
-    if (!field.isConnected) return;
-    field.replaceWith(...text);
-    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
-    if (focus) h.querySelector(':scope > .mdpress-title-trigger')?.focus({preventScroll:true});
+    if (deferredReload) reloadAfterSelection();
   }
   async function commitTitle(state) {
     if (titleEdit !== state || state.busy || state.composing) return;
     const {h, field, from} = state;
     const title = field.textContent.replace(/\s+/g, ' ').trim();
-    if (!title || title === from) { restoreTitle(state); return; }
+    if (!title || title === from) { closeTitle(state); return; }
     state.busy = true;
     field.contentEditable = 'false';
     h.setAttribute('aria-busy', 'true');
@@ -2346,23 +2403,19 @@
         body:JSON.stringify({page:state.page, from, title}),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) message = data.error || t('The title could not be saved', '标题未能保存') + ' (' + response.status + ')';
+      if (response.status === 409) message = t('The title changed on disk.', '磁盘上的章节标题已更改。');
+      else if (!response.ok) message = data.error || t('The title could not be saved', '标题未能保存') + ' (' + response.status + ')';
     } catch (_) {
       message = t('The title could not be saved. Check that the preview is still running.', '标题未能保存，请确认预览服务仍在运行。');
     }
     h.removeAttribute('aria-busy');
-    if (message) {
-      state.busy = false;
-      restoreTitle(state);
-      titleStatus(h, message);
-      return;
-    }
-    // Keep the new title in place until the rebuilt page replaces it.
-    titleEdit = null;
-    followHeldTurn();
-    field.replaceWith(title);
-    mdpress.wrapPhrases(h);
-    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
+    // A rebuild or a chapter change can detach the heading before the
+    // response arrives. The draft and its explanation live outside the page.
+    if (message) keepUnsaved(title, message);
+    closeTitle(state, {title:message ? null : title});
+  }
+  function keepTitleDraft() {
+    if (titleEdit && titleEdit.field.textContent !== titleEdit.from) keepUnsaved(titleEdit.field.textContent);
   }
   function installTitle(section) {
     const h = chapterTitle(section);
@@ -2461,7 +2514,10 @@
   document.addEventListener('reader-page-change', event => {
     // The reader went on to a section beside this one. All text is still there.
     if (event.detail?.beside) { install(); return; }
-    if (titleEdit && !titleEdit.busy && !titleEdit.field.isConnected) titleEdit = null;
+    if (titleEdit && !titleEdit.busy && !titleEdit.field.isConnected) {
+      keepTitleDraft();
+      titleEdit = null;
+    }
     passageDrag = null;
     clearSelectionBackdrop();
     if (selectionStands()) {
@@ -2711,11 +2767,12 @@
     const typing = current?.selection?.replacement ||
       pendingPassages.some(({field, select}) => field?.value || select?.replacement);
     const changedTitle = titleEdit && titleEdit.field.textContent !== titleEdit.from;
-    if (!drafts.size && !typing && !changedTitle) return;
+    if (!drafts.size && !typing && !changedTitle && !readDraft(pendingKey)) return;
     event.preventDefault();
     event.returnValue = true;
   });
   window.addEventListener('pagehide', () => {
+    keepTitleDraft();
     recoverPassages(current?.selection);
     if (current) remember(current, !!current.writing);
   });

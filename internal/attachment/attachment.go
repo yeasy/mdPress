@@ -60,19 +60,25 @@ func Inline(f File) (string, error) {
 // targets without reading their contents. Site URLs can also refer to files
 // in static/. Single-file formats embed only the supported document types.
 func Rewrite(content, root, sourceDir, format string, publish func(File) (string, error)) (string, error) {
-	return rewrite(content, root, sourceDir, format, publish, false, nil)
+	return rewrite(content, root, sourceDir, format, linkAction{publish: publish})
 }
 
 // RewriteForReadingPreview keeps a chapter readable when an attachment
 // cannot be published. Failed links retain their contents as plain text.
 func RewriteForReadingPreview(content, root, sourceDir string, publish func(File) (string, error)) string {
-	body, _ := rewrite(content, root, sourceDir, "site", publish, true, nil)
+	body, _ := rewrite(content, root, sourceDir, "site", linkAction{publish: publish, readingPreview: true})
 	return body
 }
 
 // Check reports every invalid download, including multiple links in one chapter.
 func Check(content, root, sourceDir, format string, report func(error)) {
-	_, _ = rewrite(content, root, sourceDir, format, nil, false, report)
+	_, _ = rewrite(content, root, sourceDir, format, linkAction{report: report})
+}
+
+// VisitSources visits existing documents even if their format cannot
+// be published. A preview can still copy static files over such a document.
+func VisitSources(content, root, sourceDir string, visit func(string, os.FileInfo)) {
+	_, _ = rewrite(content, root, sourceDir, "site", linkAction{source: visit})
 }
 
 // RewriteTolerant publishes the downloads it can and reports the rest. A
@@ -80,16 +86,20 @@ func Check(content, root, sourceDir, format string, report func(error)) {
 // reason, so one bad link never costs the page. The live preview uses this:
 // the author sees the book and the problem at once, and a build still fails.
 func RewriteTolerant(content, root, sourceDir, format string, publish func(File) (string, error), report func(error)) string {
-	body, _ := rewrite(content, root, sourceDir, format, publish, false, func(err error) {
-		if report != nil {
-			report(err)
-		}
-	}, true)
+	body, _ := rewrite(content, root, sourceDir, format, linkAction{publish: publish, report: report, tolerant: true})
 	return body
 }
 
-func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool, report func(error), tolerant ...bool) (string, error) {
-	keepText := readingPreview || len(tolerant) > 0 && tolerant[0]
+type linkAction struct {
+	publish        func(File) (string, error)
+	report         func(error)
+	source         func(string, os.FileInfo)
+	readingPreview bool
+	tolerant       bool
+}
+
+func rewrite(content, root, sourceDir, format string, action linkAction) (string, error) {
+	keepText := action.readingPreview || action.tolerant
 	if root == "" || !strings.Contains(content, "<") {
 		return content, nil
 	}
@@ -133,10 +143,13 @@ func rewrite(content, root, sourceDir, format string, publish func(File) (string
 				token.Attr = append(token.Attr, html.Attribute{Key: string(key), Val: string(value)})
 				more = rest
 			}
-			changed, err := rewriteLink(&token, root, sourceDir, format, publish, readingPreview)
+			changed, err := rewriteLink(&token, root, sourceDir, format, action)
 			if err != nil {
-				if report != nil {
-					report(err)
+				if action.source != nil {
+					continue
+				}
+				if action.report != nil {
+					action.report(err)
 					if !keepText {
 						continue
 					}
@@ -145,7 +158,7 @@ func rewrite(content, root, sourceDir, format string, publish func(File) (string
 					return "", err
 				}
 				out.WriteString(content[last:start])
-				if readingPreview {
+				if action.readingPreview {
 					out.WriteString(`<span class="attachment-unavailable">`)
 				} else {
 					out.WriteString(`<span class="attachment-unavailable" title="` + html.EscapeString(Reason(err)) + `">`)
@@ -170,7 +183,7 @@ func rewrite(content, root, sourceDir, format string, publish func(File) (string
 	return out.String(), nil
 }
 
-func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool) (bool, error) {
+func rewriteLink(t *html.Token, root, sourceDir, format string, action linkAction) (bool, error) {
 	href, download := -1, -1
 	for i, attr := range t.Attr {
 		switch attr.Key {
@@ -185,14 +198,14 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 	}
 	ref := t.Attr[href].Val
 	u, err := url.Parse(ref)
-	if err == nil && readingPreview && strings.EqualFold(u.Scheme, "file") {
+	if err == nil && action.readingPreview && strings.EqualFold(u.Scheme, "file") {
 		return false, errors.New("file URLs cannot open outside the reading preview")
 	}
 	if err != nil || u.IsAbs() || u.Host != "" || u.Path == "" {
 		return false, nil
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
-	if ext == "" || ext == ".md" || ext == ".markdown" || ext == ".html" || ext == ".htm" || ext == ".xhtml" {
+	if ext == ".md" || ext == ".markdown" || (action.source == nil && (ext == "" || ext == ".html" || ext == ".htm" || ext == ".xhtml")) {
 		return false, nil // Chapter and page links are handled by their own renderer.
 	}
 	mediaType := mediaTypes[ext]
@@ -200,7 +213,7 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 	// served via static/ are already public. Recognize common unsupported
 	// distribution formats so authors can choose an explicit public URL.
 	explicit := mediaType != "" || download != -1 || isOtherDownload(ext)
-	if !explicit {
+	if !explicit && action.source == nil {
 		switch ext {
 		case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".css", ".js":
 			return false, nil // Links used for image navigation and web assets.
@@ -208,30 +221,30 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 	}
 	lookup := u.Path
 	if strings.HasPrefix(lookup, "/") {
-		if format == "site" && !readingPreview {
+		if format == "site" && !action.readingPreview {
 			return false, nil // The deployment supplies its root-relative routes.
 		}
 		lookup = strings.TrimPrefix(lookup, "/")
 		if !filepath.IsLocal(filepath.FromSlash(lookup)) {
-			if readingPreview {
+			if action.readingPreview {
 				return false, errors.New("attachment path leaves the reading preview")
 			}
 			return false, nil
 		}
 		sourceDir = "static"
 	}
-	file, err := resolve(root, sourceDir, lookup, mediaType, format)
+	file, err := resolve(root, sourceDir, lookup, mediaType, format, action.source)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && !explicit && !readingPreview {
+		if errors.Is(err, os.ErrNotExist) && !explicit && !action.readingPreview {
 			return false, nil // An unknown suffix may belong to an application route.
 		}
 		return false, fmt.Errorf("local attachment %q: %w", ref, err)
 	}
-	if publish == nil {
+	if action.publish == nil {
 		return false, nil
 	}
 	file.Suffix = (&url.URL{RawQuery: u.RawQuery, ForceQuery: u.ForceQuery, Fragment: u.Fragment, RawFragment: u.RawFragment}).String()
-	target, err := publish(file)
+	target, err := action.publish(file)
 	if err != nil {
 		return false, fmt.Errorf("publish attachment %q: %w", ref, err)
 	}
@@ -281,7 +294,7 @@ func (*UnpackagedScript) Error() string {
 	return "site does not package this file type; use an HTTPS download URL or publish it in static/ for a site"
 }
 
-func resolve(root, sourceDir, ref, mediaType, format string) (File, error) {
+func resolve(root, sourceDir, ref, mediaType, format string, visit func(string, os.FileInfo)) (File, error) {
 	rel := filepath.Join(sourceDir, filepath.FromSlash(ref))
 	if !filepath.IsLocal(rel) || !publicPath(rel) || strings.Contains(ref, "\\") {
 		return File{}, errors.New("path must name a public file inside the book; use an HTTPS URL for an external download")
@@ -319,6 +332,13 @@ func resolve(root, sourceDir, ref, mediaType, format string) (File, error) {
 		}
 		if !info.Mode().IsRegular() {
 			return File{}, errors.New("download target must be a regular file")
+		}
+		if visit != nil {
+			visit(filepath.Join(base, candidate), info)
+			if actual != candidate {
+				visit(p, info)
+			}
+			return File{}, nil
 		}
 		siteStatic := format == "site" && strings.HasPrefix(filepath.ToSlash(candidate), "static/")
 		if mediaType == "" && !siteStatic {

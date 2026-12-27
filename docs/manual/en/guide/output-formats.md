@@ -71,7 +71,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 The `_site` suffix only appears when `site` is requested alongside a file format, because then the two share one base name.
 
-The default site directory is `_book/`, which `mdpress serve` also uses. After a successful build, mdPress replaces the whole site directory to remove pages for renamed or deleted chapters. Keep your own files elsewhere. If mdPress cannot identify a dedicated site or finds other exports there, choose a new directory with `--output ./website`.
+The default site directory is `_book/`, which `mdpress serve` also uses. After a successful build, mdPress replaces a dedicated site directory to remove pages for renamed or deleted chapters. Keep source files and attachments elsewhere. If you built the site together with HTML or EPUB downloads, refreshing the preview keeps those files in each language. For a clean site to publish, choose a new directory with `--output ./website`.
 
 **Multi-language exception:** projects with a `LANGS.md` build one tree per language
 under the output root — `<output>/en/`, `<output>/zh/` — with a root

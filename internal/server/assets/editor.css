@@ -27,7 +27,6 @@ a.mdpress-editable-link { cursor: text; }
 }
 .mdpress-title-field { outline: none; border-radius: var(--corner-s); box-shadow: 0 0 0 2px var(--reader-soft), 0 0 0 3px var(--reader-line); caret-color: var(--reader-link); }
 .mdpress-title-field[contenteditable="false"] { box-shadow: none; opacity: .7; }
-.mdpress-title-status { margin: -.4rem 0 1rem; color: var(--reader-ink); font-size: var(--size-14); font-weight: 600; }
 .mdpress-source-toggle {
   display: inline-grid; place-items: center; flex: none;
   inline-size: 32px; block-size: 32px;
@@ -133,7 +132,7 @@ a.mdpress-editable-link { cursor: text; }
 /* Not part of the chapter's text, so not held to its width. */
 .content > :is(.mdpress-chapter-source, .mdpress-selection-backdrop):is(section, span) { max-width: none; }
 @media print {
-  .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-title-trigger, .mdpress-title-status, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
+  .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-title-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
 #mdpress-leaves.mdpress-selection-painted > .content { isolation: isolate; }

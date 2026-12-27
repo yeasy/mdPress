@@ -339,6 +339,49 @@ struct PagesPublishingWorkflows {
         model.result = result
         model.clear()
         precondition(model.result == nil && !model.canImport)
+        try await verifyPDFImport(engine: engine, scratch: scratch)
+    }
+
+    @MainActor
+    private static func verifyPDFImport(engine: URL, scratch: URL) async throws {
+        let source = scratch.appendingPathComponent("Order.pdf")
+        var box = CGRect(x: 0, y: 0, width: 400, height: 500)
+        guard let pdf = CGContext(source as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
+        pdf.beginPDFPage(nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+        for (index, text) in ["Batch reference: ALPHA-", "BETA-205", "Control: ALPHA-BETA-205"].enumerated() {
+            (text as NSString).draw(at: CGPoint(x: 30, y: 440 - index * 18), withAttributes: [.font: NSFont.systemFont(ofSize: 14)])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        pdf.endPDFPage()
+        pdf.closePDF()
+
+        let model = MarkdownImportView.Model(current: source)
+        let dest = scratch.appendingPathComponent("order-import")
+        model.start(to: dest, engine: engine) { _ in }
+        await model.task?.value
+        let files = try FileManager.default.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil)
+        guard let chapter = files.first(where: { $0.lastPathComponent.hasPrefix("01") && $0.pathExtension == "md" }) else {
+            preconditionFailure(model.issue ?? "Missing imported PDF chapter")
+        }
+        let body = try String(contentsOf: chapter, encoding: .utf8)
+        precondition(body.components(separatedBy: "ALPHA-BETA-205").count == 3, body)
+        let lines = ["An auto", "matic", "process"].enumerated().map { index, word in
+            PDFMarkdownImport.Line(text: word, page: 0, rect: CGRect(x: 30, y: index * 18, width: 200, height: 14),
+                                   size: 14, bold: false, monospaced: false, continuesWord: index == 1)
+        }
+        precondition(PDFMarkdownImport.markdown(lines: lines, body: 14) == "An automatic process")
+        precondition(PDFMarkdownImport.html(title: "Test", lines: lines, body: 14).contains("An automatic process"))
+        for (left, right, expected) in [
+            ("item-", "53", "item-53"), ("state-of-", "the-art", "state-of-the-art"),
+            ("v2\u{2010}", "beta", "v2\u{2010}beta"), ("A\u{2011}", "B", "A\u{2011}B"),
+            ("auto\u{00AD}", "matic", "automatic"), ("x -", "y", "x - y"),
+            ("normal", "words", "normal words"), ("中", "文", "中文")
+        ] {
+            let joined = PDFMarkdownImport.join(left, right)
+            precondition(joined == expected, "Expected \(expected), got \(joined)")
+        }
     }
 
     private static func verifyBuild(_ plan: Publishing.Plan, engine: URL, scratch: URL) throws {

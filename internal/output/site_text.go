@@ -1,10 +1,10 @@
 package output
 
 import (
-	"bytes"
 	stdhtml "html"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	dom "golang.org/x/net/html"
@@ -24,14 +24,31 @@ func searchText(body string, headings []searchEntry) string {
 	text.Grow(min(len(body), maxSearchTextLength))
 	var section *searchEntry
 	var runes, units int
+	var separator byte
 	tokens := dom.NewTokenizer(strings.NewReader(utils.StripNonTextElements(body)))
 	for {
-		switch tokens.Next() {
+		kind := tokens.Next()
+		switch kind {
 		case dom.ErrorToken:
 			return text.String()
-		case dom.StartTagToken:
+		case dom.StartTagToken, dom.SelfClosingTagToken, dom.EndTagToken:
 			tag, more := tokens.TagName()
-			if len(tag) != 2 || tag[0] != 'h' || tag[1] < '1' || tag[1] > '6' {
+			// As in textRuns, inline formatting adds no space. Keep a real
+			// block boundary distinct so a quoted phrase cannot span paragraphs.
+			switch string(tag) {
+			case "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font",
+				"i", "ins", "kbd", "label", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span",
+				"strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr":
+				continue
+			case "br":
+				if separator == 0 {
+					separator = ' '
+				}
+				continue
+			default:
+				separator = '\n'
+			}
+			if kind != dom.StartTagToken || len(tag) != 2 || tag[0] != 'h' || tag[1] < '1' || tag[1] > '6' {
 				continue
 			}
 			section = nil
@@ -44,26 +61,28 @@ func searchText(body string, headings []searchEntry) string {
 				more = next
 			}
 		case dom.TextToken:
-			for word := range bytes.FieldsSeq(tokens.Text()) {
-				if runes >= maxSearchTextLength-1 {
+			for _, r := range string(tokens.Text()) {
+				if unicode.IsSpace(r) {
+					if separator == 0 {
+						separator = ' '
+					}
+					continue
+				}
+				if runes == maxSearchTextLength || (separator != 0 && runes == maxSearchTextLength-1) {
 					return text.String()
 				}
-				if runes > 0 {
-					text.WriteByte(' ')
+				if runes > 0 && separator != 0 {
+					text.WriteByte(separator)
 					runes++
 					units++
 				}
+				separator = 0
 				if section != nil && section.End == 0 {
 					section.Start = units
 				}
-				for _, r := range string(word) {
-					text.WriteRune(r)
-					units += utf16.RuneLen(r)
-					runes++
-					if runes == maxSearchTextLength {
-						break
-					}
-				}
+				text.WriteRune(r)
+				units += utf16.RuneLen(r)
+				runes++
 				if section != nil {
 					section.End = units
 				}

@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-23
+> Updated: 2026-12-27
 > Maintainer: mdPress product team
 
 ---
@@ -115,6 +115,7 @@ v0.40.0  ███████████████████████�
 v0.41.0  █████████████████████████████████████████ released (2026-12-26)
 v0.41.1  █████████████████████████████████████████ released (2026-12-26)
 v0.41.2  █████████████████████████████████████████ released (2026-12-26)
+v0.41.3  █████████████████████████████████████████ released (2026-12-27)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1604,6 +1605,10 @@ Two pages stay where you turned to when you come back from another window, and a
 ## v0.41.2 — Edits on the page sooner
 
 A saved chapter is on the page in under half a second, in a book in several languages too, because only the pages that change are made again. Chinese text stands still as a page opens, and a phone without scripts reaches the contents and the other languages.
+
+## v0.41.3 — Keeping edits and downloads safe
+
+The preview keeps your draft if someone else changes a chapter title or deletes a passage. Building a site protects linked attachments, and refreshing a multilingual preview keeps the downloads for each language. Search finds phrases across emphasis and notes. PDF import on Mac preserves identifiers split at a hyphen.
 
 ## v1.0.0 - Stable Release
 

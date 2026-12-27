@@ -48,6 +48,7 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 					}
 					var err error
 					own := shared
+					own.siteRoot = outputDir
 					own.pages = shared.Memory.pagesOf(i18n.RootDir)
 					if root, err = buildSiteForServe(ctx, cfg, own, siteDir, logger, editable); err != nil {
 						return err
@@ -156,6 +157,12 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	book, err := assembleBookWith(ctx, orchestrator, Resources{ReaderEditRanges: editable})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to process chapters: %w", err)
+	}
+	if err := checkDownloadSources(cfg, shared.publishedDir(outputDir), book); err != nil {
+		return PreviewBuild{}, err
+	}
+	if err := checkSiteExportPaths(outputDir, cfg, nil); err != nil {
+		return PreviewBuild{}, err
 	}
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()

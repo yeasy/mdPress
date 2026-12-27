@@ -791,10 +791,11 @@
 
   function doSearch() {
     searchFrame = null;
-    var query = searchInput.value.trim();
+    var query = searchInput.value.trim().replace(/\s+/g, ' ');
     searchResultsList.innerHTML = '';
     if (!query) { searchCountLabel.textContent = ''; return; }
 
+    var firstWord = new RegExp(escapeRe(query.split(' ', 1)[0]), 'i');
     var re = new RegExp(escapeRe(query), 'gi');
     var results = [];
 
@@ -803,10 +804,9 @@
       var content = chapter.querySelector('.chapter-content');
       if (!content) return;
 
-      // Reject whole chapters in the browser before walking individual
-      // nodes. The node pass still decides exact excerpts and heading IDs.
-      re.lastIndex = 0;
-      if (!re.test(content.textContent)) return;
+      // Raw text can contain a newline or a <br> between the words.
+      // Check the first word cheaply, then the phrase in the normalized runs.
+      if (!firstWord.test(content.textContent)) return;
       re.lastIndex = 0;
       var runs = mdpress.textRuns(content);
 

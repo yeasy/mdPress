@@ -53,6 +53,26 @@ func TestExtractHyphenatedIdentifier(t *testing.T) {
 	}
 }
 
+func TestWrapWithinParagraph(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"Order ALPHA-\nBETA-205", "Order ALPHA-BETA-205"},
+		{"item-\n53", "item-53"},
+		{"state-of-\nthe-art", "state-of-the-art"},
+		{"v2\u2010\nbeta", "v2\u2010beta"},
+		{"A\u2011\nB", "A\u2011B"},
+		{"auto\u00ad\nmatic", "automatic"},
+		{"x -\ny", "x - y"},
+		{"normal\nwords", "normal words"},
+		{"中\n文", "中文"},
+		{"ALPHA-\n\nBETA", "ALPHA-\n\nBETA"},
+	} {
+		page := layout(tc.raw, nil, "")
+		if page.Text != tc.want || page.Markdown != tc.want {
+			t.Errorf("layout(%q) = %q, Markdown %q, want %q", tc.raw, page.Text, page.Markdown, tc.want)
+		}
+	}
+}
+
 func TestConcurrentDocuments(t *testing.T) {
 	var group sync.WaitGroup
 	for i := range 4 {

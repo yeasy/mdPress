@@ -21,20 +21,20 @@ func TestServeChapterTitleBrowser(t *testing.T) {
 	browser := newServeBrowser(t)
 	restoreGlobalFlags(t)
 	quiet = true
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "spec"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	const summary = "# Summary\n\n* [Introduction](README.md)\n* [2.1 Product decisions](spec/decisions.md)\n"
 	const chapter = "## 2.1 Product decisions\n\nWhy the code is the way it is.\n"
-	writeTestFile(t, filepath.Join(root, "SUMMARY.md"), summary)
-	writeTestFile(t, filepath.Join(root, "README.md"), "# Introduction\n\nWelcome.\n")
-	writeTestFile(t, filepath.Join(root, "spec", "decisions.md"), chapter)
-	address := startBrowserPreview(t, root, true)
 
 	const title = `#main-content > [data-reader-chapter] ~ h1`
-	open := func(t *testing.T, ctx context.Context) {
+	open := func(t *testing.T, ctx context.Context) string {
 		t.Helper()
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, "spec"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(root, "SUMMARY.md"), summary)
+		writeTestFile(t, filepath.Join(root, "README.md"), "# Introduction\n\nWelcome.\n")
+		writeTestFile(t, filepath.Join(root, "spec", "decisions.md"), chapter)
+		address := startBrowserPreview(t, root, true)
 		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(1280, 800),
 			chromedp.Navigate(address+"/spec/decisions.html"),
@@ -43,6 +43,7 @@ func TestServeChapterTitleBrowser(t *testing.T) {
 		); err != nil {
 			t.Fatalf("open the chapter: %v", err)
 		}
+		return root
 	}
 	clickTitle := func(t *testing.T, ctx context.Context) {
 		t.Helper()
@@ -71,7 +72,7 @@ func TestServeChapterTitleBrowser(t *testing.T) {
 	t.Run("Escape keeps the title", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
 		defer cancel()
-		open(t, ctx)
+		root := open(t, ctx)
 		clickTitle(t, ctx)
 		if err := chromedp.Do(ctx,
 			browsertest.Keys("Draft"),
@@ -86,10 +87,38 @@ func TestServeChapterTitleBrowser(t *testing.T) {
 		}
 	})
 
+	t.Run("a concurrent rename keeps the draft", func(t *testing.T) {
+		ctx, cancel := chromedp.NewContext(browser)
+		defer cancel()
+		root := open(t, ctx)
+		clickTitle(t, ctx)
+		if err := chromedp.Do(ctx, browsertest.Keys("Unpublished"),
+			chromedp.Evaluate[chromedp.Void](`document.addEventListener('editor-preview-reload', () => { window.titleReload = true; })`)); err != nil {
+			t.Fatal(err)
+		}
+		const other = "An external title"
+		fromDisk := strings.Replace(summary, "2.1 Product decisions", other, 1)
+		writeTestFile(t, filepath.Join(root, "SUMMARY.md"), fromDisk)
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`window.titleReload || document.querySelector('`+title+`').textContent.includes('An external title')`,
+			chromedp.WithPollingTimeout(10*time.Second)), browsertest.Keys(kb.Enter),
+			chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-unsaved textarea')?.value === 'Unpublished' &&
+				document.querySelector('.mdpress-unsaved').textContent.includes('changed on disk') &&
+				document.querySelector('`+title+`').textContent.includes('An external title')`, chromedp.WithPollingTimeout(8*time.Second)),
+		); err != nil {
+			t.Fatalf("a conflict should show the current title and a copyable draft: %v", err)
+		}
+		if got := readProjectFile(t, root, "SUMMARY.md"); got != fromDisk {
+			t.Fatalf("overwrote the external title: %q", got)
+		}
+		if got := readProjectFile(t, root, "spec/decisions.md"); got != chapter {
+			t.Fatalf("changed the chapter on conflict: %q", got)
+		}
+	})
+
 	t.Run("compose a new title and press Return", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
 		defer cancel()
-		open(t, ctx)
+		root := open(t, ctx)
 		clickTitle(t, ctx)
 		if err := chromedp.Do(ctx,
 			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {

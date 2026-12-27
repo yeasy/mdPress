@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -81,6 +85,10 @@ func TestServeRefreshesDuringEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved(strings.NewReplacer("ZYXMiddle", "ZYMiddle", "After-new-word", "After-newer-word").Replace(final))
+	if err := chromedp.Do(ctx, browsertest.Keys("z", modifier, chromedp.ModifierShift)); err != nil {
+		t.Fatal(err)
+	}
+	saved(strings.Replace(final, "After-new-word", "After-newer-word", 1))
 	keys(kb.Escape)
 	waitFor(t, ctx, "end the edit", passageClosed)
 }
@@ -207,4 +215,131 @@ func TestServeKeepsInputMethodOn(t *testing.T) {
 	keys("Fourth")
 	saved(strings.Replace(page4, "Third", "Fourth", 1))
 	kept("type over a selection")
+}
+
+// A new revision can have exactly one match because the passage being edited
+// was deleted. Neither its next keystroke nor its undo history belongs there.
+func TestServeDoesNotMoveAnEditAcrossPassages(t *testing.T) {
+	browser := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	modifier := chromedp.ModifierCtrl
+	if runtime.GOOS == "darwin" {
+		modifier = chromedp.ModifierMeta
+	}
+	for _, tc := range []struct {
+		name, word, before, after, draft string
+	}{
+		{"undo", "Refused.", "Refused.\n\nPending.", "Pending.", "Refused."},
+		{"undo after formatting change", "Refused.", "Summer:\n\nRefused.\n\nWinter:\n\n**Pending.**", "Winter:\n\nPending.", "Refused."},
+		{"same length after formatting change", "Refused.", "Refused.\n\n**Pending.**", "Pending.\n\nNew paragraph.", "Refused."},
+		{"same subheading under a new parent", "Pending.", "## Summer\n\n### Notes\n\nPending.", "## Winter\n\n### Notes\n\nPending.", "Pending.X"},
+		{"another passage moved up", "Pending.", "Summer:\n\nPending.\n\nWinter:\n\nLater.", "Winter:\n\nPending.", "Pending.X"},
+		{"undo after a label moved up", "Refused.", "Summer:\n\nRefused.\n\nWinter:\n\nAwaiting signoff.", "Winter:\n\nPending.\n\nSpring:\n\nNew.", "Refused."},
+		{"redo after a label moved down", "Pending.", "Winter:\n\nPending.\n\nSpring:\n\nNew.", "Summer:\n\nPending.\n\nWinter:\n\nAwaiting signoff.", "Refused."},
+		{"label moved during first read", "Pending.", "Summer:\n\nPending.\n\nWinter:\n\nAwaiting signoff.", "Winter:\n\nPending.\n\nSpring:\n\nNew.", "Draft"},
+		{"compose", "Summer", "Summer pending.\n\npending.", "pending.", "Summer pending.夏"},
+		{"new duplicate", "Pending.", "Lead.\n\nPending.\n\nLater.", "Lead.\n\nPending.\n\nPending.", "Pending.X"},
+		{"another section", "Pending.", "## Summer\n\nPending.\n\n## Winter\n\nLater.", "## Winter\n\nPending.", "Pending.X"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := chromedp.NewContext(browser)
+			defer cancel()
+			root := t.TempDir()
+			original := "# Alpha\n\n" + tc.before + "\n\nLast.\n"
+			external := "# Alpha\n\n" + tc.after + "\n\nRevised-last.\n"
+			writeTestFile(t, filepath.Join(root, "SUMMARY.md"), "# Summary\n\n* [Alpha](a.md)\n")
+			writeTestFile(t, filepath.Join(root, "a.md"), original)
+			url := startBrowserPreview(t, root, true)
+			if err := chromedp.Do(ctx, chromedp.EmulateViewport(1200, 900), chromedp.Navigate(url+"/a.html"),
+				chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`, chromedp.WithPollingTimeout(8*time.Second)),
+				chromedp.Evaluate[chromedp.Void](chapterSetup)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "label moved during first read" {
+				eval[chromedp.Void](t, ctx, `(() => {
+					const fetch = window.fetch;
+					window.fetch = async (...args) => {
+						if (new URL(args[0], location.href).searchParams.has('block')) {
+							window.fetch = fetch;
+							await new Promise(resolve => { window.resumeRead = resolve; });
+						}
+						return fetch(...args);
+					};
+				})()`)
+				clickWord(t, ctx, tc.word)
+				waitFor(t, ctx, "hold the first read", "typeof window.resumeRead === 'function'")
+				if err := chromedp.Do(ctx, browsertest.Keys(tc.draft)); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, filepath.Join(root, "a.md"), external)
+				eval[chromedp.Void](t, ctx, "window.resumeRead()")
+				waitFor(t, ctx, "keep early input as a draft", `document.querySelector('.mdpress-unsaved textarea')?.value === 'Draft'`)
+				if got := fileText(t, root, "a.md"); got != external {
+					t.Fatalf("applied early input to another passage: %q", got)
+				}
+				return
+			}
+			clickWord(t, ctx, tc.word)
+			waitFor(t, ctx, "open the passage", passageOpen)
+			if err := chromedp.Do(ctx, browsertest.Keys(kb.End)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.word == "Refused." {
+				if err := chromedp.Do(ctx, browsertest.Keys("a", modifier), browsertest.Keys("Pending."),
+					pollSavedMarkdown("a.html", strings.Replace(original, "Refused.", "Pending.", 1), true, 8*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.name == "redo after a label moved down" {
+				if err := chromedp.Do(ctx, browsertest.Keys("a", modifier), browsertest.Keys("Refused."),
+					browsertest.Keys("z", modifier),
+					chromedp.Poll[chromedp.Void](`document.activeElement.textContent === 'Pending.'`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Wait for the actual attempt to match this revision, not a timer
+			// or a notification from the previous save.
+			eval[chromedp.Void](t, ctx, `(() => {
+				const reload = window.__mdpressLiveReload;
+				window.__mdpressLiveReload = async around => {
+					let external = false;
+					if (around) {
+						const find = around.find;
+						around.find = (before, after) => { external = after.includes('Revised-last.'); return find(before, after); };
+					}
+					const done = await reload(around);
+					if (external) window.checkedExternal = true;
+					return done;
+				};
+			})()`)
+			writeTestFile(t, filepath.Join(root, "a.md"), external)
+			waitFor(t, ctx, "check the rebuilt passage", "window.checkedExternal === true")
+			action := browsertest.Keys("X")
+			switch {
+			case tc.word == "Refused.":
+				action = browsertest.Keys("z", modifier)
+			case tc.name == "redo after a label moved down":
+				action = browsertest.Keys("z", modifier, chromedp.ModifierShift)
+			case tc.name == "compose":
+				action = chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+					if _, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
+						Text: "xia", SelectionStart: 3, SelectionEnd: 3,
+					}); err != nil {
+						return err
+					}
+					_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "夏"})
+					return err
+				})
+			}
+			if err := chromedp.Do(ctx, action); err != nil {
+				t.Fatal(err)
+			}
+			const conflict = `document.querySelector('.mdpress-inline-status.is-error')?.textContent.includes('changed on disk')`
+			waitFor(t, ctx, "show the conflict and preserve the draft", fmt.Sprintf(`%s && document.activeElement.textContent === %q &&
+				Object.keys(sessionStorage).some(key => key.startsWith('mdpress:edit-recovery:') && JSON.parse(sessionStorage[key]).text === %q)`, conflict, tc.draft, tc.draft))
+			if got := fileText(t, root, "a.md"); got != external {
+				t.Fatalf("changed another passage: %q", got)
+			}
+		})
+	}
 }

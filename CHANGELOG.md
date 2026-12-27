@@ -6,8 +6,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.3] - 2026-12-27
+
 ### Fixed
 
+- If another editor deletes a passage, typing or undoing in the preview can no longer change a different passage with the same words. When the original is uncertain, the preview keeps the draft for you to copy.
+- A chapter title you were typing stays available to copy if someone else renames the chapter before you save.
+- A site build stops before overwriting or moving an original attachment linked from the book, even when a file in `static/` has the same name.
+- Refreshing a multilingual preview keeps the separate HTML and EPUB downloads in each language directory.
+- Importing a PDF on Mac keeps a batch number such as `ALPHA-BETA-205` intact when a line ends at the hyphen.
+- Search takes you to the matching words and highlights them even if you added a note to part of the phrase or the author emphasized a word. A change of formatting no longer inserts a space into an exact Chinese phrase.
 - A click in the margins, below the text or in the header ends an edit in the preview, as a click between passages does. The edit stayed open there, so a new callout kept its Markdown and the pages their old layout until something else ended it, and then all of it changed at once.
 - The preview refreshes in a pause of an edit instead of waiting for its end. A paragraph that becomes a callout, a quote or a list looks like one after about a second, and text changed in another program shows up around the open passage. The caret stays where it is.
 - An input method such as Pinyin no longer misses the first key after a passage opens, a selection is typed over or the page refreshes. The focus left the text for a moment there, so the first letter could be typed as it is.
@@ -2624,7 +2634,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.3...HEAD
+[0.41.3]: https://github.com/yeasy/mdpress/compare/v0.41.2...v0.41.3
 [0.41.2]: https://github.com/yeasy/mdpress/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/yeasy/mdpress/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/yeasy/mdpress/compare/v0.40.0...v0.41.0

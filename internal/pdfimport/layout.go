@@ -94,7 +94,8 @@ func formatLines(lines []line, body float64) Page {
 			if paragraph.Len() > 0 && needSpace(prev.text, l.text) {
 				paragraph.WriteByte(' ')
 			}
-			paragraph.WriteString(l.text)
+			// A soft hyphen is a discretionary break, not part of the word.
+			paragraph.WriteString(strings.TrimSuffix(l.text, "\u00ad"))
 		}
 		prev = l
 	}
@@ -103,9 +104,20 @@ func formatLines(lines []line, body float64) Page {
 }
 
 func needSpace(left, right string) bool {
-	a, _ := utf8.DecodeLastRuneInString(left)
+	a, n := utf8.DecodeLastRuneInString(left)
 	b, _ := utf8.DecodeRuneInString(right)
-	return a != '-' && !cjk(a) && !cjk(b)
+	switch a {
+	case '\u00ad':
+		return false
+	case '-', '\u2010', '\u2011':
+		// Keep a printed hyphen attached to the next part of a token.
+		// A standalone dash (as in "x - y") still takes a space.
+		prev, size := utf8.DecodeLastRuneInString(left[:len(left)-n])
+		if size > 0 && !unicode.IsSpace(prev) {
+			return false
+		}
+	}
+	return !cjk(a) && !cjk(b)
 }
 
 func cjk(r rune) bool {

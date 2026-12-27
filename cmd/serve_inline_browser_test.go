@@ -592,8 +592,12 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		})
 	}
 
-	keepEarlyInput := func(t *testing.T, replace bool) {
-		writeTestFile(t, source, original)
+	keepEarlyInput := func(t *testing.T, replace, repeated bool) {
+		chapter := original
+		if repeated {
+			chapter = strings.Replace(chapter, before, before+"\n\n"+before, 1)
+		}
+		writeTestFile(t, source, chapter)
 		ctx, cancel := context.WithTimeout(browser, 20*time.Second)
 		defer cancel()
 		if err := openChapter(ctx, startBrowserPreview(t, root, true), false); err != nil {
@@ -615,7 +619,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		external := strings.Replace(original, before, "Replaced externally.", 1)
+		external := strings.Replace(chapter, before, "Replaced externally.", 1)
 		writeTestFile(t, source, external)
 		const draft = `document.querySelector('.mdpress-unsaved textarea')?.value === 'draft'`
 		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.resumeRead()`),
@@ -625,8 +629,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 		waitForSource(t, ctx, external)
 	}
-	t.Run("keep early input when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, false) })
-	t.Run("keep replacement text when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, true) })
+	t.Run("keep early input when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, false, false) })
+	t.Run("keep replacement text when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, true, false) })
+	t.Run("keep early input off a surviving copy of the target", func(t *testing.T) { keepEarlyInput(t, false, true) })
 
 	// A generated section number is shown before the heading and is not in
 	// the Markdown: the caret lands where the reader clicked in the written

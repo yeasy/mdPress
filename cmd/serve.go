@@ -260,6 +260,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			}
 			return staging.Install(outputDir, logger)
 		}); err != nil {
+			if keepOthers {
+				return err
+			}
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Site swap failed, rebuilding in place", slog.Any("error", err))
 			if built, err = build.BuildPreview(ctx, newCfg, previewResources, outputDir, logger, srv.Editor != nil); err != nil {

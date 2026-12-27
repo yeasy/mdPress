@@ -178,6 +178,7 @@ type sourceResponse struct {
 	Block           string  `json:"block,omitempty"`
 	PreviewRevision string  `json:"previewRevision,omitempty"`
 	PreviewDelta    int     `json:"previewDelta,omitempty"`
+	Unique          bool    `json:"unique,omitempty"`
 	Anchor          string  `json:"anchor,omitempty"`
 	Caret           *int    `json:"caret,omitempty"`
 	Project         string  `json:"project,omitempty"`
@@ -414,6 +415,9 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if block != "" {
+			v.Unique = uniqueEditorBlock(editorPreviewSource(src), src[start:end])
+		}
 		reply(http.StatusOK, v)
 		return
 	}
@@ -434,7 +438,9 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	if patch.text == string(src[patch.start:patch.end]) {
 		saved := sourceResponse{Revision: digest, Block: block}
 		if block != "" {
-			saved.PreviewRevision = revision(editorPreviewSource(src))
+			preview := editorPreviewSource(src)
+			saved.PreviewRevision = revision(preview)
+			saved.Unique = uniqueEditorBlock(preview, src[start:end])
 		}
 		reply(http.StatusOK, saved)
 		return
@@ -478,7 +484,9 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if block != "" {
 		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, patch.start, len(patch.text))
-		saved.PreviewRevision = revision(editorPreviewSource(updated.Bytes()))
+		preview := editorPreviewSource(updated.Bytes())
+		saved.PreviewRevision = revision(preview)
+		saved.Unique = uniqueEditorBlock(preview, []byte(patch.text))
 		saved.PreviewDelta = editorUTF16Length(editorNormalizeLineEndings([]byte(patch.text))) -
 			editorUTF16Length(editorNormalizeLineEndings(src[patch.start:patch.end]))
 	}
@@ -498,6 +506,12 @@ const editorBOM = "\xef\xbb\xbf"
 
 func editorPreviewSource(src []byte) []byte {
 	return editorNormalizeLineEndings(bytes.TrimPrefix(src, []byte(editorBOM)))
+}
+
+// A repeated passage cannot be identified by its text after an external
+// change. Check the saved Markdown, including passages the page does not show.
+func uniqueEditorBlock(preview, text []byte) bool {
+	return len(text) != 0 && bytes.Count(preview, editorNormalizeLineEndings(text)) == 1
 }
 
 func editorNormalizeLineEndings(src []byte) []byte {

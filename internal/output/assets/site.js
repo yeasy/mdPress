@@ -2785,6 +2785,18 @@
       showSearchMatch((Math.max(searchMatch, step > 0 ? -1 : 0) + step + searchMatches.length) % searchMatches.length, true);
       return true;
     };
+    // Lowercasing can expand a letter (İ becomes i and a combining dot).
+    // Only then map the first and last UTF-16 units back to the original.
+    function searchOffsets(text, lower) {
+      if (text.length === lower.length) return null;
+      var offsets = [], start = 0;
+      for (var letter of text) {
+        var length = letter.toLowerCase().length;
+        for (var i = 0; i < length; i++) offsets.push(start + Math.min(i, letter.length - 1));
+        start += letter.length;
+      }
+      return offsets;
+    }
     function markSearchMatches(query, content, target) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
@@ -2793,11 +2805,10 @@
       var terms = parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
       if (terms.length > 1) terms.unshift(terms.join(' '));
       var ranges = [], limit = 400, foundAtTarget = false;
-      var runs = mdpress.textRuns(content, { acceptNode: function(node) {
-        var parent = node.parentElement;
-        return !parent || parent.closest('script,style,textarea,button,.mdpress-inline-edit,.page-nav,.build-meta,.reader-preview-toggle,svg')
+      var runs = mdpress.textRuns(content, function(node) {
+        return node.parentElement.closest('.mdpress-inline-edit,.page-nav,.build-meta')
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-      } });
+      });
       // Start at the selected heading so earlier matches cannot exhaust
       // the limit. Wrap once to fill any remaining slots in n/N order.
       var start = 0;
@@ -2805,9 +2816,11 @@
           (target.compareDocumentPosition(runs[start].nodes[0].node) & Node.DOCUMENT_POSITION_PRECEDING)) start++;
       for (var offset = 0; offset < runs.length && ranges.length < limit; offset++) {
         var r = (start + offset) % runs.length, text = runs[r].text.toLowerCase();
+        var positions = searchOffsets(runs[r].text, text);
         for (var i = 0; i < terms.length; i++) {
           for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < limit; at = text.indexOf(terms[i], at + terms[i].length)) {
-            ranges.push(mdpress.runRange(runs[r], at, at + terms[i].length));
+            var end = at + terms[i].length;
+            ranges.push(mdpress.runRange(runs[r], positions ? positions[at] : at, positions ? positions[end - 1] + 1 : end));
             if (r >= start) foundAtTarget = true;
           }
           if (i === 0 && ranges.length && terms.length > 1 && text.indexOf(terms[0]) >= 0) break; // the whole phrase covers its words
@@ -3020,7 +3033,7 @@
       var re = /"([^"]*)"|(\S+)/g;
       var m;
       while ((m = re.exec(raw)) !== null) {
-        var t = (m[1] !== undefined ? m[1] : m[2]).replace(/"/g, '').trim();
+        var t = (m[1] !== undefined ? m[1] : m[2]).replace(/"/g, '').trim().replace(/\s+/g, ' ');
         if (t) terms.push({ text: t, split: m[1] === undefined && cjkChar.test(t) && !/[a-z0-9]/.test(t) });
       }
       return terms;
@@ -3056,6 +3069,11 @@
         }
       }
       if (idx < 0) return '';
+      var positions = searchOffsets(text, lower);
+      if (positions) {
+        needle = text.slice(positions[idx], positions[idx + needle.length - 1] + 1);
+        idx = positions[idx];
+      }
       var start = Math.max(0, idx - 40);
       var end = Math.min(text.length, idx + needle.length + 80);
       var snippet = (start > 0 ? '\u2026' : '') + text.slice(start, end) + (end < text.length ? '\u2026' : '');
@@ -3184,7 +3202,7 @@
             html += '</div>';
           }
           if (hit.p && hit.p !== hit.t) html += '<div class="search-result-path">' + escapeHTML(hit.p) + '</div>';
-          var text = hit.x.startsWith(hit.t + ' ') ? hit.x.slice(hit.t.length + 1) : hit.x;
+          var text = hit.x.startsWith(hit.t + '\n') || hit.x.startsWith(hit.t + ' ') ? hit.x.slice(hit.t.length + 1) : hit.x;
           var snippet = buildSnippet(text, query, terms);
           if (snippet) html += '<div class="search-result-snippet">' + snippet + '</div>';
           html += '</a>';

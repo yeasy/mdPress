@@ -291,3 +291,139 @@ func TestDesktopSearchToolbarTogglesSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A note splits a passage into separate text nodes. The query that found
+// the passage before the note was saved must still land on those words.
+func TestSiteSearchAcrossMarksAndFormatting(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "首页", Filename: "intro.html", Content: "<p>首页。</p>"})
+	gen.AddChapter(SiteChapter{Title: "正文", Filename: "guide.html",
+		Content: `<h2 id="guide">使用说明</h2>` + strings.Repeat("<p>正文。</p>", 85) +
+			`<p id="note">建立数据库索引。</p><p>检索<a href="#guide">技术</a><strong>原<em>理</em></strong>。</p>` +
+			"<p>Use <strong>command</strong>\n  <code>line</code> here.</p>" +
+			`<p>boundary</p> <p>test</p>` + strings.Repeat("<p>附录。</p>", 35) +
+			`<p id="hard">command<br>line</p>` + "<p id=\"soft\">command\n  line</p>",
+		Headings: []SiteNavHeading{{Title: "使用说明", ID: "guide"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	// Select the first three characters of the search phrase and save a note.
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/guide.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const p = document.getElementById('note');
+			p.scrollIntoView({block:'center', behavior:'instant'});
+			const r = document.createRange();
+			r.setStart(p.firstChild, 2); r.setEnd(p.firstChild, 5);
+			getSelection().removeAllRanges(); getSelection().addRange(r);
+		})()`),
+		chromedp.Click(chromedp.CSS(".reader-selection-tools [data-action=note]")),
+		waitUntil(`document.activeElement.matches('.reader-note-input')`),
+		browsertest.Keys("说明"),
+		chromedp.Click(chromedp.CSS(".reader-note-bubble .reader-primary")),
+		waitUntil(`document.querySelector('#note mark.note-end')?.textContent === '数据库'`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const runs = mdpress.textRuns(document.getElementById('note'), {
+				acceptNode: n => n.parentElement.closest('mark') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+			});
+			if (runs.map(r => r.text).join('|') !== '建立|索引。') throw Error('ignored the text filter');
+		})()`),
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages','2')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []int64{390, 1500} {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 850)); err != nil {
+			t.Fatal(err)
+		}
+		for _, term := range []string{"数据库索引", "技术原理", "command line"} {
+			hits := runSearch(t, ctx, srv.URL+"/intro.html", "“"+term+"”").Hits
+			if len(hits) != 1 || !strings.HasSuffix(hits[0].Href, "#guide") || !strings.Contains(hits[0].Snippet, "<mark>"+term+"</mark>") {
+				t.Errorf("width %d search %q: %v", width, term, hits)
+				continue
+			}
+			var got struct {
+				Text, Note     string
+				Visible, Pages bool
+			}
+			if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")),
+				waitUntil(`location.hash === '#guide' && !!document.querySelector('.search-jump-notice')`),
+				evalInto(`(() => {
+					const range = [...(CSS.highlights.get('mdpress-search-current') || [])][0];
+					const box = range?.getBoundingClientRect();
+					const view = mdpress.pages.active ? document.querySelector('#mdpress-leaves').getBoundingClientRect() : {left:0, right:innerWidth};
+					return {text:range?.toString().replace(/\s+/g,' '), note:document.querySelector('#note mark.note-end')?.textContent,
+						pages:mdpress.pages.active, visible:!!box && box.left >= view.left-1 && box.right <= view.right+1 &&
+							box.top >= document.querySelector('.page-header').getBoundingClientRect().bottom-1 && box.bottom <= innerHeight};
+				})()`, &got)); err != nil {
+				t.Fatal(err)
+			}
+			if got.Text != term || got.Note != "数据库" || !got.Visible || got.Pages != (width == 1500) {
+				t.Errorf("width %d search %q landed on %+v", width, term, got)
+			}
+			if term == "command line" {
+				// The same phrase across a forced break and a soft newline.
+				for _, id := range []string{"hard", "soft"} {
+					if err := chromedp.Do(ctx, browsertest.Keys("n"), waitUntil(`(() => {
+						const r = [...CSS.highlights.get('mdpress-search-current')][0];
+						if (CSS.highlights.get('mdpress-search').size !== 3 ||
+							!document.getElementById('`+id+`').contains(r.commonAncestorContainer)) return false;
+						const box = r.getBoundingClientRect();
+						return box.top > 0 && box.bottom <= innerHeight && box.left > 0 && box.right <= innerWidth;
+					})()`)); err != nil {
+						t.Fatalf("width %d: next match at %s break: %v", width, id, err)
+					}
+				}
+			}
+		}
+	}
+	if hits := runSearch(t, ctx, srv.URL+"/intro.html", `"boundary test"`).Hits; len(hits) != 0 {
+		t.Errorf("quoted phrase crossed a paragraph break: %v", hits)
+	}
+}
+
+// Lowercasing İ adds a combining dot. Offsets into that longer string
+// cannot be used to slice excerpts or select text on the original page.
+func TestSiteSearchKeepsUnicodeOffsets(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "Home", Filename: "intro.html", Content: "<p>Welcome.</p>"})
+	gen.AddChapter(SiteChapter{Title: "İstanbul: chapter title", Filename: "guide.html",
+		Content: `<h1>İstanbul: chapter title</h1><h2 id="part">İstanbul: section title</h2>` +
+			`<p>İstanbul: open the <strong>command</strong> line</p><p>İstanbul: use the <em>software</em> version now.</p>` +
+			"<p>" + strings.Repeat("İ", 48) + ` 🚀 <b>İzmir</b> guide.</p>`,
+		Headings: []SiteNavHeading{{Title: "İstanbul: section title", ID: "part"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for i, term := range []string{"chapter title", "section title", "command line", "software version", "İzmir guide"} {
+		hits := runSearch(t, ctx, srv.URL+"/intro.html", `"`+term+`"`).Hits
+		if len(hits) != 1 || (i > 0 && !strings.HasSuffix(hits[0].Href, "#part")) {
+			t.Errorf("search %q: %v", term, hits)
+			continue
+		}
+		if i >= 2 && !strings.Contains(hits[0].Snippet, "<mark>"+term+"</mark>") {
+			t.Errorf("missing %q in excerpt %q", term, hits[0].Snippet)
+		}
+		var got string
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".search-result")),
+			waitUntil(`location.pathname === '/guide.html' && !!document.getElementById('part')`),
+			evalInto(`[...(CSS.highlights.get('mdpress-search-current') || [])][0]?.toString() || ''`, &got)); err != nil {
+			t.Fatal(err)
+		}
+		if got != term {
+			t.Errorf("search %q highlighted %q", term, got)
+		}
+	}
+}

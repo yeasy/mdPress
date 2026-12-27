@@ -672,30 +672,53 @@
     return true;
   }
 
-  // textRuns joins the text nodes that only a phrase break keeps apart, so a
-  // search can match words across them. accept is a TreeWalker filter.
+  // Match searchText in the site index. A note, an author's emphasis and a
+  // word break leave the text intact. Each block starts a separate run.
+  var inlineText = /^(a|abbr|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|ins|kbd|label|mark|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr)$/;
   function textRuns(root, accept) {
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, accept || null);
-    var runs = [], run = null;
-    while (walker.nextNode()) {
-      var node = walker.currentNode, before = node.previousSibling;
-      while (before && before.nodeType === 1 && before.matches('.phrase-break')) before = before.previousSibling;
-      if (run && before === run.nodes[run.nodes.length - 1].node) {
-        run.nodes.push({ node: node, start: run.text.length });
-        run.text += node.data;
-      } else runs.push(run = { text: node.data, nodes: [{ node: node, start: 0 }] });
+    var filter = typeof accept === 'function' ? accept : accept?.acceptNode.bind(accept);
+    var runs = [], run = null, space = false;
+    function walk(parent) {
+      for (var node = parent.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 3 && node.length) {
+          if (filter && filter(node) !== NodeFilter.FILTER_ACCEPT) { run = null; continue; }
+          // Keep both offsets: a line break and its indentation occupy
+          // just one space in the index. Ordinary spaces need no adjustment.
+          for (var part of node.data.matchAll(/\S+(?: \S+)*/g)) {
+            if (!run) runs.push(run = { text: '', nodes: [] });
+            else if (space || part.index) run.text += ' ';
+            run.nodes.push({ node: node, start: run.text.length, offset: part.index });
+            run.text += part[0];
+          }
+          space = /\s$/.test(node.data);
+        } else if (node.nodeType === 1) {
+          if (node.matches('.header-anchor,.reader-preview-toggle,.phrase-break')) continue;
+          if (node.localName === 'br') { space = true; continue; }
+          var block = !inlineText.test(node.localName);
+          if (block) run = null;
+          if (!node.matches('script,style,template,textarea,button,svg')) walk(node);
+          if (block) run = null;
+        }
+      }
     }
+    walk(root);
     return runs;
   }
 
-  // runRange returns the Range from offset start to end of a text run.
+  // Locate the first and last matched characters in the original nodes.
   function runRange(run, start, end) {
+    function pieceAt(at) {
+      var low = 0, high = run.nodes.length;
+      while (low + 1 < high) {
+        var middle = (low + high) >> 1;
+        if (run.nodes[middle].start > at) high = middle; else low = middle;
+      }
+      return run.nodes[low];
+    }
+    var first = pieceAt(start), last = pieceAt(end - 1);
     var range = document.createRange();
-    run.nodes.forEach(function(piece) {
-      var length = piece.node.length;
-      if (start >= piece.start && start < piece.start + length) range.setStart(piece.node, start - piece.start);
-      if (end > piece.start && end <= piece.start + length) range.setEnd(piece.node, end - piece.start);
-    });
+    range.setStart(first.node, first.offset + start - first.start);
+    range.setEnd(last.node, last.offset + end - last.start);
     return range;
   }
 

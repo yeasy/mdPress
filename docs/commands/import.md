@@ -49,7 +49,7 @@ mdPress reads the PDF text layer locally. Each readable page becomes one Markdow
 
 For scans, install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data you need. mdPress automatically tries OCR on pages without text when `tesseract` is on your PATH. Set `MDPRESS_OCR_LANG` to choose the language, for example `eng` for English or `chi_sim` for Simplified Chinese. The default is `eng+chi_sim`.
 
-Check the text and reading order against the original, especially for columns, tables, and formulas. Embedded images are not copied. Use an unlocked PDF of up to 128 MiB and 2,000 pages. If no page yields text, the import stops without creating a book.
+Check the text and reading order against the original, especially for columns, tables, and formulas. If the PDF reader cannot distinguish a discretionary hyphen at a line break from one in a part number, mdPress keeps the hyphen. Check words split across lines. Embedded images are not copied. Use an unlocked PDF of up to 128 MiB and 2,000 pages. If no page yields text, the import stops without creating a book.
 
 ## What you get
 

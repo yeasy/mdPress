@@ -121,7 +121,7 @@ func TestStandaloneNavigationScrollsReadingPane(t *testing.T) {
 	filler := strings.Repeat("<p>Reading pane content.</p>", 45)
 	document, err := renderer.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
 		{Title: "Introduction", ID: "intro", Content: filler},
-		{Title: "第一章", ID: "第一章", Content: filler + `<h2 id="usage">Usage</h2><p>Try the navigationneedle command.</p>` + filler},
+		{Title: "第一章", ID: "第一章", Content: filler + `<h2 id="usage">Usage</h2><p>Try the navigation<em>needle</em> command.</p>` + filler},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -172,5 +172,26 @@ func TestStandaloneSearchCrossesPhraseBreaks(t *testing.T) {
 	results := runStandaloneSearch(t, path, "数据库索引")
 	if len(results) != 1 || !strings.Contains(results[0].Excerpt, "权衡，<mark>数据库索引</mark>能够") {
 		t.Errorf("search should match across phrase breaks, got %+v", results)
+	}
+}
+
+func TestStandaloneSearchAcrossInlineMarkup(t *testing.T) {
+	path := writeStandalone(t, `<h2 id="usage">用法</h2><p>技术<strong>原<em>理</em></strong>。</p>`+
+		"<p>Use <code>command</code>\n  <em>line</em> here.</p><p>command</p> <p>line</p>"+
+		`<h2 id="hard">换行</h2><p>command<br>line</p>`+"<h2 id=\"soft\">续行</h2><p>command\n  line</p>")
+	for _, tc := range []struct {
+		query    string
+		sections []string
+	}{{"技术原理", []string{"usage"}}, {"command line", []string{"usage", "hard", "soft"}}} {
+		results := runStandaloneSearch(t, path, tc.query)
+		if len(results) != len(tc.sections) {
+			t.Errorf("search %q should cross formatting, not paragraphs, got %+v", tc.query, results)
+			continue
+		}
+		for i, r := range results {
+			if r.Target != tc.sections[i] || !strings.Contains(r.Excerpt, "<mark>"+tc.query+"</mark>") {
+				t.Errorf("search %q in %q returned %+v", tc.query, tc.sections[i], r)
+			}
+		}
 	}
 }

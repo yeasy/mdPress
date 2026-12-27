@@ -211,6 +211,25 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		}
 		variants[i].summary.Default = true
 	}
+	// An earlier language can write over a later one's downloads and vice
+	// versa. Check the complete set before publishing any of them. The first
+	// book already checks its own site before writing.
+	var siteRoot string
+	if ContainsFormat(formats, "site") {
+		siteRoot = outputRoot
+	}
+	editions := make([]map[string]string, len(variants))
+	for i, variant := range variants {
+		editions[i] = variant.summary.Outputs
+	}
+	for i, variant := range variants {
+		if i == 0 && onlySiteFormat(formats) {
+			continue
+		}
+		if err := checkDownloadSources(variant.config, siteRoot, nil, editions...); err != nil {
+			return nil, err
+		}
+	}
 	return variants, nil
 }
 
@@ -237,6 +256,7 @@ func defaultLanguageVariant(variants []languageBuild, tag string) int {
 }
 
 func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared Resources, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig, string) error) error {
+	shared.siteRoot = outputRoot
 	// Every language prints its own PDF; print them all in one Chrome.
 	if ContainsFormat(formats, "pdf") {
 		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(variants), logger)
@@ -316,9 +336,13 @@ const (
 
 // A multilingual preview has a language picker and one site per language.
 // Older pickers also list the downloads in a shared output directory.
-func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) bool {
-	current := strings.Contains(home, landingGenerator) && strings.Contains(home, landingSiteLink)
-	if !current && (!strings.Contains(home, oldLandingIntro) || !strings.Contains(home, ">SITE</a>")) {
+func multilingualLanding(home string) bool {
+	return (strings.Contains(home, landingGenerator) && strings.Contains(home, landingSiteLink)) ||
+		(strings.Contains(home, oldLandingIntro) && strings.Contains(home, ">SITE</a>"))
+}
+
+func dedicatedMultilingualSite(dir, home string) bool {
+	if !multilingualLanding(home) {
 		return false
 	}
 	for _, format := range []string{"HTML", "PDF", "EPUB"} {
@@ -328,13 +352,6 @@ func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) 
 	}
 	// Inspect the published tree, not LANGS.md: languages may have been
 	// added or removed since the last preview. Stop at each site's root.
-	// LANGS.md still says which sources a published folder comes from.
-	sources := map[string]string{}
-	if langs, langErr, err := projectLanguages(cfg); langErr == nil && err == nil {
-		for _, lang := range langs {
-			sources[lang.PublishedAt()] = lang.Dir
-		}
-	}
 	found := false
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path == dir || !entry.IsDir() {
@@ -344,14 +361,7 @@ func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) 
 		if _, err := os.Lstat(index); errors.Is(err, fs.ErrNotExist) {
 			return nil // Language paths may be nested.
 		}
-		lang, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		source := filepath.FromSlash(cmp.Or(sources[filepath.ToSlash(lang)], filepath.ToSlash(lang)))
-		entries, err := os.ReadDir(path)
-		if err != nil || !dedicatedSite(path, sitePagePrefix(index, 64<<10)) ||
-			hasBookExports(path, filepath.Join(cfg.BaseDir(), source), entries) {
+		if !dedicatedSite(path, sitePagePrefix(index, 64<<10)) {
 			return fs.ErrInvalid
 		}
 		found = true

@@ -45,6 +45,8 @@ mdpress serve [source] [flags]
 
 Run `mdpress serve --edit` in a local book directory and open the printed address. Click rendered text to edit it in place. To edit the whole chapter, choose the **Markdown source** icon in the upper-right corner. Add `--open` to open the browser automatically. For a multilingual book, select one edition with `--subdir`, for example `mdpress serve --subdir en --edit --open`. Press Ctrl+C in the terminal to stop the server.
 
+If someone else changes the chapter title, removes a passage or rearranges the chapter, the preview may be unable to save your changes. Copy the draft before closing the tab. Open the updated chapter and check where your changes belong before pasting them.
+
 ### Auto-Discovery Scope
 
 When there is no recognized project or outline, `serve` scans for Markdown files under the source directory.
@@ -65,7 +67,7 @@ Or provide an explicit `book.yaml` or `SUMMARY.md` in the target directory so ch
 
 ### Output Directory
 
-The preview defaults to `_book/` under the project directory. Rebuilds replace this directory. If it contains other exports or an unrelated website, use a separate preview directory such as `--output ./preview`.
+The preview defaults to `_book/` under the project directory. A rebuild replaces a dedicated site directory. If you built the site together with HTML or EPUB downloads, refreshing the preview preserves those downloads in each language. Keep source files and attachments outside the preview directory. Use `--output ./preview` for a separate preview.
 
 ```bash
 mdpress serve

@@ -1989,7 +1989,7 @@ func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("expected a page and a section, got %d entries", len(entries))
 	}
-	if got := jsSnippet(entries[0].Text, entries[1]); !strings.HasPrefix(got, "C++ & Go are popular") {
+	if got := jsSnippet(entries[0].Text, entries[1]); !strings.HasPrefix(got, "C++ & Go\nare popular") {
 		t.Errorf("snippet should include the decoded title and its context, got %q", got)
 	}
 }

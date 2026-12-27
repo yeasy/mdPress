@@ -11,10 +11,125 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
+
+// Compare folders by identity. A volume may ignore case or normalize Unicode.
+// Each caller walks a given ancestor only once.
+func containsFolder(root os.FileInfo) func(string) (bool, error) {
+	seen := make(map[string]bool)
+	return func(path string) (bool, error) {
+		for ; !seen[path]; path = filepath.Dir(path) {
+			info, err := os.Stat(path)
+			if err != nil {
+				return false, err
+			}
+			if os.SameFile(root, info) {
+				return true, nil
+			}
+			seen[path] = true
+		}
+		return false, nil
+	}
+}
+
+// Check resolved links before any format writes. A PDF or CSV in the output
+// can be a previous export, a copy from static/, or the book's only original.
+// A staged preview replaces its published tree, not its scratch directory.
+func checkDownloadSources(cfg *config.BookConfig, dir string, book *builtBook, editions ...map[string]string) error {
+	if cfg.BaseDir() == "" {
+		return nil
+	}
+	var inside func(string) (bool, error)
+	if dir != "" {
+		if out, err := os.Stat(dir); err == nil {
+			inside = containsFolder(out)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	// A single-file export can only overwrite its exact target, including
+	// aliases. A sibling document in the same folder is fine.
+	var files []os.FileInfo
+	for _, edition := range editions {
+		for format, path := range edition {
+			if format == "site" {
+				continue
+			}
+			if info, err := os.Stat(path); err == nil {
+				files = append(files, info)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	if inside == nil && len(files) == 0 {
+		return nil
+	}
+	var conflict error
+	visit := func(file string, source os.FileInfo) {
+		if conflict != nil {
+			return
+		}
+		if slices.ContainsFunc(files, func(target os.FileInfo) bool { return os.SameFile(target, source) }) {
+			conflict = fmt.Errorf("refusing to overwrite the linked document %s; choose a different --output file", file)
+		} else if inside != nil {
+			if found, err := inside(filepath.Dir(file)); err != nil {
+				conflict = err
+			} else if found {
+				conflict = fmt.Errorf("refusing to write a site to %s: it contains the linked document %s; choose a separate --output directory", dir, file)
+			}
+		}
+	}
+	check := func(file, content string) error {
+		if strings.Contains(content, "<a") || strings.Contains(content, "<A") {
+			attachment.VisitSources(content, cfg.BaseDir(), filepath.Dir(file), visit)
+		}
+		return conflict
+	}
+	if book != nil {
+		for i, chapter := range book.Chapters {
+			if err := check(book.ChapterFiles[i], chapter.Content); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// A later language must be checked before the first starts writing.
+	// Its documents are confined to its own source folder, so in the usual
+	// layout with the output beside the language this needs no parsing.
+	if len(files) == 0 {
+		base, err := os.Stat(cfg.BaseDir())
+		if err != nil {
+			return err
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		if overlap, err := containsFolder(base)(utils.EvalSymlinksAncestor(abs)); err != nil || !overlap {
+			return err
+		}
+	}
+	parser := NewChapterParser(cfg, nil, nil)
+	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
+		if chapter.File == "" {
+			continue
+		}
+		doc, err := parser.Load(cfg.ResolvePath(chapter.File), chapter.File)
+		if err != nil {
+			return err
+		}
+		if err := check(chapter.File, doc.HTML); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // A site may replace whole folders on the next build. An old index.html
 // never grants permission to remove a manuscript or its source assets.
@@ -62,12 +177,13 @@ func checkSiteLocation(dir string, cfg *config.BookConfig) error {
 	}
 
 	// Check declared sources before considering any generated-file markers.
-	seen := make(map[string]bool)
+	inside := containsFolder(out)
+	checked := make(map[string]bool)
 	check := func(folder string) error {
-		if seen[folder] {
+		if checked[folder] {
 			return nil
 		}
-		seen[folder] = true
+		checked[folder] = true
 		path, err := filepath.EvalSymlinks(folder)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -75,21 +191,12 @@ func checkSiteLocation(dir string, cfg *config.BookConfig) error {
 		if err != nil {
 			return err
 		}
-		for {
-			info, err := os.Stat(path)
-			if err != nil {
-				return err
-			}
-			if os.SameFile(out, info) {
-				return unsafe(folder)
-			}
-			parent := filepath.Dir(path)
-			if parent == path || seen[parent] {
-				return nil
-			}
-			seen[parent] = true
-			path = parent
+		if found, err := inside(path); err != nil {
+			return err
+		} else if found {
+			return unsafe(folder)
 		}
+		return nil
 	}
 	if err := check(base); err != nil {
 		return err
@@ -128,8 +235,23 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 	}
 	var candidates []candidate
 	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !output.PossibleSiteSource(entry.Name()) {
+		if err != nil || entry.IsDir() {
 			return err
+		}
+		// A mixed build writes assets/ and copies static/ in place. A
+		// directory link must not redirect those writes into the manuscript.
+		if entry.Type()&os.ModeSymlink != 0 {
+			rel, err := filepath.Rel(dir, file)
+			if err != nil {
+				return err
+			}
+			first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+			if _, err := os.Lstat(cfg.ResolvePath(filepath.Join("static", rel))); err == nil || strings.EqualFold(first, "assets") {
+				return fmt.Errorf("refusing to publish files through symbolic link %s; choose a separate --output directory", file)
+			}
+		}
+		if !output.PossibleSiteSource(entry.Name()) {
+			return nil
 		}
 		found := candidate{file: file}
 		if entry.Type().IsRegular() {

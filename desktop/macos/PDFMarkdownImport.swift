@@ -55,6 +55,7 @@ enum PDFMarkdownImport {
         var size: CGFloat
         let bold: Bool
         let monospaced: Bool
+        var continuesWord = false
     }
 
     /// Reads the PDF and splits it into chapters at its top-level outline entries.
@@ -213,6 +214,7 @@ enum PDFMarkdownImport {
         let bounds = page.bounds(for: .cropBox)
         guard let selection = page.selection(for: bounds) else { return [] }
         var lines: [Line] = []
+        var wordEnd: Int?
         for line in selection.selectionsByLine() {
             guard let attributed = line.attributedString else { continue }
             let text = attributed.string.replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -240,9 +242,15 @@ enum PDFMarkdownImport {
             let rect = line.bounds(for: page)
             // Distances from the top of the page, so lines read in order.
             let flipped = CGRect(x: rect.minX - bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
+            // PDFKit sometimes drops a soft hyphen and joins the word in
+            // the page text, while still returning two visual lines. A
+            // normal selection range includes a trailing space or newline.
+            let range = line.numberOfTextRanges(on: page) == 1 ? line.range(at: 0, on: page) : nil
+            let continues = wordEnd != nil && range?.location == wordEnd && text.first?.isLetter == true
+            wordEnd = range?.length == attributed.length && attributed.string.last?.isLetter == true ? range?.upperBound : nil
             lines.append(Line(text: text, page: index, rect: flipped, size: size,
                               bold: letters > 0 && bold * 10 >= letters * 8,
-                              monospaced: letters > 0 && monospaced * 10 >= letters * 8))
+                              monospaced: letters > 0 && monospaced * 10 >= letters * 8, continuesWord: continues))
         }
         return merged(lines)
     }
@@ -271,7 +279,8 @@ enum PDFMarkdownImport {
             lines[lines.count - 1] = Line(text: last.text + (spaced ? " " : "") + piece.text, page: last.page,
                                           rect: last.rect.union(piece.rect),
                                           size: weight >= piece.rect.width ? last.size : piece.size,
-                                          bold: last.bold && piece.bold, monospaced: last.monospaced && piece.monospaced)
+                                          bold: last.bold && piece.bold, monospaced: last.monospaced && piece.monospaced,
+                                          continuesWord: last.continuesWord)
             weights[weights.count - 1] = weight + piece.rect.width
         }
         return lines.map { line in
@@ -464,7 +473,7 @@ enum PDFMarkdownImport {
                 let lead = level(line)
                 if case .heading(let last, let heading)? = blocks.last, text.isEmpty, last == lead,
                    let previous, previous.page == line.page, line.rect.minY - previous.rect.maxY < line.size * 0.8 {
-                    blocks[blocks.count - 1] = .heading(last, join(heading, content))
+                    blocks[blocks.count - 1] = .heading(last, line.continuesWord ? heading + content : join(heading, content))
                 } else {
                     flush()
                     blocks.append(.heading(lead, content))
@@ -494,7 +503,7 @@ enum PDFMarkdownImport {
                 kind = startsItem ? 1 : 0
                 text = startsItem ? itemText : content
             } else {
-                text = join(text, content)
+                text = line.continuesWord ? text + content : join(text, content)
             }
             previous = line
         }
@@ -542,12 +551,12 @@ enum PDFMarkdownImport {
         return ".。!！?？:：;；".contains(last)
     }
 
-    /// Joins two lines of a paragraph, undoing hyphenation and keeping CJK text unspaced.
+    /// Only a soft hyphen marks a discretionary break. A printed hyphen can
+    /// belong to an identifier or a compound word, even before a lowercase letter.
     static func join(_ first: String, _ second: String) -> String {
         guard let end = first.last, let start = second.first else { return first + second }
-        if "-\u{2010}\u{00AD}".contains(end), first.count > 1, first.dropLast().last?.isLetter == true, start.isLowercase {
-            return String(first.dropLast()) + second
-        }
+        if end == "\u{00AD}" { return String(first.dropLast()) + second }
+        if "-\u{2010}\u{2011}".contains(end), first.dropLast().last?.isWhitespace == false { return first + second }
         if isCJK(end) || isCJK(start) { return first + second }
         return first + " " + second
     }
