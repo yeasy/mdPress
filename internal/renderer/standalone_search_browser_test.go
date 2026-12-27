@@ -113,6 +113,14 @@ func TestStandaloneSearchHighlightKeepsEntities(t *testing.T) {
 	}
 }
 
+func standaloneMotion(preference string) chromedp.Action[chromedp.Void] {
+	return func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
+		return cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+			Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: preference}},
+		})
+	}
+}
+
 func TestStandaloneNavigationScrollsReadingPane(t *testing.T) {
 	ctx := newOfflineStandaloneBrowser(t)
 	renderer, err := NewStandaloneHTMLRenderer(newTestConfig(), newTestTheme(t))
@@ -135,11 +143,7 @@ func TestStandaloneNavigationScrollsReadingPane(t *testing.T) {
 	var chapterVisible, previousVisible, resultVisible bool
 	var search string
 	if err := chromedp.Do(ctx,
-		func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
-			return cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
-				Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
-			})
-		},
+		standaloneMotion("reduce"),
 		chromedp.Navigate("file://"+path),
 		chromedp.WaitReady(chromedp.CSS("#search-input")),
 		evalInto(`(function() {
@@ -251,7 +255,12 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 	if err := chromedp.Do(ctx, chromedp.Navigate("file://"+path), chromedp.WaitReady(chromedp.CSS(".table-wrapper"))); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"EndOfCode", "EndOfTable"} {
+	// Reduced motion must not introduce an extra transition during a resize.
+	for _, tc := range []struct{ query, motion string }{
+		{"EndOfCode", "reduce"}, {"EndOfTable", "reduce"},
+		{"EndOfCode", "no-preference"}, {"EndOfTable", "no-preference"},
+	} {
+		query := tc.query
 		var raw string
 		const visible = `(() => {
 			const range = CSS.highlights.get('mdpress-search-current')?.values().next().value;
@@ -263,6 +272,7 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 		})()`
 		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(1200, 780),
+			standaloneMotion(tc.motion),
 			evalInto(strings.Replace(standaloneSearchProbeJS, "%s", `"`+query+`"`, 1), &raw,
 				func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
 			chromedp.Click(chromedp.CSS(".search-result")),
@@ -297,7 +307,7 @@ func TestStandaloneSearchRevealsWideCodeAndTables(t *testing.T) {
 			chromedp.EmulateViewport(1200, 780),
 			chromedp.Poll[chromedp.Void](`[...document.querySelectorAll('pre,.table-wrapper')].every(box => !box.scrollLeft)`),
 		); err != nil {
-			t.Fatalf("match %q should be visible in its own scroll container: %v (%s)", query, err, raw)
+			t.Fatalf("match %q (%s) should follow reflow until the reader scrolls away: %v (%s)", query, tc.motion, err, raw)
 		}
 	}
 }

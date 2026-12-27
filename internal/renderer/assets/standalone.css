@@ -1326,10 +1326,12 @@
        Reduced Motion Preferences
        ============================================================ */
     @media (prefers-reduced-motion: reduce) {
-      * {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
+      /* Even a tiny nonzero duration creates transitions on every element
+         with the default transition-property: all. Text and tables must
+         reach their new size in the same frame as the reading pane. */
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
       }
 
       html {

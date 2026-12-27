@@ -168,6 +168,8 @@ On phones and tablets, the buttons in the header, the bookmark and the menu item
 
 When the system asks for more contrast (**Increase contrast** on a Mac), the site and the live editor of the Mac app draw text, icons and rules darker, or lighter in the dark theme. These colors take the place of those of the book's theme. Highlighted code and pictures stay as they are, and so does print.
 
+With Reduce Motion on, the contents of a single HTML file open and close immediately. Choosing a chapter or going back to the top takes you there without a scrolling animation.
+
 ### Two facing pages
 
 On a wide screen, a chapter can be read as an open book, two pages side by side. Open **More** (⋯) in the header and choose **Two pages**; choose it again to go back to scrolling. The browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once).

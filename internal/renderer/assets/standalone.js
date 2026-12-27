@@ -153,41 +153,24 @@
   // Supports multiple expanded sections simultaneously
   // ============================================================
 
-  // Expand subsection list with max-height animation
-  function expandTocGroup(children, btn) {
-    if (!children.hidden && children.style.maxHeight === '') return; // already expanded
-    // If a collapse transition is in progress, force-complete it first
-    if (children.style.maxHeight === '0' || children.style.maxHeight === '0px') {
-      children.setAttribute('hidden', '');
+  // Start at the visible height, even if the reader reverses a toggle.
+  // With reduced motion there is no transition or transitionend event.
+  function setTocGroup(children, btn, expanded) {
+    var height = children.offsetHeight;
+    btn.setAttribute('aria-expanded', String(expanded));
+    children.hidden = false;
+    children.style.maxHeight = height + 'px';
+    var full = children.scrollHeight;
+    children.style.maxHeight = (expanded ? full : 0) + 'px';
+    var transition = children.getAnimations?.().find(function(a) { return a.transitionProperty === 'max-height'; });
+    function finish() {
+      // A newer click takes priority if this transition was interrupted.
+      if (btn.getAttribute('aria-expanded') !== String(expanded)) return;
+      children.hidden = !expanded;
       children.style.maxHeight = '';
     }
-    children.style.maxHeight = '0';
-    children.removeAttribute('hidden');
-    void children.offsetHeight;
-    children.style.maxHeight = children.scrollHeight + 'px';
-    if (btn) btn.setAttribute('aria-expanded', 'true');
-    children.addEventListener('transitionend', function onEnd() {
-      children.removeEventListener('transitionend', onEnd);
-      if (!children.hidden) children.style.maxHeight = '';
-    });
-  }
-
-  // Collapse subsection list with max-height animation
-  function collapseTocGroup(children, btn) {
-    if (children.hidden) return; // already collapsed
-    // If an expand transition is in progress, force-complete it first
-    if (children.style.maxHeight !== '' && children.style.maxHeight !== '0' && children.style.maxHeight !== '0px') {
-      children.style.maxHeight = '';
-    }
-    children.style.maxHeight = children.scrollHeight + 'px';
-    void children.offsetHeight;
-    children.style.maxHeight = '0';
-    if (btn) btn.setAttribute('aria-expanded', 'false');
-    children.addEventListener('transitionend', function onEnd() {
-      children.removeEventListener('transitionend', onEnd);
-      children.setAttribute('hidden', '');
-      children.style.maxHeight = '';
-    });
+    if (transition) transition.finished.then(finish, finish);
+    else finish();
   }
 
   // The ring that shows where the focus is belongs to the Tab key. A browser also
@@ -205,11 +188,7 @@
       var children = item ? item.querySelector(':scope > .toc-children') : null;
       if (!children) return;
       var expanded = btn.getAttribute('aria-expanded') === 'true';
-      if (expanded) {
-        collapseTocGroup(children, btn);
-      } else {
-        expandTocGroup(children, btn);
-      }
+      setTocGroup(children, btn, !expanded);
     });
   });
 
@@ -307,7 +286,7 @@
         var toggle = group.querySelector(':scope > .toc-row > .toc-toggle');
         var children = group.querySelector(':scope > .toc-children');
         if (toggle && children && children.hidden) {
-          expandTocGroup(children, toggle);
+          setTocGroup(children, toggle, true);
         }
         var parent = group.parentElement;
         group = parent ? parent.closest('.toc-group') : null;
@@ -317,7 +296,7 @@
       // scroll may not have been reported yet.
       if (readingTopAtSidebarScroll === null && leftSidebar.scrollTop > 0) keepSidebarPosition();
       if (mainContent.scrollTop !== readingTopAtSidebarScroll) {
-        activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        activeLink.scrollIntoView({ block: 'nearest', behavior: scrollMotion(0) });
       }
     }
   }
