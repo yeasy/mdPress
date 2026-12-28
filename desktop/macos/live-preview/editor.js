@@ -1111,7 +1111,11 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
         compositionHistory,
         markdown({ extensions: kind === "cell" ? cellExtensions : markdownExtensions, addKeymap: false }),
         kind === "source" ? [] : passagePresentation(compactSoftBreaks, pageLines, pageBreaks, page, kind, !kind && blocksOf(markdownSource, parent)),
-        inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
+        // The page draws the marker of the item. Once it is deleted here, the
+        // page's goes too, without waiting for the page to be built again.
+        inList ? EditorView.editorAttributes.compute(["doc"], state => ({
+          class: "md-list-passage" + (listItemSource.test(state.doc.line(1).text) ? "" : " md-unlisted"),
+        })) : [],
         editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,

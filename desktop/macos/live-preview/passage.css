@@ -3,6 +3,7 @@
 /* Keep the marker and the first line in one line box. Older WebKit puts
    the marker on a line of its own before a block-level editor. */
 li .mdpress-inline-edit:has(> .md-list-passage) { display: inline-block; width: 100%; vertical-align: top; }
+li:has(> [data-mdpress-inline] > .mdpress-inline-edit > .md-unlisted) { list-style-type: none; }
 .mdpress-inline-edit .md-strong { font-weight: bolder; }
 .mdpress-inline-edit .md-emphasis { font-style: italic; }
 /* A caption in these scripts reads upright (.caption in site.css). */

@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting the marker of a list item while editing on the page takes its bullet or number away at once, in a browser and in the Mac app. It used to stay until the page was built again, often until you left the item.
+
 ---
 
 ## [0.42.1] - 2026-12-28
