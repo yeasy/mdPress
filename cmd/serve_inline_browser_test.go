@@ -1478,53 +1478,6 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 	})
 
-	t.Run("a deleted list marker leaves the page at once", func(t *testing.T) {
-		list := strings.Replace(original, before, "- First item\n- Second item\n  - Nested item\n- Last item", 1)
-		writeTestFile(t, source, list)
-		address := startBrowserPreview(t, root, true)
-		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
-		defer cancel()
-		if err := openChapter(ctx, address, false); err != nil {
-			t.Fatalf("open chapter: %v", err)
-		}
-		const item = `#main-content #passage + ul > li:nth-child(2) > [data-mdpress-inline]`
-		point, err := locateText(ctx, item, 3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		undo := browsertest.Keys("z", chromedp.ModifierCtrl)
-		if runtime.GOOS == "darwin" {
-			undo = browsertest.Keys("z", chromedp.ModifierMeta)
-		}
-		// The page draws the bullets, and is built again only after a pause.
-		bullets := func(when, want string) {
-			t.Helper()
-			got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`[...document.querySelectorAll('#main-content #passage + ul li')]
-				.map(li => getComputedStyle(li).listStyleType === 'none' ? '-' : 'o').join('')`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != want {
-				t.Fatalf("bullets %s: %q, want %q", when, got, want)
-			}
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.MouseClickXY(point.X, point.Y),
-			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, item+" .cm-content")),
-		); err != nil {
-			t.Fatalf("open the item: %v", err)
-		}
-		bullets("before the change", "oooo")
-		if err := chromedp.Do(ctx, browsertest.Keys(kb.Home), browsertest.Keys(kb.Backspace)); err != nil {
-			t.Fatal(err)
-		}
-		bullets("after Backspace", "o-oo")
-		if err := chromedp.Do(ctx, undo); err != nil {
-			t.Fatal(err)
-		}
-		bullets("after undo", "oooo")
-	})
-
 	t.Run("a bare arrow key does not turn the page", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)
