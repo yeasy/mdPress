@@ -487,18 +487,37 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 	rooms := 0
 	for _, diagram := range []struct{ name, svg string }{
 		{"small", "all[0]"}, {"tall", "all[1]"}, {"captioned", "all.find(svg => svg.closest('.page-afloat'))"}, {"long", "all.at(-1)"},
+		// The text that went past it filled the page before, in another spacing.
+		{"overleaf", "await overleaf(all)"},
 	} {
 		name := diagram.name
 		at, err := chromedp.Run(ctx, chromedp.Evaluate[struct {
 			X, Y float64
-		}](fmt.Sprintf(`(() => {
+		}](fmt.Sprintf(`(async () => {
+			const overleaf = async all => {
+				const style = document.head.appendChild(document.createElement('style')), leaves = document.querySelector('#mdpress-leaves');
+				const step = (leaves.clientWidth + parseFloat(getComputedStyle(leaves).columnGap)) / 2;
+				const page = box => Math.floor((box.left - leaves.getBoundingClientRect().left + leaves.scrollLeft) / step);
+				for (let spacing = 0; spacing <= 2; spacing += .1) {
+					style.textContent = '#mdpress-leaves p { letter-spacing: ' + spacing + 'px; }';
+					document.dispatchEvent(new Event('mdpress-typography'));
+					await new Promise(done => setTimeout(done, 120));
+					const found = all.find(svg => {
+						const block = svg.closest('.page-afloat');
+						if (!block) return false;
+						const stands = page(block.getBoundingClientRect()), before = [...block.previousElementSibling.getClientRects()].at(-1);
+						return stands %% 2 === 0 && page(before) === stands - 2 && before.bottom < leaves.getBoundingClientRect().top + leaves.clientHeight - 100;
+					});
+					if (found) return found;
+				}
+			};
 			const all = [...document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg')], svg = %s;
 			if (!svg) throw new Error('the text went past no diagram');
 			mdpress.pages.show(svg);
 			window.turned = document.querySelector('#mdpress-leaves').scrollLeft;
 			const box = svg.getBoundingClientRect();
 			return {x: box.left + box.width / 2, y: box.top + 12};
-		})()`, diagram.svg)))
+		})()`, diagram.svg), chromedp.EvalAwaitPromise))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -509,7 +528,11 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y),
 			chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-inline-edit .md-mermaid-live > svg')`, chromedp.WithPollingTimeout(15*time.Second)),
 			chromedp.Sleep(400*time.Millisecond)); err != nil {
-			t.Fatalf("open %s: %v", name, err)
+			seen, _ := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(`(() => {
+				const at = document.elementFromPoint(%f, %f), open = document.querySelector('.mdpress-inline-edit');
+				return JSON.stringify({at: at?.outerHTML.slice(0, 200), open: open?.outerHTML.slice(-600), page: document.documentElement.className, focus: document.activeElement?.className});
+			})()`, at.X, at.Y)))
+			t.Fatalf("open %s: %v; %s", name, err, seen)
 		}
 		check := func(when string) {
 			t.Helper()

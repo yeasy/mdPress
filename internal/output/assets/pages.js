@@ -300,6 +300,7 @@
     if (!afloat.length) return;
     var heights = afloat.map(function(it) { return it.group.map(function(part) { return part.getBoundingClientRect().height; }); });
     afloat.forEach(function(it, i) {
+      if (!it.group.length) return;
       var all = heights[i].reduce(function(sum, height) { return sum + height + line * .45; }, -line * .45);
       if (Math.abs(all - parseFloat(it.room.style.height)) > .5) it.room.style.height = all.toFixed(2) + 'px';
     });
@@ -747,7 +748,17 @@
         land(it);
         return false;
       });
-      if (pageAt(firstBox(first)) < stood.get(first)) pageStarter(first).classList.add('page-start');
+      var page = stood.get(first), starter = pageStarter(first);
+      if (pageAt(firstBox(first)) < page) starter.classList.add('page-start');
+      // The text that went past the diagram can have filled the page before.
+      // That one stays empty then, as the diagram would leave the open pages.
+      if (Math.floor(pageAt(firstBox(first)) / 2) < Math.floor(page / 2)) {
+        var empty = document.createElement('div');
+        empty.className = 'page-room page-start';
+        empty.setAttribute('aria-hidden', 'true');
+        starter.before(empty);
+        afloat.push({ room: empty, group: [] });
+      }
     }
     // The facing page is in view. From there the drawing would go to one that
     // is not, so it is drawn smaller while its words can still be read.
