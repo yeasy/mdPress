@@ -477,10 +477,10 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		return JSON.stringify([document.querySelector('#mdpress-leaves').scrollLeft, all.map(el => [...el.getClientRects()].map(box => [box.x, box.y, box.width, box.height].map(Math.round)))]);
 	})()`
 	type state struct {
-		Two, Seen, Fits bool
-		Turned          float64
+		Two, Seen, Fits, Room bool
+		Turned                float64
 	}
-	floating := 0
+	floating, rooms := 0, 0
 	for i, name := range []string{"small", "tall", "captioned", "long"} {
 		at, err := chromedp.Run(ctx, chromedp.Evaluate[struct {
 			X, Y     float64
@@ -507,28 +507,34 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 			chromedp.Sleep(400*time.Millisecond)); err != nil {
 			t.Fatalf("open %s: %v", name, err)
 		}
-		check := func(when string, seen bool) {
+		check := func(when string) {
 			t.Helper()
 			now, err := chromedp.Run(ctx, chromedp.Evaluate[state](`(() => {
 				const leaves = document.querySelector('#mdpress-leaves'), page = leaves.getBoundingClientRect();
-				const box = document.querySelector('.md-mermaid-live > svg').getBoundingClientRect();
-				return {two: document.documentElement.classList.contains('two-pages'), turned: leaves.scrollLeft - turned,
+				const svg = document.querySelector('.md-mermaid-live > svg'), box = svg.getBoundingClientRect();
+				// The facing page holds any drawing. Below code on the right page
+				// there must be room to read it, which depends on the fonts.
+				const code = [...document.querySelectorAll('.mdpress-inline-edit .cm-line')].at(-1).getBoundingClientRect();
+				const left = code.right < page.left + page.width / 2, right = !left && code.right <= page.right + 1;
+				const room = left || right && page.top + leaves.clientHeight - code.bottom > Math.max(200, svg.viewBox.baseVal.height * 10 / 16 + 60);
+				return {two: document.documentElement.classList.contains('two-pages'), turned: leaves.scrollLeft - turned, room,
 					seen: box.left >= page.left && box.right <= page.right + 1, fits: box.top >= page.top - 1 && box.bottom <= page.top + leaves.clientHeight + 1};
 			})()`))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !now.Two || now.Turned != 0 || !now.Fits || seen && !now.Seen {
+			if !now.Two || now.Turned != 0 || !now.Fits || now.Room && !now.Seen {
 				t.Errorf("%s, %s: %+v", name, when, now)
 			}
+			if now.Room {
+				rooms++
+			}
 		}
-		// The code is on a right page or fills both, and the drawing follows.
-		seen := i < 2
-		check("opened", seen)
+		check("opened")
 		if err := chromedp.Do(ctx, browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("%% a note"), chromedp.Sleep(400*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
-		check("written in", seen)
+		check("written in")
 		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
 			chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second)),
 			chromedp.Sleep(time.Second)); err != nil {
@@ -540,6 +546,9 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 	}
 	if floating == 0 {
 		t.Error("the text went past no diagram")
+	}
+	if rooms == 0 {
+		t.Error("no page had room for a drawing beside its code")
 	}
 }
 
