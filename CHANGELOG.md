@@ -8,6 +8,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.42.1] - 2026-12-28
+
+### Fixed
+
+- On macOS 26, closing the window of a book, an HTML page or an EPUB no longer makes the Mac app quit unexpectedly. The fault came with translation in 0.42.0.
+
+---
+
 ## [0.42.0] - 2026-12-28
 
 ### Added
@@ -2677,7 +2685,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.42.1...HEAD
+[0.42.1]: https://github.com/yeasy/mdpress/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/yeasy/mdpress/compare/v0.41.5...v0.42.0
 [0.41.5]: https://github.com/yeasy/mdpress/compare/v0.41.4...v0.41.5
 [0.41.4]: https://github.com/yeasy/mdpress/compare/v0.41.3...v0.41.4

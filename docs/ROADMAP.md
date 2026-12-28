@@ -119,6 +119,7 @@ v0.41.3  ███████████████████████�
 v0.41.4  █████████████████████████████████████████ released (2026-12-27)
 v0.41.5  █████████████████████████████████████████ released (2026-12-28)
 v0.42.0  █████████████████████████████████████████ released (2026-12-28)
+v0.42.1  █████████████████████████████████████████ released (2026-12-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1624,6 +1625,10 @@ Clicking a Mermaid diagram to edit it no longer turns two facing pages into one 
 ## v0.42.0 — Reading a book in another language
 
 The Mac app translates a Markdown book, an HTML page or an EPUB as you read it, below each paragraph of the original or in its place. Your place on the page does not move, and the next chapter is ready before you turn to it. The AI model set up in Settings does the work, or macOS does it on your Mac. The book's files stay as they are.
+
+## v0.42.1 — Closing a book on macOS 26
+
+The Mac app no longer quits unexpectedly when you close a book on macOS 26, a fault that came with v0.42.0.
 
 ## v1.0.0 - Stable Release
 
