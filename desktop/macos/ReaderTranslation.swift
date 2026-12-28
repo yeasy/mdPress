@@ -132,9 +132,14 @@ final class ReaderTranslation: ObservableObject {
         cache.save()
         page = nil
         book = nil
-        hasPage = false
-        mode = .original
-        status = .idle
+        // A closing window takes its page down while SwiftUI is taking its
+        // views down, and macOS 26 ends the app if that publishes a change.
+        Task {
+            guard self.page == nil else { return }
+            hasPage = false
+            mode = .original
+            status = .idle
+        }
     }
 
     /// The page is about to turn to this chapter without loading. What is

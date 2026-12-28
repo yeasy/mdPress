@@ -296,7 +296,7 @@ jobs:
             "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
           # One look at the log is to show everything that fails, so go on after a failure.
           failed=""
-          for check in Author ReaderNavigation KnowledgeReview KnowledgeHome PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink ReaderTurn ReaderTwoPages ReaderInlinePlace ReaderTableEdit SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview ReaderTranslation; do
+          for check in Author ReaderNavigation KnowledgeReview KnowledgeHome PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink ReaderTurn ReaderTwoPages ReaderInlinePlace ReaderTableEdit SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview ReaderTranslation Reading StandaloneReader ReaderInlineEdit; do
             echo "::group::$check workflows"
             swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
               -Xfrontend -testable-import-module -Xfrontend MDPressCore \
@@ -335,18 +335,6 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/"{DesktopUpdateWorkflows,HomebrewDesktopUpgradeTests,ReleaseDesktopUpgradeTests,DesktopUpdateRelaunchTests}.swift \
             -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
-
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderNotesMap,ReaderPositionBridge,ReadingHistory,ReaderLook}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/ReadingWorkflows.swift" -o "$RUNNER_TEMP/reading-workflows"
-          "$RUNNER_TEMP/reading-workflows"
-
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,LocalHTMLDocument,LocalHTMLReader,ReaderAppearance,ReaderFileDrop,ReaderSelection,StandaloneReaderView,ReaderLook}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/StandaloneReaderWorkflows.swift" -o "$RUNNER_TEMP/standalone-reader-workflows"
-          "$RUNNER_TEMP/standalone-reader-workflows"
-
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,LocalHistory,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReaderSourceMonitor,ReadingHistory,ReaderLook}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/ReaderInlineEditWorkflows.swift" -o "$RUNNER_TEMP/reader-inline-workflows"
-          "$RUNNER_TEMP/reader-inline-workflows"
 
       - name: Verify native reader tabs
         if: ${{ !cancelled() }}

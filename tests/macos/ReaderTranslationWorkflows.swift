@@ -385,8 +385,16 @@ struct ReaderTranslationWorkflows {
         try await finish(translation, view, world)
         try require(Array(stub.asked[unchanged...]).allSatisfy { $0.hasPrefix("Rewritten paragraph 7") || $0.contains("New ") }, "Only it: \(stub.asked[unchanged...])")
 
-        // Kept for the next time, until the reader clears them.
+        // A closing window hides the page while its views are taken down, when
+        // macOS 26 ends the app if anything they watch changes.
+        var changes = 0
+        let watch = translation.objectWillChange.sink { changes += 1 }
         translation.hide(view)
+        try require(changes == 0, "Nothing changes while a window closes: \(changes)")
+        try await wait("the page to be gone") { !translation.hasPage && translation.mode == .original && translation.status == .idle }
+        watch.cancel()
+
+        // Kept for the next time, until the reader clears them.
         let again = TranslationCache(folder: cache), kind = TranslationKind(engine: .model, language: "zh-Hans")
         try require(again.known("second.html", of: "book", as: kind).count == 51, "Kept: \(again.known("second.html", of: "book", as: kind).count)")
         again.removeAll(of: "book")
