@@ -1812,11 +1812,40 @@ func TestServeDiagramSourceBrowser(t *testing.T) {
 	})()`, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
 		t.Fatalf("the source editor did not draw the diagram: %v", err)
 	}
+	// The caret is in the code, so typing at once does not break the fence.
+	if err := chromedp.Do(ctx, browsertest.Keys("%% "), chromedp.Poll[chromedp.Void](
+		`[...document.querySelectorAll('.mdpress-inline-edit .cm-line')].map(line => line.textContent).join('\n').startsWith('`+"```mermaid"+`\n%% graph TD\n')`,
+		chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+		text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.mdpress-inline-edit')?.innerText ?? ''`))
+		t.Fatalf("typing did not start in the diagram's code: %v; %q", err, text)
+	}
 	if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
 		chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit') &&
 			document.querySelector('[data-mdpress-inline] .mermaid-diagram svg')`, chromedp.WithPollingTimeout(6*time.Second)),
 	); err != nil {
 		t.Fatalf("Escape did not return to the drawn diagram: %v", err)
+	}
+
+	// Nor does a click on a node's label leave the caret before the fence.
+	label, err := chromedp.Run(ctx, chromedp.Evaluate[point](`(() => {
+		const label = [...document.querySelectorAll('[data-mdpress-inline] .mermaid-diagram svg *')].filter(el => el.textContent.trim() === 'End').at(-1);
+		const range = document.createRange();
+		range.selectNodeContents(label);
+		const box = range.getBoundingClientRect();
+		return {x: box.left + box.width / 2, y: box.top + box.height / 2};
+	})()`))
+	if err != nil {
+		t.Fatalf("locate a node's label: %v", err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(label.X, label.Y),
+		chromedp.Poll[chromedp.Void](`(() => {
+			const node = getSelection().focusNode, line = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.mdpress-inline-edit .cm-line');
+			return !!line && line !== line.parentElement.querySelector('.cm-line');
+		})()`, chromedp.WithPollingTimeout(6*time.Second)),
+		browsertest.Keys(kb.Escape),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit')`, chromedp.WithPollingTimeout(6*time.Second)),
+	); err != nil {
+		t.Fatalf("a click on a label did not put the caret in the code: %v", err)
 	}
 
 	// A drag out of an open paragraph across the figure cannot become one

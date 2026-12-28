@@ -1974,9 +1974,11 @@
         for (const element of s.span.hiddenElements) element.hidden = true;
       }
       if (!table) s.startTop = host.getBoundingClientRect().top;
+      // A diagram opens with the caret in its code: typing before the fence would break it.
+      const fence = edge === null && s.rendered?.some(node => node.matches?.(diagramSelector)) && /^[ \t]*(`{3,}|~{3,}).*\n/.exec(value);
       const options = {
         resume:s.resume,
-        caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
+        caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : fence ? fence[0].length : 0,
         page: shown, pageLines: s.span ? null : pageLines,
         hit, select: draft && s.span ? null : select, label:passageLabel,
         compactSoftBreaks:s.block.matches('p, span') || !!s.span,

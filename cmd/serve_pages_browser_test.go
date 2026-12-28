@@ -525,7 +525,7 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		// The code is on a right page or fills both, and the drawing follows.
 		seen := i < 2
 		check("opened", seen)
-		if err := chromedp.Do(ctx, browsertest.Keys(kb.ArrowDown), browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("%% a note"), chromedp.Sleep(400*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("%% a note"), chromedp.Sleep(400*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 		check("written in", seen)
