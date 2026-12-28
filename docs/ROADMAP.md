@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-27
+> Updated: 2026-12-28
 > Maintainer: mdPress product team
 
 ---
@@ -117,6 +117,7 @@ v0.41.1  ███████████████████████�
 v0.41.2  █████████████████████████████████████████ released (2026-12-26)
 v0.41.3  █████████████████████████████████████████ released (2026-12-27)
 v0.41.4  █████████████████████████████████████████ released (2026-12-27)
+v0.41.5  █████████████████████████████████████████ released (2026-12-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1614,6 +1615,10 @@ The preview keeps your draft if someone else changes a chapter title or deletes 
 ## v0.41.4 — Keeping a search match in view
 
 The words you found stay in view when you adjust the type size, resize a window or switch between one and two pages. Once you turn the page, the reader keeps your new place. In a single HTML file, search takes you straight to the matching words.
+
+## v0.41.5 — Editing a diagram in two pages
+
+Clicking a Mermaid diagram to edit it no longer turns two facing pages into one column. The code opens where the diagram stands, with the caret in its first line and the drawing below it or on the next page.
 
 ## v1.0.0 - Stable Release
 

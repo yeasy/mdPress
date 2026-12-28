@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.41.5] - 2026-12-28
+
 ### Fixed
 
 - With two facing pages, clicking a Mermaid diagram to edit it keeps the two pages, in a browser and in the Mac app. A tall diagram used to switch the chapter to one column until you finished. The code now opens on the pages you are reading, with the drawing below it or on the next page, and closing it brings back the pages as they were.
@@ -2661,7 +2665,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.4...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.5...HEAD
+[0.41.5]: https://github.com/yeasy/mdpress/compare/v0.41.4...v0.41.5
 [0.41.4]: https://github.com/yeasy/mdpress/compare/v0.41.3...v0.41.4
 [0.41.3]: https://github.com/yeasy/mdpress/compare/v0.41.2...v0.41.3
 [0.41.2]: https://github.com/yeasy/mdpress/compare/v0.41.1...v0.41.2
