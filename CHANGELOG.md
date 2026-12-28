@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.42.0] - 2026-12-28
+
 ### Added
 
 - The Mac app translates a book as you read it. In a Markdown book, an HTML page or an EPUB, press ⌃⌘T or click the speech bubble in the toolbar to read the translation below each paragraph or in its place, in any of 20 languages. The passages on screen come first, the place you are reading keeps still, and the next chapter is ready before you reach it. With an AI model set up in Settings, the model translates; without one, macOS does it on your Mac (macOS 15 or later). Translations are kept on your Mac, and the book's files never change.
@@ -2673,7 +2677,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.41.5...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/yeasy/mdpress/compare/v0.41.5...v0.42.0
 [0.41.5]: https://github.com/yeasy/mdpress/compare/v0.41.4...v0.41.5
 [0.41.4]: https://github.com/yeasy/mdpress/compare/v0.41.3...v0.41.4
 [0.41.3]: https://github.com/yeasy/mdpress/compare/v0.41.2...v0.41.3

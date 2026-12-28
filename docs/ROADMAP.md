@@ -118,6 +118,7 @@ v0.41.2  ███████████████████████�
 v0.41.3  █████████████████████████████████████████ released (2026-12-27)
 v0.41.4  █████████████████████████████████████████ released (2026-12-27)
 v0.41.5  █████████████████████████████████████████ released (2026-12-28)
+v0.42.0  █████████████████████████████████████████ released (2026-12-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1619,6 +1620,10 @@ The words you found stay in view when you adjust the type size, resize a window 
 ## v0.41.5 — Editing a diagram in two pages
 
 Clicking a Mermaid diagram to edit it no longer turns two facing pages into one column. The code opens where the diagram stands, with the caret in its first line and the drawing below it or on the next page.
+
+## v0.42.0 — Reading a book in another language
+
+The Mac app translates a Markdown book, an HTML page or an EPUB as you read it, below each paragraph of the original or in its place. Your place on the page does not move, and the next chapter is ready before you turn to it. The AI model set up in Settings does the work, or macOS does it on your Mac. The book's files stay as they are.
 
 ## v1.0.0 - Stable Release
 
