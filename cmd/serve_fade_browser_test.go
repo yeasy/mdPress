@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +17,8 @@ import (
 )
 
 // fadeWatch notes, on every frame, what is fading: the old text, and how much
-// of the new text and of the text before it can be seen.
+// of the new text and of the text before it can be seen. The first look is as
+// the fade starts, since a busy machine draws the first frame much later.
 const fadeWatch = `(() => {
 	window.fades = [];
 	const block = text => [...document.querySelectorAll('#main-content > *')].find(el => el.textContent.startsWith(text));
@@ -31,17 +33,25 @@ const fadeWatch = `(() => {
 		.flatMap(el => [...el.childNodes].filter(n => n.nodeType === 3 && n.data.trim()).map(n => n.data.trim())).join(' ');
 	window.belowAt = block('Below').getBoundingClientRect().top;
 	window.placesBefore = Object.fromEntries([...document.querySelectorAll('#main-content > *')].map(el => [words(el), place(el)]));
-	const note = () => {
+	window.belowMoved = () => block('Below').getBoundingClientRect().top - belowAt;
+	const look = () => {
 		if (` + fading + `) {
 			const old = document.querySelector('.mdpress-fade');
 			const shown = old ? [...old.querySelectorAll('.content > *')].filter(el => getComputedStyle(el).visibility === 'visible') : [];
 			fades.push({old: shown.map(words).join('|'),
 				places: shown.map(place).join(' '), ids: old ? old.querySelectorAll('[id]').length : 0,
 				changed: opacity(block('Changed')), above: opacity(block('Above')), below: opacity(block('Below')),
-				belowMoved: block('Below').getBoundingClientRect().top - belowAt});
+				belowMoved: belowMoved()});
 		}
-		requestAnimationFrame(note);
 	};
+	const animate = Element.prototype.animate;
+	let started = false;
+	Element.prototype.animate = function(...args) {
+		if (!started) queueMicrotask(look);
+		started = true;
+		return animate.apply(this, args);
+	};
+	const note = () => { look(); requestAnimationFrame(note); };
 	note();
 })()`
 
@@ -105,14 +115,7 @@ func TestServeOutsideChangeFades(t *testing.T) {
 	}
 
 	t.Run("words", func(t *testing.T) {
-		var frames []fadeFrame
-		// A busy machine can draw the first frame when the fade is half over.
-		for range 3 {
-			frames = change(t, strings.Replace(before, "before.", "after.", 1), "Changed text, after.", motion("no-preference"))
-			if len(frames) > 0 && frames[0].Changed <= .5 {
-				break
-			}
-		}
+		frames := change(t, strings.Replace(before, "before.", "after.", 1), "Changed text, after.", motion("no-preference"))
 		if len(frames) == 0 {
 			t.Fatal("the change showed at once")
 		}
@@ -120,7 +123,7 @@ func TestServeOutsideChangeFades(t *testing.T) {
 		if first.Old != "Changed text, before." || first.IDs != 0 {
 			t.Errorf("fading out %+v, want the old words only", first)
 		}
-		if first.Changed > .5 {
+		if first.Changed != 0 {
 			t.Errorf("the new words start at %v", first.Changed)
 		}
 		for i, frame := range frames {
@@ -137,12 +140,16 @@ func TestServeOutsideChangeFades(t *testing.T) {
 		if len(frames) == 0 {
 			t.Fatal("the change showed at once")
 		}
-		first, last := frames[0], frames[len(frames)-1]
+		first := frames[0]
+		moved, err := chromedp.Run(ctx, chromedp.Evaluate[float64](`belowMoved()`))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if first.Below != 1 || first.Changed != 1 || first.Old != "" {
 			t.Errorf("text that only moved is faded: %+v", first)
 		}
-		if first.BelowMoved < -8 || last.BelowMoved < 10 {
-			t.Errorf("text below glides from its old place: %v to %v", first.BelowMoved, last.BelowMoved)
+		if math.Abs(first.BelowMoved) > 1 || moved < 10 {
+			t.Errorf("text below glides from its old place: %v to %v", first.BelowMoved, moved)
 		}
 		for i := 1; i < len(frames); i++ {
 			if frames[i].BelowMoved < frames[i-1].BelowMoved-.1 {

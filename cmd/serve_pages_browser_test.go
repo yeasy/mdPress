@@ -460,15 +460,19 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		return "```mermaid\n" + kind + "\n" + code.String() + "```\n\n"
 	}
 	// A small one low on a right page, a tall one, one that the text after it
-	// went past, and one with more lines of code than a page has.
+	// went past, and one with more lines of code than a page has. Which of the
+	// captioned ones the text goes past depends on the fonts.
+	captioned := ""
+	for i := range 6 {
+		captioned += strings.Repeat(paragraph, 2+i%3) + fence("graph TD", "  S%d --> S%d", 14) + fmt.Sprintf("Figure 1-%d The steps\n\n", i+1) + strings.Repeat(paragraph, 5)
+	}
 	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagrams\n\n"+
 		strings.Repeat(paragraph, 3)+fence("graph TD", "  S%d --> S%d", 3)+
 		strings.Repeat(paragraph, 5)+fence("graph TD", "  S%d --> S%d", 16)+
-		strings.Repeat(paragraph, 4)+fence("graph TD", "  S%d --> S%d", 14)+"Figure 1-1 The steps\n\n"+
-		strings.Repeat(paragraph, 8)+fence("sequenceDiagram", "  Alice->>Bob: Message %d of %d", 35)+strings.Repeat(paragraph, 6))
+		captioned+fence("sequenceDiagram", "  Alice->>Bob: Message %d of %d", 35)+strings.Repeat(paragraph, 6))
 	url := startBrowserPreview(t, root, true)
 	if err := chromedp.Do(ctx, openTwoPages(t, url),
-		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg').length === 4`, chromedp.WithPollingTimeout(30*time.Second)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg').length === 9`, chromedp.WithPollingTimeout(30*time.Second)),
 		chromedp.Sleep(500*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
@@ -480,23 +484,23 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		Two, Seen, Fits, Room bool
 		Turned                float64
 	}
-	floating, rooms := 0, 0
-	for i, name := range []string{"small", "tall", "captioned", "long"} {
+	rooms := 0
+	for _, diagram := range []struct{ name, svg string }{
+		{"small", "all[0]"}, {"tall", "all[1]"}, {"captioned", "all.find(svg => svg.closest('.page-afloat'))"}, {"long", "all.at(-1)"},
+	} {
+		name := diagram.name
 		at, err := chromedp.Run(ctx, chromedp.Evaluate[struct {
-			X, Y     float64
-			Floating bool
+			X, Y float64
 		}](fmt.Sprintf(`(() => {
-			const svg = document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg')[%d];
+			const all = [...document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg')], svg = %s;
+			if (!svg) throw new Error('the text went past no diagram');
 			mdpress.pages.show(svg);
 			window.turned = document.querySelector('#mdpress-leaves').scrollLeft;
 			const box = svg.getBoundingClientRect();
-			return {x: box.left + box.width / 2, y: box.top + 12, floating: !!svg.closest('.page-afloat')};
-		})()`, i)))
+			return {x: box.left + box.width / 2, y: box.top + 12};
+		})()`, diagram.svg)))
 		if err != nil {
 			t.Fatal(err)
-		}
-		if at.Floating {
-			floating++
 		}
 		read, err := chromedp.Run(ctx, chromedp.Evaluate[string](where))
 		if err != nil {
@@ -543,9 +547,6 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		if after, err := chromedp.Run(ctx, chromedp.Evaluate[string](where)); err != nil || after != read {
 			t.Errorf("%s, closed: %s, %v; before %s", name, after, err, read)
 		}
-	}
-	if floating == 0 {
-		t.Error("the text went past no diagram")
 	}
 	if rooms == 0 {
 		t.Error("no page had room for a drawing beside its code")
