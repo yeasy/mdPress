@@ -161,6 +161,7 @@ preview server's rebuilds run the same code.
 | `site_output.go` | Map chapters to site pages and output paths; staging of the site directory |
 | `preview_site.go`, `preview_math.go` | `BuildPreview` for `serve` |
 | `site_sources.go` | Refuse a site output that overlaps the book's sources |
+| `site_exports.go` | Keep the other exports in a site's directory when it is rebuilt |
 | `markdown_options.go`, `issues.go` | Parser options, issue reporting |
 
 Main API:
