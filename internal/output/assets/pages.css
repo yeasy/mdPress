@@ -140,6 +140,9 @@
      stands for. Flex and scrolling boxes would keep it whole. */
   html.two-pages #mdpress-leaves .mdpress-inline-edit { display: block; }
   html.two-pages #mdpress-leaves .mdpress-inline-edit :is(.cm-editor, .cm-scroller) { display: block !important; height: auto; overflow: visible; }
+  /* The drawing below the open code of a diagram fits on a page as well. */
+  html.two-pages #mdpress-leaves .md-block-mermaid { break-inside: avoid; }
+  html.two-pages #mdpress-leaves .md-block-mermaid > svg { max-height: var(--page-shrink, calc(var(--page-tall) * .8)); }
   /* The editor's empty images beside a hidden mark make no line taller. */
   html.two-pages #mdpress-leaves .mdpress-inline-edit .cm-widgetBuffer { height: .5em !important; }
   /* The editor draws its caret and selection for a box in one piece. */

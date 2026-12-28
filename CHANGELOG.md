@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- With two facing pages, clicking a Mermaid diagram to edit it keeps the two pages, in a browser and in the Mac app. A tall diagram used to switch the chapter to one column until you finished. The code now opens on the pages you are reading, with the drawing below it or on the next page, and closing it brings back the pages as they were.
+
 ---
 
 ## [0.41.4] - 2026-12-27

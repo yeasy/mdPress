@@ -444,6 +444,105 @@ func TestServeEditLongCodeInOneColumn(t *testing.T) {
 	}
 }
 
+// The code of a diagram opens above its drawing, on the pages being read. The
+// drawing alone, however tall by itself, is no reason to take one column.
+func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	paragraph := strings.Repeat("Some text around the diagram that fills the page with words. ", 8) + "\n\n"
+	fence := func(kind, format string, lines int) string {
+		var code strings.Builder
+		for i := range lines {
+			fmt.Fprintf(&code, format+"\n", i, i+1)
+		}
+		return "```mermaid\n" + kind + "\n" + code.String() + "```\n\n"
+	}
+	// A small one low on a right page, a tall one, one that the text after it
+	// went past, and one with more lines of code than a page has.
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagrams\n\n"+
+		strings.Repeat(paragraph, 3)+fence("graph TD", "  S%d --> S%d", 3)+
+		strings.Repeat(paragraph, 5)+fence("graph TD", "  S%d --> S%d", 16)+
+		strings.Repeat(paragraph, 4)+fence("graph TD", "  S%d --> S%d", 14)+"Figure 1-1 The steps\n\n"+
+		strings.Repeat(paragraph, 8)+fence("sequenceDiagram", "  Alice->>Bob: Message %d of %d", 35)+strings.Repeat(paragraph, 6))
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg').length === 4`, chromedp.WithPollingTimeout(30*time.Second)),
+		chromedp.Sleep(500*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	const where = `(() => {
+		const all = [...document.querySelectorAll('#mdpress-leaves [data-mdpress-inline]')].filter(el => el.querySelector('.mermaid-diagram, .md-block-mermaid'));
+		return JSON.stringify([document.querySelector('#mdpress-leaves').scrollLeft, all.map(el => [...el.getClientRects()].map(box => [box.x, box.y, box.width, box.height].map(Math.round)))]);
+	})()`
+	type state struct {
+		Two, Seen, Fits bool
+		Turned          float64
+	}
+	floating := 0
+	for i, name := range []string{"small", "tall", "captioned", "long"} {
+		at, err := chromedp.Run(ctx, chromedp.Evaluate[struct {
+			X, Y     float64
+			Floating bool
+		}](fmt.Sprintf(`(() => {
+			const svg = document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg')[%d];
+			mdpress.pages.show(svg);
+			window.turned = document.querySelector('#mdpress-leaves').scrollLeft;
+			const box = svg.getBoundingClientRect();
+			return {x: box.left + box.width / 2, y: box.top + 12, floating: !!svg.closest('.page-afloat')};
+		})()`, i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at.Floating {
+			floating++
+		}
+		read, err := chromedp.Run(ctx, chromedp.Evaluate[string](where))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx, chromedp.MouseClickXY(at.X, at.Y),
+			chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-inline-edit .md-mermaid-live > svg')`, chromedp.WithPollingTimeout(15*time.Second)),
+			chromedp.Sleep(400*time.Millisecond)); err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		check := func(when string, seen bool) {
+			t.Helper()
+			now, err := chromedp.Run(ctx, chromedp.Evaluate[state](`(() => {
+				const leaves = document.querySelector('#mdpress-leaves'), page = leaves.getBoundingClientRect();
+				const box = document.querySelector('.md-mermaid-live > svg').getBoundingClientRect();
+				return {two: document.documentElement.classList.contains('two-pages'), turned: leaves.scrollLeft - turned,
+					seen: box.left >= page.left && box.right <= page.right + 1, fits: box.top >= page.top - 1 && box.bottom <= page.top + leaves.clientHeight + 1};
+			})()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !now.Two || now.Turned != 0 || !now.Fits || seen && !now.Seen {
+				t.Errorf("%s, %s: %+v", name, when, now)
+			}
+		}
+		// The code is on a right page or fills both, and the drawing follows.
+		seen := i < 2
+		check("opened", seen)
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.ArrowDown), browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("%% a note"), chromedp.Sleep(400*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		check("written in", seen)
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
+			chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Sleep(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := chromedp.Run(ctx, chromedp.Evaluate[string](where)); err != nil || after != read {
+			t.Errorf("%s, closed: %s, %v; before %s", name, after, err, read)
+		}
+	}
+	if floating == 0 {
+		t.Error("the text went past no diagram")
+	}
+}
+
 // A click on the space around the text ends an edit as one between the
 // passages does. The page then shows what was written, instead of keeping the
 // layout of the edit until something else ends it.

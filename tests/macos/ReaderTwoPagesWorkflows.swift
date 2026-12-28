@@ -16,6 +16,7 @@ struct ReaderTwoPagesWorkflows {
             do {
                 try await verify()
                 try await verifySections()
+                try await verifyDiagram()
                 exit(EXIT_SUCCESS)
             } catch {
                 print(error)
@@ -527,6 +528,72 @@ struct ReaderTwoPagesWorkflows {
         };
 
         """
+
+    /// The code of a diagram opens above its drawing in the two pages, and closing it leads back to them as they were.
+    @MainActor
+    private static func verifyDiagram() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("mdpress-diagram-\(UUID())", isDirectory: true)
+        let book = root.appendingPathComponent("Book", isDirectory: true)
+        try files.createDirectory(at: book, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let text = { (count: Int) in String(repeating: String(repeating: "图前后的文字把这一页填满，读者停在原来的位置。", count: 8) + "\n\n", count: count) }
+        let steps = (0..<16).map { "  S\($0) --> S\($0 + 1)" }.joined(separator: "\n")
+        try "# 图\n\n\(text(4))```mermaid\ngraph TD\n\(steps)\n```\n\n\(text(10))"
+            .write(to: book.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let site = try await engine.makePreview(book: book)
+        defer { try? files.removeItem(at: site.deletingLastPathComponent()) }
+
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: ReaderPageLayout.twoPagesPreference)
+        defer { defaults.removeObject(forKey: ReaderPageLayout.twoPagesPreference) }
+        let snapshot = try FolderProjectSnapshot.scan(in: book)
+        let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: false,
+                                           storage: root.appendingPathComponent("drafts")) { _, _ in }
+        let actions = ReaderActions()
+        let window = mount(LocalBookReader(directory: site, actions: actions, position: ReadingPosition(chapter: "index.html"),
+                                           notes: [], inlineEdits: edits, onPositionChange: { _ in }))
+        defer { unmount(window) }
+        let view = try await loadedView(actions)
+        try await wait("two pages with a diagram") {
+            guard await paged(view) else { return false }
+            return (try? await javascript(view, "return !!document.querySelector('.mermaid-diagram svg');")) as? Bool == true
+        }
+        let mermaid = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("internal/mermaid/assets/mermaid.min.js")
+        for script in [try editorScript().source, try String(contentsOf: mermaid, encoding: .utf8)] {
+            _ = try await view.evaluateJavaScript(script + "\n;0", in: nil, contentWorld: ReaderPositionBridge.world)
+        }
+        let shown = """
+            const leaves = document.querySelector("#mdpress-leaves"), page = leaves.getBoundingClientRect();
+            const svg = document.querySelector(".md-mermaid-live > svg, .mermaid-diagram svg"), box = svg.getBoundingClientRect();
+            const seen = box.left >= page.left && box.right <= page.right + 1 && box.top >= page.top - 1 && box.bottom <= page.top + leaves.clientHeight + 1;
+            """
+        for _ in 0..<6 {
+            if try await javascript(view, shown + "return seen;") as? Bool == true { break }
+            try await press(.rightArrow, in: window, view)
+        }
+        let place = shown + "return [leaves.scrollLeft, box.left, box.top, box.height].map(Math.round).join();"
+        let read = try await javascript(view, place) as? String
+        let turned = try await javascript(view, shown + "return leaves.scrollLeft;") as? Double
+        guard let point = try await javascript(view, shown + "return [box.left + box.width / 2, box.top + 12];") as? [Double] else {
+            throw Failure("Missing diagram")
+        }
+        click(view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil), in: window)
+        try await wait("the drawing below its code") {
+            (try? await javascript(view, "return !!document.querySelector('.md-mermaid-live > svg');")) as? Bool == true
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        try require(await paged(view), "Two pages to edit a diagram in")
+        let opened = try await javascript(view, shown + "return JSON.stringify([seen, leaves.scrollLeft, box.left, box.top, box.width, box.height]);") as? String
+        try require(opened?.hasPrefix("[true,\(Int(turned ?? -1)),") == true, "The drawing is on the pages that were open, \(turned ?? -1): \(opened ?? "?")")
+        try require(await actions.finishInlineEditing(), "Close the unchanged diagram")
+        try await Task.sleep(for: .milliseconds(1200))
+        let closed = try await javascript(view, place) as? String
+        try require(closed == read, "The diagram as it was read: \(read ?? "?") became \(closed ?? "?")")
+        print("Reader two pages diagram passed")
+    }
 
     /// The down arrow key goes through the lines of the open passage in order, over the page.
     @MainActor

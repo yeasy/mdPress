@@ -23,6 +23,7 @@
   var afresh = false;                       // whether the section is to be shown from its start
   var held = false;                         // whether the first page waits for the rest of its chapter
   var opened = null;                        // the passage being edited that is kept whole, and its page
+  var diagram = null, stood = new Map();    // the block whose diagram is being edited, and the pages of all drawings
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
   var source = '.mdpress-chapter-source';   // the whole chapter as Markdown
@@ -313,15 +314,16 @@
       });
     });
   }
-  function dropAfloat() {
-    afloat.forEach(function(it) {
-      it.room.remove();
-      it.group.forEach(function(part) {
-        part.classList.remove('page-afloat');
-        part.style.removeProperty('--page-x');
-        part.style.removeProperty('--page-y');
-      });
+  function land(it) {
+    it.room.remove();
+    it.group.forEach(function(part) {
+      part.classList.remove('page-afloat');
+      part.style.removeProperty('--page-x');
+      part.style.removeProperty('--page-y');
     });
+  }
+  function dropAfloat() {
+    afloat.forEach(land);
     afloat = [];
   }
 
@@ -566,7 +568,7 @@
     [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line]]
       .forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = place;
-    opened = null;
+    opened = diagram = null;
     content.classList.add('page-measure');
     content.classList.remove('page-odd');
     dropAfloat();
@@ -591,6 +593,8 @@
     // one has two pages, though the second may be empty.
     root.classList.toggle('one-page', columns === 1);
     content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
+    stood.clear();
+    all.forEach(function(el) { if (el.querySelector('svg')) stood.set(el, pageAt(firstBox(el))); });
     watch(all);
     var jump = currentDestination();
     if (jump) mdpress.revealInline(jump);
@@ -703,6 +707,8 @@
   // and nothing else moves: the pages are divided anew once it is closed.
   function keepWriting() {
     written = true;
+    var drawing = content.querySelector('.mdpress-inline-edit .md-block-mermaid');
+    if (drawing) openDiagram(drawing);
     // A short passage is kept whole. Once it is too long for the rest of its
     // page it goes on over the page, and does not leave for the next one.
     var whole = content.querySelector(editing);
@@ -725,6 +731,34 @@
     var to = Math.floor(pageAt(caret) / 2);
     if (to !== spread && to >= 0 && to < count) go(to);
   }
+  // The code of a diagram opens above its drawing, and the two are often taller
+  // than a page. They are then divided between pages, from the page the diagram
+  // stood on: it could not begin on the one before, but its code can.
+  function openDiagram(drawing) {
+    var block = drawing.closest('#mdpress-leaves > .content > *');
+    if (diagram !== block) {
+      diagram = block;
+      measured = '';   // the pages are divided anew afterwards
+      block.classList.remove('page-whole');
+      var first = block;
+      afloat = afloat.filter(function(it) {
+        if (it.group.indexOf(block) < 0) return true;
+        first = it.group[0];
+        land(it);
+        return false;
+      });
+      if (pageAt(firstBox(first)) < stood.get(first)) pageStarter(first).classList.add('page-start');
+    }
+    // The facing page is in view. From there the drawing would go to one that
+    // is not, so it is drawn smaller while its words can still be read.
+    drawing.style.removeProperty('--page-shrink');
+    var art = drawing.querySelector(':scope > svg'), code = drawing.previousElementSibling;
+    if (!art || !code || pageAt(lastBox(code)) % 2 === 0) return;
+    var height = art.getBoundingClientRect().height;
+    var around = parseFloat(getComputedStyle(drawing).marginTop) + sum(drawing) - height + lastBox(block).bottom - lastBox(drawing).bottom;
+    var free = content.getBoundingClientRect().top + tall - lastBox(code).bottom - around - 1;
+    if (height > free && free >= line * 5 && legible(drawing, free)) drawing.style.setProperty('--page-shrink', Math.floor(free) + 'px');
+  }
   // Where the text cursor of the open passage is. Without the focus there is
   // none to follow: the reader pressed elsewhere, such as to turn the page.
   function caretBox() {
@@ -739,10 +773,13 @@
     return box || firstBox(node.nodeType === 1 && node.childNodes[selection.focusOffset]?.nodeType === 1 ? node.childNodes[selection.focusOffset] : el);
   }
   // The editor draws the lines of a passage near the screen only, and counts
-  // a passage divided between pages as no taller than one of them.
+  // a passage divided between pages as no taller than one of them. The drawing
+  // below the code of a diagram is not text, and fits on a page by itself.
   function tooLong(el) {
     if (el.querySelectorAll('.cm-line').length < 2) return false;
-    var height = Array.from((el.querySelector('.cm-content') || el).getClientRects()).reduce(function(sum, box) { return sum + box.height; }, 0);
+    var height = Array.from(el.querySelector('.cm-content').children).reduce(function(all, part) {
+      return part.matches('.md-block-mermaid') ? all : all + sum(part);
+    }, 0);
     return height > tall + 400;
   }
 
