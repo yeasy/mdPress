@@ -255,6 +255,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let chapterForLink: ((String, String) -> String?)?
     private let openExternalLink: (URL) -> Void
     private let offersSampleCopy: Bool
+    private let translatedBook: ReaderTranslation.Book?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -270,6 +271,7 @@ struct LocalBookReader: NSViewRepresentable {
          chapterForLink: ((String, String) -> String?)? = nil,
          openExternalLink: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          offersSampleCopy: Bool = false,
+         translatedBook: ReaderTranslation.Book? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
@@ -282,6 +284,7 @@ struct LocalBookReader: NSViewRepresentable {
         self.chapterForLink = chapterForLink
         self.openExternalLink = openExternalLink
         self.offersSampleCopy = offersSampleCopy
+        self.translatedBook = translatedBook
         self.onPositionChange = onPositionChange
     }
 
@@ -294,6 +297,7 @@ struct LocalBookReader: NSViewRepresentable {
         page.host.pages = context.coordinator.pages
         page.host.reader = context.coordinator
         context.coordinator.page = page
+        context.coordinator.translation = context.environment.readerTranslation
         let view = page.view
         actions.webView = view
         actions.navigation = context.coordinator
@@ -345,6 +349,8 @@ struct LocalBookReader: NSViewRepresentable {
         private var chapterForLink: ((String, String) -> String?)?
         private var openExternalLink: (URL) -> Void
         private let offersSampleCopy: Bool
+        private var translatedBook: ReaderTranslation.Book?
+        weak var translation: ReaderTranslation?
         private var onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
@@ -407,6 +413,7 @@ struct LocalBookReader: NSViewRepresentable {
             chapterForLink = reader.chapterForLink
             openExternalLink = reader.openExternalLink
             offersSampleCopy = reader.offersSampleCopy
+            translatedBook = reader.translatedBook
             onPositionChange = reader.onPositionChange
         }
 
@@ -418,6 +425,7 @@ struct LocalBookReader: NSViewRepresentable {
             inlineEdits = reader.inlineEdits
             chapterForLink = reader.chapterForLink
             openExternalLink = reader.openExternalLink
+            translatedBook = reader.translatedBook
             onPositionChange = reader.onPositionChange
         }
 
@@ -571,6 +579,7 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         private func startTurn(to address: URL, requested: RequestedTurn?, in view: WKWebView) {
+            if let chapter = chapter(at: address) { translation?.expect(chapter) }
             let session = UUID().uuidString
             var arguments = startArguments(session: session, position: requested?.position)
             arguments["address"] = address.absoluteString
@@ -647,6 +656,7 @@ struct LocalBookReader: NSViewRepresentable {
             actions = nil
             self.page = nil
             stopRevealing()
+            translation?.hide(page.view)
             page.view.stopLoading()
             page.view.navigationDelegate = nil
             page.host.reader = nil
@@ -751,6 +761,7 @@ struct LocalBookReader: NSViewRepresentable {
             typography?.apply(to: webView, page: .manuscript, world: ReaderPositionBridge.world)
             let target = destination?.navigation === navigation ? destination : nil
             if target != nil { destination = nil }
+            showTranslation(in: webView)
             let session = UUID().uuidString
             positionSession = session
             webView.callAsyncJavaScript(
@@ -766,6 +777,19 @@ struct LocalBookReader: NSViewRepresentable {
                 }
             )
             renderNotes(in: webView)
+        }
+
+        private func chapter(at address: URL?) -> String? {
+            address.flatMap(pages.file(at:)).map { String($0.path.dropFirst(directory.path.count + 1)) }
+        }
+
+        private func showTranslation(in view: WKWebView) {
+            guard let translation, var book = translatedBook, let chapter = chapter(at: view.url) else { return }
+            book.next = { [weak self] _, link in
+                guard let self, let link, let file = pages.file(at: link), let name = self.chapter(at: link) else { return nil }
+                return .init(name: name, file: file, type: "text/html")
+            }
+            translation.show(.init(view: view, world: ReaderPositionBridge.world, chapter: chapter), of: book)
         }
 
         /// Gives the page its editor soon after the text shows, which does not

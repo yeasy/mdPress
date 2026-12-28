@@ -260,6 +260,17 @@ private struct EPUBReaderPage: NSViewRepresentable {
 
     func makeCoordinator() -> Navigation { Navigation(book: book, actions: actions) }
 
+    /// The book as the translation knows it: chapters follow the spine.
+    fileprivate static func translated(_ book: EPUBBook) -> ReaderTranslation.Book {
+        func title(_ path: String) -> String { book.chapterIndex(at: path).map { book.chapters[$0].title } ?? "" }
+        return .init(id: book.identity, title: book.title, chapterTitle: title) { path, _ in
+            guard let index = book.chapterIndex(at: path),
+                  let next = book.chapters[(index + 1)...].first(where: { $0.linear && $0.fixedLayout != true }),
+                  let resource = book.url(for: next.path).flatMap(book.resource(for:)) else { return nil }
+            return .init(name: next.path, file: resource.file, type: resource.mime)
+        }
+    }
+
     func makeNSView(context: Context) -> WKWebView {
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .nonPersistent()
@@ -271,6 +282,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         controller.add(context.coordinator, contentWorld: Navigation.world, name: Navigation.positionMessage)
         let view = FileDropWebView(frame: .zero, configuration: settings)
         view.navigationDelegate = context.coordinator
+        context.coordinator.translation = context.environment.readerTranslation
         context.coordinator.start(in: view)
         return view
     }
@@ -332,6 +344,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         private var findRequest = 0
         private var pendingFind: (() -> Void)?
         private var typography: ReaderTypography?
+        weak var translation: ReaderTranslation?
 
         init(book: EPUBBook, actions: EPUBReaderActions) {
             self.book = book
@@ -362,6 +375,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
 
         func detach(from view: WKWebView) {
             capturePosition()
+            translation?.hide(view)
             self.view = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: Self.positionMessage,
                                                                                  contentWorld: Self.world)
@@ -476,6 +490,9 @@ private struct EPUBReaderPage: NSViewRepresentable {
             pendingNavigation = nil
             if book.chapters[index].fixedLayout != true {
                 typography?.applyDocument(to: view, world: Self.world, epub: true)
+                translation?.show(.init(view: view, world: Self.world, chapter: book.chapters[index].path), of: EPUBReaderPage.translated(book))
+            } else {
+                translation?.hide(view)
             }
             restore(in: view)
             pendingFind?()

@@ -159,6 +159,7 @@ mdpress kb index --open
 
 | 想做什么 | 去哪里看 |
 | --- | --- |
+| 对照译文阅读外文书 | [边读边译](docs/manual/zh/guide/desktop.md#边读边译) |
 | 给段落加批注、检查全书用词或并排阅读 | [原生 Mac 版指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md) |
 | 试用跨平台桌面实验版 | [预览版安装说明](docs/manual/zh/getting-started/installation.md#mdpress-desktop-预览版) · [使用指南](docs/manual/zh/guide/cross-platform-desktop.md) |
 | <a name="内置主题"></a>调整章节顺序、主题或版式 | [配置书稿](docs/manual/zh/getting-started/configuration.md) · [内置主题](docs/manual/zh/themes/builtin-themes.md) |

@@ -527,6 +527,7 @@ private final class Workspace: ObservableObject {
     private var localShareChanges: AnyCancellable?
 
     let readerActions = ReaderActions()
+    let translation = ReaderTranslation()
     let epubActions = EPUBReaderActions()
     let standaloneActions = StandaloneReaderActions()
     private(set) var inlineEdits: ReaderInlineEditSession?
@@ -672,6 +673,16 @@ private final class Workspace: ObservableObject {
     var canUseReader: Bool {
         preview != nil && !showsFileDocument && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil
+    }
+    /// Whether the window shows a page that can be translated where it stands.
+    var canTranslate: Bool {
+        if case .html? = standalone { return true }
+        return canUseReader || epub != nil
+    }
+    var translatedBook: ReaderTranslation.Book {
+        let contents = bookContents
+        return .init(id: manuscript?.path ?? "sample", title: contents?.title ?? manuscriptName,
+                     chapterTitle: { contents?.title(ofChapter: $0) ?? "" })
     }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress && readerNoteDraft == nil }
     var pdfSearch: FolderPDFSearch? {
@@ -1668,7 +1679,9 @@ private final class Workspace: ObservableObject {
             showsBookAssistant = false
             hideSectionRelations()
             guard let target else {
-                showBookmarkFeedback(words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。"), isError: true)
+                showBookmarkFeedback(translation.mode == .original
+                    ? words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。")
+                    : words("Select text in the original, within a single paragraph or list item.", "请在原文的同一段落或列表项中选中文字。"), isError: true)
                 return
             }
             guard let draft = noteDraft(for: target) else { return }
@@ -4900,6 +4913,12 @@ private struct ReaderWindowLayout<Document: View>: View {
                                  symbol: source ? "doc.richtext" : "chevron.left.forwardslash.chevron.right",
                                  help: title + words(" (⌘E)", "（⌘E）"), action: workspace.toggleMarkdownMode))
         }
+        if workspace.canTranslate {
+            buttons.append(.init(id: .translation, title: words("Translate", "翻译"), symbol: "character.bubble",
+                                 help: words("Translate (⌃⌘T)", "翻译（⌃⌘T）")) { [translation = workspace.translation] in
+                ReaderTranslationMenu.show(for: translation)
+            })
+        }
         if workspace.canUseReader {
             buttons.append(.init(id: .relations, title: words("Section Relations", "本节关系"),
                                  symbol: "point.3.connected.trianglepath.dotted",
@@ -5212,6 +5231,7 @@ private struct WorkspaceView: View {
     private var documentStack: some View {
         ZStack {
             projectContent
+                .modifier(ReaderTranslationLayer(translation: workspace.translation))
                 .overlay(alignment: .bottom) {
                     bookmarkFeedbackView.animation(ReaderLook.slow, value: workspace.bookmarkFeedback?.message)
                 }
@@ -5371,6 +5391,7 @@ private struct WorkspaceView: View {
                                      onEdit: editText, inlineEdits: workspace.inlineEdits,
                                      chapterForLink: workspace.chapterForReadingLink,
                                      offersSampleCopy: workspace.isUsingSample,
+                                     translatedBook: workspace.translatedBook,
                                      onPositionChange: { workspace.rememberPosition($0, in: preview) })
         return VStack(spacing: 0) {
             if workspace.folder?.hasUnsavedMarkdown == true {
@@ -6383,6 +6404,10 @@ private struct ReaderCommands: Commands {
             Button(words("Actual Size", "实际大小")) { zoom = ReadingZoom.normal }
                 .keyboardShortcut("0")
                 .disabled(!canZoom || zoom == ReadingZoom.normal)
+
+            Divider()
+
+            ReaderTranslationCommands(translation: workspace.translation)
 
             Divider()
 

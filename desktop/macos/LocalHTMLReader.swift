@@ -104,6 +104,7 @@ struct LocalHTMLReader: NSViewRepresentable {
         configuration.userContentController.add(context.coordinator, contentWorld: Navigation.world, name: "position")
         let view = FileDropWebView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
+        context.coordinator.translation = context.environment.readerTranslation
         context.coordinator.connect(to: view)
         return view
     }
@@ -156,6 +157,7 @@ struct LocalHTMLReader: NSViewRepresentable {
     @MainActor
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private var typography: ReaderTypography?
+        weak var translation: ReaderTranslation?
         static let world = WKContentWorld.world(name: "mdpress-local-html-position")
         private static var restrictionTask: Task<WKContentRuleList?, Never>?
         static let scrollScript = WKUserScript(source: """
@@ -214,6 +216,7 @@ struct LocalHTMLReader: NSViewRepresentable {
 
         func disconnect(from view: WKWebView) {
             rulesTask?.cancel()
+            translation?.hide(view)
             view.stopLoading()
             view.navigationDelegate = nil
             guard actions?.view === view else { return }
@@ -293,6 +296,7 @@ struct LocalHTMLReader: NSViewRepresentable {
             typography?.applyDocument(to: view, world: Self.world)
             actions?.update(in: view)
             guard let page = view.url else { return }
+            translation?.show(.init(view: view, world: Self.world, chapter: page.path), of: translated(view.title ?? ""))
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
                 remember(saved)
                 view.callAsyncJavaScript("""
@@ -304,6 +308,14 @@ struct LocalHTMLReader: NSViewRepresentable {
             }
             startingPosition = nil
             actions?.finishLoading(view)
+        }
+
+        private func translated(_ title: String) -> ReaderTranslation.Book {
+            let document = document
+            return .init(id: document.sourceURL.path, title: title) { _, link in
+                guard let link, document.canOpen(link), let file = document.sourceFile(for: link) else { return nil }
+                return .init(name: link.path, file: file, type: "text/html")
+            }
         }
 
         func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {

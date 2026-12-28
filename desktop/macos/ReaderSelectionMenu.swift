@@ -91,13 +91,13 @@ struct ReaderSelectionMenu: View {
             }
             if selection.isWord {
                 item(words("Look Up", "查询"), symbol: "character.book.closed") { perform(.lookUp) }
-            } else if let highlight {
+            } else if let highlight, !selection.isTranslated {
                 item(words("Highlight", "高亮"), symbol: "highlighter") {
                     state.selection.map { menu.dismissed = $0 }
                     highlight()
                 }
             }
-            if !selection.isWord, let note {
+            if !selection.isWord, let note, !selection.isTranslated {
                 item(words("Note", "笔记"), symbol: "square.and.pencil") {
                     state.selection.map { menu.dismissed = $0 }
                     note()

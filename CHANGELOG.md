@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- The Mac app translates a book as you read it. In a Markdown book, an HTML page or an EPUB, press ⌃⌘T or click the speech bubble in the toolbar to read the translation below each paragraph or in its place, in any of 20 languages. The passages on screen come first, the place you are reading keeps still, and the next chapter is ready before you reach it. With an AI model set up in Settings, the model translates; without one, macOS does it on your Mac (macOS 15 or later). Translations are kept on your Mac, and the book's files never change.
+
+### Fixed
+
+- With two facing pages, clicking a diagram that the text had flowed past no longer turns back a page when that text fills the page before it.
+
 ---
 
 ## [0.41.5] - 2026-12-28

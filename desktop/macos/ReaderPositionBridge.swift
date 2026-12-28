@@ -477,6 +477,7 @@ enum ReaderPositionBridge {
                 if (!editDelay || !event.isTrusted || event.defaultPrevented || event.isComposing ||
                     event.metaKey && !command || event.ctrlKey || !(command || key === "Backspace" || key === "Delete" ||
                     key === " " || key === "Enter" || ([...key].length === 1 && key.trim()))) return;
+                if (window.__mdpressTranslation?.selected()) return;
                 const selection = window.getSelection();
                 if (!selection?.rangeCount || selection.isCollapsed) return;
                 const range = selection.getRangeAt(0);
@@ -821,6 +822,9 @@ enum ReaderPositionBridge {
                 if (event.button !== 0 || !release || release.timeStamp < event.timeStamp ||
                     release.timeStamp - event.timeStamp > 1000 ||
                     Math.abs(release.clientX - event.clientX) > 4 || Math.abs(release.clientY - event.clientY) > 4) return;
+                // Words of a translation are not the book's: only a link in them acts.
+                const path = event.composedPath();
+                if (path.some(node => node.classList?.contains("translation"))) { path[0].click?.(); return; }
                 const click = {
                     isTrusted: true, defaultPrevented: false, button: 0, detail: event.detail, target: event.target,
                     clientX: event.clientX, clientY: event.clientY, metaKey: event.metaKey, ctrlKey: event.ctrlKey,

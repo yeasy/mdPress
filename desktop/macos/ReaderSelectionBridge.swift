@@ -13,6 +13,8 @@ struct ReaderTextSelection: Equatable {
     let context: String
     /// The heading of the section that contains the selection.
     let section: String
+    /// Whether it reaches into a translation, which notes cannot mark.
+    var isTranslated = false
 
     static let characterLimit = 4000
 
@@ -49,6 +51,7 @@ struct ReaderTextSelection: Equatable {
                   baseline: CGPoint(x: baselineX * zoom, y: baselineY * zoom),
                   context: String((data["context"] as? String ?? "").prefix(6000)),
                   section: String((data["section"] as? String ?? "").prefix(200)))
+        isTranslated = data["translated"] as? Bool == true
     }
 }
 
@@ -85,8 +88,31 @@ enum ReaderSelectionBridge {
             let reason = "";
             const none = why => { reason = why; return null; };
 
+            // Words of the translation, which the page's own selection leaves out.
+            function translated({ text, pieces }) {
+                if (text.length > 4000) return none("too long");
+                const lines = pieces.flatMap(({ node, start, end }) => {
+                    const range = document.createRange();
+                    range.setStart(node, start);
+                    range.setEnd(node, end);
+                    return Array.from(range.getClientRects());
+                }).filter(rect => rect.width > 0 && rect.height > 0);
+                if (!lines.length) return none("nothing drawn");
+                const edge = (pick, side) => pick(...lines.map(rect => rect[side]));
+                const x = edge(Math.min, "left"), y = edge(Math.min, "top");
+                const right = edge(Math.max, "right"), bottom = edge(Math.max, "bottom");
+                if (bottom < 0 || y > window.innerHeight) return none("scrolled out of view");
+                const host = node => element(node.getRootNode().host ?? node);
+                return {
+                    text: clean(text), context: clean(pieces[0].within.textContent).slice(0, 6000), section: sectionOf(host(pieces[0].node)),
+                    x, y, width: right - x, height: bottom - y, baselineX: lines[0].left, baselineY: lines[0].bottom, translated: true
+                };
+            }
+
             function current() {
                 if (pointerDown) return none("mouse down");
+                const translation = window.__mdpressTranslation?.selected();
+                if (translation) return translated(translation);
                 const selection = window.getSelection();
                 if (!selection?.rangeCount) return none("removed");
                 if (selection.isCollapsed) return none("collapsed to a caret");

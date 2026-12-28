@@ -99,6 +99,7 @@ extension NSToolbarItem.Identifier {
     static let find = Self("mdPress.reader.find")
     static let markdownMode = Self("mdPress.reader.markdownMode")
     static let back = Self("mdPress.reader.back")
+    static let translation = Self("mdPress.reader.translation")
     static let assistant = Self("mdPress.reader.assistant")
     static let relations = Self("mdPress.reader.relations")
     static let exitSplit = Self("mdPress.reader.exitSplit")

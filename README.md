@@ -159,6 +159,7 @@ Replace `--format html` with `--format all` in the sample export command to buil
 
 | Task | Guide |
 | --- | --- |
+| Read a book in another language with the translation beside the original | [Translate as you read](docs/manual/en/guide/desktop.md#translate-as-you-read) |
 | Annotate passages, check terminology, or read side by side | [Native Mac guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md) |
 | Try the experimental cross-platform desktop app | [Preview installation](docs/manual/en/getting-started/installation.md#mdpress-desktop-preview) · [Guide](docs/manual/en/guide/cross-platform-desktop.md) |
 | <a name="built-in-themes"></a>Choose a chapter order, theme, or page layout | [Configure a book](docs/manual/en/getting-started/configuration.md) · [Built-in themes](docs/manual/en/themes/builtin-themes.md) |
