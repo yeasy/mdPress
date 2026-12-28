@@ -208,6 +208,7 @@ enum TranslationPrompt {
         - Say what the passage says: add nothing, leave nothing out, explain nothing.
         - Use the terms established in the field, the same one each time. Keep names of products, commands, files and code as they are. Where a term has no settled translation, keep the original word.
         - A heading or a table cell stays as short as the original and gets no full stop.
+        - Translate a heading, or a short label at the start of a passage, for what it refers to in the text that follows, not word by word. It must not read as something else.
         \(style(language))
         \(book.isEmpty ? "" : "\nBook: \(line(book))")\(chapter.isEmpty ? "" : "\nChapter: \(line(chapter))")
         """
@@ -224,6 +225,7 @@ enum TranslationPrompt {
         - 译文通顺、自然、流畅，读来如同用中文写成的专业书籍；语言书面、专业、简练、准确。
         - 先理解原意，再按中文的语序和习惯重新组织句子。长句拆成短句，长定语改成分句或另起一句，少用被动句，不堆叠“的”字。
         - 避免翻译腔和欧化句式，例如“对……进行……”“作为……”“……性”“使得”“被……所……”，以及可以省去的“一个”“它”“你的”“我们”。
+        - 按中文的说法表达动作和对象，例如“鼠标悬停时显示其定义”，不写“显示定义作为工具提示”。
         - 避免口语、啰嗦、公文腔和 AI 腔，不用“值得注意的是”“总而言之”“不仅……而且……”之类的套话，不添加辩解或总结。
         - 使用全角标点，引号用\(language == "zh-Hant" ? "「」" : "“”")。汉字与拉丁字母、数字之间留一个空格。
         """
