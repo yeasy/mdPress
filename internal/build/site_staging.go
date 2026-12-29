@@ -170,6 +170,9 @@ func (s *SiteStaging) move(from, to string) error {
 	if err != nil {
 		return err
 	}
+	// Windows reads a file's identity from its path when it is first compared,
+	// which is too late for undo once the file has moved.
+	os.SameFile(info, info)
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}

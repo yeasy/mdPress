@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a site build that fails while its files are being published puts the previous files back. Since 0.45.0 it left them in a temporary folder beside the site, and the site could mix old and new pages.
+
 ---
 
 ## [0.45.1] - 2026-12-29
