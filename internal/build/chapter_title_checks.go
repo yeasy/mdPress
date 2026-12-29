@@ -18,6 +18,7 @@ var (
 )
 
 type chapterHeadingRecord struct {
+	Depth        int
 	File         string
 	SummaryTitle string
 	Heading      markdown.HeadingInfo
@@ -60,23 +61,10 @@ func ValidateChapterTitleSequence(summaryTitle string, headings []markdown.Headi
 	}
 }
 
-// compatibleTitleStyles reports whether two numbering styles can coexist
-// without triggering a style-mismatch warning.  Chinese technical books
-// commonly use Chinese ordinals for top-level chapters (第一章, 第二章) and
-// Arabic decimals for sections (1.1, 2.3), so "chinese" + "arabic" is a
-// natural pairing that should not be flagged.
+// Chinese ordinals and plain numbers can also coexist at one level.
 func compatibleTitleStyles(a, b string) bool {
-	if a == b {
-		return true
-	}
-	if a == "none" || b == "none" {
-		return true
-	}
-	// Chinese chapter-level + Arabic section-level is standard practice.
-	if (a == "chinese" && b == "arabic") || (a == "arabic" && b == "chinese") {
-		return true
-	}
-	return false
+	return a == b || a == "none" || b == "none" ||
+		a == "chinese" && b == "arabic" || a == "arabic" && b == "chinese"
 }
 
 // commonRecurringSectionTitles lists short generic headings that naturally
@@ -101,29 +89,30 @@ func validateBookTitleConsistency(records []chapterHeadingRecord) []chapterHeadi
 
 	warnings := make([]chapterHeadingWarning, 0)
 
-	// Collect all styles present in the book.
-	primaryStyle := ""
+	// A book may use "Chapter 1", "1.1" and "1.1.1" even when each
+	// heading starts its own file. Compare only peers in the numbering.
+	type level struct{ outline, numbering int }
+	styles := make(map[level]string)
 	for _, record := range records {
-		style := TitleSequenceStyle(record.Heading.Text)
-		if style != "none" {
-			primaryStyle = style
-			break
+		title := record.Heading.Text
+		style, number := titleNumbering(title)
+		if style == "none" {
+			continue
 		}
-	}
-
-	if primaryStyle != "" {
-		for _, record := range records {
-			style := TitleSequenceStyle(record.Heading.Text)
-			if compatibleTitleStyles(primaryStyle, style) {
-				continue
-			}
+		depth := level{record.Depth, strings.Count(number, ".")}
+		primary := styles[depth]
+		if primary == "" {
+			styles[depth] = style
+			continue
+		}
+		if !compatibleTitleStyles(primary, style) {
 			warnings = append(warnings, chapterHeadingWarning{
 				File: record.File,
 				Diagnostic: markdown.Diagnostic{
 					Rule:    "book-title-style",
 					Line:    max(record.Heading.Line, 1),
 					Column:  max(record.Heading.Column, 1),
-					Message: describeTitleStyleMismatch(primaryStyle, record.Heading.Text),
+					Message: describeTitleStyleMismatch(primary, title),
 				},
 			})
 		}
@@ -179,33 +168,34 @@ func validateBookTitleConsistency(records []chapterHeadingRecord) []chapterHeadi
 	return warnings
 }
 
+func titleNumbering(title string) (style, number string) {
+	if m := DecimalTitleSequencePattern.FindStringSubmatch(title); m != nil {
+		return "arabic", m[1]
+	}
+	if m := EnglishTitleSequencePattern.FindStringSubmatch(title); m != nil {
+		return "english", m[1]
+	}
+	if m := chineseTitleSequencePattern.FindStringSubmatch(title); m != nil {
+		return "chinese", m[1]
+	}
+	return "none", ""
+}
+
 func extractTitleSequence(title string) (string, bool) {
-	if matches := DecimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
-		return matches[1], true
-	}
-	if matches := EnglishTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
-		return matches[1], true
-	}
-	if matches := chineseTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 3 {
-		value := ParseChineseOrdinal(matches[1])
-		if value > 0 || strings.ContainsAny(matches[1], "零〇0") {
-			return strconv.Itoa(value), true
+	style, number := titleNumbering(title)
+	if style == "chinese" {
+		value := ParseChineseOrdinal(number)
+		if value <= 0 && !strings.ContainsAny(number, "零〇0") {
+			return "", false
 		}
+		return strconv.Itoa(value), true
 	}
-	return "", false
+	return number, number != ""
 }
 
 func TitleSequenceStyle(title string) string {
-	if matches := DecimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
-		return "arabic"
-	}
-	if matches := EnglishTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
-		return "english"
-	}
-	if matches := chineseTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 3 {
-		return "chinese"
-	}
-	return "none"
+	style, _ := titleNumbering(title)
+	return style
 }
 
 func describeTitleStyleMismatch(primaryStyle, title string) string {

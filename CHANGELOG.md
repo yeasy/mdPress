@@ -8,6 +8,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.45.1] - 2026-12-29
+
+### Fixed
+
+- Compare title styles at the same numbering depth. A book with “Chapter 1” and “1.1” no longer reports its sections as inconsistent. Mixed numbering at the same level is still checked.
+- Chapter sequence checks recognize punctuation after Chinese ordinals, including the full-width colon in “第一章：起步”.
+
+---
+
 ## [0.45.0] - 2026-12-29
 
 ### Added
@@ -2755,7 +2764,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.45.1...HEAD
+[0.45.1]: https://github.com/yeasy/mdpress/compare/v0.45.0...v0.45.1
 [0.45.0]: https://github.com/yeasy/mdpress/compare/v0.44.2...v0.45.0
 [0.44.2]: https://github.com/yeasy/mdpress/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/yeasy/mdpress/compare/v0.44.0...v0.44.1

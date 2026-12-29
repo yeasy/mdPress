@@ -749,7 +749,7 @@ func inspectChapterSequence(chapters []config.ChapterDef) []chapterValidationFin
 	return issues
 }
 
-var relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:\s+|$)`)
+var relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:[\s:：、．.—-]|$)`)
 
 func parseSequenceParts(title string) ([]int, bool) {
 	if matches := build.DecimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {

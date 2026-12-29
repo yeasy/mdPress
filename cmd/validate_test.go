@@ -244,6 +244,19 @@ func TestValidateChapterSequence(t *testing.T) {
 
 // ========== parseSequenceParts Tests ==========
 
+func TestChineseChapterPunctuationDoesNotHideGaps(t *testing.T) {
+	for _, sep := range []string{"：", ": ", " — ", "、", "．"} {
+		chapters := []config.ChapterDef{{Title: "第一章" + sep + "起步"}, {Title: "第三章" + sep + "进阶"}}
+		if issues := validateChapterSequence(chapters); len(issues) != 1 {
+			t.Errorf("separator %q: %v", sep, issues)
+		}
+		chapters[1].Title = "第二章" + sep + "进阶"
+		if issues := validateChapterSequence(chapters); len(issues) != 0 {
+			t.Errorf("separator %q: %v", sep, issues)
+		}
+	}
+}
+
 func TestParseSequenceParts(t *testing.T) {
 	tests := []struct {
 		name      string

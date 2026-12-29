@@ -125,6 +125,7 @@ v0.44.0  ███████████████████████�
 v0.44.1  █████████████████████████████████████████ released (2026-12-29)
 v0.44.2  █████████████████████████████████████████ released (2026-12-29)
 v0.45.0  █████████████████████████████████████████ released (2026-12-29)
+v0.45.1  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1654,6 +1655,10 @@ Export review locates missing chapters and flags conflicts between website links
 ## v0.45.0 — Publish a single language
 
 Select one edition from a multilingual project and check chapters, downloads and destinations. A multilingual website replaces the previous site after all editions have built. Switching languages returns to the corresponding section.
+
+## v0.45.1 — Chapter numbering checks
+
+Compare title styles at the same numbering depth. Recognize sequence gaps in Chinese chapter titles with punctuation after the ordinal.
 
 ## v1.0.0 - Stable Release
 

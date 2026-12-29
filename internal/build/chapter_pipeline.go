@@ -443,6 +443,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// Record chapter headings for later consistency validation.
 		if len(headings) > 0 {
 			chapterHeadingRecords = append(chapterHeadingRecords, chapterHeadingRecord{
+				Depth:        flatChapter.Depth,
 				File:         chDef.File,
 				SummaryTitle: chDef.Title,
 				Heading:      headings[0],
