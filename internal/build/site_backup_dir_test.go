@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // discardLogger returns a logger that swallows output, for tests that only
@@ -74,6 +75,47 @@ func assertNoSwapScratchLeftBehind(t *testing.T, parent string) {
 		if strings.HasPrefix(e.Name(), "mdpress-") && strings.HasSuffix(e.Name(), ".tmp") {
 			t.Errorf("scratch directory %s left behind after the swap", e.Name())
 		}
+	}
+}
+
+// Windows refuses to move a directory while the preview sends a file from it.
+func TestInstallWaitsForOpenPage(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "_book")
+	stage, err := NewSiteStaging(parent, "mdpress-site-*.tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, text := range map[string]string{target: "old", stage.Site: "new"} {
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := root.Open("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() { closed <- page.Close() })
+	installed := stage.Install(target)
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if installed != nil {
+		t.Fatal(installed)
+	}
+	if got, err := os.ReadFile(filepath.Join(target, "index.html")); err != nil || string(got) != "new" {
+		t.Fatalf("published %q (%v)", got, err)
 	}
 }
 

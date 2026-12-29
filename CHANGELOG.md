@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a preview rebuild no longer fails with “Access is denied” when the browser is still loading a page of the previous build. It waits briefly for the file to be closed.
+
 ---
 
 ## [0.45.2] - 2026-12-29

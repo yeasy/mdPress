@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"syscall"
+	"time"
 
 	"github.com/yeasy/mdpress/internal/output"
 )
@@ -173,11 +176,26 @@ func (s *SiteStaging) move(from, to string) error {
 	// Windows reads a file's identity from its path when it is first compared,
 	// which is too late for undo once the file has moved.
 	os.SameFile(info, info)
-	if err := os.Rename(from, to); err != nil {
+	if err := rename(from, to); err != nil {
 		return err
 	}
 	s.moves = append(s.moves, siteMove{from, to, info})
 	return nil
+}
+
+// rename waits up to 2.5 seconds for a busy path on Windows, which refuses to
+// move a directory while a file in it is open: a page the preview is still
+// sending, or one a virus scanner is reading.
+func rename(from, to string) error {
+	const sharingViolation = syscall.Errno(32)
+	for wait := 10 * time.Millisecond; ; wait *= 2 {
+		err := os.Rename(from, to)
+		busy := errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation)
+		if err == nil || runtime.GOOS != "windows" || !busy || wait > 2*time.Second {
+			return err
+		}
+		time.Sleep(wait)
+	}
 }
 
 func (m siteMove) undo() error {
@@ -195,7 +213,7 @@ func (m siteMove) undo() error {
 	if !os.SameFile(m.info, current) || m.info.Size() != current.Size() || !m.info.ModTime().Equal(current.ModTime()) {
 		return errors.New("file changed after publication")
 	}
-	return os.Rename(m.to, m.from)
+	return rename(m.to, m.from)
 }
 
 func (s *SiteStaging) rollback(cause error) error {
