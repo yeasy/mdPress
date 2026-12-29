@@ -716,7 +716,8 @@ struct ReaderTranslationWorkflows {
         }()
         try await Task.sleep(for: .milliseconds(600))
         try require(!last.hasPage, "The closed window has no page")
-        try await wait("the closed PDF to be let go") { gone == nil }
+        // macOS can keep the view for 40 seconds when another app takes the focus.
+        try await wait("the closed PDF to be let go", for: .seconds(60)) { gone == nil }
     }
 
     /// Replay the PDF messages for a newly translated passage, an updated
