@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Deleting the marker of a list item while editing on the page takes its bullet or number away at once, in a browser and in the Mac app. It used to stay until the page was built again, often until you left the item.
+- With two facing pages, words selected in the first paragraph of the right page are highlighted where they stand, and the caret shows there. In Chrome both were drawn at the foot of the left page. In Safari, selecting words on the right page no longer blanks that page.
+- The browser preview follows a file changed in another program when you have left the caret in the passage that changed. The whole page used to stay as it was until you clicked elsewhere. A passage with unsaved text still waits for you, and the Markdown source view takes in the new text when it has no changes of its own.
 
 ---
 

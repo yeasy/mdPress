@@ -78,18 +78,26 @@ const move = (forward, unit, extend) => view => {
 };
 const key = (name, forward, unit) => ({ ...name, run: move(forward, unit), shift: move(forward, unit, true) });
 
+// Chrome leaves the layers CodeMirror draws in at the foot of the page before
+// when the whole passage has moved to the top of the next.
+const isLeftBehind = view => {
+  const layer = view.scrollDOM.querySelector(":scope > .cm-cursorLayer")?.getBoundingClientRect();
+  const box = view.scrollDOM.getBoundingClientRect();
+  return !!layer && (Math.abs(layer.left + view.scrollDOM.scrollLeft - box.left) > 2 || Math.abs(layer.top + view.scrollDOM.scrollTop - box.top) > 2);
+};
+
 // The caret and selection CodeMirror draws are for a box in one piece. The
 // browser's own take their place in a divided passage (pages.css).
 const nativeCaret = ViewPlugin.define(view => {
   const measure = {
-    read: isDivided,
+    read: view => isDivided(view) || isLeftBehind(view),
     write: (divided, { dom }) => dom.parentElement?.classList.toggle("mdpress-divided", divided),
   };
   view.requestMeasure(measure);
   return {
     // At once when the passage opens, before its caret is first drawn.
     focus: () => measure.write(measure.read(view), view),
-    update(update) { if (update.docChanged || update.geometryChanged) view.requestMeasure(measure); },
+    update(update) { if (update.docChanged || update.selectionSet || update.geometryChanged) view.requestMeasure(measure); },
   };
 }, { eventObservers: { focus() { this.focus(); } } });
 

@@ -135,10 +135,10 @@ a.mdpress-editable-link { cursor: text; }
   .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-title-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
-#mdpress-leaves.mdpress-selection-painted > .content { isolation: isolate; }
+/* In two facing pages the layer stands outside the columns (drawSelectionBackdrop). */
+:is(.main-body, .content):has(> .mdpress-selection-backdrop) { isolation: isolate; }
 .mdpress-selection-backdrop {
-  /* Two facing pages give what stands in the chapter a margin of one line. */
-  position: fixed; inset: 0; margin: 0 !important; z-index: -1; pointer-events: none;
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-color: Highlight; forced-color-adjust: none;
 }
 .mdpress-selection-painted .mdpress-inline-edit .cm-selectionBackground {

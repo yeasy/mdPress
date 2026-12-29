@@ -295,7 +295,7 @@
   }
 
   function rebuilt(s, event) {
-    if (s.chapter) return; // The source stays in place as the rendered book rebuilds.
+    if (s.chapter) { followSource(s); return; } // The source stays in place as the rendered book rebuilds.
     if (event.type === 'error') {
       clearTimeout(s.waitTimer);
       const message = s.waiting ? t('Source saved. Preview build failed. ', '源文件已保存，预览构建失败。') : t('Preview build failed. ', '预览构建失败。');
@@ -611,10 +611,20 @@
     s.refreshTimer = setTimeout(() => refreshAround(s), Math.max(0, (s.typedAt ?? 0) + refreshPause - Date.now()));
   }
   function refreshAround(s) {
+    if (s !== current || !deferredReload || s.refreshing || s.saved || s.conflict) return;
     // A table and a selection of several paragraphs are shown by an element of
     // their own. The page changes once they are closed.
-    if (s !== current || !deferredReload || s.refreshing || s.saved || s.conflict || s.span || s.passage && !s.rendered) return;
+    const whole = !s.span && !(s.passage && !s.rendered);
+    if (!whole && document.hasFocus()) return;
     let found, resume, caretTop, keeper;
+    // The file changed elsewhere, and what was open is no longer to be found.
+    // With the focus in another window nobody is about to type here, and all
+    // that was typed is saved: the passage closes, and the page is up to date.
+    const leftBehind = built => {
+      const revision = blocksIn(built)[0]?.dataset.mdpressInline.split(':')[0];
+      return !document.hasFocus() && revision !== s.block.dataset.mdpressInline.split(':')[0] &&
+        revision !== s.previewRevision && !s.staleRevisions.has(revision);
+    };
     // A key already on its way belongs to the editor it was pressed in.
     const ready = () => s === current && !!s.passage && !s.exit && !s.saved && !s.conflict && !s.structuring && !s.writing &&
       !s.passage.composing() && !selectionInput && selectionPointer === null && !settled && !pendingPassages.length &&
@@ -631,23 +641,25 @@
       ready,
       async find(before, after) {
         const built = new DOMParser().parseFromString(after, 'text/html');
-        found = await findRebuilt(s, built);
-        if (!found) return null;
+        found = whole && await findRebuilt(s, built);
+        if (!found) return leftBehind(built) ? 'page' : null;
         return before === after || s.wrote && found.own &&
           onlyOwnWords(s, found.own, new DOMParser().parseFromString(before, 'text/html'), built) ? 'own' : 'page';
       },
       lift() {
-        caretTop = s.passage.caretTop();
-        resume = s.passage.snapshot(found.from, found.from + found.data.text.length);
         for (const timer of [s.timer, s.waitTimer, s.autosaveTimer]) clearTimeout(timer);
-        if (resume.focused) keeper = keepInput();
+        if (found) {
+          caretTop = s.passage.caretTop();
+          resume = s.passage.snapshot(found.from, found.from + found.data.text.length);
+          if (resume.focused) keeper = keepInput();
+        } else remember(s);
         s.form.remove();
         restoreBlock(s);
         current = null;
         deferredReload = false;
       },
       put() {
-        const block = blocksIn(article).find(el => el.dataset.mdpressInline === found.marker);
+        const block = found && blocksIn(article).find(el => el.dataset.mdpressInline === found.marker);
         if (block && !current) {
           const top = block.getBoundingClientRect().top;
           const next = current = {block, page:s.page, marker:found.marker, top, startTop:top, selection:null,
@@ -664,7 +676,7 @@
             deferredReload = true;
             refreshSoon(next);
           }
-        }
+        } else if (seen !== reloads) queueMicrotask(() => window.__mdpressLiveReload());
         keeper?.remove();
       },
     }).then(done => {
@@ -672,6 +684,32 @@
       s.refreshing = false;
       if (s === current && deferredReload && (done ? seen !== reloads : !ready() || seen !== reloads)) again();
     });
+  }
+  addEventListener('blur', () => { if (current?.block && deferredReload) refreshSoon(current); });
+
+  // The source of the chapter follows the file as long as it has no changes of
+  // its own. The caret and the line at the top stay with their words.
+  async function followSource(s) {
+    const clean = () => s === current && !!s.revision && !s.writing && !s.composing && !s.conflict && !s.exiting && s.value() === s.original;
+    if (!clean()) return;
+    const data = await source(s).then(({data}) => data, () => null);
+    if (!clean() || !data?.revision || typeof data.text !== 'string' || data.revision === s.revision) return;
+    const {input, original} = s, text = data.text, longest = Math.min(original.length, text.length);
+    s.revision = data.revision;
+    s.original = text;
+    if (text === original) return;
+    let same = 0, end = 0;
+    while (same < longest && original[same] === text[same]) same++;
+    while (end < longest - same && original.at(-1 - end) === text.at(-1 - end)) end++;
+    const follow = offset => offset <= same ? offset : Math.max(same, offset + text.length - original.length);
+    const selection = [follow(input.selectionStart), follow(input.selectionEnd), input.selectionDirection];
+    const place = sourceTop(input), untouched = input.scrollTop === s.placedScroll;
+    input.value = text;
+    input.setSelectionRange(...selection);
+    drawLines(s);
+    scrollSource(input, {offset:follow(place.offset), top:place.top});
+    if (untouched) s.placedScroll = input.scrollTop;
+    fitLines(s);
   }
   // An input method is switched off when the focus is on nothing that takes
   // text, and the first key after it comes back can skip it and be typed as a
@@ -1135,6 +1173,10 @@
   function leaveSourcePlace(s) {
     const input = s.input;
     if (!s.touched && input.scrollTop === s.placedScroll) return null;
+    return sourceTop(input, s.touched);
+  }
+
+  function sourceTop(input, orCaret = false) {
     const value = input.value, ruler = sourceRuler(input), box = input.getBoundingClientRect();
     const starts = [0];
     for (let at = value.indexOf('\n'); at >= 0; at = value.indexOf('\n', at + 1)) starts.push(at + 1);
@@ -1145,7 +1187,7 @@
     }
     let offset = starts[low], top = ruler.top(offset);
     const caret = input.selectionStart, caretTop = ruler.top(caret);
-    if (s.touched && caretTop >= input.scrollTop && caretTop < input.scrollTop + input.clientHeight) {
+    if (orCaret && caretTop >= input.scrollTop && caretTop < input.scrollTop + input.clientHeight) {
       offset = caret; top = caretTop;
     }
     ruler.done();
@@ -1700,6 +1742,10 @@
   function drawSelectionBackdrop() {
     if (!selectionBackdrop) return;
     const {layer, range, blocks} = selectionBackdrop;
+    // Safari paints a layer inside two facing pages as if they were one long
+    // column: off the words selected, or over nothing on the page to the right.
+    const place = mdpress.pages?.active ? leaves.parentElement : home(blocks[0]);
+    if (place && layer.parentElement !== place) place.append(layer);
     const scale = window.devicePixelRatio;
     const pixel = value => Math.round(value * scale) / scale;
     const shapes = [];
@@ -1729,7 +1775,6 @@
       const layer = element('span', 'mdpress-selection-backdrop');
       layer.setAttribute('aria-hidden', 'true');
       leaves.classList.add('mdpress-selection-painted');
-      home(blocks[0]).append(layer);
       selectionBackdrop = {layer};
     }
     selectionBackdrop.range = range;

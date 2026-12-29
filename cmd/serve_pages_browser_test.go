@@ -272,11 +272,63 @@ func TestServeSelectionOnTwoPages(t *testing.T) {
 		const [left, top, , bottom] = layer.style.clipPath.match(/[\d.]+/g).map(Number);
 		const text = window.__mdpressSelectionRange().getBoundingClientRect(), middle = box.top + (top + bottom) / 2;
 		const off = [box.left + left - text.left, middle - (text.top + text.bottom) / 2];
-		return moved() + (off.some(by => Math.abs(by) > 2) ? ' painted off by ' + off.map(Math.round) : '');
+		// Chrome paints it well anywhere, but Safari not inside the columns.
+		return moved() + (off.some(by => Math.abs(by) > 2) ? ' painted off by ' + off.map(Math.round) : '') +
+			(layer.closest('#mdpress-leaves') ? ' painted inside the columns' : '');
 	})()`))
 	if err != nil || painted != "" {
 		t.Errorf("selected text: %s, %v", painted, err)
 	}
+}
+
+// A paragraph moved whole to the top of the right page has its selection and
+// caret there too, not at the foot of the left one, where Chrome drew them.
+func TestServeSelectsInFirstParagraphOfPage(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Repeat("分布式系统需要在一致性与可用性之间权衡，数据库索引能够显著提升查询性能，但是会增加写入开销和存储空间，读多写少时才划算。\n\n", 60))
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url)); err != nil {
+		t.Fatal(err)
+	}
+	for height := int64(800); height <= 1000; height += 20 {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, height), chromedp.Sleep(400*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		// The third letter of the first paragraph on the right page, if it starts
+		// there with no space left out below the one before.
+		at := eval[[]float64](t, ctx, `(() => {
+			const page = document.querySelector('#mdpress-leaves').getBoundingClientRect();
+			const first = [...document.querySelectorAll('#main-content > p')].find(p => p.getClientRects()[0].left > page.left + page.width / 2);
+			if (!first || first.getClientRects()[0].top > page.top + 4) return [];
+			window.first = first;
+			const range = document.createRange(), text = document.createTreeWalker(first, NodeFilter.SHOW_TEXT).nextNode();
+			range.setStart(text, 2); range.setEnd(text, 3);
+			const box = range.getBoundingClientRect();
+			return [box.left + box.width / 2, box.top + box.height / 2];
+		})()`)
+		if len(at) == 0 {
+			continue
+		}
+		if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1], chromedp.ClickCount(2)),
+			chromedp.Poll[chromedp.Void](passageOpen, chromedp.WithPollingTimeout(8*time.Second)), chromedp.Sleep(100*time.Millisecond)); err != nil {
+			t.Fatalf("%d high: %v", height, err)
+		}
+		if wrong := eval[string](t, ctx, `(() => {
+			const editor = document.querySelector('.mdpress-inline-edit'), selection = getSelection();
+			if (!first.contains(editor) || !selection.toString()) return 'nothing selected';
+			const text = selection.getRangeAt(0).getBoundingClientRect(), content = editor.querySelector('.cm-content');
+			const drawn = [...editor.querySelectorAll('.cm-selectionBackground')].filter(box => getComputedStyle(box).visibility === 'visible').map(box => box.getBoundingClientRect());
+			if (!drawn.length) return getComputedStyle(content.querySelector('.cm-line'), '::selection').backgroundColor === 'rgba(0, 0, 0, 0)' ? 'the selection is not shown' : '';
+			return drawn.some(box => Math.abs(box.left - text.left) > 3 || Math.abs(box.top - text.top) > 8) ? 'drawn at ' + [drawn[0].left, drawn[0].top] + ' for text at ' + [text.left, text.top] : '';
+		})()`); wrong != "" {
+			t.Errorf("%d high: %s", height, wrong)
+		}
+		return
+	}
+	t.Error("no paragraph starts the right page")
 }
 
 // Typing in a passage lets the text flow on from page to page, the arrow keys
@@ -357,8 +409,8 @@ func TestServeWritingFlowsOverTwoPages(t *testing.T) {
 			}
 		}
 	}
-	native, err := chromedp.Run(ctx, chromedp.Evaluate[string](`[getComputedStyle(passage.querySelector('.cm-line')).caretColor !== 'rgba(0, 0, 0, 0)', getComputedStyle(passage.querySelector('.cm-cursorLayer')).display].join()`))
-	if err != nil || native != "true,none" {
+	native, err := chromedp.Run(ctx, chromedp.Evaluate[string](`[getComputedStyle(passage.querySelector('.cm-line')).caretColor !== 'rgba(0, 0, 0, 0)', getComputedStyle(passage.querySelector('.cm-cursor-primary')).visibility].join()`))
+	if err != nil || native != "true,hidden" {
 		t.Errorf("a passage on two pages has the caret of the browser: %s, %v", native, err)
 	}
 	// Enough text to move the caret to the pages after these.

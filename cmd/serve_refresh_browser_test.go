@@ -351,3 +351,72 @@ func TestServeDoesNotMoveAnEditAcrossPassages(t *testing.T) {
 		})
 	}
 }
+
+// With the focus in another window, a file changed there is shown at once, also
+// when the passage left open here is the one that changed or has gone.
+func TestServeFollowsTheFileWhileAway(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	const page = "# Alpha\n\nFirst-word stands above.\n\nMiddle-word is open.\n\n| Head |\n| --- |\n| Cell-word |\n\nLast-word stands below.\n"
+	open := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		writeTestFile(t, filepath.Join(root, "SUMMARY.md"), "# Summary\n\n* [Alpha](a.md)\n")
+		writeTestFile(t, filepath.Join(root, "a.md"), page)
+		url := startBrowserPreview(t, root, true)
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1200, 900), chromedp.Navigate(url+"/a.html")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, ctx, "load the page", `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`)
+		eval[chromedp.Void](t, ctx, chapterSetup)
+		return root
+	}
+	// Chrome under test always has the focus.
+	const leave = `(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')); })()`
+	for _, tc := range []struct{ name, word, old, now string }{
+		{"passage changed", "Middle-word", "Middle-word is open.", "Changed-word is new."},
+		{"passage gone", "Middle-word", "Middle-word is open.\n\n", ""},
+		{"passage gone and another changed", "Middle-word", "above.\n\nMiddle-word is open.", "Changed-word."},
+		{"beside a table", "Cell-word", "Last-word", "Changed-word"},
+	} {
+		for _, first := range []string{"leave", "change"} {
+			t.Run(tc.name+", "+first+" first", func(t *testing.T) {
+				root := open(t)
+				clickWord(t, ctx, tc.word)
+				waitFor(t, ctx, "open the passage", `!!document.activeElement.closest('.cm-content')`)
+				want := strings.Replace(page, tc.old, tc.now, 1)
+				if first == "leave" {
+					eval[chromedp.Void](t, ctx, leave)
+				}
+				writeTestFile(t, filepath.Join(root, "a.md"), want)
+				if first == "change" {
+					waitFor(t, ctx, "build the page again", `document.querySelector('#mdpress-serve-tools').dataset.status === 'Rebuild complete'`)
+					eval[chromedp.Void](t, ctx, leave)
+				}
+				waitFor(t, ctx, "show the file", fmt.Sprintf(`(text => text.includes('Changed-word') === %v && text.includes('Middle-word') === %v)(document.querySelector('#main-content').textContent)`,
+					strings.Contains(want, "Changed-word"), strings.Contains(want, "Middle-word")))
+				if got := fileText(t, root, "a.md"); got != want {
+					t.Errorf("the file became %q", got)
+				}
+			})
+		}
+	}
+
+	t.Run("source view", func(t *testing.T) {
+		root := open(t)
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(".mdpress-source-toggle"))); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, ctx, "show the source", `document.activeElement.matches('.mdpress-chapter-source-input') && document.activeElement.value.startsWith('# Alpha')`)
+		eval[chromedp.Void](t, ctx, `(input => input.setSelectionRange(input.value.indexOf('Last-word'), input.value.indexOf('Last-word')))(document.activeElement)`)
+		want := strings.Replace(page, "First-word stands", "Changed-word now stands", 1)
+		writeTestFile(t, filepath.Join(root, "a.md"), want)
+		waitFor(t, ctx, "follow the file", fmt.Sprintf(`document.activeElement.value === %q && document.activeElement.value.slice(document.activeElement.selectionStart).startsWith('Last-word')`, want))
+		// What is typed next is saved over the new text, without a conflict.
+		if err := chromedp.Do(ctx, browsertest.Keys("Z"),
+			pollSavedMarkdown("a.html", strings.Replace(want, "Last-word", "ZLast-word", 1), true, 8*time.Second)); err != nil {
+			t.Fatalf("%v: the file is %q", err, fileText(t, root, "a.md"))
+		}
+	})
+}

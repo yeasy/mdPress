@@ -145,8 +145,9 @@
   html.two-pages #mdpress-leaves .md-block-mermaid > svg { max-height: var(--page-shrink, calc(var(--page-tall) * .8)); }
   /* The editor's empty images beside a hidden mark make no line taller. */
   html.two-pages #mdpress-leaves .mdpress-inline-edit .cm-widgetBuffer { height: .5em !important; }
-  /* The editor draws its caret and selection for a box in one piece. */
-  .mdpress-divided.mdpress-divided :is(.cm-cursorLayer, .cm-selectionLayer) { display: none; }
+  /* The editor draws its caret and selection for a box in one piece. Hidden,
+     its layers still tell where they are (divided.js). */
+  .mdpress-divided.mdpress-divided :is(.cm-cursorLayer, .cm-selectionLayer) { visibility: hidden; }
   .mdpress-divided.mdpress-divided.mdpress-divided :is(.cm-content, .cm-line) { caret-color: var(--reader-link) !important; }
   .mdpress-divided.mdpress-divided.mdpress-divided.mdpress-inline-code :is(.cm-content, .cm-line) { caret-color: var(--code-ink, var(--reader-link)) !important; }
   .mdpress-divided.mdpress-divided.mdpress-divided .cm-line::selection,
