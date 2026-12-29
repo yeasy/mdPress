@@ -258,13 +258,15 @@ enum PDFMarkdownImport {
             let continues = wordEnd != nil && range?.location == wordEnd && text.first?.isLetter == true
             wordEnd = range?.length == attributed.length && attributed.string.last?.isLetter == true ? range?.upperBound : nil
             if gap.isFinite {
-                let boxes = boxes(of: line, on: page), widths = boxes.map(\.width).sorted()
+                let letterBoxes = boxes(of: line, on: page), widths = letterBoxes.map(\.box.width).sorted()
                 // For a code font it does not know, PDFKit names another. The
                 // letters of one are all as wide.
                 if text.allSatisfy(\.isASCII), let middle = widths.dropFirst(widths.count / 2).first,
                    widths.filter({ abs($0 - middle) < middle * 0.04 }).count * 10 >= widths.count * 9 { monospaced = letters }
-                // Not the space after a number or a bullet.
-                isSet = isSet || zip(boxes, boxes.dropFirst()).dropFirst(4).contains { $1.minX - $0.maxX > size * gap * 1.5 }
+                // Not the space after a number, a bullet or a sentence.
+                isSet = isSet || zip(letterBoxes, letterBoxes.dropFirst()).dropFirst(4).contains {
+                    $1.box.minX - $0.box.maxX > size * gap * 1.5 && !endsSentence($0.letter)
+                }
             }
             lines.append(Line(text: text, page: index, rect: flipped, size: size,
                               bold: letters > 0 && bold * 10 >= letters * 8,
@@ -274,13 +276,13 @@ enum PDFMarkdownImport {
     }
 
     /// Where each letter of a line stands, without the spaces.
-    private static func boxes(of line: PDFSelection, on page: PDFPage) -> [CGRect] {
+    private static func boxes(of line: PDFSelection, on page: PDFPage) -> [(letter: String, box: CGRect)] {
         (0..<line.numberOfTextRanges(on: page)).flatMap { index in
             let range = line.range(at: index, on: page)
-            return (range.location..<NSMaxRange(range)).compactMap { place -> CGRect? in
+            return (range.location..<NSMaxRange(range)).compactMap { place -> (String, CGRect)? in
                 guard let letter = page.selection(for: NSRange(location: place, length: 1)),
-                      letter.string?.contains(where: { !$0.isWhitespace }) == true else { return nil }
-                return letter.bounds(for: page)
+                      let text = letter.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+                return (text, letter.bounds(for: page))
             }
         }
     }

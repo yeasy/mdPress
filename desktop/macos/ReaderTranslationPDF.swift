@@ -224,6 +224,10 @@ struct PDFPassage: @unchecked Sendable {
             paragraph.headIndent = hang
             paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: hang)]
         }
+        // Lines are filled by their spaces. Those beside Chinese text are not
+        // needed, as the type itself keeps Latin words a little apart.
+        translation = translation.replacingOccurrences(of: #"(?<=[\p{Han}\p{Hiragana}\p{Katakana}]) +| +(?=[\p{Han}\p{Hiragana}\p{Katakana}])"#,
+                                                       with: "", options: .regularExpression)
         paragraph.alignment = alignment == .natural && lines > 2 ? .justified : alignment
         let isOne = lines == 1
         let width = isOne && alignment == .natural ? max(area.width, limit - area.minX) : area.width + 1
