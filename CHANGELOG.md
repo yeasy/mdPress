@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.43.0] - 2026-12-29
+
 ### Added
 
 - The Mac app translates PDFs in place. Press ⌃⌘T or click the speech bubble in the toolbar, and each paragraph, heading and list item gives way to its translation where it stands; press again for the original. The pages on screen come first, then the next one. Bold, italic, code type and colours are kept, and tables are translated cell by cell, with their alignment, shading and rules. Formulas, code and figures stay as they are, and the PDF file never changes. Scanned pages without a text layer are not translated.
@@ -2696,7 +2700,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/yeasy/mdpress/compare/v0.42.1...v0.43.0
 [0.42.1]: https://github.com/yeasy/mdpress/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/yeasy/mdpress/compare/v0.41.5...v0.42.0
 [0.41.5]: https://github.com/yeasy/mdpress/compare/v0.41.4...v0.41.5

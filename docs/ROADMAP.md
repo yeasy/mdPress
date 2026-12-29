@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-28
+> Updated: 2026-12-29
 > Maintainer: mdPress product team
 
 ---
@@ -120,6 +120,7 @@ v0.41.4  ███████████████████████�
 v0.41.5  █████████████████████████████████████████ released (2026-12-28)
 v0.42.0  █████████████████████████████████████████ released (2026-12-28)
 v0.42.1  █████████████████████████████████████████ released (2026-12-28)
+v0.43.0  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1629,6 +1630,10 @@ The Mac app translates a Markdown book, an HTML page or an EPUB as you read it, 
 ## v0.42.1 — Closing a book on macOS 26
 
 The Mac app no longer quits unexpectedly when you close a book on macOS 26, a fault that came with v0.42.0.
+
+## v0.43.0 — PDFs in another language, line numbers beside the text
+
+The Mac app translates PDFs in place. Each paragraph, heading and table cell gives way to its translation where it stands, with bold, italic, code type, colours and table rules kept; formulas, code and figures stay as they are. The text of a book can show line numbers for proofreading, on a site, in `mdpress serve` and in the Mac app. Fixes cover selecting on the right of two facing pages, deleting list markers while editing, and following files changed in another program.
 
 ## v1.0.0 - Stable Release
 
