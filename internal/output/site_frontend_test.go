@@ -111,8 +111,7 @@ func TestSidebarStopsRecursingOnCyclicChapters(t *testing.T) {
 // coverage. It only asserts that site.js still contains the query-parsing
 // and matching helpers by name and wires them into doSearch; it cannot tell
 // whether search actually works. A regression that keeps every substring below
-// but breaks the logic — e.g. gutting the per-character CJK fallback inside
-// termMatches so an unspaced 数据库索引 query matches nothing — passes this test.
+// but breaks matching in the shared searchVariants helper passes this test.
 // The real behavior (quoted phrases and unspaced CJK queries) is verified by the
 // Chrome-driven TestSiteSearchInBrowser. Read a green run here, in a Chrome-less
 // environment, as "the search source was not reverted", never as "search works".
@@ -124,14 +123,14 @@ func TestSiteSearchJSKeepsHelpers(t *testing.T) {
 	if !strings.Contains(js, `.replace(/"/g, '')`) {
 		t.Error("stray quote characters must be stripped from a term, not searched for")
 	}
-	if !strings.Contains(js, "function termMatches(haystack, term)") {
-		t.Error("search should match a term through termMatches, which handles CJK")
+	if !strings.Contains(js, "mdpress.searchVariants(query)") {
+		t.Error("the site should share the single-file reader's CJK rules")
 	}
 	if !strings.Contains(js, "var terms = parseSearchTerms(qLower);") {
 		t.Error("doSearch should build its terms with parseSearchTerms")
 	}
-	if !strings.Contains(js, "termMatches(h, terms[t])") {
-		t.Error("doSearch should test each term with termMatches, not a raw indexOf")
+	if !strings.Contains(js, "variants.nearby(haystack)") {
+		t.Error("an approximate result should require one nearby passage")
 	}
 	if strings.Contains(js, `var terms = qLower.split(/\s+/)`) {
 		t.Error("the whitespace-only tokenizer should be gone; it broke quoted phrases")

@@ -76,3 +76,88 @@ func assertNoSwapScratchLeftBehind(t *testing.T, parent string) {
 		}
 	}
 }
+
+func TestSiteRollbackRetainsBlockedRecovery(t *testing.T) {
+	for _, occupied := range []bool{false, true} {
+		name := "restored"
+		if occupied {
+			name = "concurrent publication"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			stage, err := NewSiteStaging(root, "mdpress-site-*.tmp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			write := func(path, text string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(path, text string) {
+				t.Helper()
+				if got, err := os.ReadFile(path); err != nil || string(got) != text {
+					t.Fatalf("wanted %q in %s, got %q (%v)", text, path, got, err)
+				}
+			}
+			first := filepath.Join(root, "first.html")
+			second := filepath.Join(root, "second.html")
+			prev := filepath.Join(stage.Root, "prev")
+			src := filepath.Join(stage.Site, "first.html")
+			write(first, "old first")
+			write(second, "old second")
+			write(src, "new first")
+			if err := stage.replace(src, first, filepath.Join(stage.Root, "first")); err != nil {
+				t.Fatal(err)
+			}
+			failure := stage.replace(filepath.Join(stage.Site, "absent.html"), second, prev)
+			if failure == nil {
+				t.Fatal("published missing file")
+			}
+			if occupied {
+				write(second, "concurrent")
+			}
+			result := stage.rollback(failure)
+			stage.Discard(discardLogger())
+			check(first, "old first")
+			if occupied {
+				check(second, "concurrent")
+				check(prev, "old second")
+				if !strings.Contains(result.Error(), prev) {
+					t.Fatalf("recovery path missing: %v", result)
+				}
+			} else {
+				check(second, "old second")
+				assertNoSwapScratchLeftBehind(t, root)
+			}
+		})
+	}
+}
+
+func TestSiteRollbackLeavesConcurrentSaveInPlace(t *testing.T) {
+	root := t.TempDir()
+	stage, err := NewSiteStaging(root, "mdpress-site-*.tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, src, prev := filepath.Join(root, "a.html"), filepath.Join(stage.Site, "a.html"), filepath.Join(stage.Root, "prev")
+	for path, body := range map[string]string{dst: "old", src: "new"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stage.replace(src, dst, prev); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("updated separately"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := stage.rollback(os.ErrInvalid)
+	stage.Discard(discardLogger())
+	for path, body := range map[string]string{dst: "updated separately", prev: "old"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != body {
+			t.Fatalf("lost %s after %v", path, result)
+		}
+	}
+}

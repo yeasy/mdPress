@@ -273,6 +273,12 @@ func checkSiteLocation(dir string, cfg *config.BookConfig) error {
 // A legacy mixed export can have an mdPress generator mark right beside
 // the originals. Protect unlisted manuscripts and source images as well.
 func checkSiteSources(dir string, cfg *config.BookConfig) error {
+	return checkSiteSourcesWithStaticDirs(dir, cfg, nil)
+}
+
+// A language can publish at the root and provide static/en/... beside a
+// second site's files. Check each possible copy against its own originals.
+func checkSiteSourcesWithStaticDirs(dir string, cfg *config.BookConfig, staticDirs map[string]string) error {
 	if err := checkSiteLocation(dir, cfg); err != nil {
 		return err
 	}
@@ -280,7 +286,10 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 		return nil
 	}
 	dir = filepath.Clean(dir)
-	type site struct{ copies map[string]bool }
+	type site struct {
+		copies map[string]bool
+		static string
+	}
 	owners := map[string]*site{}
 	readsHere := sync.OnceValue(func() bool { return bookUsesPictureIn(dir, cfg) })
 	// The sites a file may have been copied into, and its path in each.
@@ -297,31 +306,46 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
+		rel, err := filepath.Rel(dir, file)
+		if err != nil {
+			return err
+		}
 		// A mixed build writes assets/ and copies static/ in place. A
 		// directory link must not redirect those writes into the manuscript.
 		if entry.Type()&os.ModeSymlink != 0 {
-			rel, err := filepath.Rel(dir, file)
-			if err != nil {
-				return err
-			}
 			first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 			if _, err := os.Lstat(cfg.ResolvePath(filepath.Join("static", rel))); err == nil || strings.EqualFold(first, "assets") {
 				return fmt.Errorf("refusing to publish files through symbolic link %s; choose a separate --output directory", file)
 			}
 		}
-		if !output.PossibleSiteSource(entry.Name()) {
+		if !output.PossibleSiteSource(rel) {
 			return nil
 		}
 		found := candidate{file: file}
 		if entry.Type().IsRegular() {
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			// A chapter can itself live in an assets/ folder.
+			if ext == ".html" && strings.Contains(sitePagePrefix(file, 64<<10), siteGenerator) {
+				return nil
+			}
+			book := ext == ".pdf" || ext == ".epub"
 			// A language can have a site of its own under the output root.
 			for parent := filepath.Dir(file); ; parent = filepath.Dir(parent) {
 				owner, ok := owners[parent]
 				if !ok {
 					if previousSite(parent) {
-						owner = &site{output.SiteCopies(parent)}
+						static := staticDirs[parent]
+						if static == "" && len(staticDirs) == 0 {
+							static = cfg.ResolvePath("static")
+						}
+						owner = &site{output.SiteCopies(parent), static}
 					}
 					owners[parent] = owner
+				}
+				// siteExports already protects books beside a site's pages.
+				// A nested assets/ or documents/ directory has no such guard.
+				if book && parent == filepath.Dir(file) && (owner != nil || parent == dir || staticDirs[parent] != "") {
+					return nil
 				}
 				if owner != nil {
 					rel, err := filepath.Rel(parent, file)
@@ -343,7 +367,7 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 	}
 	isCopy := func(c candidate) bool {
 		return slices.ContainsFunc(c.places, func(p place) bool {
-			if output.IsSiteCopy(p.site.copies, c.file, p.rel, cfg.ResolvePath("static")) {
+			if output.IsSiteCopy(p.site.copies, c.file, p.rel, p.site.static) {
 				return true
 			}
 			// An earlier version left no record, and the original has
@@ -351,13 +375,13 @@ func checkSiteSources(dir string, cfg *config.BookConfig) error {
 			// any other folder static/ must still have the file, and
 			// the book must not use a picture from there.
 			return p.site.copies == nil && utils.IsImageFilename(c.file) && (filepath.Base(dir) == "_book" ||
-				utils.FileExists(cfg.ResolvePath(filepath.Join("static", p.rel))) && !readsHere())
+				p.site.static != "" && utils.FileExists(filepath.Join(p.site.static, p.rel)) && !readsHere())
 		})
 	}
 	copied := make([]bool, len(candidates))
 	utils.ForEach(len(candidates), func(i int) { copied[i] = isCopy(candidates[i]) })
 	if i := slices.Index(copied, false); i >= 0 {
-		return fmt.Errorf("refusing to replace %s: it may be a book source; choose a separate --output directory, or remove the file if an earlier site left it there", candidates[i].file)
+		return fmt.Errorf("refusing to replace %s: it may be a book source or linked document; choose an empty --output directory", candidates[i].file)
 	}
 	return nil
 }

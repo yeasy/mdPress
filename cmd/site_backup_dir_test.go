@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -272,7 +273,11 @@ func TestSiteBuildOverwritesHomeReplacedByExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(out, "index.html"), "<!DOCTYPE html>\n<html>\n<head>\n  <meta name=\"author\" content=\"me\">\n</head>\n</html>\n")
-	writeTestFile(t, filepath.Join(out, "assets", "stale.css"), "stale")
+	// A previous build's stylesheet carries a fingerprint of its contents.
+	// A CSS file the author placed here by hand must instead be protected.
+	sum := sha256.Sum256([]byte("stale"))
+	stale := filepath.Join(out, "assets", fmt.Sprintf("mdpress-%x.css", sum[:8]))
+	writeTestFile(t, stale, "stale")
 	writeTestFile(t, filepath.Join(out, "notes.pdf"), "keep me")
 	if err := build(); err != nil {
 		t.Fatalf("an earlier site must be overwritten: %v", err)
@@ -280,7 +285,7 @@ func TestSiteBuildOverwritesHomeReplacedByExport(t *testing.T) {
 	if !strings.Contains(sitePagePrefix(filepath.Join(out, "index.html"), 64<<10), siteGenerator) {
 		t.Error("index.html is not the new site's home page")
 	}
-	if _, err := os.Stat(filepath.Join(out, "assets", "stale.css")); err == nil {
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Error("a directory the site writes kept a stale file")
 	}
 	if data, err := os.ReadFile(filepath.Join(out, "notes.pdf")); err != nil || string(data) != "keep me" {
@@ -641,8 +646,18 @@ func TestSiteProtectsLinkedDocumentInEarlierSite(t *testing.T) {
 	if got := readProjectFile(t, out, "assets/parts.csv"); got != "original" {
 		t.Fatalf("lost the linked document: %q", got)
 	}
-	// An attachment in the book and its copy in the site are different files.
+	// Dropping the link does not authorize deletion of the original.
 	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n\n[Data](parts.csv)\n")
+	if err := build(); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Fatalf("expected to protect the unlinked document, got %v", err)
+	}
+	if got := readProjectFile(t, out, "assets/parts.csv"); got != "original" {
+		t.Fatalf("lost the unlinked document: %q", got)
+	}
+	// An attachment in the book and its generated copy are different files.
+	if err := os.Rename(filepath.Join(out, "assets", "parts.csv"), filepath.Join(book, "parts.csv")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(book, "static", "parts.csv")); err != nil {
 		t.Fatal(err)
 	}

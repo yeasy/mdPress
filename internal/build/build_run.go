@@ -217,8 +217,11 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, shared R
 }
 
 func (run RunSettings) checkSharedSite(paths map[string]string, cfg *config.BookConfig, logger *slog.Logger) error {
-	message, blocked := SharedSiteIssue(paths, cfg, false)
-	if !run.PlanOnly && blocked {
+	if run.UnspecifiedOutput {
+		return nil
+	}
+	message, blocked := SharedSiteIssue(paths, cfg, run.Delivery.Strict)
+	if blocked && !run.Delivery.JSON {
 		return errors.New(message)
 	}
 	if message != "" && !run.Quiet {
@@ -231,7 +234,9 @@ func (run RunSettings) checkSharedSite(paths map[string]string, cfg *config.Book
 // reports its progress and what it publishes. The zero value builds and
 // reports normally.
 type RunSettings struct {
-	Delivery Delivery
+	// Desktop review may run before the user has chosen a destination.
+	UnspecifiedOutput bool
+	Delivery          Delivery
 	// Quiet turns off progress lines and the planned output paths.
 	Quiet bool
 	// Verbose lists every chapter issue instead of summarizing them.
@@ -256,6 +261,7 @@ type Resources struct {
 	Memory           *PreviewMemory
 	pages            *output.PageMemory // Memory's part for the site being built.
 	siteRoot         string             // The entire published tree, including other languages.
+	staged           bool               // Only announce multilingual outputs after the complete site is installed.
 	projectDir       string             // Selected folder, including books rooted in a nested docs_dir.
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see TrustPolicy.
@@ -420,6 +426,8 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		// output directory, which is what makes an in-place site build
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
+		staged:          shared.staged,
+		Strict:          shared.Run.Delivery.Strict,
 		ReadingPreview:  shared.Run.ReadingPreview,
 		Provisional:     shared.Run.ReadingPreview && book.provisional(),
 		Trust:           orchestrator.Trust,
@@ -460,7 +468,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	// The generated locations are a build result, not progress chatter, so
 	// they are printed even in --quiet mode.
-	printBuildOutputs(baseOutput, siteDir, formats)
+	if !shared.staged {
+		printBuildOutputs(baseOutput, siteDir, formats)
+	}
 	return nil
 }
 
@@ -660,14 +670,18 @@ func writeBuildOutputs(ctx context.Context, buildCtx *buildContext, baseOutput s
 	if canceled := buildCanceled(ctx); canceled != nil {
 		progress.Fail()
 		completed := cleanUpCanceledBuild(baseOutput, buildCtx.SiteDir, outcomes, before, logger)
-		printCanceledBuildOutputs(baseOutput, buildCtx.SiteDir, completed)
+		if !buildCtx.staged {
+			printCanceledBuildOutputs(baseOutput, buildCtx.SiteDir, completed)
+		}
 		return canceled
 	}
 	if buildErr != nil {
 		// Report what did get built before surfacing the failure: the user
 		// needs to know which artifacts on disk are current.
 		progress.Fail()
-		printBuildOutcomes(baseOutput, buildCtx.SiteDir, outcomes)
+		if !buildCtx.staged {
+			printBuildOutcomes(baseOutput, buildCtx.SiteDir, outcomes)
+		}
 		return fmt.Errorf("build output formats: %w", buildErr)
 	}
 	return nil
@@ -945,14 +959,19 @@ func checkPlannedSources(paths map[string]string, cfg *config.BookConfig) error 
 
 func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {
 	if site := paths["site"]; site != "" {
-		dir := filepath.Dir(site)
-		if err := checkSiteSources(dir, cfg); err != nil {
+		if err := checkSiteSources(filepath.Dir(site), cfg); err != nil {
 			return err
 		}
+	}
+	return checkSiteDestinations(paths, cfg)
+}
+
+func checkSiteDestinations(paths map[string]string, cfg *config.BookConfig) error {
+	if site := paths["site"]; site != "" {
 		if err := checkExistingHome(site, siteGenerator); err != nil {
 			return err
 		}
-		return checkSiteExportPaths(dir, cfg, paths)
+		return checkSiteExportPaths(filepath.Dir(site), cfg, paths)
 	}
 	return nil
 }

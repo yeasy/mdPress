@@ -13,6 +13,42 @@ var mdpress = (function() {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  // Both readers keep the source spelling for the excerpt and the jump.
+  // Only a complete Chinese chapter name may differ in punctuation or in
+  // spacing between Han characters and Latin letters or digits.
+  function searchVariants(query) {
+    var raw = query.trim().replace(/\s+/g, ' ').toLowerCase();
+    function titleKey(text) {
+      return text.toLowerCase().replace(/，/g, ',').replace(/：/g, ':')
+        .replace(/([㐀-䶿一-鿿]) +(?=[a-z0-9])/g, '$1')
+        .replace(/([a-z0-9,:]) +(?=[㐀-䶿一-鿿])/g, '$1');
+    }
+    var key = /[㐀-䶿一-鿿]/.test(raw) && !/["“”]/.test(raw) && titleKey(raw);
+    function chapter(title, printed) {
+      if (!key || title.toLowerCase() === raw || printed.toLowerCase() === raw) return '';
+      if (titleKey(title) === key) return title;
+      return titleKey(printed) === key ? printed : '';
+    }
+
+    // A natural query like 数据库索引 can also mean 数据库的索引.
+    // Allow up to eight extra letters or spaces in order, never spanning
+    // paragraphs, punctuation or code. Quoted and mixed queries stay literal.
+    var canSplit = /^[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]{3,32}$/.test(raw);
+    function nearby(text) {
+      if (!canSplit || text.includes(raw)) return '';
+      for (var start = text.indexOf(raw[0]); start >= 0; start = text.indexOf(raw[0], start + 1)) {
+        var stop = Math.min(text.length, start + raw.length + 8), next = 1;
+        for (var i = start + 1; i < stop; i++) {
+          if (text[i] === raw[next]) {
+            if (++next === raw.length) return text.slice(start, i + 1);
+          } else if (!/[ 㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]/.test(text[i])) break;
+        }
+      }
+      return '';
+    }
+    return { chapter: chapter, nearby: nearby };
+  }
+
   // highlightText escapes text for HTML and wraps every case-insensitive
   // occurrence of needle in <mark>. The match runs on the raw text and each
   // piece is escaped afterwards: matching the escaped text instead let a
@@ -312,6 +348,7 @@ var mdpress = (function() {
     movesMatch: movesMatch,
     escapeHTML: escapeHTML,
     escapeRegExp: escapeRegExp,
+    searchVariants: searchVariants,
     highlightText: highlightText,
     copyText: copyText,
     markAssetFailure: markAssetFailure

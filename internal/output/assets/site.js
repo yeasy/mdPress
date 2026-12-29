@@ -1712,7 +1712,9 @@
         // Resolve relative image and breadcrumb URLs against the new page.
         var section = joined();
         if (section) enterSection(section);
-        else replacePageContent(payload, null, !fromHistory && !target.hash && leaves !== 'place', around);
+        // A search hit without a fragment can still be at the bottom of
+        // a chapter. Delayed line wrapping can move it out of view.
+        else replacePageContent(payload, null, !fromHistory && !target.hash && !target.searchResult && leaves !== 'place', around);
         finalizeNavigation(target.url);
         if (!section && !around) setTimeout(function() { completeChapter(0); });
         return true;
@@ -1877,13 +1879,24 @@
     var outline = headingOutline();
     if (outline.levels !== place.levels) return;
     var heading = outline.headings[place.index];
+    if (!heading) return;
     languagePlace = heading;
-    heading.scrollIntoView({ block: 'start', behavior: 'instant' });
-    // Pictures above may still push it down while they load.
-    var settled = window.scrollY;
+    // Text shaping and images can both move an early scroll. Re-align the
+    // translated heading after layout, unless the reader has moved on.
+    var pending = new AbortController();
+    function stop() { pending.abort(); }
+    function align() {
+      if (!pending.signal.aborted && !pages.active && heading.isConnected && !location.hash) {
+        heading.scrollIntoView({ block: 'start', behavior: 'instant' });
+      }
+    }
+    ['wheel', 'pointerdown', 'touchstart', 'keydown', 'pagehide', 'popstate'].forEach(function(type) {
+      window.addEventListener(type, stop, { capture: true, passive: true, signal: pending.signal });
+    });
+    align();
     window.addEventListener('load', function() {
-      if (!pages.active && Math.abs(window.scrollY - settled) < 2) heading.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }, { once: true });
+      requestAnimationFrame(function() { align(); stop(); });
+    }, { once: true, signal: pending.signal });
   })();
 
   var chapterLinks = '.sidebar-home-link, .sidebar-nav a, .page-nav a, .content a';
@@ -1925,6 +1938,7 @@
     if (target.file === currentFile && target.hash && !hashTarget(target.hash)) return false;
     expandGroupChain(link.closest?.('.nav-group'));
     if (target.file !== currentFile) {
+      target.searchResult = link.classList?.contains('search-result');
       navigateClientSide(target);
     } else if (target.hash) {
       cancelNavigation();
@@ -2838,9 +2852,11 @@
     function markSearchMatches(query, content, target, index) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
+      showRest();
       // Use the same phrases as the index. Quotes delimit a phrase and
       // are not part of the text to find on the page.
-      var terms = parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
+      var terms = query.literal ? [query.literal.toLowerCase()] :
+        parseSearchTerms(query.toLowerCase()).map(function(term) { return term.text; });
       if (terms.length > 1) terms.unshift(terms.join(' '));
       var ranges = [], limit = 400, foundAtTarget = false;
       var runs = mdpress.textRuns(content, function(node) {
@@ -2881,6 +2897,7 @@
       if (!foundAtTarget) return;
       if (!pages.active && location.hash) target.scrollIntoView({ behavior: 'instant', block: 'start' });
       showSearchMatch(0, true, true);
+      return true;
     }
     document.addEventListener('reader-page-change', function(e) { if (!e.detail?.beside) clearSearchMatches(); });
     document.addEventListener('keydown', function(e) { if (e.key === 'Escape') clearSearchMatches(); });
@@ -2903,10 +2920,11 @@
           if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
           target.focus({ preventScroll: true });
         }
-        markSearchMatches(query, content, target);
+        // A path-only result, for example, may not occur in the chapter.
+        if (!markSearchMatches(query, content, target)) return;
         var notice = document.createElement('span');
         notice.className = 'search-jump-notice';
-        notice.textContent = __ui.searchMatched.replace('%s', query);
+        notice.textContent = __ui.searchMatched.replace('%s', query.literal || query);
         notice.setAttribute('role', 'status');
         var host = chapterLocation?.getClientRects().length ? chapterLocation : document.querySelector('.page-breadcrumb');
         if (host) {
@@ -3070,23 +3088,9 @@
       var m;
       while ((m = re.exec(raw)) !== null) {
         var t = (m[1] !== undefined ? m[1] : m[2]).replace(/"/g, '').trim().replace(/\s+/g, ' ');
-        if (t) terms.push({ text: t, split: m[1] === undefined && cjkChar.test(t) && !/[a-z0-9]/.test(t) });
+        if (t) terms.push({ text: t });
       }
       return terms;
-    }
-
-    // Han, kana and Hangul - the scripts written without spaces between words.
-    var cjkChar = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]/;
-
-    // Rank intact terms ahead of scattered CJK characters. Quoted terms
-    // always require a contiguous match, even without word separators.
-    function termMatches(haystack, term) {
-      if (haystack.indexOf(term.text) >= 0) return 2;
-      if (!term.split) return 0;
-      for (var i = 0; i < term.text.length; i++) {
-        if (haystack.indexOf(term.text.charAt(i)) < 0) return 0;
-      }
-      return 1;
     }
 
     function buildSnippet(text, query, terms) {
@@ -3099,10 +3103,6 @@
       for (var n = 0; idx < 0 && terms && n < terms.length; n++) {
         needle = terms[n].text;
         idx = lower.indexOf(needle);
-        if (idx < 0 && terms[n].split) {
-          needle = needle.charAt(0);
-          idx = lower.indexOf(needle);
-        }
       }
       if (idx < 0) return '';
       var positions = searchOffsets(text, lower);
@@ -3165,23 +3165,24 @@
         // nothing, because the words never appear adjacent.
         var terms = parseSearchTerms(qLower);
         if (!terms.length) terms = [{ text: qLower }];
+        var variants = mdpress.searchVariants(query);
         function matchQuality(haystack) {
           if (!haystack) return 0;
           var h = haystack.toLowerCase();
-          var quality = 2;
-          for (var t = 0; quality && t < terms.length; t++) {
-            quality = Math.min(quality, termMatches(h, terms[t]));
+          for (var t = 0; t < terms.length; t++) {
+            if (!h.includes(terms[t].text)) return variants.nearby(haystack) ? 1 : 0;
           }
-          return quality;
+          return 2;
         }
         // Within each match quality, prefer titles, paths, then sections.
         // Keep the first 20 per score in book order, but count every match.
         var exact = terms.map(function(term) { return term.text; }).join(' ');
-        var ranked = Array.from({ length: 18 }, function() { return []; });
+        var ranked = Array.from({ length: 19 }, function() { return []; });
         var totalMatches = 0;
         function rank(entry, sectionQuality) {
           var printed = entry.n ? entry.n + ' ' + entry.t : entry.t;
-          var title = matchQuality(printed);
+          var variant = entry.h ? '' : variants.chapter(entry.t, printed);
+          var title = variant ? 2 : matchQuality(printed);
           // A heading's path is its chapter title. Matching on that path
           // would repeat every heading for a single chapter hit.
           var path = entry.h ? 0 : matchQuality(entry.p);
@@ -3195,11 +3196,15 @@
           var score = (best === 2 ? 8 : 0) + (titleMatch ? 4 : 0) + (pathMatch ? 2 : 0) + (entry.h ? 1 : 0);
           // A chapter named exactly like the query takes precedence even
           // over a section of another chapter with the very same name.
-          if (titleMatch && [entry.t, printed].some(function(name) {
+          if (variant) score = 16;
+          else if (titleMatch && [entry.t, printed].some(function(name) {
             return name.trim().replace(/\s+/g, ' ').toLowerCase() === exact;
-          })) score = entry.h ? 16 : 17;
-          var group = ranked[17 - score];
-          if (group.length < 20) group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch });
+          })) score = entry.h ? 17 : 18;
+          var group = ranked[18 - score];
+          if (group.length < 20) {
+            if (best === 1) variant = variants.nearby(titleMatch ? printed : pathMatch ? entry.p : entry.x);
+            group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch, literal: variant });
+          }
           return best;
         }
         // A page is followed by its headings. Prefer a direct link to the
@@ -3250,7 +3255,9 @@
           if (m.titleMatch) badges.push(__ui.searchMatchTitle);
           if (m.pathMatch) badges.push(__ui.searchMatchPath);
           if (!m.titleMatch && !m.pathMatch) badges.push(__ui.searchMatchText);
-          html += '<a class="search-result" href="' + escapeHTML(resolveSiteHref(hit.f)) + '">';
+          if (m.literal) badges.push(__ui.searchApproximate);
+          var literal = m.literal ? ' data-literal="' + escapeHTML(m.literal) + '"' : '';
+          html += '<a class="search-result" href="' + escapeHTML(resolveSiteHref(hit.f)) + '"' + literal + '>';
           html += '<div class="search-result-title">' + escapeHTML(hit.n ? hit.n + ' ' + hit.t : hit.t) + '</div>';
           if (badges.length) {
             html += '<div class="search-result-meta">';
@@ -3261,7 +3268,7 @@
           }
           if (hit.p && (hit.h || hit.p !== hit.t)) html += '<div class="search-result-path">' + escapeHTML(hit.p) + '</div>';
           var text = hit.x.startsWith(hit.t + '\n') || hit.x.startsWith(hit.t + ' ') ? hit.x.slice(hit.t.length + 1) : hit.x;
-          var snippet = buildSnippet(text, query, terms);
+          var snippet = m.literal ? buildSnippet(text, m.literal) : buildSnippet(text, query, terms);
           if (snippet) html += '<div class="search-result-snippet">' + snippet + '</div>';
           html += '</a>';
         }
@@ -3295,7 +3302,8 @@
       var target = getClientNavigation(link);
       if (managesHistory && target?.file === currentFile && !target.hash && !location.hash) pushVisit(location.href);
       try {
-        sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
+        var literal = link.dataset.literal;
+        sessionStorage.setItem(searchJumpKey, JSON.stringify(literal ? { literal: literal } : modalInput.value.trim()));
       } catch (e) {}
       if (!followChapter(link)) location.href = href;
       else if (new URL(link.href).pathname === location.pathname) showSearchJumpNotice();

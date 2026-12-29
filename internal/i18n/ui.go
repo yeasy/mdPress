@@ -74,6 +74,7 @@ type UI struct {
 	SearchMatchTitle  string // result badges
 	SearchMatchPath   string
 	SearchMatchText   string
+	SearchApproximate string
 	SearchMatched     string // "%s" is the query
 	Shortcuts         string // title of the keyboard shortcut list
 	KeyScroll         string // rows of that list, for the reading keys
@@ -173,6 +174,7 @@ var uiStrings = map[string]UI{
 		SearchMatchTitle:        "title",
 		SearchMatchPath:         "path",
 		SearchMatchText:         "text",
+		SearchApproximate:       "approximate",
 		SearchMatched:           "Matched: %s",
 		ToggleTOC:               "Toggle table of contents",
 		TableOfContents:         "Table of contents",
@@ -261,6 +263,7 @@ var uiStrings = map[string]UI{
 		SearchMatchTitle:        "标题",
 		SearchMatchPath:         "路径",
 		SearchMatchText:         "正文",
+		SearchApproximate:       "近似",
 		SearchMatched:           "已定位到：%s",
 		ToggleTOC:               "切换目录",
 		TableOfContents:         "目录",
@@ -349,6 +352,7 @@ var uiStrings = map[string]UI{
 		SearchMatchTitle:        "タイトル",
 		SearchMatchPath:         "パス",
 		SearchMatchText:         "本文",
+		SearchApproximate:       "近似一致",
 		SearchMatched:           "一致箇所：%s",
 		ToggleTOC:               "目次の表示切り替え",
 		TableOfContents:         "目次",
@@ -437,6 +441,7 @@ var uiStrings = map[string]UI{
 		SearchMatchTitle:        "제목",
 		SearchMatchPath:         "경로",
 		SearchMatchText:         "본문",
+		SearchApproximate:       "유사 검색",
 		SearchMatched:           "일치: %s",
 		ToggleTOC:               "목차 전환",
 		TableOfContents:         "목차",
@@ -525,6 +530,7 @@ var uiStrings = map[string]UI{
 		SearchMatchTitle:        "titre",
 		SearchMatchPath:         "chemin",
 		SearchMatchText:         "texte",
+		SearchApproximate:       "proche",
 		SearchMatched:           "Correspondance : %s",
 		ToggleTOC:               "Afficher ou masquer la table des matières",
 		TableOfContents:         "Table des matières",

@@ -414,6 +414,24 @@ final class DesktopExport {
         try await makeReadingPreview(project: project, file: file)
     }
 
+    /// Use the engine's resolved language list. A README beside LANGS.md can be a landing page.
+    func rootLanguageName(in book: URL) async throws -> String? {
+        struct Configuration: Decodable {
+            struct Language: Decodable { let name, dir: String }
+            struct Resolved: Decodable { let languages: [Language]? }
+            let resolved: Resolved
+        }
+        let scratch = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let result = scratch.appendingPathComponent("config.json")
+        try Data().write(to: result)
+        let output = try FileHandle(forWritingTo: result)
+        defer { try? output.close() }
+        try await run(["config", "show", book.path, "--format=json", "--quiet"], in: scratch, standardOutput: output)
+        let config = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: result))
+        return config.resolved.languages?.first { $0.dir == "." }?.name
+    }
+
     func headingLine(_ anchor: String, in source: String) async throws -> Int? {
         let scratch = try Self.scratchFolder()
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -557,7 +575,7 @@ final class DesktopExport {
     }
 
     func plan(book: URL, file: String?, formats: Set<BookFormat>, choices: ExportChoices) async throws -> ExportPlan {
-        if file == nil { try checkManuscript(book) }
+        if file == nil { try checkManuscript(book, rootLanguage: choices.rootLanguage) }
         let folder = try Self.scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let manifest = folder.appendingPathComponent("manifest.json")
@@ -588,7 +606,7 @@ final class DesktopExport {
 
     func export(book: URL, file: String? = nil, format: BookFormat, to destination: URL,
                 approval: Approval? = nil, replacing previous: ReaderSourceMonitor.Revision? = nil) async throws {
-        if file == nil { try checkManuscript(book) }
+        if file == nil { try checkManuscript(book, rootLanguage: approval?.choices.rootLanguage == true) }
         var arguments = ["build", book.path, "--format", format.rawValue, "--quiet", "--no-plugins"]
         if let file { arguments += ["--file", file] }
         if let approval { arguments += approval.arguments }
@@ -651,7 +669,7 @@ final class DesktopExport {
     }
 
     func export(book: URL, file: String? = nil, collection: ExportCollection, approval: Approval? = nil) async throws {
-        if file == nil { try checkManuscript(book) }
+        if file == nil { try checkManuscript(book, rootLanguage: approval?.choices.rootLanguage == true) }
         let files = FileManager.default
         let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                   appropriateFor: collection.directory.deletingLastPathComponent(), create: true)
@@ -714,10 +732,10 @@ final class DesktopExport {
         }
     }
 
-    private func checkManuscript(_ book: URL) throws {
+    private func checkManuscript(_ book: URL, rootLanguage: Bool = false) throws {
         let files = FileManager.default
         guard files.isReadableFile(atPath: book.path) else { throw DesktopError.unreadableManuscript }
-        guard !FolderProjectSnapshot.isBookSource("LANGS.md", in: book) else {
+        guard FolderProjectSnapshot.isBookSource("LANGS.md", in: book) == rootLanguage else {
             throw DesktopError.multilingualManuscript
         }
     }

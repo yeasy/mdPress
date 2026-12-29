@@ -214,8 +214,20 @@ func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *sl
 		}
 		cfg = discovered
 	}
+	if summaryPath != "" || AlternateOutline(cfg, configPath) {
+		// An explicit outline is the entire selection, including in serve.
+		// Expanding LANGS.md would re-discover every edition and lose it.
+		cfg.LangsFile = ""
+		cfg.ExcludedChapters = []string{}
+	}
 	if summaryPath != "" {
 		logger.Info("loaded chapters from summary", slog.String("path", summaryPath), slog.Int("chapters", len(cfg.Chapters)))
 	}
 	return cfg, nil
+}
+
+// AlternateOutline reports a separate configuration which explicitly
+// selects chapters. The standard book.yaml still describes the project.
+func AlternateOutline(cfg *config.BookConfig, path string) bool {
+	return path != "" && filepath.Base(path) != DefaultConfigName && cfg.IsSet("chapters") && cfg.SummaryFile == "" && (len(cfg.Chapters) > 0 || len(cfg.MissingChapters) > 0)
 }

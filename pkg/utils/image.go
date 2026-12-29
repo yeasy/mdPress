@@ -608,8 +608,17 @@ func getImageMIME(path string) string {
 // This is more reliable than extension-only detection for remote assets
 // whose URLs do not include a file suffix, such as Shields badges.
 func DetectImageMIME(path string, data []byte) string {
+	if mediaType, _ := ImageFormatFromContent(data); mediaType != "" {
+		return mediaType
+	}
+	return getImageMIME(path)
+}
+
+// ImageFormatFromContent returns an image's detected media type and its
+// canonical file extension. An empty result leaves the fallback to the caller.
+func ImageFormatFromContent(data []byte) (string, string) {
 	if looksLikeSVG(data) {
-		return "image/svg+xml"
+		return "image/svg+xml", ".svg"
 	}
 
 	if len(data) > 0 {
@@ -619,11 +628,12 @@ func DetectImageMIME(path string, data []byte) string {
 		}
 		mimeType := http.DetectContentType(data[:sniffLen])
 		if strings.HasPrefix(mimeType, "image/") {
-			return mimeType
+			ext, _ := ImageExtForMIME(mimeType)
+			return mimeType, ext
 		}
 	}
 
-	return getImageMIME(path)
+	return "", ""
 }
 
 func looksLikeSVG(data []byte) bool {

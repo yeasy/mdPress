@@ -114,6 +114,31 @@ test('chapters follow the exported table of contents without rearranging files',
   assert.equal(single.files.length, 1);
 });
 
+test('a root translation and a nested language each publish only their own chapters', async t => {
+  const { root, lib, dir } = await fixture(t);
+  await fs.writeFile(path.join(root, 'LANGS.md'), '* [中文](.)\n* [English](en/)\n');
+  await fs.writeFile(path.join(root, 'SUMMARY.md'), '* [开篇](README.md)\n  * [附录](内容/章节.md)\n');
+  await fs.mkdir(path.join(root, 'en'));
+  await fs.writeFile(path.join(root, 'en', 'README.md'), '# Introduction\n\nFernSample\n');
+  await fs.writeFile(path.join(root, 'en', 'SUMMARY.md'), '* [Introduction](README.md)\n');
+  const project = await lib.open(root);
+  assert.deepEqual(project.language, { name: '中文', dir: '.' });
+  assert.deepEqual(project.chapters.map(item => [item.path, item.depth]), [['README.md', 0], ['内容/章节.md', 1]]);
+  assert.deepEqual((await lib.languageChapters('en')).map(item => item.path), ['en/README.md']);
+  assert.deepEqual(await lib.languageChapters('../outside'), []);
+  await assert.rejects(lib.plan('', 'html', false, 'other'), /language/);
+  const single = await lib.plan('en/README.md', 'html', false, 'en');
+  assert.deepEqual(single.chapters.map(item => item.file), ['en/README.md']);
+  for (const [language, marker, other] of [['.', 'OrchidSample', 'FernSample'], ['en', 'FernSample', 'OrchidSample']]) {
+    const plan = await lib.plan('', 'html', false, language);
+    const dest = path.join(dir, language === '.' ? 'zh.html' : 'en.html');
+    await lib.build('', 'html', dest, { language, digest: plan.digest, include: false, draft: false });
+    const output = await fs.readFile(dest, 'utf8');
+    assert.ok(output.includes(marker));
+    assert.ok(!output.includes(other));
+  }
+});
+
 test('invalid books and unsupported chapter files keep the document list available', async t => {
   const { root, lib } = await fixture(t);
   const config = path.join(root, 'book.yaml');

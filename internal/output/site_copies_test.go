@@ -55,3 +55,41 @@ func TestSiteCopiesReadsBothRecords(t *testing.T) {
 		t.Errorf("a site without copied files has the record %v, want an empty one", copies)
 	}
 }
+
+// An author can mark even an extensionless local reference as a source.
+// Record the generated copies once, without putting filenames on every page.
+func TestSiteCopiesTrackAllStaticFilesOnce(t *testing.T) {
+	root, out := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "static"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"preview.js", "demo.css", "origin.bin", "LICENSE", "data.csv"}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(root, "static", name), []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostedTestSite(t, out, SiteMeta{Title: "Review"}, root)
+	copies := SiteCopies(out)
+	if len(copies) != len(files) {
+		t.Fatalf("tracked %d out of %d static files", len(copies), len(files))
+	}
+	for _, name := range files {
+		file := filepath.Join(out, name)
+		if !IsSiteCopy(copies, file, name, "") {
+			t.Fatalf("lost copy of %s", name)
+		}
+		if err := os.WriteFile(file, []byte("edited"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if IsSiteCopy(copies, file, name, "") {
+			t.Fatalf("claimed an edited %s", name)
+		}
+	}
+	for _, page := range []string{"index.html", "serve/index.html", "serve/grip.html", "404.html"} {
+		body := readSiteFile(t, out, page)
+		if strings.Contains(body, staticCopiesStart) != (page == "404.html") {
+			t.Errorf("unexpected copy record on %s", page)
+		}
+	}
+}

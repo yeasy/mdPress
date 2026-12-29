@@ -137,14 +137,6 @@
 
   sidebarOverlay.addEventListener('click', function() { setSidebar(false, true); });
 
-  // Auto-close sidebar on mobile when link is clicked
-  leftSidebar.addEventListener('click', function(e) {
-    if (e.target.closest('a') && mobileSidebar.matches) {
-      saveSidebarScroll();
-      setSidebar(false, true);
-    }
-  });
-
   // Save the sidebar scroll position once scrolling settles and when the page
   // is left, instead of polling storage every second.
   var sidebarScrollTimer = null;
@@ -210,18 +202,30 @@
   });
 
   // ============================================================
-  // Smooth scroll: intercept TOC links and chapter nav clicks
-  // with offset for sticky header and highlight flash effect
+  // Save the pane before a local link moves it. For a native fragment
+  // navigation WebKit can already be at the destination by popstate.
   // ============================================================
   function handleAnchorClick(e) {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (this.hasAttribute('download') || (this.target && this.target !== '_self')) return;
     var href = this.getAttribute('href');
-    if (!href || href.charAt(0) !== '#') return;
-    var targetEl = document.getElementById(href.slice(1));
-    if (!targetEl) return;
+    if (!href || href.charAt(0) !== '#' || href.length === 1) return;
+    // The chapter navigation template URL-escapes non-ASCII IDs.
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) {} // A literal percent sign.
+    var targetEl = document.getElementById(id);
+    if (!mainContent.contains(targetEl)) return;
     e.preventDefault();
+    // The open drawer makes the reading pane inert and obscures its
+    // current paragraph. Close it before saving the place and focusing.
+    if (mobileSidebar.matches && leftSidebar.contains(this)) {
+      saveSidebarScroll();
+      setSidebar(false);
+    }
     startVisit(href);
     clearMatch();
+    mdpress.reveal(targetEl);
+    focusReadingTarget(targetEl.querySelector(':scope > .chapter-title') || targetEl);
     targetEl.scrollIntoView({ block: 'start', behavior: scrollMotion(targetEl.getBoundingClientRect().top) });
     // A book that fits on the screen never sends a scroll event.
     if (mainContent.scrollHeight <= mainContent.clientHeight) syncActive(targetEl);
@@ -242,9 +246,10 @@
       link.addEventListener('click', handleAnchorClick);
       if (link.classList.contains('toc-link-chapter')) chapterLinks.set(link.dataset.target, link);
     });
-    // Previous/next chapter navigation buttons.
-    document.querySelectorAll('.chapter-nav a[href^="#"]').forEach(function(link) {
-      link.addEventListener('click', handleAnchorClick);
+    // Cross-references in the text and the previous/next chapter links.
+    mainContent.addEventListener('click', function(e) {
+      var link = e.target.closest('a[href^="#"]');
+      if (link) handleAnchorClick.call(link, e);
     });
   }
 
@@ -1024,6 +1029,7 @@
     searchFrame = null;
     searchResultsList.inert = false;
     var query = searchInput.value.trim().replace(/\s+/g, ' ');
+    var variants = mdpress.searchVariants(query);
     if (/^“.+”$|^".+"$/.test(query)) query = query.slice(1, -1).trim();
     searchResultsList.innerHTML = '';
     searchResultsList.scrollTop = 0;
@@ -1031,20 +1037,20 @@
     if (!query) { searchCountLabel.textContent = ''; return; }
 
     var firstWord = new RegExp(escapeRe(query.split(' ', 1)[0]), 'i');
-    var re = new RegExp(escapeRe(query), 'gi');
+    var literal = new RegExp(escapeRe(query), 'gi');
     // Look at titles before limiting the number of passages. A title can
     // occur dozens of times in earlier prose, or only in the contents.
-    var exact = [], sections = [], partial = [];
+    var exact = [], sections = [], chapterVariants = [], partial = [], nearby = [];
     var lower = query.toLowerCase();
-    function collect(run, chapter, heading, title, list) {
-      var text = run.text, match;
+    function collect(run, chapter, heading, title, list, variant) {
+      var text = run.text, match, re = variant ? new RegExp(escapeRe(variant), 'gi') : literal;
       re.lastIndex = 0;
       while (list.length < 51 && (match = re.exec(text)) !== null) {
         var s = title ? 0 : Math.max(0, match.index - 40);
         var e = title ? text.length : Math.min(text.length, re.lastIndex + 40);
         list.push({
           chapter: chapter, heading: heading, title: heading.textContent.trim(),
-          targetId: heading.id || chapter.id, titleMatch: title,
+          targetId: heading.id || chapter.id, titleMatch: title, approximate: !!variant,
           before: (s > 0 ? '…' : '') + text.slice(s, match.index),
           match: match[0], after: text.slice(re.lastIndex, e) + (e < text.length ? '…' : ''),
           range: mdpress.runRange(run, match.index, re.lastIndex)
@@ -1052,36 +1058,44 @@
       }
     }
     mainContent.querySelectorAll('.chapter > .chapter-title, .chapter-content :is(h1,h2,h3,h4,h5,h6)[id]').forEach(function(heading) {
-      if (!firstWord.test(heading.textContent)) return;
       var chapter = heading.closest('.chapter'), isChapter = heading.classList.contains('chapter-title');
+      if (!isChapter && !firstWord.test(heading.textContent) && !variants.nearby(heading.textContent)) return;
       var number = heading.querySelector(':scope > .heading-number');
       var bare = (isChapter ? chapter.dataset.title : heading.textContent.slice(number?.textContent.length || 0));
       var title = bare.trim().replace(/\s+/g, ' ').toLowerCase();
       mdpress.textRuns(heading).forEach(function(run) {
         var full = lower === title || lower === run.text.toLowerCase();
-        collect(run, chapter, heading, true, full ? (isChapter ? exact : sections) : partial);
+        var alias = isChapter && variants.chapter(bare, run.text);
+        var phrase = variants.nearby(run.text);
+        if (alias) collect(run, chapter, heading, true, chapterVariants, alias);
+        else if (phrase) collect(run, chapter, heading, true, nearby, phrase);
+        else collect(run, chapter, heading, true, full ? (isChapter ? exact : sections) : partial);
       });
     });
-    var results = exact.concat(sections, partial);
+    var results = exact.concat(sections, chapterVariants, partial);
     for (var chapter of mainContent.querySelectorAll('.chapter')) {
       if (results.length > 50) break;
       var content = chapter.querySelector('.chapter-content');
-      if (!content || !firstWord.test(content.textContent)) continue;
+      if (!content) continue;
+      var body = content.textContent;
+      if (!firstWord.test(body) && !variants.nearby(body)) continue;
       var headings = content.querySelectorAll(':is(h1,h2,h3,h4,h5,h6)[id]');
       var headingIdx = -1;
       // Body text belongs to the last heading in document order. The
       // introduction before the first heading belongs to the chapter.
       for (var run of mdpress.textRuns(content)) {
         if (results.length > 50) break;
-        if (!firstWord.test(run.text)) continue;
+        var phrase = variants.nearby(run.text);
+        if (!phrase && !firstWord.test(run.text)) continue;
         var node = run.nodes[0].node;
         while (headingIdx + 1 < headings.length &&
           (headings[headingIdx + 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) headingIdx++;
         var near = headings[headingIdx];
         if (near?.contains(node)) continue; // already collected above
-        collect(run, chapter, near || chapter.querySelector('.chapter-title'), false, results);
+        collect(run, chapter, near || chapter.querySelector('.chapter-title'), false, phrase ? nearby : results, phrase);
       }
     }
+    results = results.concat(nearby);
     var capped = results.length > 50;
     if (capped) results.length = 50;
     searchCountLabel.textContent = (results.length === 1 ? __ui.resultsOne : __ui.results.replace('%d', results.length)) + (capped ? __ui.capped : '');
@@ -1117,6 +1131,7 @@
         group = group.parentElement.closest('.toc-group');
       }
       if (r.titleMatch) path.push(__ui.titleMatch);
+      if (r.approximate) path.push(__ui.approximate);
       context.textContent = path.join(' › ');
 
       titleContainer.appendChild(title);

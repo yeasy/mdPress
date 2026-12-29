@@ -154,6 +154,7 @@ func init() {
 	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
 	buildCmd.Flags().Bool("json", false, "With --plan, inspect the selected chapters, authorship, attachments and publishing issues as JSON")
 	buildCmd.Flags().String("author", "", "Override the author for this build only (use --author= for no byline)")
+	buildCmd.Flags().String("language", "", "Build one source directory listed in LANGS.md (use . for the root language)")
 	buildCmd.Flags().String("attachments", "", "Local downloads: references keeps labels only, include packages supported files including sources in answer notes")
 	buildCmd.Flags().StringArray("chapter", nil, "Choose a chapter from an auto-discovered folder. Repeat in reading order")
 	buildCmd.Flags().Bool("strict", false, "Stop before writing on content errors, broken heading links or a nonempty site directory shared with other formats")
@@ -173,6 +174,8 @@ func init() {
 	buildCmd.Flags().StringVar(&buildReadingFile, "reading-file", "", "Preview one Markdown file in a local folder")
 	_ = buildCmd.Flags().MarkHidden("reading-file")
 	buildCmd.Flags().StringVar(&buildFile, "file", "", "Publish only this Markdown file and its referenced assets, relative to the source directory")
+	buildCmd.MarkFlagsMutuallyExclusive("language", "summary", "file")
+	buildCmd.MarkFlagsMutuallyExclusive("language", "chapter")
 	buildCmd.MarkFlagsMutuallyExclusive("file", "reading-preview", "chapter")
 
 	// --format takes a comma-separated list, so complete element by element.

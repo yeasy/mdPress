@@ -11,6 +11,7 @@
 package output
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -228,6 +229,8 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 // publishImage writes an image once under a name made from its content and
 // returns that name. source is the project file it was read from, if any.
 func (a *assetExtractor) publishImage(data []byte, ext, source string) (string, error) {
+	_, detected := utils.ImageFormatFromContent(data)
+	ext = cmp.Or(detected, ext)
 	sum := sha256.Sum256(data)
 	name := "img-" + hex.EncodeToString(sum[:])[:16] + ext
 	return a.images.get(name, func() (string, error) {
@@ -498,8 +501,9 @@ func (a *assetExtractor) BrandingAsset(bookRoot, ref, kind string) string {
 		return ""
 	}
 
+	_, detected := utils.ImageFormatFromContent(data)
 	sum := sha256.Sum256(data)
-	name := kind + "-" + hex.EncodeToString(sum[:])[:16] + ext
+	name := kind + "-" + hex.EncodeToString(sum[:])[:16] + cmp.Or(detected, ext)
 	if _, err := a.images.get(name, func() (string, error) { return name, a.write(name, data, source) }); err != nil {
 		slog.Warn("cannot write branding image; ignoring it",
 			slog.String("setting", kind), slog.String("value", ref), slog.Any("error", err))
@@ -568,8 +572,8 @@ func (a *assetExtractor) copyStaticDir(bookRoot, outputDir string) (int, error) 
 	return len(files), nil
 }
 
-// copyStaticFile returns the key that tells the copy from a file of the book,
-// "" for a kind of file that needs none.
+// Any static file can be a source omitted from the next edition, even a
+// filename without an extension. Fingerprint it during the existing copy.
 func (a *assetExtractor) copyStaticFile(source, target, rel string) (key string, err error) {
 	in, err := os.Open(source)
 	if err != nil {
@@ -577,10 +581,6 @@ func (a *assetExtractor) copyStaticFile(source, target, rel string) (key string,
 	}
 	defer in.Close() //nolint:errcheck
 	err = writeSiteFile(target, func(out *os.File) error {
-		if !trackSiteCopy(rel) {
-			_, err := io.Copy(out, in)
-			return err
-		}
 		digest := sha256.New()
 		_, err := io.Copy(io.MultiWriter(out, digest), in)
 		key = staticCopyKey(rel, digest.Sum(nil))

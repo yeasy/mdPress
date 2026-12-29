@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md)
 
-> 版本: v0.44.2
+> 版本: v0.45.0
 > 更新日期: 2026-12-29
 
 ## 1. 系统架构总览
@@ -144,7 +144,7 @@ graph TD
 | `build.go` | `Options`、`Build`、格式名称与解析 |
 | `project.go` | `OpenProject`：解析路径或 Git URL、`--subdir`、`--config`、`--summary`，计算 `TrustPolicy` |
 | `build_run.go` | 一次组装全书，再渲染所有请求的格式 |
-| `build_multilingual.go`、`language_switch.go`、`language_info.go` | `LANGS.md` 多语言项目：逐语言构建、落地页、语言切换 |
+| `language_config.go`、`build_multilingual.go`、`language_staging.go`、`language_switch.go`、`language_info.go` | `LANGS.md` 多语言项目：逐语言构建、落地页、语言切换 |
 | `build_orchestrator.go` | 一次构建的主题、解析器、术语表与插件；运行章节流水线 |
 | `chapter_source.go` | 读取、规范化、展开变量并解析单个章节（`ChapterParser`，`validate` 也使用） |
 | `chapter_pipeline.go` | 并行章节解析与后处理 |
@@ -154,7 +154,8 @@ graph TD
 | `chapter_links.go`、`markdown_links.go`、`wikilinks.go` | 章节链接改写、链接检查、wiki 链接 |
 | `chapter_title_checks.go`、`heading_numbers.go`、`navigation.go` | 标题检查、标题编号、站点导航 |
 | `format_builders.go` | `formatBuilder` 注册表：html、site、pdf、epub、typst |
-| `site_output.go` | 章节到站点页面与输出路径的映射；站点目录的暂存 |
+| `site_output.go` | 章节到站点页面与输出路径的映射 |
+| `site_staging.go` | 暂存和替换站点。失败时逆序撤销已完成的移动，若文件在此期间被改写，则保留当前文件和旧版备份，报告恢复路径 |
 | `preview_site.go`、`preview_math.go` | 供 `serve` 使用的 `BuildPreview` |
 | `site_sources.go` | 拒绝与书稿源文件重叠的站点输出目录 |
 | `site_exports.go` | 重建站点时保留同目录中的其他导出文件 |
@@ -180,6 +181,8 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 ### 3.1b internal/assets — 本地文件解析
 
 `Resolve(root, chapterDir, src)` 是章节引用本地文件的唯一规则：`src` 相对于章节所在目录，拒绝根路径，结果无论按字面还是跟随符号链接都必须位于 `root` 之内；否则返回 `ErrRooted`、`ErrOutsideRoot` 或 `ErrNotFound`。章节流水线（`pkg/utils` 图片处理）、站点资源发布、EPUB 打包与 Typst 图片改写都使用它。章节流水线对每张无法解析的图片只警告一次并注明章节；各格式再次解析同一引用时不再重复警告。
+
+显式目录和另选配置中的章节限定本次成书范围。多语言项目的配置查看、校验与发布共用语言目录解析和输出路径计算。整站先在同一文件系统暂存，所有语言及导航生成成功后才替换旧站。预检摘要包含语言名称、顺序、源目录和发布相对路径，不绑定保存位置。
 
 ### 3.1c internal/attachment — 附件与出处
 

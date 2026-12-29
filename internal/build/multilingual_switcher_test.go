@@ -238,6 +238,22 @@ func TestLanguageSwitchInTheBrowser(t *testing.T) {
 	run("the list of outputs", chromedp.Navigate(server.URL+"/?list#languages"),
 		chromedp.Sleep(200*time.Millisecond), opened("/"))
 
+	// Reproduce the automatic scroll adjustment after a translated page
+	// lays out its text but before load. A change in scrollY alone does not
+	// indicate reader input.
+	target := filepath.Join(out, "zh", "guide", "setup.html")
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjusted := strings.Replace(string(data), "</body>", `<script>
+    document.addEventListener("DOMContentLoaded", function () {
+      if (scrollY > 100) window.scrollTo({top: 0, behavior: "instant"});
+    });
+    </script></body>`, 1)
+	if err := os.WriteFile(target, []byte(adjusted), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// Reach the page without loading it, then switch from its second section.
 	run("switch keeps the page and the section",
 		chromedp.Navigate(server.URL+"/en/index.html"),

@@ -2,9 +2,11 @@ package kb
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path"
@@ -31,6 +33,29 @@ func current(folder string, allowed func(string) bool, rel string, size, modifie
 		}
 	}
 	return false
+}
+
+// Restoring a file can preserve its size and timestamp. Check its indexed
+// bytes before quoting a passage, without loading a whole PDF into memory.
+func matchesDigest(root *os.Root, rel string, size int64, digest string) bool {
+	file, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return false
+	}
+	hash := sha256.New()
+	if _, err := io.CopyN(hash, file, size); err != nil {
+		return false
+	}
+	// Older indexes stored the raw digest before passage versioning.
+	if _, sum, ok := strings.Cut(digest, ":"); ok {
+		digest = sum
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)) == digest
 }
 
 // SearchContext combines the separately ranked full-text index and shared
@@ -104,22 +129,35 @@ func searchIndex(ctx context.Context, db *sql.DB, folder, query string, limit in
 	for _, term := range terms {
 		clauses = append(clauses, `"`+term+`"`)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT p.path,p.page,p.heading,p.body,p.rank,d.size,d.mtime,p.rowid
+	rows, err := db.QueryContext(ctx, `SELECT p.path,p.page,p.heading,p.body,p.rank,d.size,d.mtime,p.rowid,d.digest
  FROM passages p JOIN documents d ON d.path=p.path
  WHERE passages MATCH ? ORDER BY p.rank,p.path,p.rowid`, strings.Join(clauses, " OR "))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	// Many passages can match one document. Read each candidate at most once
+	// and leave unrelated sources and metadata-only listings untouched.
+	verified := make(map[string]bool)
 	out := []SearchResult{}
 	for rows.Next() {
 		var hit SearchResult
 		var size, mtime, id int64
-		var body string
-		if err = rows.Scan(&hit.Artifact, &hit.Page, &hit.Heading, &body, &hit.Score, &size, &mtime, &id); err != nil {
+		var body, digest string
+		if err = rows.Scan(&hit.Artifact, &hit.Page, &hit.Heading, &body, &hit.Score, &size, &mtime, &id, &digest); err != nil {
 			return nil, err
 		}
-		if !current(folder, allowed, hit.Artifact, size, mtime) {
+		valid, seen := verified[hit.Artifact]
+		if !seen {
+			valid = current(folder, allowed, hit.Artifact, size, mtime) && matchesDigest(root, hit.Artifact, size, digest)
+			verified[hit.Artifact] = valid
+		}
+		if !valid {
 			continue
 		}
 		hit.Kind = "passage"

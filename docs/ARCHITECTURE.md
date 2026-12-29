@@ -2,7 +2,7 @@
 
 [中文说明](ARCHITECTURE_zh.md)
 
-> Version: v0.44.2
+> Version: v0.45.0
 > Updated: 2026-12-29
 
 ## 1. System Overview
@@ -148,7 +148,7 @@ preview server's rebuilds run the same code.
 | `build.go` | `Options`, `Build`, format names and parsing |
 | `project.go` | `OpenProject`: resolve a path or Git URL, `--subdir`, `--config` and `--summary`; compute the `TrustPolicy` |
 | `build_run.go` | Assemble the book once, then render every requested format |
-| `build_multilingual.go`, `language_switch.go`, `language_info.go` | `LANGS.md` projects: per-language builds, landing page, language switcher |
+| `language_config.go`, `build_multilingual.go`, `language_staging.go`, `language_switch.go`, `language_info.go` | `LANGS.md` projects: per-language builds, landing page, language switcher |
 | `build_orchestrator.go` | Theme, parser, glossary and plugins for one build; runs the chapter pipeline |
 | `chapter_source.go` | Read, normalize, expand variables and parse one chapter (`ChapterParser`, also used by `validate`) |
 | `chapter_pipeline.go` | Parallel chapter parsing and post-processing |
@@ -158,7 +158,8 @@ preview server's rebuilds run the same code.
 | `chapter_links.go`, `markdown_links.go`, `wikilinks.go` | Chapter link rewriting, link checks, wiki links |
 | `chapter_title_checks.go`, `heading_numbers.go`, `navigation.go` | Title checks, heading numbers, site navigation |
 | `format_builders.go` | `formatBuilder` registry: html, site, pdf, epub, typst |
-| `site_output.go` | Map chapters to site pages and output paths; staging of the site directory |
+| `site_output.go` | Map chapters to site pages and output paths |
+| `site_staging.go` | Stage and install a site. Failed installs undo moves in reverse order. If a concurrent edit prevents recovery, keep the edited file and the backup and report its path. |
 | `preview_site.go`, `preview_math.go` | `BuildPreview` for `serve` |
 | `site_sources.go` | Refuse a site output that overlaps the book's sources |
 | `site_exports.go` | Keep the other exports in a site's directory when it is rebuilt |
@@ -196,6 +197,8 @@ otherwise. The chapter pipeline (`pkg/utils` image processing), the site
 asset publisher, the EPUB packager and the Typst image rewriter all use it.
 The chapter pipeline warns once per unresolved image, naming the chapter; the
 formats resolve the same references again without repeating the warning.
+
+An explicit outline or a chapter list in an alternate configuration limits the edition. Configuration reports, validation and builds share language discovery. The build and configuration report use the same output path calculation. A multilingual website is staged on the destination filesystem before installation. The review digest covers language names, order and relative source and destination paths, independent of the chosen output folder.
 
 ### 3.1c `internal/attachment` - Downloads and citations
 

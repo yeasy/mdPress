@@ -8,6 +8,23 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.45.0] - 2026-12-29
+
+### Added
+
+- Use `build --language=.` for the edition beside LANGS.md or `--language=en` for a listed folder. Inspect names, directories, chapter counts and paths under `config show` → `resolved.languages`. Desktop export can select the root edition.
+- Local editing previews accept `--no-plugins` for both the preview and HTML download.
+
+### Fixed
+
+- Explicit chapter lists no longer expand into every language. Changing language navigation invalidates a reviewed export.
+- Multilingual sites are built together before replacing the published tree. Rebuilding a shared site checks for leftover downloads and original files. For a site produced with an older version, check the published files and rebuild into an empty directory before replacing it.
+- Reading follows the section across language changes. Local links in standalone HTML restore keyboard reading and the previous passage. Chinese search distinguishes approximate results from exact text.
+- Mac PDF citations follow rapid selection changes. Local search checks source content before showing indexed excerpts and avoids duplicate copies of linked downloads.
+- Website and EPUB image filenames follow the actual image type even when the original extension is wrong.
+
+---
+
 ## [0.44.2] - 2026-12-29
 
 ### Fixed
@@ -2738,7 +2755,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/yeasy/mdpress/compare/v0.44.2...v0.45.0
 [0.44.2]: https://github.com/yeasy/mdpress/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/yeasy/mdpress/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/yeasy/mdpress/compare/v0.43.0...v0.44.0

@@ -71,6 +71,8 @@ type buildContext struct {
 	// last build) or has to be written in place (which cannot, but leaves a
 	// sibling format's files alone).
 	SharesOutputDir bool
+	staged          bool // The complete multilingual tree is already staged.
+	Strict          bool
 	ReadingPreview  bool
 	// Provisional marks a reading preview another build may improve on.
 	Provisional bool
@@ -535,7 +537,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// dist` -- where nothing else writes to dist -- never replaced the
 	// directory, so a chapter deleted from book.yaml kept its published page
 	// at the old URL indefinitely.
-	if shared {
+	if shared || bc.staged {
 		if err := generate(outputDir); err != nil {
 			return fmt.Errorf("failed to generate HTML site: %w", err)
 		}
@@ -562,19 +564,16 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		staging.Discard(bc.Logger)
 		return err
 	}
+	clean := needsCleanSite(bc.Config, bc.Strict)
+	if keepOthers && clean {
+		staging.Discard(bc.Logger)
+		return errors.New(sharedSiteWarning)
+	}
 	if keepOthers {
 		bc.Logger.Info("Overwriting the previous site; other files in the directory are kept", slog.String("output", outputDir))
 	}
 	if err := swapSiteDir(staging, outputDir, keepOthers, bc.Logger); err != nil {
-		// In-place generation would bypass the overlay's download checks.
-		if keepOthers {
-			return err
-		}
-		// Rename can fail across devices; fall back to building in place.
-		bc.Logger.Debug("site swap failed, rebuilding in place", slog.Any("error", err))
-		if genErr := generate(outputDir); genErr != nil {
-			return fmt.Errorf("failed to generate HTML site: %w", genErr)
-		}
+		return err
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "site"), slog.String("path", outputDir))
 	return nil
@@ -632,6 +631,12 @@ func PlanSiteOutput(dir string, cfg *config.BookConfig) (keepOthers bool, err er
 	if err := checkSiteSources(dir, cfg); err != nil {
 		return false, err
 	}
+	return planSiteInstall(dir, cfg)
+}
+
+// The delivery review has already checked site sources. Reuse the installation
+// decision without hashing all project images and attachments a second time.
+func planSiteInstall(dir string, cfg *config.BookConfig) (keepOthers bool, err error) {
 	err = ensureReplaceableSiteDir(dir, cfg)
 	if err == nil {
 		return false, nil
@@ -699,152 +704,6 @@ func sitePagePrefix(path string, limit int64) string {
 		return ""
 	}
 	return string(data)
-}
-
-// SiteStaging is the scratch area one site build stages into, created next to
-// the target directory. Site holds the freshly generated pages that the swap
-// renames into place; Root also ends up holding the previous site while the
-// swap runs.
-//
-// Both live under a single mdpress-owned Root on purpose. The swap used to
-// park the previous site at "<outputDir>.old", a sibling name that belongs to
-// the user — it is exactly what people call a hand-made backup of the last
-// release — and mdpress RemoveAll'd it before every swap, so
-// `build --format site -o ~/Sites/book` destroyed ~/Sites/book.old and still
-// reported success. Everything the swap deletes it now created itself.
-type SiteStaging struct {
-	Root string
-	Site string
-}
-
-// NewSiteStaging creates the staging area for one site build. pattern names
-// Root and must stay in sync with the serve file watcher's ignore rules, which
-// match on the directory name.
-//
-// os.MkdirTemp always creates 0700 directories. That is right for Root, which
-// is pure scratch, but wrong for Site: after the rename Site *is* the site
-// root, and a 0700 site root is unreadable to the web server user
-// (nginx/httpd → 403) and is preserved by rsync -a, docker COPY and CI
-// artifact upload. Everything generated inside it is already world-readable,
-// so make the root match.
-func NewSiteStaging(parent, pattern string) (*SiteStaging, error) {
-	root, err := os.MkdirTemp(parent, pattern)
-	if err != nil {
-		return nil, err
-	}
-	site := filepath.Join(root, "site")
-	if err := os.Mkdir(site, 0o755); err != nil { //nolint:gosec // G301: a published site root must be world-readable
-		if rmErr := os.RemoveAll(root); rmErr != nil {
-			return nil, fmt.Errorf("create staging site dir: %w (cleanup also failed: %v)", err, rmErr)
-		}
-		return nil, fmt.Errorf("create staging site dir: %w", err)
-	}
-	// Mkdir applies the process umask, which on many CI images is 0022 but on
-	// developer machines can be 0077.
-	if err := os.Chmod(site, 0o755); err != nil { //nolint:gosec // G302: a published site root must be world-readable
-		if rmErr := os.RemoveAll(root); rmErr != nil {
-			return nil, fmt.Errorf("chmod staging site dir: %w (cleanup also failed: %v)", err, rmErr)
-		}
-		return nil, fmt.Errorf("chmod staging site dir: %w", err)
-	}
-	return &SiteStaging{Root: root, Site: site}, nil
-}
-
-// Discard removes the whole staging area, including any previous site parked
-// inside it.
-func (s *SiteStaging) Discard(logger *slog.Logger) {
-	if err := os.RemoveAll(s.Root); err != nil {
-		logger.Debug("failed to remove site staging directory", slog.String("dir", s.Root), slog.Any("error", err))
-	}
-}
-
-// swapSiteDir replaces outputDir with the freshly staged site: the
-// previous output is parked inside the staging area, the fresh build is
-// renamed in, and the staging area is removed. On failure the previous output
-// is restored and an error is returned.
-//
-// The staging area is always discarded, so a caller that gets an error back
-// must rebuild in place rather than retry the swap.
-func swapSiteDir(staging *SiteStaging, outputDir string, keepOthers bool, logger *slog.Logger) error {
-	defer staging.Discard(logger)
-	if keepOthers {
-		return staging.Overlay(outputDir)
-	}
-	return staging.Install(outputDir, logger)
-}
-
-// Overlay replaces each entry the site writes and leaves the rest alone.
-// Each language can have its own downloads beside its pages. Merge down to
-// those roots, replacing generated subtrees such as assets/ as a unit.
-func (staging *SiteStaging) Overlay(outputDir string) error {
-	exports, err := siteExports(outputDir)
-	if err != nil {
-		return err
-	}
-	merge := make(map[string]bool)
-	for _, name := range exports {
-		if _, err := os.Lstat(filepath.Join(staging.Site, name)); err == nil {
-			if !output.IsSiteCopy(nil, filepath.Join(outputDir, name), name, staging.Site) {
-				return fmt.Errorf("site would overwrite %s; choose a separate --output directory", filepath.Join(outputDir, name))
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
-			merge[filepath.Join(staging.Site, dir)] = true
-		}
-	}
-	return overlaySite(staging.Site, outputDir, filepath.Join(staging.Root, "prev"), merge)
-}
-
-func overlaySite(site, outputDir, prevDir string, merge map[string]bool) error {
-	if _, err := os.Lstat(filepath.Join(site, "404.html")); err == nil {
-		if err := output.KeepSiteCopies(outputDir, site); err != nil {
-			return err
-		}
-	}
-	entries, err := os.ReadDir(site)
-	if err != nil {
-		return fmt.Errorf("read staged site: %w", err)
-	}
-	if err := os.Mkdir(prevDir, 0o700); err != nil {
-		return fmt.Errorf("overlay site directory: %w", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		src, dst, old := filepath.Join(site, name), filepath.Join(outputDir, name), filepath.Join(prevDir, name)
-		if merge[src] && entry.IsDir() {
-			if info, err := os.Lstat(dst); err == nil && info.IsDir() {
-				if err := overlaySite(src, dst, old, merge); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		if err := os.Rename(dst, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("overlay site directory: %w", err)
-		}
-		if err := os.Rename(src, dst); err != nil {
-			_ = os.Rename(old, dst)
-			return fmt.Errorf("overlay site directory: %w", err)
-		}
-	}
-	return nil
-}
-
-// Install leaves cleanup to the caller so preview requests only wait for renames.
-func (staging *SiteStaging) Install(outputDir string, logger *slog.Logger) error {
-	prevDir := filepath.Join(staging.Root, "prev")
-	if err := os.Rename(outputDir, prevDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		logger.Debug("failed to move previous site output aside", slog.Any("error", err))
-	}
-	if err := os.Rename(staging.Site, outputDir); err != nil {
-		if restoreErr := os.Rename(prevDir, outputDir); restoreErr != nil && !errors.Is(restoreErr, fs.ErrNotExist) {
-			logger.Debug("failed to restore previous site output", slog.Any("error", restoreErr))
-		}
-		return fmt.Errorf("swap site directory: %w", err)
-	}
-	return nil
 }
 
 // ---- ePub ----

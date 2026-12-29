@@ -130,6 +130,41 @@ func TestLocalPassages(t *testing.T) {
 	}
 }
 
+func TestSearchRejectsReplacementWithPreservedSizeAndTime(t *testing.T) {
+	folder := newLibrary(t)
+	const file = "原稿 1.md"
+	saveSource(t, folder, file, []byte("# Old\n\noldpassage\n"))
+	saveSource(t, folder, "other.md", []byte("# Other\n\noldpassage still belongs here.\n"))
+	if _, err := Index(t.Context(), folder, nil); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(folder, file)
+	before, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Folder sync and restoring a revision can preserve both metadata fields.
+	saveSource(t, folder, file, []byte("# New\n\nnewpassage\n"))
+	if err := os.Chtimes(name, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(name)
+	if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("failed to reproduce unchanged metadata: %v, %v, %v", before, after, err)
+	}
+	for _, opts := range []SearchOptions{{}, {LocalOnly: true, Limit: 1}, {Full: true}} {
+		if hits, err := Search(folder, "oldpassage", opts); err != nil || len(hits) != 1 || hits[0].Artifact != "other.md" {
+			t.Fatalf("stale passage returned or current source missed: %+v, %v", hits, err)
+		}
+	}
+	if updated, err := Index(t.Context(), folder, nil); err != nil || updated.Updated != 1 || updated.Reused != 1 {
+		t.Fatalf("refresh: %+v, %v", updated, err)
+	}
+	if hits, err := Search(folder, "newpassage", SearchOptions{}); err != nil || len(hits) != 1 || hits[0].Location() != file+" › New" {
+		t.Fatalf("new passage at wrong location: %+v, %v", hits, err)
+	}
+}
+
 func TestLocalIndexCancellationAndSharedCards(t *testing.T) {
 	folder := setupTestKB(t)
 	t.Setenv("MDPRESS_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))

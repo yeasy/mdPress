@@ -1429,14 +1429,7 @@ func (g *EpubGenerator) loadCoverImageAsset() (*epubAsset, error) {
 		return nil, fmt.Errorf("EPUB cover image %q exceeds maximum size (%d bytes)", coverPath, utils.MaxImageSize)
 	}
 
-	mediaType := utils.DetectImageMIME(coverPath, data)
-	ext := strings.ToLower(filepath.Ext(coverPath))
-	if ext == "" {
-		ext = extensionForMediaType(mediaType)
-	}
-	if ext == "" {
-		ext = ".png"
-	}
+	mediaType, ext := epubImageFormat(data, coverPath, "")
 
 	return &epubAsset{
 		ID:        "cover-image",
@@ -1880,17 +1873,7 @@ func buildDataURIImageAsset(src string, index int) (*epubAsset, error) {
 		return nil, fmt.Errorf("decode data URI image: %w", err)
 	}
 
-	ext := extensionForMediaType(mediaType)
-	if ext == "" {
-		ext = ".bin"
-	}
-
-	return &epubAsset{
-		ID:        fmt.Sprintf("asset-img-%03d", index),
-		Filename:  filepath.ToSlash(filepath.Join("assets", fmt.Sprintf("img-%03d%s", index, ext))),
-		MediaType: mediaType,
-		Data:      data,
-	}, nil
+	return buildImageAssetFromBytes(data, "", mediaType, index), nil
 }
 
 // dataURIPreview returns a short, log-safe preview of a data URI.
@@ -1937,17 +1920,7 @@ func buildNonBase64DataURIImageAsset(src string, index int) (*epubAsset, bool) {
 		return nil, false
 	}
 
-	ext := extensionForMediaType(mediaType)
-	if ext == "" {
-		ext = ".bin"
-	}
-
-	return &epubAsset{
-		ID:        fmt.Sprintf("asset-img-%03d", index),
-		Filename:  filepath.ToSlash(filepath.Join("assets", fmt.Sprintf("img-%03d%s", index, ext))),
-		MediaType: mediaType,
-		Data:      data,
-	}, true
+	return buildImageAssetFromBytes(data, "", mediaType, index), true
 }
 
 func buildFileImageAsset(src string, index int) (*epubAsset, error) {
@@ -1959,8 +1932,7 @@ func buildFileImageAsset(src string, index int) (*epubAsset, error) {
 		return nil, fmt.Errorf("image file %q exceeds maximum size (%d bytes)", src, utils.MaxImageSize)
 	}
 
-	mediaType := utils.DetectImageMIME(src, data)
-	return buildImageAssetFromBytes(data, src, mediaType, index), nil
+	return buildImageAssetFromBytes(data, src, "", index), nil
 }
 
 func buildRemoteImageAsset(ctx context.Context, src string, remoteTempDir string, index int) (*epubAsset, error) {
@@ -1983,23 +1955,28 @@ func buildRemoteImageAsset(ctx context.Context, src string, remoteTempDir string
 	if parsed, parseErr := url.Parse(src); parseErr == nil && parsed.Path != "" {
 		sourceName = parsed.Path
 	}
-	mediaType := utils.DetectImageMIME(sourceName, data)
-	return buildImageAssetFromBytes(data, sourceName, mediaType, index), nil
+	return buildImageAssetFromBytes(data, sourceName, "", index), nil
 }
 
-func buildImageAssetFromBytes(data []byte, sourceName string, mediaType string, index int) *epubAsset {
-	ext := strings.ToLower(filepath.Ext(sourceName))
-	if ext == "" {
-		ext = extensionForMediaType(mediaType)
+// Use one format for the packaged name and its OPF manifest entry. A source
+// filename or a data URI can claim PNG even when the payload is a JPEG.
+func epubImageFormat(data []byte, sourceName, declared string) (string, string) {
+	mediaType, ext := utils.ImageFormatFromContent(data)
+	if mediaType == "" {
+		mediaType = cmp.Or(declared, utils.DetectImageMIME(sourceName, nil))
 	}
 	if ext == "" {
-		ext = ".bin"
+		ext = cmp.Or(strings.ToLower(filepath.Ext(sourceName)), extensionForMediaType(mediaType), ".bin")
 	}
+	return mediaType, ext
+}
 
+func buildImageAssetFromBytes(data []byte, sourceName, declared string, index int) *epubAsset {
+	mediaType, ext := epubImageFormat(data, sourceName, declared)
 	filename := filepath.Base(sourceName)
 	filename = sanitizeAssetFilename(strings.TrimSuffix(filename, filepath.Ext(filename)))
 	if filename == "" {
-		filename = fmt.Sprintf("img-%03d", index)
+		filename = "img"
 	}
 
 	return &epubAsset{

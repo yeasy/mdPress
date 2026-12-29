@@ -126,6 +126,99 @@ func withValidateStrict(t *testing.T, strict bool) func() {
 	return func() { validateStrict = old }
 }
 
+func TestValidateLanguageOutlinesReportEveryMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"LANGS.md":      "* [中文](.)\n* [English](en/)\n* [Français](fr/)\n",
+		"book.json":     `{"title":"指南","author":"Test"}`,
+		"README.md":     "# 指南\n",
+		"SUMMARY.md":    "* [指南](README.md)\n",
+		"en/README.md":  "# Guide\n",
+		"en/SUMMARY.md": "* [Guide](README.md)\n* [Absent](chapter/missing.md)\n",
+		"fr/SUMMARY.md": "* [Absent](missing.md)\n* [More](more.md)\n",
+	})
+	for _, strict := range []bool{false, true} {
+		restore := withValidateStrict(t, strict)
+		report, err := validateReportFor(t, dir)
+		restore()
+		if err == nil || report.Status != "failed" || report.Failed != 3 {
+			t.Fatalf("strict=%t: wanted three failures, got %v: %v", strict, err, failedMessages(report))
+		}
+		for _, pair := range [][2]string{{"en/SUMMARY.md", "en/chapter/missing.md"}, {"fr/SUMMARY.md", "fr/missing.md"}, {"fr/SUMMARY.md", "fr/more.md"}} {
+			found, ok := findResult(report, pair[1])
+			if !ok || found.OK || !strings.Contains(found.Message, pair[0]) {
+				t.Errorf("expected %s to identify %s, got %v", pair[0], pair[1], failedMessages(report))
+			}
+		}
+	}
+}
+
+func TestValidateLanguageChecksOnlyDeclaredBooks(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"LANGS.md":      "* [English](en/)\n* [中文](zh/)\n",
+		"book.yaml":     "book:\n  title: Guide\n  author: Test\n",
+		"draft.md":      "# Work in progress\n\n![not published](missing.png)\n",
+		"en/README.md":  "# Guide\n\n![Logo](logo.png)\n",
+		"en/SUMMARY.md": "* [Guide](README.md)\n",
+		"zh/README.md":  "# 指南\n",
+		"zh/SUMMARY.md": "* [指南](README.md)\n",
+	})
+	defer withValidateStrict(t, true)()
+	report, err := validateReportFor(t, dir)
+	if err == nil || report.Failed != 1 || !strings.Contains(failedMessages(report)[0], "en/README.md") {
+		t.Fatalf("expected just the broken English image, got %v: %v", err, failedMessages(report))
+	}
+	writeProject(t, dir, map[string]string{"en/README.md": "# Guide\n"})
+	report, err = validateReportFor(t, dir)
+	if err != nil || report.Status != "passed" {
+		t.Fatalf("corrected translations failed: %v: %v", err, report.Results)
+	}
+}
+
+func TestValidateStaleRootDoesNotHideMissingTranslation(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"LANGS.md":      "* [中文](.)\n* [English](en/)\n",
+		"book.yaml":     "book:\n  title: 指南\n  author: Test\nchapters:\n  - title: 引言\n    file: lost.md\n",
+		"en/SUMMARY.md": "* [Intro](lost.md)\n",
+	})
+	report, err := validateReportFor(t, dir)
+	if err == nil || report.Failed != 2 {
+		t.Fatalf("expected both stale outlines, got %v: %v", err, failedMessages(report))
+	}
+	for _, message := range []string{"book.yaml lists a chapter whose file is missing: lost.md", "en/SUMMARY.md lists a chapter whose file is missing: en/lost.md"} {
+		if got, ok := findResult(report, message); !ok || got.OK {
+			t.Errorf("expected %q, got %v", message, failedMessages(report))
+		}
+	}
+}
+
+func TestValidateAlternateOutlineDoesNotExpandLanguages(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"LANGS.md":      "* [中文](.)\n* [English](en/)\n",
+		"release.yaml":  "book:\n  title: Excerpt\n  author: Test\nchapters:\n  - file: excerpt.md\n    title: Excerpt\n",
+		"excerpt.md":    "# Excerpt\n",
+		"draft.md":      "# Work in progress\n",
+		"en/SUMMARY.md": "* [Absent](absent.md)\n",
+	})
+	withConfigFlag(t, filepath.Join(dir, "release.yaml"))
+	defer withValidateStrict(t, true)()
+	report, err := validateReportFor(t, dir)
+	if err != nil || report.Status != "passed" {
+		t.Fatalf("only the selected excerpt should be checked: %v: %v", err, report.Results)
+	}
+	if _, ok := findResult(report, "Language:"); ok {
+		t.Fatalf("an alternate outline must not expand LANGS.md: %v", report.Results)
+	}
+	writeProject(t, dir, map[string]string{"excerpt.md": "# Excerpt\n\n![Logo](missing.png)\n"})
+	report, err = validateReportFor(t, dir)
+	if err == nil || report.Failed != 1 || !strings.Contains(failedMessages(report)[0], "excerpt.md") {
+		t.Fatalf("expected just the selected excerpt's error, got %v: %v", err, failedMessages(report))
+	}
+}
+
 // A warning-only project exits 0 by default, which is what makes `validate`
 // safe to adopt, and exits non-zero under --strict, which is what makes it
 // usable as a CI gate.

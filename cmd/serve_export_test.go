@@ -46,6 +46,43 @@ func TestServePreviewBuildCommand(t *testing.T) {
 	}
 }
 
+func TestServeWithoutPlugins(t *testing.T) {
+	restoreGlobalFlags(t)
+	if err := serveCmd.ParseFlags([]string{"--edit", "--no-plugins"}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	req := build.ProjectRequest{Source: root, Trust: commandTrustFlags()}
+	if !req.Trust.NoPlugins {
+		t.Fatal("serve did not disable project plugins")
+	}
+	path := filepath.Join(root, "book.yaml")
+	writeTestFile(t, path, "book: {title: Manual}\nchapters: [one.md]\nplugins: [{name: example, path: ./missing-plugin}]\n")
+	writeTestFile(t, filepath.Join(root, "one.md"), "# Intro\n\nSaved paragraph.\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := reviewHTMLDownload(t.Context(), cfg, path, req, slog.New(slog.DiscardHandler))
+	if err != nil || review.HTML == nil || review.HTML.Render == nil || !strings.Contains(review.HTML.Command, "--no-plugins") {
+		t.Fatalf("plugin-free download and command: %+v, %v", review, err)
+	}
+	if data, err := review.HTML.Render(); err != nil || !bytes.Contains(data, []byte("Saved paragraph.")) {
+		t.Fatalf("plugin-free reader copy: %v", err)
+	}
+	req.Trust.NoPlugins = false
+	review, err = reviewHTMLDownload(t.Context(), cfg, path, req, slog.New(slog.DiscardHandler))
+	if err != nil || review.HTML == nil || review.HTML.Render != nil || strings.Contains(review.HTML.Command, "--no-plugins") {
+		t.Fatalf("ordinary preview must leave plugins to the terminal build: %+v, %v", review, err)
+	}
+	if err := serveCmd.ParseFlags([]string{"--allow-plugins"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := serveCmd.ValidateFlagGroups(); err == nil || !strings.Contains(err.Error(), "no-plugins") {
+		t.Fatalf("conflicting plugin flags accepted: %v", err)
+	}
+}
+
 func TestServePreviewCommandPinsReviewedAttachments(t *testing.T) {
 	dir := t.TempDir()
 	path, chapter := filepath.Join(dir, "book.yaml"), filepath.Join(dir, "one.md")

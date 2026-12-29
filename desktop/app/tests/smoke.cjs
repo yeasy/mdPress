@@ -64,6 +64,14 @@ async function smoke(root) {
   const autumn = path.join(source, 'autumn.md');
   const notes = path.join(source, 'notes.txt');
   const checks = [path.join(root, 'Check-English'), path.join(root, 'Check-Chinese')];
+  const translations = path.join(root, 'Translations');
+  await fs.mkdir(path.join(translations, 'en'), { recursive: true });
+  await fs.writeFile(path.join(translations, 'LANGS.md'), '* [中文](.)\n* [English](en/)\n');
+  await fs.writeFile(path.join(translations, 'SUMMARY.md'), '* [前言](README.md)\n  * [春天](spring.md)\n');
+  await fs.writeFile(path.join(translations, 'README.md'), '# 前言\n\n第一段。第二段。\n');
+  await fs.writeFile(path.join(translations, 'spring.md'), '# 春天\n');
+  await fs.writeFile(path.join(translations, 'en', 'SUMMARY.md'), '* [Preface](README.md)\n');
+  await fs.writeFile(path.join(translations, 'en', 'README.md'), '# Preface\n');
   await fs.mkdir(source);
   await fs.writeFile(chapter, '# Spring\n\nThe first violet opens in March.\n\n## Field notes\n\n花园里的紫罗兰。\n\n[Field log](notes.txt)\n');
   await fs.writeFile(notes, 'Second source: wildflowers');
@@ -94,13 +102,13 @@ async function smoke(root) {
     const click = name => page.locator('[data-action="' + name + '"]:visible').first().click();
     const finished = () => page.waitForFunction(() => !document.querySelector('#desk').inert, null, { timeout: 120000 });
     await application.evaluate(({ dialog }, params) => {
-      const open = [...params.checks, params.source, params.target].map(item => [item]);
+      const open = [...params.checks, params.translations, params.source, params.target].map(item => [item]);
       const save = [...params.checks.map(folder => folder + '-site'),
         params.draft, params.target, params.target, params.book, params.draftBook, params.imported];
       dialog.showOpenDialog = async () => ({ filePaths: open.shift() || [] });
       dialog.showSaveDialog = async () => ({ filePath: save.shift() });
       dialog.showMessageBox = async () => ({ response: 1 });
-    }, { draft, target, source, imported, book, draftBook, checks });
+    }, { draft, target, source, imported, book, draftBook, checks, translations });
     // Walk from an empty folder through a missing chapter to a usable book.
     // Each check rereads the on-disk files before any save dialog can appear.
     for (const [index, lang] of ['en', 'zh'].entries()) {
@@ -170,6 +178,33 @@ async function smoke(root) {
       await click('home');
       await finished();
     }
+    await click('folder');
+    await finished();
+    assert.deepEqual(await page.locator('#filelist .chapter').allTextContents(), ['前言', '春天']);
+    await click('find');
+    await page.locator('.cm-search input[name=search]').focus();
+    await page.keyboard.insertText('第二段');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.cm-searchMatch-selected')?.textContent === '第二段');
+    await page.keyboard.press('Escape');
+    await click('export');
+    assert.match(await page.innerText('#scope option[value=book]'), /中文.*根目录/);
+    await click('dismiss');
+    await click('files');
+    await page.locator('#filelist [data-path="en/README.md"]').click();
+    await finished();
+    await click('chapters');
+    assert.deepEqual(await page.locator('#filelist .chapter').allTextContents(), ['Preface']);
+    await click('export');
+    assert.match(await page.innerText('#scope option[value=book]'), /English.*en\//);
+    await page.selectOption('#scope', 'book');
+    await page.locator('[data-output=html]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewScope'), /整本书.*English/);
+    assert.match(await page.innerText('#reviewList'), /en\/README\.md/);
+    await click('dismiss');
+    await click('home');
+    await finished();
     const background = () => page.locator('#reviewDialog').evaluate(el => getComputedStyle(el).backgroundColor);
     const firstColor = await background();
     await click('theme');

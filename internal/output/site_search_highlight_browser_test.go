@@ -13,6 +13,63 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+func TestSiteSearchShowsActualChinesePassage(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "前言", Filename: "intro.html",
+		Content: "<p>局部修复。</p><p>最优方案。</p><p>最优的局部修复。</p><p>局部" +
+			strings.Repeat("概念", 10) + "最优。</p><p><code>C#</code> <code>cfg：value</code> <code>变量名</code></p>"})
+	gen.AddChapter(SiteChapter{Title: "介绍", Filename: "guide.html",
+		Content: "<p>先说局部。</p>" + strings.Repeat("<p>正文。</p>", 80) +
+			`<p id="landing">谨防局部的<strong>最优</strong>解。</p>` + strings.Repeat("<p>附录。</p>", 40)})
+	gen.AddChapter(SiteChapter{Title: "GitOps 与部署：一次构建，到处运行", Filename: "ops.html",
+		Content: "<h1>GitOps 与部署：一次构建，到处运行</h1><p>操作步骤。</p>"})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for _, q := range []string{"“局部最优”", "C++", "cfg:value", "变量()", "“GitOps与部署:一次构建,到处运行”"} {
+		if got := runSearch(t, ctx, srv.URL+"/intro.html", q); len(got.Hits) != 0 {
+			t.Errorf("unexpected matches for %q: %v", q, got.Hits)
+		}
+	}
+	for _, q := range []string{"局部最优", "GitOps与部署:一次构建,到处运行"} {
+		got := runSearch(t, ctx, srv.URL+"/intro.html", q)
+		if len(got.Hits) != 1 || !strings.Contains(got.Empty, "近似") {
+			t.Fatalf("%q should point to one nearby passage: %+v", q, got)
+		}
+		want := "GitOps 与部署：一次构建，到处运行"
+		if q == "局部最优" {
+			want = "局部的最优"
+			if !strings.Contains(got.Hits[0].Snippet, "<mark>"+want+"</mark>") {
+				t.Fatalf("snippet %q does not identify the actual words", got.Hits[0].Snippet)
+			}
+		}
+		var selected string
+		// On WebKit a delayed layout below the first screen can pull the
+		// result back out of view. Check the destination when the page turns.
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.addEventListener('reader-page-change', () => {
+				const hit = document.getElementById('landing');
+				window.hiddenOnArrival = hit && !hit.getClientRects().length;
+			}, {once: true})`),
+			chromedp.Click(chromedp.CSS(".search-result")),
+			waitUntil(`!!document.querySelector('.search-jump-notice')`),
+			evalInto(`(() => {
+				if (window.hiddenOnArrival) throw Error('chapter layout deferred past the search jump');
+				const range = CSS.highlights.get('mdpress-search-current')?.values().next().value;
+				if (!range || range.getBoundingClientRect().top < 40 || range.getBoundingClientRect().bottom > innerHeight)
+					throw Error('missing highlight');
+				return range.toString() + '|' + document.querySelector('.search-jump-notice').textContent;
+			})()`, &selected),
+		); err != nil || selected != want+"|已定位到："+want {
+			t.Fatalf("%q selected %q: %v", q, selected, err)
+		}
+	}
+}
+
 func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()

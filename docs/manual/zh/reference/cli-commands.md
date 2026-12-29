@@ -40,7 +40,9 @@ mdpress build [source] [flags]
 - `--attachments references` 仅保留受支持的本地下载链接的文字。`--attachments include` 附上原件，包括标注为出处的文件。省略该选项时，普通链接附上原件，出处只保留文字。PDF 和 Typst PDF 只保留本地附件的文字，单独导出时不要求提供原件。
 - `--strict` 在写入前拦截内容错误和无效的小节锚点。可省略署名，未编入目录的文稿仍会列出。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
-- `--summary` 从指定的 `SUMMARY.md` 加载章节。
+- `--summary` 只收录指定目录列出的章节。即使书稿含 `LANGS.md`，也不会展开为多本书。另选的配置文件若明确列出章节，也按该清单生成一本书。
+- `--language` 只导出 `LANGS.md` 列出的一种语言。用 `--language=.` 选择与 `LANGS.md` 同目录的版本，或用 `--language=en` 选择 `en/` 子目录。不能与 `--summary`、`--chapter` 或 `--file` 一起使用。请为单语版选择独立的输出位置。
+- 重发多语言网站时，所有语言生成成功后才替换旧站。共享目录中的旧附件可能保留，`--quiet` 会隐藏警告。对外交付时请用 `--strict`，或将成品生成到独立的空目录。若换站和自动恢复都失败，请按报错中的路径找回旧站。
 - `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件，也不运行书稿自带的 `plantuml.jar` 或本机上的 PlantUML 服务器。
 - `--allow-html` 渲染远程书稿 Markdown 中的原始 HTML。不加时，远程书稿的原始 HTML 会被省略。
 
@@ -65,6 +67,7 @@ mdpress serve [source] [flags]
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
+- `--no-plugins` 在预览和下载单文件网页时都停用书稿插件。
 - `--allow-plugins` 执行远程项目 `book.yaml` 中声明的插件。
 - `--allow-html` 渲染远程项目 Markdown 中的原始 HTML。
 
@@ -116,6 +119,8 @@ mdpress config show [directory] [flags]
 哪里、样式覆盖之后渲染器收到的排版参数，以及每种请求的格式将写入哪个文件。
 
 遇到“我明明设置了却没生效”时就用这个命令。
+
+多语言项目的 `resolved.languages` 分别列出语言名称、源目录、章节数和各格式的成品路径。
 
 | 标志 | 默认值 | 用途 |
 | --- | --- | --- |

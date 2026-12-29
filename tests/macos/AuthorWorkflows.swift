@@ -102,6 +102,7 @@ struct AuthorWorkflows {
         let example = try FolderProjectSnapshot.scan(in: manuscript)
         try await verifyFirstExport(in: manuscript)
         try await verifyExportProtection(in: root, engine: engine)
+        try await verifyRootLanguageExport(in: root, executable: executable)
         let chapter = "chapter02/README.md"
         let copy = ManuscriptSelection(project: example, chapter: chapter)
         precondition(copy?.folder == example.root && copy?.file == chapter)
@@ -893,6 +894,45 @@ struct AuthorWorkflows {
                                 replacing: ReaderSourceMonitor.Revision.read(at: paper))
         let updated = try String(contentsOf: paper, encoding: .utf8)
         precondition(updated.contains("First"))
+    }
+
+    @MainActor
+    private static func verifyRootLanguageExport(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Editions")
+        let files = FileManager.default
+        try files.createDirectory(at: project.appendingPathComponent("en"), withIntermediateDirectories: true)
+        func write(_ path: String, _ text: String) throws {
+            try text.write(to: project.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        }
+        try write("LANGS.md", "* [中文](.)\n* [English](en/)\n")
+        try write("SUMMARY.md", "* [序言](README.md)\n")
+        try write("README.md", "# 序言\n\n中文正文\n")
+        try write("en/SUMMARY.md", "* [Preface](README.md)\n")
+        try write("en/README.md", "# Preface\n\nEnglish edition only\n")
+        let folder = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: root.appendingPathComponent("Drafts"),
+                                   recoveryOwner: .init(), autosaveEnabled: false) { _ in }
+        defer { folder.close() }
+        await withCheckedContinuation { done in folder.start { _ in done.resume() } }
+        precondition(folder.rootExportLanguage == "中文")
+        let engine = DesktopExport(executable: executable)
+        let choices = ExportChoices(rootLanguage: true)
+        let plan = try await engine.plan(book: project, file: nil, formats: [.html], choices: choices)
+        precondition(plan.chapters.map(\.file) == ["README.md"])
+        let output = root.appendingPathComponent("中文.html")
+        let approval = DesktopExport.Approval(choices: choices, digest: plan.digest, strict: true)
+        try await engine.export(book: project, format: .html, to: output, approval: approval)
+        let html = try String(contentsOf: output, encoding: .utf8)
+        precondition(html.contains("中文正文") && !html.contains("English edition only"))
+        let file = try await engine.plan(book: project, file: "en/README.md", formats: [.html], choices: ExportChoices())
+        precondition(file.chapters.map(\.file) == ["en/README.md"])
+
+        try write("LANGS.md", "* [English](en/)\n")
+        await withCheckedContinuation { done in folder.start { _ in done.resume() } }
+        precondition(folder.rootExportLanguage == nil)
+        do {
+            _ = try await engine.plan(book: project, file: nil, formats: [.html], choices: ExportChoices())
+            preconditionFailure("A landing page must not be treated as a root edition")
+        } catch DesktopError.multilingualManuscript {}
     }
 
     @MainActor

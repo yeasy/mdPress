@@ -10,6 +10,7 @@ struct ExportChoices: Hashable {
     var name = ""
     var attachments: Attachments = .automatic
     var chapters: [String] = []
+    var rootLanguage = false
 
     var author: String? {
         switch byline {
@@ -23,6 +24,7 @@ struct ExportChoices: Hashable {
 
     var arguments: [String] {
         var flags = chapters.map { "--chapter=" + $0 }
+        if rootLanguage { flags.append("--language=.") }
         if let author { flags.append("--author=" + author) }
         if attachments != .automatic { flags.append("--attachments=" + attachments.rawValue) }
         return flags
@@ -163,7 +165,8 @@ struct ExportPlan: Decodable {
 struct ExportOptionsHeader: View {
     @Binding var options: ExportOptions
     let title: String
-    let hasBook, canSelectChapters: Bool
+    let bookTitle: String?
+    let canSelectChapters: Bool
     let manuscript: String?
     let candidates: [String]
     @State private var choosingChapters = false
@@ -174,7 +177,7 @@ struct ExportOptionsHeader: View {
                 .font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader).help(title)
             Picker(words("Include", "导出范围"), selection: $options.scope) {
-                if hasBook { Text(DesktopExportScope.book.title).tag(DesktopExportScope.book) }
+                if let bookTitle { Text(bookTitle).tag(DesktopExportScope.book) }
                 if canSelectChapters { Text(DesktopExportScope.selection.title).tag(DesktopExportScope.selection) }
                 if manuscript != nil { Text(DesktopExportScope.manuscript.title).tag(DesktopExportScope.manuscript) }
             }.pickerStyle(.segmented)

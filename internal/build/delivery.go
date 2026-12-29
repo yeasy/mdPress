@@ -14,14 +14,18 @@ import (
 // Delivery contains only choices made for this invocation. Prepare runs on
 // resolved editions, before plugins, rendering or writing any output.
 type Delivery struct {
+	Language    string
 	Author      *string
 	Attachments string
 	Chapters    []string
 	Prepare     func([]Edition) error
 	JSON        bool
+	Strict      bool
 }
 
 type Edition struct {
+	Language            languageBuildSummary
+	UnspecifiedOutput   bool
 	Project, ConfigPath string
 	Config              *config.BookConfig
 	Formats             []string
@@ -95,6 +99,7 @@ func (d Delivery) apply(cfg *config.BookConfig, formats []string) {
 		cfg.AuthorSource = "override"
 	}
 	cfg.AttachmentMode = AttachmentMode(formats, d.Attachments)
+	cfg.SelectedLanguage = d.Language
 }
 
 // Filter only after protecting original sources from conflicting output
@@ -135,14 +140,21 @@ func (b *builtBook) selectAttachments(cfg *config.BookConfig, site bool) error {
 	return nil
 }
 
-// SharedSiteIssue is shared by the export inventory and the writer. A
-// references-only edition cannot promise to omit downloads left by a prior run.
+const sharedSiteWarning = "old pages or downloads may remain alongside the new website. Choose an empty --output directory for a clean edition"
+
+func needsCleanSite(cfg *config.BookConfig, strict bool) bool {
+	return strict || cfg.IsPartialEdition() || cfg.SelectedLanguage != "" || cfg.AttachmentMode == attachment.References
+}
+
+// SharedSiteIssue checks in-place multi-format output and overlays of a
+// previous site. Either can leave old downloads beside the new pages.
 func SharedSiteIssue(paths map[string]string, cfg *config.BookConfig, strict bool) (message string, blocked bool) {
 	index := paths["site"]
-	if index == "" || len(paths) < 2 {
+	if index == "" {
 		return "", false
 	}
 	root := filepath.Dir(index)
+	clean := needsCleanSite(cfg, strict)
 	for format, file := range paths {
 		if format != "site" && filepath.Dir(file) == root {
 			dir, err := os.Open(root)
@@ -152,11 +164,22 @@ func SharedSiteIssue(paths map[string]string, cfg *config.BookConfig, strict boo
 			defer dir.Close() //nolint:errcheck
 			names, _ := dir.Readdirnames(1)
 			if len(names) > 0 {
-				return "this website shares a nonempty directory with other formats; old pages or downloads may remain. For a clean edition use a new directory or an output base name such as release/manual.html",
-					strict || cfg.AttachmentMode == attachment.References
+				return sharedSiteWarning, clean
 			}
-			break
+			return "", false
 		}
+	}
+	keepOthers, err := planSiteInstall(root, cfg)
+	if err != nil {
+		// A strict, non-JSON review can run before checkOutputPaths. Give
+		// protected originals precedence over a generic directory conflict.
+		if sourceErr := checkSiteSources(root, cfg); sourceErr != nil {
+			return sourceErr.Error(), true
+		}
+		return err.Error(), true
+	}
+	if keepOthers {
+		return sharedSiteWarning, clean
 	}
 	return "", false
 }

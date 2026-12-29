@@ -32,8 +32,19 @@ func TestCleanupServeLeftovers(t *testing.T) {
 		}
 	}
 
+	backup := filepath.Join(root, "mdpress-serve-recovery.tmp", "prev", "archive.epub")
+	if err := os.MkdirAll(filepath.Dir(backup), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backup, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	cleanupServeLeftovers(outputDir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
+	if data, err := os.ReadFile(backup); err != nil || string(data) != "previous" {
+		t.Fatalf("lost recovery copy: %v", err)
+	}
 	for _, gone := range []string{
 		filepath.Join(root, "mdpress-serve-123456.tmp"),
 		filepath.Join(root, "mdpress-serve-abcdef.tmp"),

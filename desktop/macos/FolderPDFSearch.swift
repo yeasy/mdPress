@@ -91,18 +91,24 @@ final class FolderPDFSearch: ObservableObject {
     private func selectionChanged() {
         selectionTask?.cancel()
         selectionTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            if self?.selection != nil { self?.selection = nil }
             try? await Task.sleep(for: .milliseconds(70))
-            guard !Task.isCancelled, let self else { return }
-            guard let document, document.allowsCopying, let value = view?.currentSelection,
-                  let first = value.pages.first, let last = value.pages.last,
-                  let text = value.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
-                selection = nil
-                return
-            }
-            let start = document.index(for: first), end = document.index(for: last)
-            guard start < document.pageCount, end < document.pageCount else { selection = nil; return }
-            selection = Selection(start: start + 1, end: end + 1, text: text, translation: translation?.translation(for: value))
+            guard !Task.isCancelled else { return }
+            self?.refreshSelection()
         }
+    }
+
+    private func refreshSelection() {
+        guard let document, document.allowsCopying, let value = view?.currentSelection,
+              let first = value.pages.first, let last = value.pages.last,
+              let text = value.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            selection = nil
+            return
+        }
+        let start = document.index(for: first), end = document.index(for: last)
+        guard start < document.pageCount, end < document.pageCount else { selection = nil; return }
+        selection = Selection(start: start + 1, end: end + 1, text: text, translation: translation?.translation(for: value))
     }
 
     func disconnect(from view: PDFView) {
@@ -221,6 +227,9 @@ final class FolderPDFSearch: ObservableObject {
         if let page = selection.pages.first, let document { translation?.prepareJump?(document.index(for: page)) }
         view.setCurrentSelection(selection, animate: false)
         view.go(to: selection)
+        // A find result is final. Don't offer the previous page's quote while waiting for a drag to settle.
+        selectionTask?.cancel()
+        refreshSelection()
     }
 
     private func cancel() {

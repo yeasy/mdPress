@@ -53,6 +53,13 @@ type deliveryAttachment struct {
 func deliveryFlags(cmd *cobra.Command) (build.Delivery, error) {
 	flags := cmd.Flags()
 	var d build.Delivery
+	if flags.Changed("language") {
+		value, _ := flags.GetString("language")
+		d.Language = strings.TrimRight(value, "/")
+		if d.Language == "" {
+			return d, fmt.Errorf("--language needs a directory listed in LANGS.md")
+		}
+	}
 	if flags.Changed("author") {
 		name, _ := flags.GetString("author")
 		if strings.ContainsAny(name, "\r\n") {
@@ -72,6 +79,7 @@ func deliveryFlags(cmd *cobra.Command) (build.Delivery, error) {
 		return d, fmt.Errorf("--json requires --plan")
 	}
 	strict, _ := flags.GetBool("strict")
+	d.Strict = strict
 	expected, _ := flags.GetString("expect-digest")
 	if flags.Changed("expect-digest") && expected == "" {
 		return d, fmt.Errorf("--expect-digest needs the digest from --plan --json")
@@ -95,6 +103,15 @@ func reviewDelivery(ctx context.Context, editions []build.Edition, asJSON, stric
 		m, err := collectDeliveryManifest(ctx, edition.Config, edition.ConfigPath, edition.Formats)
 		if err != nil {
 			return err
+		}
+		// Bind language navigation to its review without binding the
+		// output directory, which the desktop chooses after review.
+		if l := edition.Language; l.Dir != "" {
+			data, err := json.Marshal([]any{m.Digest, l.Name, l.Dir, l.Path, l.Default})
+			if err != nil {
+				return err
+			}
+			m.Digest = contentDigest(data)
 		}
 		m.outputsFor(edition, strict)
 		manifests = append(manifests, m)
@@ -174,6 +191,9 @@ func (m *deliveryManifest) outputsFor(edition build.Edition, strict bool) {
 		}
 		issue.Target = relative(issue.Target)
 		issue.Fixes = nil
+	}
+	if edition.UnspecifiedOutput {
+		return // The desktop has not selected a publication directory yet.
 	}
 	if message, blocked := build.SharedSiteIssue(m.Outputs, edition.Config, strict); message != "" {
 		severity := "warning"
@@ -284,7 +304,7 @@ func collectDeliveryManifest(ctx context.Context, cfg *config.BookConfig, config
 	selected.Chapters = nil
 	selected.GlossaryFile, selected.LangsFile = "", ""
 	data, err := json.Marshal([]any{
-		selected, selected.AttachmentMode, selected.IsSingleFileExport(), selected.ExcludedChapters != nil,
+		selected, selected.AttachmentMode, selected.IsSingleFileExport(), selected.ExcludedChapters != nil, selected.SelectedLanguage,
 		m.Chapters, m.Unlisted, m.Attachments, d.chapterImages[""],
 	})
 	if err != nil {

@@ -133,6 +133,7 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 	if opts.Run.PlanOnly && opts.Run.Delivery.JSON && opts.Run.Delivery.Prepare != nil {
 		ctx = config.WithChapterReview(ctx)
 	}
+	language := opts.Run.Delivery.Language
 	var cfg *config.BookConfig
 	if opts.Run.ReadingFile != "" {
 		cfg, err = config.PreviewFile(proj.Dir, opts.Run.ReadingFile)
@@ -142,6 +143,10 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		// The desktop reader opens a book even when SUMMARY.md still lists a
 		// post that was deleted or renamed, and offers to sync the outline.
 		cfg, err = proj.LoadConfig(config.WithMissingChapters(ctx), req, logger)
+	} else if language != "" && language != i18n.RootDir {
+		// The root supplies language metadata only. selectLanguage loads
+		// the chosen translation with the original chapter policy.
+		cfg, err = proj.LoadConfig(config.WithChapterReview(ctx), req, logger)
 	} else {
 		cfg, err = proj.LoadConfig(ctx, req, logger)
 	}
@@ -157,6 +162,15 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 			return err
 		}
 		if err := overlay.Apply(cfg, i18n.RootDir); err != nil {
+			return err
+		}
+	}
+	if language != "" {
+		if file != "" || opts.Run.ReadingFile != "" || opts.Summary != "" {
+			return fmt.Errorf("--language cannot be combined with a single file or --summary")
+		}
+		cfg, err = selectLanguage(ctx, cfg, language, overlay)
+		if err != nil {
 			return err
 		}
 	}
@@ -246,12 +260,16 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		logger.Info("remote source: writing outputs to the current directory", slog.String("dir", cwd))
 	}
 
-	if cfg.LangsFile != "" {
+	opts.Run.UnspecifiedOutput = opts.Run.PlanOnly && trust.DesktopSafe && outputOverride == ""
+	if cfg.LangsFile != "" && language == "" {
 		langs, langsErr, err := projectLanguages(cfg)
 		if err != nil {
 			return err
 		}
 		if langsErr != nil {
+			if opts.Run.Delivery.Prepare != nil {
+				return fmt.Errorf("cannot review LANGS.md: %w", langsErr)
+			}
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
 			return executeMultilingualBuild(ctx, cfg.BaseDir(), Resources{Trust: proj.Trust, Run: opts.Run, projectDir: proj.Dir}, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
@@ -283,12 +301,15 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 			return err
 		}
 		configPath, _ := proj.ConfigLocation()
+		if language != "" && language != i18n.RootDir {
+			configPath = filepath.Join(cfg.BaseDir(), DefaultConfigName)
+		}
 		if file != "" {
 			configPath = ""
 		}
-		plan := Edition{Project: proj.Dir, ConfigPath: configPath, Config: cfg, Formats: formats, Outputs: PredictedOutputPaths(base, siteDir, formats)}
+		plan := Edition{UnspecifiedOutput: opts.Run.UnspecifiedOutput, Project: proj.Dir, ConfigPath: configPath, Config: cfg, Formats: formats, Outputs: PredictedOutputPaths(base, siteDir, formats)}
 		// The desktop can review the selection before it has a destination.
-		if opts.Run.Delivery.JSON && (!trust.DesktopSafe || outputOverride != "") {
+		if opts.Run.Delivery.JSON && !plan.UnspecifiedOutput {
 			if err := checkOutputPaths(plan.Outputs, cfg); err != nil {
 				return err
 			}

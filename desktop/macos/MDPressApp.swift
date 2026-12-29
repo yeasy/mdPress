@@ -697,7 +697,11 @@ private final class Workspace: ObservableObject {
         guard let snapshot = folder?.snapshot, snapshot.bookCandidate == .none else { return false }
         return snapshot.files.contains { $0.kind == .markdown }
     }
-    var hasExportSelection: Bool { hasBookView || selectedMarkdownFile != nil || canSelectChapters }
+    var exportBookTitle: String? {
+        if let language = folder?.rootExportLanguage { return "\(DesktopExportScope.book.title) · \(language)" }
+        return hasBookView ? DesktopExportScope.book.title : nil
+    }
+    var hasExportSelection: Bool { exportBookTitle != nil || selectedMarkdownFile != nil || canSelectChapters }
     var canExport: Bool { canChooseBook && hasExportSelection && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var exportName: String {
         selectedExportFile.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? manuscriptName
@@ -716,6 +720,7 @@ private final class Workspace: ObservableObject {
         guard let manuscript, exportOptions.issue != .format,
               exportOptions.scope != .manuscript || exportManuscript != nil else { return nil }
         var choices = exportOptions.choices
+        choices.rootLanguage = exportOptions.scope == .book && folder?.rootExportLanguage != nil
         if exportOptions.scope != .selection { choices.chapters = [] }
         return ExportCheckSelection(project: manuscript, file: selectedExportFile, scope: exportOptions.scope,
                                     choices: choices, formats: exportOptions.formats, revision: exportCheckRevision)
@@ -2584,7 +2589,9 @@ private final class Workspace: ObservableObject {
             exportOptions.choices.byline = byline.isEmpty ? .anonymous : .custom
             exportOptions.choices.name = byline
         }
-        if hasBookView, wholeSample || initialFile == nil || recipe?.scope == .book || (recipe == nil && isSampleBook) {
+        // A file chosen in a multilingual project may be part of another edition.
+        let resumeBook = hasBookView && (recipe?.scope == .book || (recipe == nil && isSampleBook))
+        if exportBookTitle != nil, wholeSample || initialFile == nil || resumeBook {
             exportOptions.scope = .book
         } else if canSelectChapters, initialFile == nil || recipe?.scope == .selection {
             exportOptions.scope = .selection
@@ -2984,7 +2991,10 @@ private final class Workspace: ObservableObject {
                 }
             } else {
                 self.revealProjectSidebar()
-                if snapshot.bookCandidate == .multilingual {
+                if let language = folder.rootExportLanguage {
+                    folder.issue = words("Whole Book exports \(language). Open a language folder for other editions.",
+                                         "整本书导出「\(language)」版。其他语言请打开对应文件夹。")
+                } else if snapshot.bookCandidate == .multilingual {
                     folder.issue = words("Choose the folder for the language you want to read.",
                                          "这是多语言书稿。请打开要阅读的语言文件夹。")
                 }
@@ -3933,7 +3943,7 @@ private final class Workspace: ObservableObject {
         knowledgeBase.applyChanges(change)
         var paths = change.paths
         if let watchedSource, let file = folder.snapshot?.relativePath(of: watchedSource) { paths.remove(file) }
-        if change.structural { folder.rescan() }
+        if change.structural || change.paths.contains("LANGS.md") { folder.rescan() }
         else if !change.paths.isEmpty { folder.refreshIndex() }
         guard change.structural || !paths.isEmpty else { return }
         let affectsBook = change.structural || paths.contains { ProjectTreeMonitor.isWatched($0, isDirectory: false) }
@@ -5762,7 +5772,7 @@ private struct WorkspaceView: View {
         let maySave = workspace.mayContinueExport && (workspace.exportOptions.formats.count == 1 || collection != nil)
         return VStack(alignment: .leading, spacing: 14) {
             ExportOptionsHeader(options: $workspace.exportOptions, title: workspace.checkedPlan?.title ?? "",
-                                hasBook: workspace.hasBookView, canSelectChapters: workspace.canSelectChapters,
+                                bookTitle: workspace.exportBookTitle, canSelectChapters: workspace.canSelectChapters,
                                 manuscript: workspace.exportManuscript, candidates: workspace.exportCandidates)
             Divider()
             ScrollView {

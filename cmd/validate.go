@@ -19,6 +19,7 @@ import (
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/plantuml"
@@ -42,6 +43,9 @@ var validateCmd = &cobra.Command{
   - Referenced .md files
   - Image paths referenced from Markdown
   - Cover image paths
+
+For a multilingual book, validate checks every edition listed in LANGS.md.
+An alternate --config with an explicit chapter list checks just that selection.
 
 Pass --strict to exit with a non-zero status when any warning is reported
 (for example a duplicate chapter entry or an unknown config key), which makes
@@ -89,6 +93,9 @@ func executeValidate(ctx context.Context, targetDir string) error {
 	utils.Header("mdpress Validation")
 
 	run := &validationRun{}
+	// Keep all stale outline entries so that one run can identify every
+	// missing file, including a translation whose entire outline is stale.
+	ctx = config.WithChapterReview(ctx)
 	cfg, configPath, err := run.loadConfig(ctx, targetDir)
 	if err != nil {
 		return err
@@ -97,19 +104,42 @@ func executeValidate(ctx context.Context, targetDir string) error {
 		// The config could not be loaded; the reasons are already recorded.
 		return finalizeValidate(run.results, true, 0)
 	}
-
-	chapterCount := run.checkConfiguredFiles(cfg)
-
-	// Print progress so far before the slow content validation step.
-	printedSoFar := 0
-	if !quiet {
-		printResults(run.results)
-		printedSoFar = len(run.results)
-		fmt.Printf("\n  Validating chapter content (%d files)...\n", chapterCount)
+	if build.AlternateOutline(cfg, configPath) {
+		// As in build, an alternate outline selects exactly these chapters.
+		cfg.LangsFile = ""
+		cfg.ExcludedChapters = []string{}
 	}
 
-	if err := run.checkConfiguredContent(ctx, cfg); err != nil {
-		return err
+	printedSoFar := 0
+	check := func(lang i18n.LangDef, child *config.BookConfig) error {
+		run.edition = lang.Dir
+		if lang.Dir != "" {
+			run.pass("Language: %s (%s)", lang.Name, lang.Dir)
+		}
+		if child != cfg {
+			run.checkUnknownConfigKeys(filepath.Join(cfg.BaseDir(), lang.Dir, "book.yaml"))
+		}
+		chapterCount := run.checkConfiguredFiles(child)
+		// Print progress so far before the slow content validation step.
+		if !quiet {
+			printResults(run.results, printedSoFar)
+			printedSoFar = len(run.results)
+			fmt.Printf("\n  Validating chapter content (%d files)...\n", chapterCount)
+		}
+		return run.checkConfiguredContent(ctx, child)
+	}
+
+	multi, err := build.VisitLanguages(ctx, cfg, check)
+	run.edition = ""
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		run.fail("Cannot validate languages in LANGS.md: %v", err)
+	} else if !multi {
+		if err := check(i18n.LangDef{}, cfg); err != nil {
+			return err
+		}
 	}
 	run.detectSpecialFiles(configPath)
 
@@ -119,9 +149,17 @@ func executeValidate(ctx context.Context, targetDir string) error {
 // validationRun accumulates the results of one `mdpress validate` run.
 type validationRun struct {
 	delivery       *deliveryCollector
+	edition        string // CLI only. Preview diagnostics stay relative to their own book.
 	results        []validateResult
 	hasError       bool
 	showAllOrphans bool // Interactive checks offer an action for each file.
+}
+
+func (v *validationRun) projectPath(file string) string {
+	if v.edition == "" || v.edition == i18n.RootDir || file == "" || filepath.IsAbs(file) {
+		return file
+	}
+	return filepath.ToSlash(filepath.Join(v.edition, file))
 }
 
 func (v *validationRun) pass(format string, args ...any) {
@@ -173,8 +211,10 @@ func (v *validationRun) checkConfiguredContent(ctx context.Context, cfg *config.
 	}
 	// A book opened despite stale entries still reports each one.
 	for _, missing := range cfg.MissingChapters {
-		v.results = append(v.results, validateResult{OK: false, kind: "missing-chapter", file: cfg.OutlineSourceName(),
-			target: missing.File, Message: fmt.Sprintf("%s lists a chapter whose file is missing: %s", cfg.OutlineSourceName(), missing.File)})
+		outline := cfg.OutlineSourceName()
+		v.failAt(outline, 0, "%s lists a chapter whose file is missing: %s", v.projectPath(outline), v.projectPath(missing.File))
+		result := &v.results[len(v.results)-1]
+		result.kind, result.target = "missing-chapter", missing.File
 	}
 	return ctx.Err()
 }
@@ -211,6 +251,14 @@ func (v *validationRun) loadConfig(ctx context.Context, targetDir string) (*conf
 
 	v.pass("Config file found: %s", configPath)
 	cfg, err := config.Load(configPath)
+	// A stale root outline must not prevent checking its translations. Keep
+	// the complete validation errors (including missing files) if the YAML
+	// has other problems and cannot be loaded even for review.
+	if err != nil && config.IsAutomaticMarkdown(filepath.Join(filepath.Dir(configPath), "LANGS.md")) {
+		if reviewed, reviewErr := config.LoadProject(ctx, configPath, ""); reviewErr == nil {
+			cfg, err = reviewed, nil
+		}
+	}
 	if err != nil {
 		// Load reports every problem it found, not just the first, so give
 		// each one its own line: a book.yaml with five mistakes should take
@@ -281,15 +329,15 @@ func (v *validationRun) checkChapterFiles(cfg *config.BookConfig, flatChapters [
 	for _, ch := range flatChapters {
 		key := linkrewrite.NormalizePath(ch.File)
 		if previous, seen := firstListing[key]; seen {
-			v.warnAt(ch.File, 0, "Duplicate chapter entry: %s is listed more than once (as %q and %q) — only one of them will be built", ch.File, previous, ch.Title)
+			v.warnAt(ch.File, 0, "Duplicate chapter entry: %s is listed more than once (as %q and %q) — only one of them will be built", v.projectPath(ch.File), previous, ch.Title)
 		} else {
 			firstListing[key] = ch.Title
 		}
 
 		if utils.FileExists(cfg.ResolvePath(ch.File)) {
-			v.pass("Chapter file found: %s", ch.File)
+			v.pass("Chapter file found: %s", v.projectPath(ch.File))
 		} else {
-			v.failAt(ch.File, 0, "Chapter file not found: %s", ch.File)
+			v.failAt(ch.File, 0, "Chapter file not found: %s", v.projectPath(ch.File))
 			v.results[len(v.results)-1].kind = "missing-chapter"
 		}
 	}
@@ -299,17 +347,17 @@ func (v *validationRun) checkChapterFiles(cfg *config.BookConfig, flatChapters [
 func (v *validationRun) checkReferencedAssets(cfg *config.BookConfig) {
 	if cfg.Book.Cover.Image != "" {
 		if utils.FileExists(cfg.ResolvePath(cfg.Book.Cover.Image)) {
-			v.pass("Cover image found: %s", cfg.Book.Cover.Image)
+			v.pass("Cover image found: %s", v.projectPath(cfg.Book.Cover.Image))
 		} else {
-			v.failAt(cfg.Book.Cover.Image, 0, "Cover image not found: %s", cfg.Book.Cover.Image)
+			v.failAt(cfg.Book.Cover.Image, 0, "Cover image not found: %s", v.projectPath(cfg.Book.Cover.Image))
 		}
 	}
 
 	if cfg.Style.CustomCSS != "" {
 		if utils.FileExists(cfg.ResolvePath(cfg.Style.CustomCSS)) {
-			v.pass("Custom CSS found: %s", cfg.Style.CustomCSS)
+			v.pass("Custom CSS found: %s", v.projectPath(cfg.Style.CustomCSS))
 		} else {
-			v.failAt(cfg.Style.CustomCSS, 0, "Custom CSS not found: %s", cfg.Style.CustomCSS)
+			v.failAt(cfg.Style.CustomCSS, 0, "Custom CSS not found: %s", v.projectPath(cfg.Style.CustomCSS))
 		}
 	}
 }
@@ -345,7 +393,7 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 			}
 			if !image.Found {
 				img := image.Path
-				v.failAt(ch.File, image.Line, "Image not found: %s (referenced from %s)", img, ch.File)
+				v.failAt(ch.File, image.Line, "Image not found: %s (referenced from %s)", img, v.projectPath(ch.File))
 				result := &v.results[len(v.results)-1]
 				result.kind, result.ref = "missing-image", img
 				result.target = filepath.ToSlash(filepath.Join(filepath.Dir(ch.File), img))
@@ -373,15 +421,27 @@ func (v *validationRun) checkChapterContent(ctx context.Context, cfg *config.Boo
 			v.pass("Chapter numbering and Mermaid checks passed")
 		}
 		for _, issue := range contentIssues {
-			v.failAt(issue.file, issue.line, "%s", issue.message)
+			v.failAt(issue.file, issue.line, "%s", v.chapterMessage(issue))
 			result := &v.results[len(v.results)-1]
 			result.kind, result.target = issue.kind, issue.target
 		}
 		for _, warning := range contentWarnings {
-			v.warnAt(warning.file, warning.line, "%s", warning.message)
+			v.warnAt(warning.file, warning.line, "%s", v.chapterMessage(warning))
 		}
 	}
 	return chapterAnchors
+}
+
+// Chapter diagnostics are already formatted by the shared parser. Qualify
+// the source once, leaving code snippets and link destinations as written.
+func (v *validationRun) chapterMessage(issue chapterValidationFinding) string {
+	if issue.file == "" || v.edition == "" || v.edition == i18n.RootDir {
+		return issue.message
+	}
+	if strings.Contains(issue.message, issue.file) {
+		return strings.Replace(issue.message, issue.file, v.projectPath(issue.file), 1)
+	}
+	return v.projectPath(issue.file) + ": " + issue.message
 }
 
 // checkMarkdownLinks reports links that leave the build graph and anchors
@@ -395,7 +455,7 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 		v.pass("Markdown chapter link and anchor check passed")
 	default:
 		for _, item := range unresolvedLinks {
-			v.failAt(item.Source, item.Line, "Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, item.Source)
+			v.failAt(item.Source, item.Line, "Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, v.projectPath(item.Source))
 			result := &v.results[len(v.results)-1]
 			result.kind, result.ref = "link-target", item.Target
 			result.target = linkrewrite.NormalizePath(filepath.Join(filepath.Dir(item.Source), item.Target))
@@ -404,7 +464,7 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 		// lands the reader at the top of the page. Report it, but as a
 		// warning: raw HTML and plugins can inject ids mdpress cannot see.
 		for _, item := range deadAnchors {
-			v.warnAt(item.Source, item.Line, "Link anchor not found in %s: %s (referenced from %s)", item.Target, item.Link, item.Source)
+			v.warnAt(item.Source, item.Line, "Link anchor not found in %s: %s (referenced from %s)", v.projectPath(item.Target), item.Link, v.projectPath(item.Source))
 			result := &v.results[len(v.results)-1]
 			result.kind, result.ref, result.target = "link-anchor", item.Link, item.Target
 			result.suggestions = item.Suggestions
@@ -414,11 +474,15 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 
 // checkOrphanFiles reports Markdown files no chapter list points at.
 func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
-	orphans, orphanErr := config.UnlistedMarkdownFiles(cfg)
-	if cfg.ExcludedChapters != nil {
-		orphans, orphanErr = cfg.ExcludedChapters, nil
+	orphans := cfg.ExcludedChapters
+	if orphans == nil {
+		var err error
+		orphans, err = config.UnlistedMarkdownFiles(cfg)
+		if err != nil {
+			return
+		}
 	}
-	if orphanErr != nil || len(orphans) == 0 {
+	if len(orphans) == 0 {
 		return
 	}
 	// A long list is almost always one mistake (a directory that was never
@@ -430,7 +494,7 @@ func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
 	}
 	for _, orphan := range shown {
 		v.results = append(v.results, validateResult{OK: true, Warning: true, kind: "unlisted-chapter", file: orphan,
-			Message: "Markdown file is in no chapter list and will not be built: " + orphan})
+			Message: "Markdown file is in no chapter list and will not be built: " + v.projectPath(orphan)})
 	}
 	if len(orphans) > len(shown) {
 		v.warn("... and %d more Markdown file(s) in no chapter list", len(orphans)-len(shown))

@@ -67,10 +67,12 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 		outputRoot = multilingualOutputRoot(outputOverride)
 	}
 
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, defaultLanguage, formats, outputRoot, overlay)
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, defaultLanguage, formats, outputRoot, overlay, shared.Run.UnspecifiedOutput)
 	if err != nil {
 		return err
 	}
+	landing := multilingualLandingPath(outputRoot)
+	hasLanding := !i18n.PublishesRoot(langs)
 	var editions []Edition
 	for _, variant := range variants {
 		shared.Run.Delivery.apply(variant.config, formats)
@@ -79,8 +81,14 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 		}
 		if shared.Run.Delivery.Prepare != nil {
 			dir := filepath.Join(rootDir, variant.summary.Dir)
-			editions = append(editions, Edition{Project: dir, ConfigPath: filepath.Join(dir, DefaultConfigName),
+			editions = append(editions, Edition{UnspecifiedOutput: shared.Run.UnspecifiedOutput, Language: variant.summary,
+				Project: dir, ConfigPath: filepath.Join(dir, DefaultConfigName),
 				Config: variant.config, Formats: formats, Outputs: variant.summary.Outputs})
+		}
+	}
+	if hasLanding && ContainsFormat(formats, "site") && !shared.Run.UnspecifiedOutput {
+		if err := checkPickerDownloads(outputRoot, variants, shared.Run.Delivery.Strict); err != nil {
+			return err
 		}
 	}
 	if len(editions) > 0 {
@@ -91,8 +99,6 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 			return nil
 		}
 	}
-	landing := multilingualLandingPath(outputRoot)
-	hasLanding := !i18n.PublishesRoot(langs)
 	if shared.Run.PlanOnly || !shared.Run.Quiet {
 		for _, variant := range variants {
 			printOutputPaths("Planned", variant.summary.Outputs)
@@ -104,7 +110,14 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 	if shared.Run.PlanOnly {
 		return nil
 	}
-	if err := renderLanguageBuilds(ctx, variants, shared, formats, outputRoot, logger, nil); err != nil {
+	if ContainsFormat(formats, "site") {
+		if err := publishLanguageSites(ctx, variants, shared, formats, outputRoot, logger); err != nil {
+			return err
+		}
+		for _, variant := range variants {
+			printOutputPaths("✓ Generated", variant.summary.Outputs)
+		}
+	} else if err := renderLanguageBuilds(ctx, variants, shared, formats, outputRoot, logger, nil); err != nil {
 		return err
 	}
 	// Switchers and alternate-language links are now part of the final bytes.
@@ -127,7 +140,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 // renderRoot builds the language beside LANGS.md, if there is one, into the
 // site directory it is published at.
 func buildMultilingualTree(ctx context.Context, rootDir string, shared Resources, langs []i18n.LangDef, defaultLanguage string, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(cfg *config.BookConfig, siteDir string) error) error {
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, defaultLanguage, formats, outputRoot, nil)
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, defaultLanguage, formats, outputRoot, nil, false)
 	if err != nil {
 		return err
 	}
@@ -151,16 +164,18 @@ type languageBuild struct {
 	summary    languageBuildSummary
 }
 
-func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, defaultLanguage string, formats []string, outputRoot string, overlay *config.Overlay) ([]languageBuild, error) {
+func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, defaultLanguage string, formats []string, outputRoot string, overlay *config.Overlay, unspecifiedOutput bool) ([]languageBuild, error) {
 	if i18n.PublishesRoot(langs) {
 		// Its site can replace the whole output directory, so it comes first.
 		// The menus list the languages in the same order.
 		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.PublishedAt() == i18n.RootDir })
 		langs = slices.Concat(langs[root:root+1], langs[:root], langs[root+1:])
-	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro, siteGenerator); err != nil {
+	} else if !unspecifiedOutput {
 		// A site mdPress built there is replaced too: LANGS.md may have
 		// moved the language published at the root into a folder.
-		return nil, err
+		if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro, siteGenerator); err != nil {
+			return nil, err
+		}
 	}
 	// The project may name the author once, beside LANGS.md. That beats a
 	// guess from the repository in a language that names none.
@@ -170,41 +185,10 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 	}
 	variants := make([]languageBuild, 0, len(langs))
 	for _, lang := range langs {
-		langDir := filepath.Join(rootDir, lang.Dir)
-		langCfg, err := config.Discover(ctx, langDir)
+		langCfg, err := loadLanguage(ctx, rootDir, lang, author, overlay)
 		if err != nil {
-			return nil, fmt.Errorf("failed to load language directory %s: %w", langDir, err)
-		}
-
-		// Only override the language code when none was explicitly set by the
-		// user. The previous logic also overwrote an explicit "zh-CN" when
-		// the directory name implied a different language, which was wrong.
-		// The "explicitly set" test used to be `Book.Language == ""`, which no
-		// config can ever satisfy — Discover unmarshals over DefaultConfig's
-		// "en-US" — so a zh/ directory with a book.yaml published Chinese
-		// pages as <html lang="en-US"> with an English search UI.
-		if !langCfg.IsSet("book.language") {
-			if guessed := cmp.Or(guessLanguageCode(lang.PublishedAt()), guessLanguageCode(lang.Dir)); guessed != "" {
-				langCfg.Book.Language = guessed
-			}
-		}
-
-		if author != "" && !langCfg.IsSet("book.author") {
-			langCfg.Book.Author = author
-			langCfg.AuthorSource = "config"
-		}
-
-		if err := overlay.ApplyLanguage(langCfg, lang.Dir, lang.PublishedAt()); err != nil {
 			return nil, err
 		}
-		// The language picker and a language published at the root can
-		// replace files outside the individual language's output folder.
-		if ContainsFormat(formats, "site") {
-			if err := checkSiteLocation(outputRoot, langCfg); err != nil {
-				return nil, err
-			}
-		}
-
 		// Every language lands in <root>/<path>/ under one output root, so
 		// the whole build is a single deployable tree whatever form --output
 		// took. It used to produce three different shapes — sibling
@@ -214,15 +198,9 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		// The path is the language's directory unless output.language_paths
 		// publishes it elsewhere, so a book that grew a translation beside
 		// its original can still give every language a folder of its own.
-		langSiteDir := filepath.Join(outputRoot, filepath.FromSlash(lang.PublishedAt()))
-		langOutputOverride := filepath.Join(langSiteDir, DeriveOutputFilename(langCfg))
-		baseOutput, err := ResolveBaseOutput(langCfg, langOutputOverride)
+		langSiteDir, baseOutput, paths, err := languageOutputs(langCfg, lang, formats, outputRoot)
 		if err != nil {
-			return nil, fmt.Errorf("resolve output for language %s: %w", lang.Dir, err)
-		}
-		paths := PredictedOutputPaths(baseOutput, langSiteDir, formats)
-		if err := checkOutputPaths(paths, langCfg); err != nil {
-			return nil, fmt.Errorf("language %s: %w", lang.Dir, err)
+			return nil, err
 		}
 		variants = append(variants, languageBuild{
 			config: langCfg, baseOutput: baseOutput, siteDir: langSiteDir,
@@ -242,21 +220,23 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		}
 		variants[i].summary.Default = true
 	}
-	// An earlier language can write over a later one's downloads and vice
-	// versa. Check the complete set before publishing any of them. The first
-	// book already checks its own site before writing.
+	if unspecifiedOutput {
+		return variants, nil
+	}
+	// Every language can overlap an original in the published tree.
+	// Check all of them in the plan, including the first language.
 	var siteRoot string
 	if ContainsFormat(formats, "site") {
 		siteRoot = outputRoot
+		if err := checkLanguageSites(variants, outputRoot, languageStaticDirs(variants)); err != nil {
+			return nil, err
+		}
 	}
 	editions := make([]map[string]string, len(variants))
 	for i, variant := range variants {
 		editions[i] = variant.summary.Outputs
 	}
-	for i, variant := range variants {
-		if i == 0 && onlySiteFormat(formats) {
-			continue
-		}
+	for _, variant := range variants {
 		if err := checkDownloadSources(variant.config, siteRoot, nil, editions...); err != nil {
 			return nil, err
 		}
@@ -287,7 +267,9 @@ func defaultLanguageVariant(variants []languageBuild, tag string) int {
 }
 
 func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared Resources, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig, string) error) error {
-	shared.siteRoot = outputRoot
+	if !shared.staged {
+		shared.siteRoot = outputRoot
+	}
 	// Every language prints its own PDF; print them all in one Chrome.
 	if ContainsFormat(formats, "pdf") {
 		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(variants), logger)

@@ -105,7 +105,9 @@ func init() {
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	serveCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	serveCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
-	serveCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project's book.yaml (arbitrary code; local sources always run plugins)")
+	serveCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project's book.yaml (local projects run plugins by default)")
+	serveCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Preview without executing plugins declared by the book")
+	serveCmd.MarkFlagsMutuallyExclusive("allow-plugins", "no-plugins")
 	serveCmd.Flags().BoolVar(&allowRemoteHTML, "allow-html", false, "Render raw HTML from a remote project's Markdown (local sources always render it unless book.yaml turns it off)")
 }
 
@@ -167,8 +169,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	}
 
 	// A serve process killed mid-rebuild (Ctrl-C at the wrong moment, or
-	// SIGKILL) leaves the staging directory behind. Sweep it now so the
-	// project does not accumulate mdpress-serve-*.tmp copies.
+	// SIGKILL) leaves the staging directory behind. Only sweep empty directories.
 	cleanupServeLeftovers(outputDir, logger)
 
 	// Warn when binding to a non-loopback address as this exposes the
@@ -258,16 +259,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			if keepOthers {
 				return staging.Overlay(outputDir)
 			}
-			return staging.Install(outputDir, logger)
+			return staging.Install(outputDir)
 		}); err != nil {
-			if keepOthers {
-				return err
-			}
-			// Rename can fail across devices; fall back to building in place.
-			logger.Debug("Site swap failed, rebuilding in place", slog.Any("error", err))
-			if built, err = build.BuildPreview(ctx, newCfg, previewResources, outputDir, logger, srv.Editor != nil); err != nil {
-				return err
-			}
+			return err
 		}
 		publish(newCfg, built)
 		return nil
@@ -369,23 +363,22 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	return err
 }
 
-// cleanupServeLeftovers removes the mdpress-serve-*.tmp staging directories
-// the rebuild swap creates next to the output directory. They are only ever
-// meaningful inside a single rebuild, so any that survive belong to a previous
-// run that did not exit cleanly.
-//
-// It deliberately never touches "<outputDir>.old". mdpress no longer parks the
-// previous site there, and sweeping that name destroyed hand-made backups of
-// the last release that happened to sit next to the output directory.
+// Only remove empty staging directories. A non-empty one may belong to
+// another preview or hold the last recoverable copy of a site.
 func cleanupServeLeftovers(outputDir string, logger *slog.Logger) {
-	matches, err := filepath.Glob(filepath.Join(filepath.Dir(outputDir), serveStagingDirPattern))
+	parent := filepath.Dir(outputDir)
+	entries, err := os.ReadDir(parent)
 	if err != nil {
 		logger.Debug("Failed to scan for leftover staging directories", slog.Any("error", err))
 		return
 	}
-	for _, dir := range matches {
-		if err := os.RemoveAll(dir); err != nil {
-			logger.Debug("Failed to remove leftover staging directory", slog.String("dir", dir), slog.Any("error", err))
+	for _, entry := range entries {
+		if match, _ := filepath.Match(serveStagingDirPattern, entry.Name()); !match || !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(parent, entry.Name())
+		if err := os.Remove(dir); err != nil {
+			logger.Debug("Keeping occupied staging directory", slog.String("dir", dir), slog.Any("error", err))
 		}
 	}
 }

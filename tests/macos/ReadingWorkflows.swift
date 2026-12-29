@@ -238,10 +238,13 @@ struct ReadingWorkflows {
         search.search(for: "river")
         try await awaitSearch(search)
         precondition(search.count == 2 && search.current == 1)
+        precondition(search.selection?.start == 1)
         search.move(by: 1)
         precondition(search.current == 2)
+        precondition(search.selection?.start == 2 && search.selection?.text == "RIVER")
         search.move(by: 1)
         precondition(search.current == 1)
+        precondition(search.selection?.start == 1 && search.selection?.text == "river")
 
         search.search(for: "river")
         search.search(for: "bridge")

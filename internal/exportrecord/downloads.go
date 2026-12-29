@@ -95,22 +95,39 @@ func visitPageLinks(site, page string, visit func(string)) {
 	}
 	defer file.Close() //nolint:errcheck
 	z := html.NewTokenizer(io.LimitReader(file, 200<<20))
+	svgDepth := 0
 	for {
-		switch z.Next() {
+		switch kind := z.Next(); kind {
 		case html.ErrorToken:
 			return
-		case html.StartTagToken:
+		case html.EndTagToken:
+			if tag, _ := z.TagName(); svgDepth > 0 && string(tag) == "svg" {
+				svgDepth--
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
 			tag, more := z.TagName()
+			if kind == html.StartTagToken && string(tag) == "svg" {
+				svgDepth++
+			}
 			if string(tag) != "a" {
 				continue
 			}
+			// Match the attachment writer: SVG 2 href takes precedence over
+			// xlink:href, even when the fallback appears first.
+			ref := ""
 			for more {
 				k, v, next := z.TagAttr()
 				if string(k) == "href" {
-					visit(string(v))
+					ref = string(v)
 					break
 				}
+				if svgDepth > 0 && string(k) == "xlink:href" {
+					ref = string(v)
+				}
 				more = next
+			}
+			if ref != "" {
+				visit(ref)
 			}
 		}
 	}

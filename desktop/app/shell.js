@@ -15,6 +15,9 @@
   let drafts = [], draftTimer, draftStored = false, countTimer;
   let mode = 'live', showChapters = false;
   const isFolder = () => project && !project.single;
+  const canExportBook = () => isFolder() && (!project.multilingual || !!project.language);
+  const editionLabel = language => language ?
+    ' · ' + language.name + ' (' + (language.dir === '.' ? tr('root', '根目录') : language.dir + '/') + ')' : '';
   const dirty = () => doc && !doc.readonly && (doc.unsaved || doc.recovered || editor.text() !== doc.saved);
   const label = () => doc?.path.split('/').pop() || tr('Untitled', '未命名');
 
@@ -177,7 +180,7 @@
     $('#filter').placeholder = placeholder;
     $('#filter').setAttribute('aria-label', placeholder);
     const query = $('#filter').value.toLowerCase().trim();
-    $('#root').textContent = project?.name || tr('New note', '新建笔记');
+    $('#root').textContent = (project?.language ? project.language.name + ' · ' : '') + (project?.name || tr('New note', '新建笔记'));
     $('#root').title = project?.root || '';
     button('refresh').hidden = !project;
     $('#filter').hidden = !isFolder();
@@ -215,13 +218,13 @@
     $('#editor').hidden = !doc;
     $('#tools').hidden = !doc || doc.readonly;
     $('#empty').hidden = Boolean(doc);
-    $('#filename').textContent = doc ? label() : project?.name || '';
+    $('#filename').textContent = doc ? (project?.language ? project.language.name + ' · ' : '') + label() : project?.name || '';
     $('#filename').title = doc?.path || '';
     button('mode').replaceChildren(icon(mode === 'live' ? 'code' : 'book'),
       mode === 'live' ? tr('Source', '源码') : tr('Live preview', '实时预览'));
     for (const name of ['mode', 'find', 'saveAs']) button(name).disabled = !doc;
     button('save').disabled = !doc || doc.readonly;
-    button('export').disabled = !doc && !isFolder();
+    button('export').disabled = !doc && !canExportBook();
     update();
   }
 
@@ -276,6 +279,7 @@
     if (doc?.path === path && !initial) return locate(hit);
     if (!initial && !await canLeave()) return;
     const data = await api.read(path);
+    if (data.edition) Object.assign(project, data.edition);
     load(data.text, path, data.version, data.version === null, initial && !hit ? position ?? data.position : undefined);
     doc.fingerprint = data.fingerprint;
     locate(hit);
@@ -424,7 +428,7 @@
     const { chapters, attachments, unlisted, issues, blocked } = plan;
     const scope = book ? tr('Whole book', '整本书') : tr('Current document', '当前文档');
     const label = format === 'site' ? tr('Website', '网站') : format.toUpperCase();
-    $('#reviewScope').textContent = [label, scope, plan.title].join(' · ');
+    $('#reviewScope').textContent = [label, scope + editionLabel(plan.language), plan.title].join(' · ');
     const source = { git: 'Git', readme: 'README', config: tr('Book settings', '书稿配置'), example: tr('Sample', '示例') };
     $('#byline').textContent = plan.author ? [tr('Author', '作者'), plan.author, source[plan.authorSource]].filter(Boolean).join(' · ') :
       tr('No byline', '未署名');
@@ -524,8 +528,11 @@
     if (name === 'export') {
       if (!doc && !isFolder()) return;
       const book = $('#scope option[value="book"]');
-      book.disabled = !isFolder();
-      $('#scope option[value="file"]').disabled = !doc;
+      book.disabled = !canExportBook();
+      book.textContent = project?.language ? tr('Whole book', '整本书') + editionLabel(project.language) : book.dataset[lang];
+      const file = $('#scope option[value="file"]');
+      file.disabled = !doc;
+      file.textContent = file.dataset[lang] + editionLabel(project?.language);
       $('#scope').value = doc ? 'file' : 'book';
       $('#attachments').value = 'references';
       return $('#exportDialog').showModal();
@@ -571,7 +578,7 @@
         case 'file': case 'folder': await replace(() => api.choose(name)); break;
         case 'pending': await replace(() => api.pending()); break;
         case 'drop': await replace(() => api.drop(arg)); break;
-        case 'refresh': project = await api.refresh(); files(); break;
+        case 'refresh': project = await api.refresh(); files(); state(); break;
         case 'new': case 'sample':
           if (await canLeave()) {
             await api.blank();
@@ -653,6 +660,15 @@
   });
   $('#tools').onmousedown = event => event.preventDefault();
   $('#filter').oninput = files;
+  // CodeMirror commits Find on keyup or change. Pasting or accepting an
+  // input-method candidate can update the field without a keyup.
+  function commitFind(event) {
+    if (!event.isComposing && event.target.matches('.cm-search .cm-textfield')) {
+      event.target.dispatchEvent(new Event('change'));
+    }
+  }
+  $('#editor').addEventListener('input', commitFind);
+  $('#editor').addEventListener('compositionend', commitFind);
   $('#attachments').onchange = () => command('review', $('#reviewDialog').dataset.format);
   for (const id of ['query', 'model', 'urlField']) {
     $('#' + id).onkeydown = event => {

@@ -57,6 +57,14 @@ func TestSitePreservesDownloadsFromEarlierEditions(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
+			if extra, ok := tc.changes["static/en/extra.txt"]; ok {
+				if got := fileText(t, en, "extra.txt"); got != extra {
+					t.Errorf("root static file in the English site = %q, want %q", got, extra)
+				}
+				if err := build(book, "site", out); err != nil {
+					t.Fatalf("republish root static file: %v", err)
+				}
+			}
 			for name, want := range files {
 				if got := fileText(t, en, name); got != want {
 					t.Errorf("changed %s", name)

@@ -102,7 +102,7 @@ async function answerNote(file) {
 
 async function list(root, single) {
   const files = [];
-  let book = false;
+  let book = false, multilingual = false;
   async function add(relative) {
     const info = await checked(path.join(root, relative), false);
     files.push({ path: relative, name: path.posix.basename(relative), kind: kind(relative), size: Number(info.size) });
@@ -110,12 +110,14 @@ async function list(root, single) {
   async function scan(folder, prefix) {
     const entries = await fs.readdir(folder, { withFileTypes: true });
     if (!prefix) {
-      // A plain notes folder keeps its file list. A multi-language project
-      // defines its chapter order inside each language folder.
+      // The engine resolves LANGS.md. One edition may live beside it.
       const source = entries.some(entry => entry.isFile() && entry.name !== 'SUMMARY.md' && bookSources.has(entry.name)) ||
         (entries.some(entry => entry.isFile() && entry.name === 'SUMMARY.md') && !(await answerNote(path.join(root, 'SUMMARY.md'))));
-      book = source && !entries.some(entry => bookSources.has(entry.name) && entry.isSymbolicLink()) &&
-        (!entries.some(entry => entry.name === 'LANGS.md') || await answerNote(path.join(root, 'LANGS.md')));
+      if (!entries.some(entry => (bookSources.has(entry.name) || entry.name === 'LANGS.md') && entry.isSymbolicLink())) {
+        multilingual = entries.some(entry => entry.isFile() && entry.name === 'LANGS.md') &&
+          !await answerNote(path.join(root, 'LANGS.md'));
+        book = source && !multilingual;
+      }
     }
     for (const entry of entries) {
       if (!validName(entry.name) || entry.isSymbolicLink()) continue;
@@ -137,7 +139,7 @@ async function list(root, single) {
   else await scan(root, '');
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   files.sort((a, b) => order.compare(a.path, b.path));
-  return { files, book };
+  return { files, book, multilingual };
 }
 
 // Use the engine's resolved chapter order, including GitBook and MkDocs.
@@ -191,19 +193,53 @@ class Library {
     const folder = single ? path.dirname(target) : target;
     const info = await checked(folder, true);
     const root = await fs.realpath(folder);
-    const { files, book } = await list(root, single);
-    let chapters = [];
-    if (book) {
+    const { files, book, multilingual } = await list(root, single);
+    let chapters = [], languages = [];
+    if (book || multilingual) {
       try {
-        const config = await this.#run(['config', 'show', '--quiet', '--no-cache', '--format', 'json', '--', root], undefined, true, 5000);
-        chapters = bookChapters(root, files, config);
+        const config = await this.#config(root);
+        if (multilingual) {
+          languages = (config.resolved.languages || []).filter(({ dir }) => dir === '.' ||
+            (dir.split('/').every(validName) && files.some(file => file.path.startsWith(dir + '/'))))
+            .map(({ dir, name }) => ({ dir, name }));
+          // A nested edition takes precedence over the root edition.
+          const subfolders = languages.filter(item => item.dir !== '.').sort((a, b) => b.dir.length - a.dir.length);
+          const primary = languages.find(item => item.dir === '.');
+          for (const file of files) {
+            file.language = subfolders.find(item => file.path.startsWith(item.dir + '/')) || primary;
+          }
+        }
+        if (book || languages.some(item => item.dir === '.')) chapters = bookChapters(root, files, config);
       } catch { /* An invalid outline must not prevent opening the source files. */ }
     }
     const selected = single || chapters[0]?.path || files.find(f => /^readme\.md$/i.test(f.path))?.path ||
       files.find(f => f.kind === 'markdown')?.path || '';
     if (this.#closed) throw new Error('The library is closed.');
-    this.#project = { root, info, single };
-    return { root, name: single || path.basename(root), single: !!single, files, selected, chapters, book };
+    const primary = languages.find(item => item.dir === '.');
+    this.#project = { root, info, single, files, languages, outlines: new Map([['.', chapters]]) };
+    return { root, name: single || path.basename(root), single: !!single, files, selected, chapters,
+      book: book || !!primary, multilingual, language: primary };
+  }
+
+  #config(folder) {
+    return this.#run(['config', 'show', '--quiet', '--no-cache', '--format', 'json', '--', folder], undefined, true, 5000);
+  }
+
+  // Resolve another language only on first use. Opening a large project
+  // should not require loading every translation up front.
+  async languageChapters(dir) {
+    const project = await this.#current(true);
+    if (!project.languages.some(language => language.dir === dir)) return [];
+    if (!project.outlines.has(dir)) {
+      try {
+        const folder = await this.#resolve(project, dir);
+        await checked(folder, true);
+        const config = await this.#config(folder);
+        this.#check(project);
+        project.outlines.set(dir, bookChapters(project.root, project.files, config));
+      } catch { return []; }
+    }
+    return project.outlines.get(dir);
   }
 
   async refresh() {
@@ -461,7 +497,7 @@ class Library {
       this.#run(['import', '--json', '--desktop-safe', '--output', staged, '--', ...selected]));
   }
 
-  async #buildArgs(project, source, format) {
+  async #buildArgs(project, source, format, language) {
     if (!['html', 'epub', 'site'].includes(format)) throw new Error('Unsupported export format.');
     const args = ['build', '--no-plugins', '--desktop-safe', '--quiet', '--format', format];
     if (source !== '') {
@@ -469,13 +505,16 @@ class Library {
       if (kind(file) !== 'markdown') throw new Error('Select a Markdown file to export.');
       await checked(file, false);
       args.push('--file=' + source);
+    } else if (project.languages.length) {
+      if (!project.languages.some(item => item.dir === language)) throw new Error('Open a single language folder to export this book.');
+      args.push('--language=' + language);
     }
     return args;
   }
 
-  async plan(source, format, include) {
+  async plan(source, format, include, language) {
     const project = await this.#current(source === '');
-    const args = await this.#buildArgs(project, source, format);
+    const args = await this.#buildArgs(project, source, format, language);
     const report = await this.#run([...args, '--plan', '--json', '--attachments=' + (include ? 'include' : 'references'),
       '--', project.root]);
     this.#check(project);
@@ -521,7 +560,7 @@ class Library {
     if (format !== 'site' && path.extname(output).toLowerCase() !== '.' + format) {
       throw new Error('Choose a file ending in .' + format);
     }
-    const args = await this.#buildArgs(project, source, format);
+    const args = await this.#buildArgs(project, source, format, approval?.language);
     if (approval) {
       args.push('--attachments=' + (approval.include ? 'include' : 'references'), '--expect-digest=' + approval.digest);
       if (!approval.draft) args.push('--strict');

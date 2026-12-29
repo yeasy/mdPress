@@ -12,6 +12,109 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+func TestStandaloneChineseSearchVariants(t *testing.T) {
+	r, err := NewStandaloneHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "GitOps 与部署：构建，发布", Number: "第一章", ID: "ops",
+			Content: "<p>局部修复。</p><p>最优设置。</p><p>最优与局部。</p><p>局部的<strong>最优</strong>解。</p>"},
+		{Title: "实践：发布", ID: "full", Content: "<p><code>cfg：value</code> <code>C#</code></p>"},
+		{Title: "实践:发布", ID: "half", Content: "<p>正文。</p>"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "book.html")
+	if err := os.WriteFile(path, []byte(html), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := newOfflineStandaloneBrowser(t)
+	if err := chromedp.Do(ctx, chromedp.Navigate("file://"+path), chromedp.Click(chromedp.CSS("#btn-search")),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
+			const input = document.getElementById('search-input');
+			for (const [query, expected] of [
+				['“GitOps与部署:构建,发布”', ''], ['GitOps与部署:构建,发布', 'ops'],
+				['实践:发布', 'half,full'], ['实践：发布', 'full,half'],
+				['C++', ''], ['cfg:value', ''], ['"局部最优"', ''], ['局部最优', 'ops']
+			]) {
+				input.value = query;
+				input.dispatchEvent(new Event('input'));
+				await new Promise(requestAnimationFrame);
+				const ids = [...document.querySelectorAll('.search-result')].map(el => el.dataset.target).join();
+				if (ids !== expected) throw Error(query + ' returned ' + ids);
+			}
+			const result = document.querySelector('.search-result');
+			if (!result.textContent.includes('近似') || result.querySelector('mark').textContent !== '局部的最优')
+				throw Error('wrong excerpt');
+			result.click();
+			if (CSS.highlights.get('mdpress-search-current')?.values().next().value?.toString() !== '局部的最优')
+				throw Error('wrong passage');
+		})()`, chromedp.EvalAwaitPromise),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WebKit scrolls to a native fragment before popstate. All three kinds of
+// jump must save the original position first, including percent-encoded IDs
+// from the HTML template and links nested in the Markdown.
+func TestStandaloneLocalLinksKeepReadingPlace(t *testing.T) {
+	r, err := NewStandaloneHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("<p>More text.</p>", 60)
+	html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "前言", ID: "intro", Content: text + `<p><a href="#检查"><em>在正文中查看</em></a></p>` + text},
+		{Title: "第一章", ID: "第一章", Content: text + `<h2 id="检查">检查</h2>` + text},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "book.html")
+	if err := os.WriteFile(path, []byte(html), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := newOfflineStandaloneBrowser(t)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 760), standaloneMotion("reduce"),
+		chromedp.Navigate("file://"+path),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
+			const pane = document.getElementById('main-content');
+			const frame = () => new Promise(requestAnimationFrame);
+			for (const [from, to] of [
+				['#intro a em', '#检查'],
+				['#intro .nav-next', '#第一章 .chapter-title'],
+				['.toc-link[data-target="第一章"]', '#第一章 .chapter-title']
+			]) {
+				const link = document.querySelector(from);
+				if (from.startsWith('.toc')) {
+					pane.scrollTop = 620;
+					document.getElementById('btn-sidebar').click();
+				} else {
+					link.scrollIntoView({block: 'center', behavior: 'instant'});
+				}
+				await frame();
+				const origin = pane.scrollTop;
+				link.click();
+				await frame();
+				const target = document.querySelector(to);
+				if (document.activeElement !== target || pane.inert || target.getBoundingClientRect().top > 200)
+					throw Error(from + ' did not focus ' + to);
+				await new Promise(done => {
+					window.addEventListener('popstate', done, {once:true});
+					history.back();
+				});
+				await frame();
+				if (pane.scrollTop !== origin) throw Error(from + ': ' + origin + ' -> ' + pane.scrollTop);
+			}
+		})()`, chromedp.EvalAwaitPromise),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // This book scrolls in its own pane. If accepting a search result returns
 // focus to the toolbar, Page Down clears the highlight but cannot turn a page.
 func TestStandalonePageDownAfterSearch(t *testing.T) {

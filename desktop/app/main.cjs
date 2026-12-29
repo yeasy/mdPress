@@ -126,6 +126,7 @@ async function recover(id) {
     try {
       const project = await open(target);
       if (project.files.some(entry => entry.path === file)) {
+        await selectLanguage(file);
         active = file;
         return { project, path: file, text, version };
       }
@@ -147,8 +148,19 @@ async function open(target) {
   approval = null;
   workspace = result;
   history = rememberProject(history, target, result);
+  await selectLanguage(result.selected);
   await remember();
   return result;
+}
+
+async function selectLanguage(file) {
+  if (!workspace.multilingual) return;
+  const language = workspace.files.find(item => item.path === file)?.language;
+  if (language?.dir === workspace.language?.dir) return;
+  workspace.chapters = await library.languageChapters(language?.dir);
+  workspace.language = language;
+  workspace.book = !!language;
+  return { language, chapters: workspace.chapters, book: workspace.book };
 }
 
 async function choose(folder) {
@@ -242,13 +254,15 @@ async function plan(format, book, attachments) {
   // PDF is printed from self-contained HTML with links as text. Review the
   // same input the bundled Chromium will receive, without a system browser.
   const include = format !== 'pdf' && attachments === 'include';
-  const report = await library.plan(source, format === 'pdf' ? 'html' : format, include);
+  const language = workspace.language?.dir;
+  const report = await library.plan(source, format === 'pdf' ? 'html' : format, include, language);
+  report.language = workspace.language;
   // A draft skips strict checks only. Do not authorize even a draft if the
   // required inputs are missing or a navigation link needs an excluded page.
   const errors = report.issues.filter(item => item.severity === 'error');
   const blockingKinds = ['missing-chapter', 'attachment', 'unpackaged-site-attachment', 'site-source-conflict'];
   report.blocked = !report.chapters.length || errors.some(issue => blockingKinds.includes(issue.kind));
-  if (!report.blocked) approval = { workspace, source, format, include, draft: errors.length > 0, digest: report.digest };
+  if (!report.blocked) approval = { workspace, source, language, format, include, draft: errors.length > 0, digest: report.digest };
   for (const issue of report.issues) issue.message = explainIssue(issue, lang);
   return report;
 }
@@ -256,7 +270,8 @@ async function plan(format, book, attachments) {
 async function publish(draft) {
   const review = approval;
   approval = null;
-  if (!review || review.draft !== draft || workspace !== review.workspace || (review.source && review.source !== active)) {
+  if (!review || review.draft !== draft || workspace !== review.workspace || review.language !== workspace.language?.dir ||
+      (review.source && review.source !== active)) {
     throw new Error(t('Review the export again.', '请重新检查导出范围。'));
   }
   const { source, format } = review;
@@ -320,11 +335,16 @@ const methods = {
     return recent();
   },
   blank() { active = ''; },
-  async refresh() { workspace = await library.refresh(); return workspace; },
+  async refresh() {
+    workspace = await library.refresh();
+    await selectLanguage(active);
+    return workspace;
+  },
   async read(file) {
     const item = workspace.files.find(entry => entry.path === file);
     if (!item) throw new Error(t('File not found.', '找不到文件。'));
     const doc = await (['markdown', 'text'].includes(item.kind) ? library.read(file) : library.extract(file));
+    doc.edition = await selectLanguage(file);
     active = file;
     const last = history[0];
     if (last?.file === file && last.position?.revision === (doc.version || doc.fingerprint)) {

@@ -69,14 +69,18 @@ func TestVerifiedDownloadsKeepIndependentFilesAndReplacements(t *testing.T) {
 	}
 	digest := contentDigest(write("notes.txt", "unique"))
 	dir := "assets/downloads/" + digest[:16] + "/"
-	for _, file := range []string{"a b.txt", "a.pdf", "a.docx", "external.pdf"} {
+	for _, file := range []string{"a b.txt", "a.pdf", "a.docx", "svg.txt", "empty.pdf", "external.pdf"} {
 		write("web/"+dir+file, "unique")
 	}
 	write("web/"+dir+"wrong.txt", "independent")
-	write("web/chapters/next.html", `<a href="../`+dir+`a%20b.txt">Notes</a><a href="../`+dir+`a.pdf#page=4">PDF</a><a href="../`+dir+`a.docx">Word</a><a href="../`+dir+`wrong.txt">Another</a>`)
+	write("web/chapters/next.html", `<a href="../`+dir+`a%20b.txt">Notes</a><a href="../`+dir+`a.pdf#page=4">PDF</a><a href="../`+dir+`a.docx">Word</a><a href="../`+dir+`wrong.txt">Another</a>
+<svg><a xlink:href="../`+dir+`svg.txt"><text>Text</text></a>
+<a xlink:href="../`+dir+`empty.pdf#page=2"/>
+<a xlink:href="../`+dir+`external.pdf" href="https://example.org">Web</a></svg>
+<a xlink:href="../`+dir+`external.pdf">No link outside SVG</a>`)
 	site := map[string]string{"site": write("web/index.html", "home")}
 	Remember(root, site, "chapters/next.html")
-	for _, file := range []string{"a b.txt", "a.pdf", "a.docx"} {
+	for _, file := range []string{"a b.txt", "a.pdf", "a.docx", "svg.txt", "empty.pdf"} {
 		if !project.Matches("web/"+dir+file, digest) {
 			t.Errorf("missing %s download receipt", file)
 		}

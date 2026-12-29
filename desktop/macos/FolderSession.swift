@@ -120,6 +120,7 @@ final class FolderSession: ObservableObject {
     private var headingTask: Task<Void, Never>?
     private var headingEngine: DesktopExport?
     private var openingFile = false
+    @Published private(set) var rootExportLanguage: String?
 
     init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil,
          recoveryOwner: MarkdownDraftRecovery.Owner? = nil, autosaveEnabled: Bool = true,
@@ -136,9 +137,14 @@ final class FolderSession: ObservableObject {
         scanTask?.cancel()
         isScanning = true
         let path = root
+        let engine = executable
         let scanner = Task.detached(priority: .userInitiated) { try FolderProjectSnapshot.scan(in: path) }
         scanTask = Task { [weak self] in
             let result = await withTaskCancellationHandler { await scanner.result } onCancel: { scanner.cancel() }
+            var language: String?
+            if case .success(let snapshot) = result, snapshot.bookCandidate == .multilingual {
+                language = try? await DesktopExport(executable: engine).rootLanguageName(in: path)
+            }
             guard let self, !Task.isCancelled else { return }
             isScanning = false
             defer {
@@ -150,6 +156,7 @@ final class FolderSession: ObservableObject {
             switch result {
             case .success(let snapshot):
                 let previous = self.snapshot
+                rootExportLanguage = language
                 self.snapshot = snapshot
                 followMovedSelection(in: snapshot)
                 let chapters = self.state.openChapters ?? []
@@ -550,7 +557,7 @@ final class FolderSession: ObservableObject {
         pendingRecovery[file] = nil
         do { try recovery.remove(file) }
         catch { pendingRecovery[file] = draft }
-        buildIndex(for: snapshot)
+        if file == "LANGS.md" { rescan() } else { buildIndex(for: snapshot) }
         onMarkdownSaved?(url, revision)
     }
 

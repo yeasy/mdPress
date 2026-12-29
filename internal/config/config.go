@@ -87,6 +87,9 @@ type BookConfig struct {
 	AuthorSource     string   `yaml:"-" json:"-"`
 	AttachmentMode   string   `yaml:"-" json:"-"`
 	ExcludedChapters []string `yaml:"-" json:"-"`
+	// A single language publishes all its own static files while excluding
+	// the other languages from the destination.
+	SelectedLanguage string `yaml:"-" json:"-"`
 
 	// setKeys holds the dotted paths the project's own config actually
 	// contained, so "the user chose this" can be told apart from "this is

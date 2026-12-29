@@ -40,7 +40,9 @@ Key flags:
 - `--attachments references` keeps only the labels of supported local downloads. `--attachments include` packages originals, including cited documents. By default, ordinary downloads travel with the book and citations retain only their labels. PDF and Typst PDF keep local download labels and do not require originals when exported alone.
 - `--strict` stops before writing if content checks find errors or a heading link is broken. It allows anonymous editions and reports excluded manuscripts.
 - `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
-- `--summary` loads chapters from a specific `SUMMARY.md`.
+- `--summary` selects exactly one outline even when the project has a `LANGS.md`. An alternate configuration with its own chapter list also produces one book.
+- `--language` selects a source directory listed in `LANGS.md`. Use `--language=.` for the edition beside that file or `--language=en` for the edition in `en/`. Choose a separate output location. Use this option without `--summary`, `--chapter` or `--file`.
+- A multilingual website replaces the previous site after all editions build successfully. Old downloads can remain in a shared directory. `--quiet` suppresses the warning. Use `--strict` or a separate empty directory for publication. If both installation and recovery fail, the error identifies the retained backup.
 - `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins, and the book's own `plantuml.jar` and any PlantUML server on this machine.
 - `--allow-html` renders raw HTML from a remote book's Markdown. Without it, a remote book's raw HTML is omitted.
 
@@ -65,6 +67,7 @@ Key flags:
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
+- `--no-plugins` disables book plugins for both the preview and its single HTML download.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml`.
 - `--allow-html` renders raw HTML from a remote project's Markdown.
 
@@ -119,6 +122,8 @@ from, the typography renderers receive after style overrides, and the file each 
 format would be written to.
 
 This is the command for "I set it and nothing happened".
+
+In a multilingual project, `resolved.languages` lists each edition’s name, source directory, chapter count and output paths.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |

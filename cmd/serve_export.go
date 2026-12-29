@@ -49,7 +49,7 @@ func reviewHTMLDownload(ctx context.Context, cfg *config.BookConfig, configPath 
 		html.Multilingual = true
 		digest = ""
 		output = filepath.Join(cfg.BaseDir(), "_book")
-	} else if len(cfg.Plugins) == 0 && cfg.PlantUML.Jar == "" && cfg.PlantUML.Server == "" {
+	} else if (req.Trust.NoPlugins || len(cfg.Plugins) == 0) && cfg.PlantUML.Jar == "" && cfg.PlantUML.Server == "" {
 		html.Revision = manifest.Digest
 		html.Render = func() ([]byte, error) {
 			return build.RenderPreviewHTML(ctx, cfg, logger)
@@ -64,6 +64,9 @@ func reviewHTMLDownload(ctx context.Context, cfg *config.BookConfig, configPath 
 // the author's source and overrides, never the live site's --output folder.
 func previewBuildCommand(req build.ProjectRequest, output, digest string) (string, string) {
 	action := "build --format html --strict"
+	if req.Trust.NoPlugins {
+		action += " --no-plugins"
+	}
 	if digest != "" {
 		action += " --expect-digest=" + digest
 	}

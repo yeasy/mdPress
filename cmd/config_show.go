@@ -122,6 +122,7 @@ type configShowMarkdown struct {
 
 // configShowResolved holds everything mdpress computes rather than reads.
 type configShowResolved struct {
+	Languages []build.LanguageInfo `yaml:"languages,omitempty"`
 	// ConfigFile is the file that was loaded, or "" in zero-config mode.
 	ConfigFile string `yaml:"config_file"`
 	// Discovered reports whether the config was inferred by auto-discovery.
@@ -196,8 +197,17 @@ func buildConfigShowReport(ctx context.Context, targetDir string) (*configShowRe
 		cfg        *config.BookConfig
 		discovered bool
 	)
-	if utils.FileExists(configPath) {
-		cfg, err = config.Load(configPath)
+	hasConfig := utils.FileExists(configPath)
+	root := absTargetDir
+	if hasConfig {
+		root = filepath.Dir(configPath)
+	}
+	// Keep all editions discoverable while an author repairs one outline.
+	if config.IsAutomaticMarkdown(filepath.Join(root, "LANGS.md")) {
+		ctx = config.WithChapterReview(ctx)
+	}
+	if hasConfig {
+		cfg, err = config.LoadProject(ctx, configPath, "")
 		if err != nil {
 			return nil, fmt.Errorf("failed to load config: %w", err)
 		}
@@ -213,7 +223,18 @@ func buildConfigShowReport(ctx context.Context, targetDir string) (*configShowRe
 		configPath = ""
 	}
 
-	return newConfigShowReport(cfg, configPath, discovered), nil
+	if build.AlternateOutline(cfg, configPath) {
+		cfg.LangsFile = ""
+	}
+	report := newConfigShowReport(cfg, configPath, discovered)
+	report.Resolved.Languages, err = build.LanguageInfoFor(ctx, cfg, report.Resolved.Formats)
+	if err != nil {
+		return nil, err
+	}
+	if len(report.Resolved.Languages) > 0 {
+		report.Resolved.Artifacts = map[string]string{}
+	}
+	return report, nil
 }
 
 // newConfigShowReport assembles the report from a loaded config.

@@ -14,30 +14,43 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 var (
-	markdownBackup = regexp.MustCompile(`\.(?:md|markdown)\.bak(?:\.\d+)?$`)
-	generatedImage = regexp.MustCompile(`^assets/(?:img|logo|favicon|cover)-([0-9a-f]{16})\.[^/]+$`)
+	markdownBackup    = regexp.MustCompile(`\.(?:md|markdown)\.bak(?:\.\d+)?$`)
+	generatedImage    = regexp.MustCompile(`^assets/(?:img|logo|favicon|cover)-([0-9a-f]{16})\.[^/]+$`)
+	generatedDownload = regexp.MustCompile(`^assets/downloads/([0-9a-f]{16})/[^/]+$`)
+	generatedWebAsset = regexp.MustCompile(`^assets/(?:mdpress|reader-ask|contents)-([0-9a-f]{16})\.(?:js|css)$`)
+	mathAsset         = regexp.MustCompile(`/assets/katex-[0-9.]+/(?:license|katex\.min\.css|fonts/katex_[^/]+\.woff2)$`)
 )
 
-// PossibleSiteSource covers unlisted chapters, their backups and raw images.
-func PossibleSiteSource(file string) bool {
-	name := strings.ToLower(filepath.Base(file))
-	return config.IsChapterMarkdown(name) || utils.IsImageFilename(name) ||
-		name == "book.yaml" || name == "book.json" || name == "mkdocs.yml" || markdownBackup.MatchString(name)
+// The assets tree is replaced as a unit, including in an overlay. Treat
+// unknown contents as originals except for the bundled math files.
+func potentialAsset(file string) bool {
+	key := "/" + strings.ToLower(filepath.ToSlash(file))
+	return strings.Contains(key, "/assets/") && !mathAsset.MatchString(key)
 }
 
-// An existing download is safe to refresh from static/ only if the site
-// actually supplied it. A newly added static file can have an export's name.
-func trackSiteCopy(file string) bool {
-	switch strings.ToLower(filepath.Ext(file)) {
-	case ".html", ".htm", ".xhtml", ".pdf", ".epub", ".txt", ".docx", ".rtf":
+// PossibleSiteSource protects manuscripts, project files and originals even
+// after the last chapter that linked to them is removed from the book.
+func PossibleSiteSource(file string) bool {
+	name := strings.ToLower(filepath.Base(file))
+	switch name {
+	case "book.yaml", "book.json", "mkdocs.yml", "mkdocs.yaml", ".gitbook.yml", ".gitbook.yaml":
+		return true
+	case "robots.txt":
+		return potentialAsset(file) // The site generates robots.txt at its root.
+	}
+	ext := filepath.Ext(name)
+	switch ext {
+	case ".epub", ".doc", ".xls", ".ppt", ".rtf":
 		return true
 	}
-	return PossibleSiteSource(file)
+	return potentialAsset(file) || attachment.SupportsExtension(ext) || config.IsChapterMarkdown(name) ||
+		utils.IsImageFilename(name) || markdownBackup.MatchString(name)
 }
 
 // A site's 404 page is always regenerated, including for in-place builds.
@@ -120,19 +133,39 @@ func IsSiteCopy(copies map[string]bool, file, rel, static string) bool {
 	if m := generatedImage.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && utils.IsImageFilename(file) && hex.EncodeToString(digest[:8]) == m[1] {
 		return true
 	}
+	// Non-static links are stored under the digest of the original. A user
+	// may also have modified one of those copies in place.
+	if m := generatedDownload.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && attachment.SupportsExtension(filepath.Ext(file)) && hex.EncodeToString(digest[:8]) == m[1] {
+		return true
+	}
+	if m := generatedWebAsset.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && hex.EncodeToString(digest[:8]) == m[1] {
+		return true
+	}
 	key := staticCopyKey(rel, digest)
 	if copies[key] {
 		return true
 	}
-	// Legacy sites did not record static copies. Require the original in
-	// static/ to still match, including its exact site-relative path.
-	if copies == nil {
+	// Legacy sites did not record all static copies, including spreadsheets.
+	// Require an exact match at the original site-relative path in static/.
+	if static != "" && (copies == nil || untrackedLegacyDocument(rel)) {
 		src := filepath.Join(static, rel)
 		if info, err := os.Lstat(src); err == nil && info.Mode().IsRegular() {
 			return key == staticCopyKey(rel, fileDigest(src))
 		}
 	}
 	return false
+}
+
+func untrackedLegacyDocument(name string) bool {
+	switch strings.ToLower(filepath.Base(name)) {
+	case "book.yaml", "book.json", "mkdocs.yml":
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pdf", ".epub", ".txt", ".docx", ".rtf":
+		return false
+	}
+	return attachment.StaticDownload(name) || potentialAsset(name) && !utils.IsImageFilename(name)
 }
 
 // KeepSiteCopies carries verified files that a staged overlay leaves in
@@ -178,13 +211,17 @@ func preserveStaticCopies(dir, staged string, keys *[]string) error {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && trackSiteCopy(d.Name()) {
+		if d.Type().IsRegular() {
 			rel, err := filepath.Rel(dir, file)
 			if err != nil {
 				return err
 			}
 			if key := staticCopyKey(rel, fileDigest(file)); old[key] {
 				*keys = append(*keys, key)
+				delete(old, key)
+				if len(old) == 0 {
+					return filepath.SkipAll
+				}
 			}
 		}
 		return nil
