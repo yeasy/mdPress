@@ -126,6 +126,7 @@ v0.44.1  ███████████████████████�
 v0.44.2  █████████████████████████████████████████ released (2026-12-29)
 v0.45.0  █████████████████████████████████████████ released (2026-12-29)
 v0.45.1  █████████████████████████████████████████ released (2026-12-29)
+v0.45.2  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1659,6 +1660,10 @@ Select one edition from a multilingual project and check chapters, downloads and
 ## v0.45.1 — Chapter numbering checks
 
 Compare title styles at the same numbering depth. Recognize sequence gaps in Chinese chapter titles with punctuation after the ordinal.
+
+## v0.45.2 — Site recovery on Windows
+
+On Windows, a site build that fails while its files are being published puts the previous files back.
 
 ## v1.0.0 - Stable Release
 
