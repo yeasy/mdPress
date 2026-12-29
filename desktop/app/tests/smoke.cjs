@@ -63,6 +63,7 @@ async function smoke(root) {
   const draftBook = path.join(root, 'review-draft.html');
   const autumn = path.join(source, 'autumn.md');
   const notes = path.join(source, 'notes.txt');
+  const checks = [path.join(root, 'Check-English'), path.join(root, 'Check-Chinese')];
   await fs.mkdir(source);
   await fs.writeFile(chapter, '# Spring\n\nThe first violet opens in March.\n\n## Field notes\n\n花园里的紫罗兰。\n\n[Field log](notes.txt)\n');
   await fs.writeFile(notes, 'Second source: wildflowers');
@@ -93,13 +94,82 @@ async function smoke(root) {
     const click = name => page.locator('[data-action="' + name + '"]:visible').first().click();
     const finished = () => page.waitForFunction(() => !document.querySelector('#desk').inert, null, { timeout: 120000 });
     await application.evaluate(({ dialog }, params) => {
-      const open = [[params.source], [params.target]];
-      const save = [params.draft, params.target, params.target, params.book, params.draftBook, params.imported];
+      const open = [...params.checks, params.source, params.target].map(item => [item]);
+      const save = [...params.checks.map(folder => folder + '-site'),
+        params.draft, params.target, params.target, params.book, params.draftBook, params.imported];
       dialog.showOpenDialog = async () => ({ filePaths: open.shift() || [] });
       dialog.showSaveDialog = async () => ({ filePath: save.shift() });
       dialog.showMessageBox = async () => ({ response: 1 });
-    }, { draft, target, source, imported, book, draftBook });
-    if (await page.locator('html').getAttribute('lang') !== 'zh') await click('language');
+    }, { draft, target, source, imported, book, draftBook, checks });
+    // Walk from an empty folder through a missing chapter to a usable book.
+    // Each check rereads the on-disk files before any save dialog can appear.
+    for (const [index, lang] of ['en', 'zh'].entries()) {
+      const folder = checks[index];
+      const outline = path.join(folder, 'SUMMARY.md');
+      const zh = lang === 'zh';
+      if (await page.locator('html').getAttribute('lang') !== lang) await click('language');
+      await fs.mkdir(folder);
+      await click('folder');
+      await finished();
+      const reviewSite = async () => {
+        await click('export');
+        await page.locator('[data-output=site]').click();
+        await finished();
+      };
+      await reviewSite();
+      assert.match(await page.innerText('#message'), zh ? /请添加 \.md 文件/ : /Add a \.md file/);
+      await fs.writeFile(outline, '# Contents\n');
+      await reviewSite();
+      assert.match(await page.innerText('#message'), zh ? /SUMMARY\.md 中添加至少一个章节链接/ : /chapter link to SUMMARY\.md/);
+      await fs.writeFile(outline, '* [Introduction](intro.md)\n');
+      await reviewSite();
+      const confirm = page.locator('#confirmExport');
+      assert.ok(await confirm.isDisabled());
+      const chapter = page.locator('#reviewIssues li').filter({ hasText: 'intro.md' });
+      assert.match(await chapter.innerText(), zh ? /找不到章节文件/ : /Chapter file not found/);
+      assert.equal(await chapter.locator('small').innerText(), 'SUMMARY.md');
+      await click('dismiss');
+      await fs.writeFile(path.join(folder, 'intro.md'), '# Introduction\n\n[Example](demo.py)\n');
+      await fs.writeFile(path.join(folder, 'demo.py'), '# Notes\n');
+      await reviewSite();
+      assert.ok(await confirm.isEnabled());
+      await page.selectOption('#attachments', 'include');
+      await page.locator('#reviewDialog[open]').waitFor();
+      assert.ok(await confirm.isDisabled());
+      const attachment = page.locator('#reviewIssues li').filter({ hasText: 'demo.py' });
+      assert.match(await attachment.innerText(), zh ? /复制到 static\// : /copy it into static\//);
+      assert.equal((await attachment.innerText()).match(/intro\.md/g)?.length, 1);
+      await page.selectOption('#attachments', 'references');
+      await page.locator('#reviewDialog[open]').waitFor();
+      assert.ok(await confirm.isEnabled());
+      await click('dismiss');
+      // A page marked as a source must not travel with the website, even
+      // when a different chapter also links to it for navigation.
+      await fs.mkdir(path.join(folder, 'static'));
+      await fs.writeFile(path.join(folder, 'static', 'report.html'), '<p>PrivateEvidence</p>');
+      await fs.appendFile(outline, '* [Sources](sources.md)\n');
+      await fs.writeFile(path.join(folder, 'sources.md'), '# Sources\n\n[Original](/report.html "mdpress:source")\n');
+      await fs.writeFile(path.join(folder, 'intro.md'), '# Introduction\n\n[Report](/report.html)\n');
+      await reviewSite();
+      assert.ok(await confirm.isDisabled());
+      assert.match(await page.innerText('#reviewIssues'), zh ? /移除这条导航链接/ : /Remove the navigation link/);
+      assert.match(await page.innerText('#reviewIssues'), zh ? /网站链接指向 static\/report\.html/ : /site links to static\/report\.html/);
+      await page.selectOption('#attachments', 'include');
+      await page.locator('#reviewDialog[open]').waitFor();
+      assert.ok(await confirm.isDisabled());
+      await assert.rejects(page.evaluate(() => window.desktop.publish(true)), /Review the export again|请重新检查导出范围/);
+      await fs.writeFile(path.join(folder, 'intro.md'), '# Introduction\n');
+      await page.selectOption('#attachments', 'references');
+      await page.locator('#reviewDialog[open]').waitFor();
+      assert.ok(await confirm.isEnabled());
+      await click('publish');
+      await finished();
+      const site = await fs.readdir(folder + '-site', { recursive: true });
+      assert.ok(site.includes('index.html'));
+      assert.ok(!site.some(file => path.basename(file) === 'report.html'));
+      await click('home');
+      await finished();
+    }
     const background = () => page.locator('#reviewDialog').evaluate(el => getComputedStyle(el).backgroundColor);
     const firstColor = await background();
     await click('theme');

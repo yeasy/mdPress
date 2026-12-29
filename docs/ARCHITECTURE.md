@@ -2,7 +2,7 @@
 
 [中文说明](ARCHITECTURE_zh.md)
 
-> Version: v0.44.1
+> Version: v0.44.2
 > Updated: 2026-12-29
 
 ## 1. System Overview
@@ -196,6 +196,12 @@ otherwise. The chapter pipeline (`pkg/utils` image processing), the site
 asset publisher, the EPUB packager and the Typst image rewriter all use it.
 The chapter pipeline warns once per unresolved image, naming the chapter; the
 formats resolve the same references again without repeating the warning.
+
+### 3.1c `internal/attachment` - Downloads and citations
+
+`internal/config` resolves the active outline first. Review can list every missing entry. A build still requires the complete outline. Overlays validate only settings and preserve the outline diagnostics.
+
+`internal/build` resolves the attachment choice for the selected formats. The manifest and website writer use `attachment.Selection` to interpret links and `attachment.Inventory` to group files by their on-disk spelling. A file used as both a citation and a download ships once. Both paths report a conflict before publishing an excluded page used for navigation. The two PDF engines share the check for local links and retain chapter jumps and public URLs.
 
 ### 3.2 `internal/config` - Config Management
 

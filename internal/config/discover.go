@@ -40,6 +40,12 @@ func safeDirArg(dir string) string {
 // Priority: book.yaml > book.json > .gitbook.yaml > SUMMARY.md > Markdown file scanning.
 // The context is used for potentially long-running operations like git commands.
 func Discover(ctx context.Context, dir string) (*BookConfig, error) {
+	return DiscoverProject(ctx, dir, "")
+}
+
+// DiscoverProject resolves an explicit summary before inspecting the default
+// outline. Keep the project's content root and book metadata.
+func DiscoverProject(ctx context.Context, dir, summaryOverride string) (*BookConfig, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve absolute path: %w", err)
@@ -50,7 +56,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	// Priority 1: load book.yaml.
 	bookYamlPath := filepath.Join(absDir, "book.yaml")
 	if _, err := os.Stat(bookYamlPath); err == nil {
-		return Load(bookYamlPath)
+		return LoadProject(ctx, bookYamlPath, summaryOverride)
 	}
 
 	// Priority 2: load book.json (GitBook compatibility) for metadata.
@@ -81,7 +87,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 		readmePath = cfg.ReadmeFile
 	} else {
-		gitBook, err = DiscoverGitBookLayout(absDir)
+		gitBook, err = discoverGitBookLayout(absDir, summaryOverride)
 		if err != nil {
 			return nil, err
 		}
@@ -89,9 +95,33 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			contentDir, summaryPath, readmePath = gitBook.Root, gitBook.Summary, gitBook.readme
 		}
 	}
+	if summaryOverride != "" {
+		if cfg == nil && gitBook == nil && !IsAutomaticMarkdown(summaryPath) {
+			if mk, err := discoverMkDocs(ctx, absDir, summaryOverride); err != nil || mk != nil {
+				return mk, err
+			}
+			// A custom order does not turn a plain folder into a GitBook.
+			// Keep its README or folder title and do not infer a Git byline.
+			folder, err := autoDiscover(ctx, absDir)
+			if err != nil {
+				return nil, err
+			}
+			if err := folder.setSummary(summaryOverride); err != nil {
+				return nil, err
+			}
+			if err := folder.validateOutline(ctx); err != nil {
+				return nil, err
+			}
+			return folder, nil
+		}
+		summaryPath = summaryOverride
+	}
 	summaryName := filepath.Base(summaryPath)
 	_, summaryErr := os.Stat(summaryPath)
-	if summaryErr == nil && gitBook == nil && (cfg == nil || cfg.SummaryFile == "") && !IsAutomaticMarkdown(summaryPath) {
+	if summaryOverride != "" && summaryErr != nil {
+		return nil, fmt.Errorf("failed to open summary %s: %w", summaryName, summaryErr)
+	}
+	if summaryOverride == "" && summaryErr == nil && gitBook == nil && (cfg == nil || cfg.SummaryFile == "") && !IsAutomaticMarkdown(summaryPath) {
 		summaryErr = os.ErrNotExist
 	}
 	if summaryErr != nil && gitBook != nil {
@@ -107,8 +137,8 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 		// If we have chapters from SUMMARY.md, use them
 		if len(chapters) > 0 {
-			if gitBook != nil {
-				chapters, err = gitBook.chapters(chapters)
+			if gitBook != nil && summaryOverride == "" {
+				chapters, err = gitBook.chapters(chapters, chapterPolicyFor(ctx) == reviewMissing)
 				if err != nil {
 					return nil, err
 				}
@@ -171,11 +201,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			}
 
 			cfg.detectAuxFiles()
-			if allowsMissingChapters(ctx) {
-				cfg.dropMissingChapters()
-			}
-
-			if err := cfg.Validate(); err != nil {
+			if err := cfg.validateOutline(ctx); err != nil {
 				return nil, fmt.Errorf("%s config validation failed: %w", summaryName, err)
 			}
 			// Without a README to read, the chapters tell the language.
@@ -186,7 +212,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			return cfg, nil
 		}
 		// If book.json doesn't exist and SUMMARY.md has no chapters, return error
-		if !hasBookJSON {
+		if !hasBookJSON || summaryOverride != "" {
 			return nil, fmt.Errorf("%s contains no chapter definitions", summaryName)
 		}
 	}
@@ -199,7 +225,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		return cfg, nil
 	}
 
-	if cfg, err := discoverMkDocs(ctx, absDir); err != nil || cfg != nil {
+	if cfg, err := discoverMkDocs(ctx, absDir, ""); err != nil || cfg != nil {
 		return cfg, err
 	}
 
@@ -531,7 +557,7 @@ type DiscoverError struct {
 }
 
 func (e *DiscoverError) Error() string {
-	return e.Msg + ": " + e.Dir
+	return e.Msg + ": " + e.Dir + " (to start a new book, run 'mdpress quickstart my-book')"
 }
 
 // ReadmeMetadata holds metadata extracted from a project README.md.

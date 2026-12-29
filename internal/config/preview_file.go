@@ -84,3 +84,9 @@ func ExportFile(dir, relativeFile string) (*BookConfig, error) {
 
 // IsSingleFileExport limits publishing to the explicitly selected manuscript and its assets.
 func (c *BookConfig) IsSingleFileExport() bool { return c.singleFileExport }
+
+// IsPartialEdition limits assets to those the author selected. A non-nil
+// empty exclusion list means every chapter was explicitly selected.
+func (c *BookConfig) IsPartialEdition() bool {
+	return c.IsSingleFileExport() || c.ExcludedChapters != nil
+}

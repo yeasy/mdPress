@@ -37,7 +37,7 @@ mdpress build [source] [flags]
 - `--plan --json` 列出实际署名、章节、未入选文稿、下载附件、检查结果和内容摘要。多语言项目按语言列出。实建时加 `--expect-digest=<摘要>`，可在检查后内容发生变化时中止。请沿用同一组格式和选项。
 - `--chapter intro.md --chapter usage.md` 按指定顺序收录普通目录中的文稿。仅适用于没有配置文件和显式目录的本地书稿，不能与 `--file` 混用。
 - `--author="作者名"` 覆盖本次署名，`--author=` 匿名。两者均不修改书稿配置。
-- `--attachments references` 仅保留受支持的本地下载链接的文字。`--attachments include` 附上原件，包括标注为出处的文件。省略该选项时，普通链接附上原件，出处只保留文字。
+- `--attachments references` 仅保留受支持的本地下载链接的文字。`--attachments include` 附上原件，包括标注为出处的文件。省略该选项时，普通链接附上原件，出处只保留文字。PDF 和 Typst PDF 只保留本地附件的文字，单独导出时不要求提供原件。
 - `--strict` 在写入前拦截内容错误和无效的小节锚点。可省略署名，未编入目录的文稿仍会列出。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。

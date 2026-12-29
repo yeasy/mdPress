@@ -207,7 +207,7 @@ func buildConfigShowReport(ctx context.Context, targetDir string) (*configShowRe
 	} else {
 		cfg, err = config.Discover(ctx, absTargetDir)
 		if err != nil {
-			return nil, fmt.Errorf("%w (to start a new book, run 'mdpress quickstart my-book')", err)
+			return nil, err
 		}
 		discovered = true
 		configPath = ""

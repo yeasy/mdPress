@@ -168,7 +168,9 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	book.selectAttachments(cfg)
+	if err := book.selectAttachments(cfg, true); err != nil {
+		return PreviewBuild{}, err
+	}
 	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages, omitStatic: book.omitStatic})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
@@ -205,7 +207,9 @@ func RenderPreviewHTML(ctx context.Context, cfg *config.BookConfig, logger *slog
 	if err != nil {
 		return nil, err
 	}
-	book.selectAttachments(cfg)
+	if err := book.selectAttachments(cfg, false); err != nil {
+		return nil, err
+	}
 	return book.previewHTML(ctx, o, o.LoadCustomCSS())
 }
 

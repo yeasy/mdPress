@@ -221,7 +221,7 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 
 普通下载链接会随支持附件的成品发出完整文件。只想列明出处时，写成 `[调查报告，第 2 页](refs/report.pdf#page=2 "mdpress:source")`。在 Mac 项目中可以点回原页，导出时保留出处文字。要将本次所有受支持的下载链接改为文字，使用 `--attachments references`。要连出处原件也一并提供，使用 `--attachments include`。正文图片和外部网址不受此选项影响。
 
-发布前运行 `mdpress build --format html,site,epub --plan --json` 核对清单。重发网站时请用独立输出目录，避免混入共享目录中上一版的网页或下载文件。
+发布前运行 `mdpress build --format html,site,epub --plan --json` 核对清单。重发网站时请用独立输出目录，避免混入共享目录中上一版的网页或下载文件。如果某个网页既标为出处，又用作网站导航，请移除导航链接，或把导航页与出处原件分开。
 
 章节可用普通 Markdown 链接引用文件，例如 `[应急核对表](../assets/checklist.csv)`。相对路径以章节所在目录为准。如果书稿目录和 `static/` 下有相同的相对路径，优先使用 `static/` 中的发布版本。也支持 GitBook 的 `.gitbook/assets/` 目录。
 
@@ -230,7 +230,7 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 | 站点 | 附件随站点一起发布，`static/` 中的文件保留公开路径。`manual.pdf#page=2` 等链接保留页码片段。 |
 | 单文件 HTML | 附件嵌入 HTML，离线打开也可按原文件名下载。 |
 | EPUB | 电子书包含附件原件。若阅读器无法显示该格式，备用页面会给出原件在 EPUB 压缩包内的位置，并可显示较小 UTF-8 文本附件的内容。 |
-| PDF 或 Typst PDF | 需要让 PDF 读者下载附件时，请使用 HTTPS 链接。 |
+| PDF 或 Typst PDF | 本地附件只保留链接文字。书内跳转仍可使用。需要提供下载时，请使用 HTTPS 链接。 |
 
 可嵌入的附件格式有 CSV、TSV、TXT、PDF、ZIP、DOCX、XLSX、PPTX、ODT、ODS 和 ODP。HTML 和 EPUB 每份附件最多可嵌入 50 MiB。更大文件或其他格式可使用 HTTPS 下载链接。站点也能通过 `static/` 发布其他类型或更大的文件。运行 `mdpress validate --strict` 检查源文件，再用 `mdpress build --format site,html,epub` 验证实际发布格式。
 

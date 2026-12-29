@@ -177,7 +177,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.ReadingFile = mode.readingFile
 	// A live preview compares the whole menu to keep the page across edits.
 	siteGen.FullSidebar = mode.live
-	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil
+	siteGen.SkipUnreferencedStatic = cfg.IsPartialEdition()
 	if len(mode.omitStatic) > 0 || cfg.AttachmentMode == attachment.References {
 		siteGen.SkipStatic = func(rel string) bool {
 			return mode.omitStatic[filepath.ToSlash(rel)] || cfg.AttachmentMode == attachment.References && attachment.StaticDownload(rel)

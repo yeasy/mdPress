@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Drafts } = require('./drafts.cjs');
-const { explain } = require('./errors.cjs');
+const { explain, explainIssue } = require('./errors.cjs');
 const { Library } = require('./library.cjs');
 const { bookmark, readHistory, rememberProject } = require('./recents.cjs');
 
@@ -243,8 +243,13 @@ async function plan(format, book, attachments) {
   // same input the bundled Chromium will receive, without a system browser.
   const include = format !== 'pdf' && attachments === 'include';
   const report = await library.plan(source, format === 'pdf' ? 'html' : format, include);
-  const draft = report.issues.some(item => item.severity === 'error');
-  approval = { workspace, source, format, include, draft, digest: report.digest };
+  // A draft skips strict checks only. Do not authorize even a draft if the
+  // required inputs are missing or a navigation link needs an excluded page.
+  const errors = report.issues.filter(item => item.severity === 'error');
+  const blockingKinds = ['missing-chapter', 'attachment', 'unpackaged-site-attachment', 'site-source-conflict'];
+  report.blocked = !report.chapters.length || errors.some(issue => blockingKinds.includes(issue.kind));
+  if (!report.blocked) approval = { workspace, source, format, include, draft: errors.length > 0, digest: report.digest };
+  for (const issue of report.issues) issue.message = explainIssue(issue, lang);
   return report;
 }
 

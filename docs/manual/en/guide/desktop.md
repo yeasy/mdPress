@@ -82,7 +82,7 @@ When you enter source from a book, press ⌘E again to return to the same chapte
 
 In a plain folder, choose **Selected Files** and check manuscripts in reading order. With an existing outline, expand the inventory and use **Add to Outline…** to review a change. Leave the list unchanged to exclude those files.
 
-Check the byline and its source, especially a sample name or a Git identity. You can export anonymously or use a custom name. Remembering it applies to this project on this Mac. For linked files, choose **As written**, **References only** or **Include originals**. A page link still delivers the entire file if attached. Export the same scope again to compare chapters, byline and attachments. Repeat the check if a source changed.
+Check the byline and its source, especially a sample name or a Git identity. You can export anonymously or use a custom name. Remembering it applies to this project on this Mac. For linked files, choose **As written**, **References only** or **Include originals**. A page link still delivers the entire file if attached. PDF keeps local file labels, so the attachment options are hidden when PDF is the only format. Export the same scope again to compare chapters, byline and attachments. Repeat the check if a source changed.
 
 Before exporting, restore missing chapters or correct the outline. If a download cannot be packaged, fix its link or choose **References Only**. When replacing an earlier edition, choose a different filename if the book links to the destination as a source or if the destination changes during export.
 

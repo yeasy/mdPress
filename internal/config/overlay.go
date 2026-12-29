@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -107,7 +108,9 @@ func (o *Overlay) ApplyLanguage(cfg *BookConfig, dir, published string) error {
 	if err := o.decode(o.languages[dir], cfg); err != nil {
 		return err
 	}
-	if err := cfg.Validate(); err != nil {
+	// The loader already validated the outline. In a review its missing
+	// entries must stay available for per-file diagnostics.
+	if err := errors.Join(cfg.settingErrors()...); err != nil {
 		return fmt.Errorf("overlay %s: %w", o.path, err)
 	}
 	return nil

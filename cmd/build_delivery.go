@@ -96,18 +96,14 @@ func reviewDelivery(ctx context.Context, editions []build.Edition, asJSON, stric
 		if err != nil {
 			return err
 		}
-		m.outputsFor(edition)
+		m.outputsFor(edition, strict)
 		manifests = append(manifests, m)
 		digests = append(digests, m.Digest)
 		if strict {
 			if m.PDFNeedsBrowser {
 				problems = append(problems, "PDF export needs Chrome or Chromium")
 			}
-			for i := range m.Issues {
-				issue := &m.Issues[i]
-				if issue.Kind == "shared-output" {
-					issue.Severity = "error"
-				}
+			for _, issue := range m.Issues {
 				if issue.Severity == "error" {
 					problems = append(problems, issue.Message)
 				}
@@ -134,7 +130,7 @@ func reviewDelivery(ctx context.Context, editions []build.Edition, asJSON, stric
 	return nil
 }
 
-func (m *deliveryManifest) outputsFor(edition build.Edition) {
+func (m *deliveryManifest) outputsFor(edition build.Edition, strict bool) {
 	m.Outputs = edition.Outputs
 	root, base := edition.Project, edition.Config.BaseDir()
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
@@ -161,23 +157,36 @@ func (m *deliveryManifest) outputsFor(edition build.Edition) {
 	for i := range m.Attachments {
 		m.Attachments[i].File = relative(m.Attachments[i].File)
 	}
+	// A MkDocs outline lives above its content directory. Resolve its
+	// absolute path the same way as root (e.g. /var and /private/var).
+	outline := edition.Config.OutlineFile
+	if resolved, err := filepath.EvalSymlinks(outline); err == nil && outline != "" {
+		outline = resolved
+	}
 	for i := range m.Issues {
 		issue := &m.Issues[i]
-		issue.File, issue.Target = relative(issue.File), relative(issue.Target)
+		if issue.Kind == "missing-chapter" && issue.Target != "" && outline != "" {
+			if source := projectRelativePath(root, base, outline); source != "" {
+				issue.File = source
+			}
+		} else {
+			issue.File = relative(issue.File)
+		}
+		issue.Target = relative(issue.Target)
 		issue.Fixes = nil
 	}
-	if build.SharedSiteWithExistingFiles(m.Outputs) {
+	if message, blocked := build.SharedSiteIssue(m.Outputs, edition.Config, strict); message != "" {
 		severity := "warning"
-		if edition.Config.AttachmentMode == attachment.References {
+		if blocked {
 			severity = "error"
 		}
-		m.Issues = append(m.Issues, server.PublishIssue{Kind: "shared-output", Severity: severity, Message: build.SharedSiteWarning})
+		m.Issues = append(m.Issues, server.PublishIssue{Kind: "shared-output", Severity: severity, Message: message})
 	}
 }
 
 type deliveryCollector struct {
 	chapters      []deliveryChapter
-	files         map[string]bool
+	downloads     attachment.Inventory
 	images        map[string]string
 	chapterImages map[string][]string
 }
@@ -209,10 +218,6 @@ func (d *deliveryCollector) chapter(ch build.FlattenedChapter, source []byte) {
 	d.chapters = append(d.chapters, deliveryChapter{File: filepath.ToSlash(ch.Def.File), Title: ch.Def.Title, Section: ch.Def.Section, Depth: ch.Depth, Digest: sum})
 }
 
-func (d *deliveryCollector) download(file string, included bool) {
-	d.files[file] = d.files[file] || included
-}
-
 func contentDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -238,8 +243,9 @@ func collectDeliveryManifest(ctx context.Context, cfg *config.BookConfig, config
 	// can be rendering a different format at the same time.
 	selected := *cfg
 	selected.Output.Formats = slices.Clone(formats)
+	selected.AttachmentMode = build.AttachmentMode(formats, cfg.AttachmentMode)
 	slices.Sort(selected.Output.Formats)
-	d := &deliveryCollector{files: make(map[string]bool), chapters: []deliveryChapter{}, images: make(map[string]string), chapterImages: make(map[string][]string)}
+	d := &deliveryCollector{chapters: []deliveryChapter{}, images: make(map[string]string), chapterImages: make(map[string][]string)}
 	issues, err := collectPublishIssuesFor(ctx, &selected, configPath, &validationRun{showAllOrphans: true, delivery: d})
 	if err != nil {
 		return nil, err
@@ -290,10 +296,9 @@ func collectDeliveryManifest(ctx context.Context, cfg *config.BookConfig, config
 
 func (d *deliveryCollector) collectDownloads(ctx context.Context, cfg *config.BookConfig, m *deliveryManifest) error {
 	site := build.ContainsFormat(cfg.Output.Formats, "site")
-	packages := site || build.ContainsFormat(cfg.Output.Formats, "html") || build.ContainsFormat(cfg.Output.Formats, "epub")
 	root := cfg.BaseDir()
 	// A whole site also ships downloads in static/ that no chapter links.
-	if site && !cfg.IsSingleFileExport() && cfg.ExcludedChapters == nil {
+	if site && !cfg.IsPartialEdition() {
 		err := filepath.WalkDir(filepath.Join(root, "static"), func(file string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -306,8 +311,8 @@ func (d *deliveryCollector) collectDownloads(ctx context.Context, cfg *config.Bo
 				return err
 			}
 			name := filepath.ToSlash(rel)
-			if _, seen := d.files[name]; !seen {
-				d.download(name, cfg.AttachmentMode != attachment.References)
+			if _, seen := d.downloads.Files[name]; !seen {
+				d.downloads.Visit(name, cfg.AttachmentMode != attachment.References)
 			}
 			return ctx.Err()
 		})
@@ -315,11 +320,14 @@ func (d *deliveryCollector) collectDownloads(ctx context.Context, cfg *config.Bo
 			return err
 		}
 	}
-	for file, include := range d.files {
+	for _, page := range d.downloads.Conflicts() {
+		m.Issues = append(m.Issues, server.PublishIssue{Kind: "site-source-conflict", Severity: "error", Target: page, Message: attachment.NavigationConflict(page).Error()})
+	}
+	for file, include := range d.downloads.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		item := deliveryAttachment{File: file, Included: include && packages}
+		item := deliveryAttachment{File: file, Included: include}
 		if err := item.read(root); err != nil && item.Included {
 			item.Included = false
 			if !os.IsNotExist(err) {

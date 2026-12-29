@@ -77,7 +77,7 @@ func (d *outlineSource) prepareMkDocs(cfg *BookConfig) error {
 		if len(updated) > 1<<20 {
 			return nil, fmt.Errorf("the resulting MkDocs file exceeds 1 MiB")
 		}
-		next, err := loadMkDocs(context.Background(), filepath.Dir(cfg.mkdocsFile), updated)
+		next, err := loadMkDocs(context.Background(), filepath.Dir(cfg.mkdocsFile), updated, "")
 		if err != nil {
 			return nil, err
 		}

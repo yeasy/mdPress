@@ -13,7 +13,6 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/crossref"
@@ -218,14 +217,12 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, shared R
 }
 
 func (run RunSettings) checkSharedSite(paths map[string]string, cfg *config.BookConfig, logger *slog.Logger) error {
-	if !SharedSiteWithExistingFiles(paths) {
-		return nil
+	message, blocked := SharedSiteIssue(paths, cfg, false)
+	if !run.PlanOnly && blocked {
+		return errors.New(message)
 	}
-	if !run.PlanOnly && cfg.AttachmentMode == attachment.References {
-		return errors.New(SharedSiteWarning)
-	}
-	if !run.Quiet {
-		logger.Warn(SharedSiteWarning)
+	if message != "" && !run.Quiet {
+		logger.Warn(message)
 	}
 	return nil
 }
@@ -345,7 +342,10 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		return err
 	}
 	if !shared.Run.ReadingPreview {
-		book.selectAttachments(cfg)
+		if err := book.selectAttachments(cfg, siteRoot != ""); err != nil {
+			progress.Fail()
+			return err
+		}
 	}
 	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {

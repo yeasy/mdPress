@@ -130,12 +130,15 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 	}
 	defer proj.Close(logger)
 
+	if opts.Run.PlanOnly && opts.Run.Delivery.JSON && opts.Run.Delivery.Prepare != nil {
+		ctx = config.WithChapterReview(ctx)
+	}
 	var cfg *config.BookConfig
 	if opts.Run.ReadingFile != "" {
 		cfg, err = config.PreviewFile(proj.Dir, opts.Run.ReadingFile)
 	} else if file != "" {
 		cfg, err = config.ExportFile(proj.Dir, file)
-	} else if opts.Run.ReadingPreview || opts.Run.Delivery.JSON {
+	} else if opts.Run.ReadingPreview {
 		// The desktop reader opens a book even when SUMMARY.md still lists a
 		// post that was deleted or renamed, and offers to sync the outline.
 		cfg, err = proj.LoadConfig(config.WithMissingChapters(ctx), req, logger)
@@ -273,7 +276,7 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		// the working directory itself.
 		siteDir = filepath.Join(remoteOutputDir, "_book")
 	}
-	opts.Run.Delivery.apply(cfg)
+	opts.Run.Delivery.apply(cfg, formats)
 	if opts.Run.Delivery.Prepare != nil {
 		base, err := ResolveBaseOutput(cfg, outputOverride)
 		if err != nil {

@@ -91,6 +91,40 @@ func TestEmbeddingLimitDoesNotRestrictSites(t *testing.T) {
 	}
 }
 
+func TestPDFReferences(t *testing.T) {
+	for _, href := range []string{
+		"../notes.pdf#page=3", "manual.md", "/guide", "?download=1", "file:///tmp/paper.pdf",
+		"file://other/path", "http://localhost:4040/preview", "//LOCALHOST./index.html",
+		"http://127.0.0.1:3000/test", "http://127.0.1.2/a", "https://[::1]/paper",
+	} {
+		body := `<a download href="` + href + `"><em>Original</em></a>`
+		if got := PDFReferences(body); got != "<span><em>Original</em></span>" {
+			t.Errorf("%s became %s", href, got)
+		}
+	}
+	links := `<a href="#section">Section</a> <a href="https://example.org/paper.pdf">Web</a>
+<a href="mailto:editor@example.org">Mail</a> <a href="//remote.org/doc">Web</a>
+<code>&lt;a href="sample.pdf"&gt;Example&lt;/a&gt;</code> <a id="section">Anchor</a>`
+	if got := PDFReferences(links); got != links {
+		t.Errorf("changed public links or examples: %s", got)
+	}
+}
+
+func TestPageDownloadsRequireAnAlternative(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"notes.html", "notes.HTM", "book.xhtml", "chapter.md", "notes.markdown", "route"} {
+		link := `<a download href="` + name + `">Example</a>`
+		for _, format := range []string{"site", "html", "epub"} {
+			if _, err := Rewrite(link, root, ".", format, nil); err == nil || !strings.Contains(err.Error(), "remove the download attribute") {
+				t.Errorf("%s %s: missing actionable error: %v", format, name, err)
+			}
+		}
+		if got := (Selection{Mode: References}).Apply(link, root, "."); got != "<span>Example</span>" {
+			t.Errorf("references-only %s: %s", name, got)
+		}
+	}
+}
+
 func TestAttachmentSymlinkCannotLeaveBook(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "private.csv")

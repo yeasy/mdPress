@@ -15,7 +15,7 @@ import (
 
 // discoverMkDocs imports the local page list. Unsupported navigation must not
 // silently fall back to filename order and publish a different book.
-func discoverMkDocs(ctx context.Context, dir string) (*BookConfig, error) {
+func discoverMkDocs(ctx context.Context, dir, summaryOverride string) (*BookConfig, error) {
 	for _, name := range []string{"mkdocs.yml", "mkdocs.yaml"} {
 		info, err := os.Lstat(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) {
@@ -37,12 +37,14 @@ func discoverMkDocs(ctx context.Context, dir string) (*BookConfig, error) {
 		if err != nil || len(data) > maxSize {
 			return nil, fmt.Errorf("cannot read %s within the 1 MiB limit", name)
 		}
-		cfg, err := loadMkDocs(ctx, dir, data)
+		cfg, err := loadMkDocs(ctx, dir, data, summaryOverride)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w; to set your own navigation, create SUMMARY.md beside %s with local pages in order, e.g. '* [Home](docs/index.md)'", name, err, name)
 		}
-		cfg.OutlineFile = filepath.Join(dir, name)
-		cfg.mkdocsFile = cfg.OutlineFile
+		if summaryOverride == "" {
+			cfg.OutlineFile = filepath.Join(dir, name)
+			cfg.mkdocsFile = cfg.OutlineFile
+		}
 		return cfg, nil
 	}
 	return nil, nil
@@ -70,7 +72,7 @@ func (spec mkDocsSpec) validateNavigation() error {
 	return nil
 }
 
-func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, error) {
+func loadMkDocs(ctx context.Context, dir string, data []byte, summaryOverride string) (*BookConfig, error) {
 	var spec mkDocsSpec
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return nil, err
@@ -84,7 +86,13 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 	}
 	cfg := DefaultConfig()
 	cfg.baseDir = root
-	if spec.Nav.Kind == 0 {
+	if summaryOverride != "" {
+		if err := cfg.setSummary(summaryOverride); err != nil {
+			return nil, err
+		}
+		cfg.Book.Language = DetectContentLanguage(sampleChapterText(root, cfg.Chapters))
+		cfg.detectAuxFiles()
+	} else if spec.Nav.Kind == 0 {
 		cfg, err = autoDiscover(ctx, root)
 		if err != nil {
 			return nil, err
@@ -98,7 +106,11 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 		}
 	} else {
 		var previousGroup string
-		if err := appendMkDocsNav(cfg, &spec.Nav, "", &previousGroup, nil); err != nil {
+		mode := requireMkDocsPages
+		if chapterPolicyFor(ctx) == reviewMissing {
+			mode = reviewMkDocsPages
+		}
+		if err := readMkDocsNav(cfg, &spec.Nav, "", &previousGroup, nil, mode); err != nil {
 			return nil, err
 		}
 		cfg.Book.Language = DetectContentLanguage(sampleChapterText(root, cfg.Chapters))
@@ -122,19 +134,27 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 	}
 	cfg.Book.Description = spec.Description
 	cfg.Book.Copyright = spec.Copyright
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validateOutline(ctx); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
+type mkDocsNavMode uint8
+
+const (
+	requireMkDocsPages mkDocsNavMode = iota
+	reviewMkDocsPages
+	mkDocsOutlineOnly
+)
+
 // Section labels have no source page in MkDocs. Keep the full group path on
 // the first page after a transition, using mdPress's existing section labels.
 func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string)) error {
-	return readMkDocsNav(cfg, nav, group, previousGroup, visit, false)
+	return readMkDocsNav(cfg, nav, group, previousGroup, visit, requireMkDocsPages)
 }
 
-func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string), outlineOnly bool) error {
+func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string), mode mkDocsNavMode) error {
 	if nav.Kind != yaml.SequenceNode || len(nav.Content) == 0 {
 		return fmt.Errorf("expected a nonempty page list at line %d", nav.Line)
 	}
@@ -148,7 +168,7 @@ func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup 
 			if group != "" {
 				label = group + " / " + title
 			}
-			if err := readMkDocsNav(cfg, item, label, previousGroup, visit, outlineOnly); err != nil {
+			if err := readMkDocsNav(cfg, item, label, previousGroup, visit, mode); err != nil {
 				return err
 			}
 			continue
@@ -160,16 +180,17 @@ func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup 
 		if !filepath.IsLocal(file) {
 			return fmt.Errorf("nav path %q must stay inside docs_dir", item.Value)
 		}
-		if !outlineOnly {
+		if mode != mkDocsOutlineOnly {
 			full, err := utils.SafeJoin(cfg.baseDir, file)
 			if err != nil {
 				return fmt.Errorf("nav path %q must stay inside docs_dir", item.Value)
 			}
 			info, err := os.Stat(full)
-			if err != nil || !info.Mode().IsRegular() {
+			missing := mode == reviewMkDocsPages && errors.Is(err, os.ErrNotExist)
+			if !missing && (err != nil || !info.Mode().IsRegular()) {
 				return fmt.Errorf("nav page %q is missing or unreadable", item.Value)
 			}
-			if title == "" {
+			if !missing && title == "" {
 				title = utils.ExtractTitleFromFile(full)
 				if title == "" {
 					title = fileNameToTitle(file)

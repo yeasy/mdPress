@@ -79,21 +79,35 @@ func (d Delivery) chooseChapters(cfg *config.BookConfig, proj *Project, single b
 	return nil
 }
 
-func (d Delivery) apply(cfg *config.BookConfig) {
+// AttachmentMode resolves the choice for both the review and the writers.
+// A PDF has no accompanying download, even if the user previously chose
+// to include originals for another format.
+func AttachmentMode(formats []string, requested string) string {
+	if !containsAnyNonPDFFormat(formats) {
+		return attachment.References
+	}
+	return requested
+}
+
+func (d Delivery) apply(cfg *config.BookConfig, formats []string) {
 	if d.Author != nil {
 		cfg.Book.Author = strings.TrimSpace(*d.Author)
 		cfg.AuthorSource = "override"
 	}
-	cfg.AttachmentMode = d.Attachments
+	cfg.AttachmentMode = AttachmentMode(formats, d.Attachments)
 }
 
 // Filter only after protecting original sources from conflicting output
 // paths. The desktop reading preview keeps local links for in-app navigation.
-func (b *builtBook) selectAttachments(cfg *config.BookConfig) {
-	selected := cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil
+func (b *builtBook) selectAttachments(cfg *config.BookConfig, site bool) error {
+	selected := cfg.IsPartialEdition()
 	policy := attachment.Selection{Mode: cfg.AttachmentMode, SelectedFiles: selected}
-	if info, err := os.Stat(filepath.Join(cfg.BaseDir(), "static")); !selected && err == nil && info.IsDir() {
-		policy.Visit = b.recordStatic
+	var inventory attachment.Inventory
+	if site {
+		if info, err := os.Stat(filepath.Join(cfg.BaseDir(), "static")); err == nil && info.IsDir() {
+			policy.Visit = inventory.Visit
+			policy.Navigation = inventory.Navigation
+		}
 	}
 	for i, file := range b.ChapterFiles {
 		if file == "" {
@@ -107,43 +121,42 @@ func (b *builtBook) selectAttachments(cfg *config.BookConfig) {
 		policy.Answer = answer
 		ch.Content = policy.Apply(ch.Content, cfg.BaseDir(), filepath.Dir(file))
 	}
+	if conflicts := inventory.Conflicts(); len(conflicts) > 0 {
+		return attachment.NavigationConflict(conflicts[0])
+	}
+	for name, included := range inventory.Files {
+		if rel, ok := strings.CutPrefix(name, "static/"); ok && !included {
+			if b.omitStatic == nil {
+				b.omitStatic = make(map[string]bool)
+			}
+			b.omitStatic[rel] = true
+		}
+	}
+	return nil
 }
 
-// One document can be cited by an answer and offered for download by
-// another chapter. Only omit it if no chapter includes the original.
-func (b *builtBook) recordStatic(name string, included bool) {
-	rel, ok := strings.CutPrefix(name, "static/")
-	if !ok {
-		return
-	}
-	if b.omitStatic == nil {
-		b.omitStatic = make(map[string]bool)
-	}
-	if omit, seen := b.omitStatic[rel]; !seen || omit {
-		b.omitStatic[rel] = !included
-	}
-}
-
-const SharedSiteWarning = "this website shares a nonempty directory with other formats; old pages or downloads may remain. For a clean edition use a new directory or an output base name such as release/manual.html"
-
-// SharedSiteWithExistingFiles uses the same path decision as siteBuilder.
-// Never clean up unknown files on behalf of a mixed-format build.
-func SharedSiteWithExistingFiles(paths map[string]string) bool {
+// SharedSiteIssue is shared by the export inventory and the writer. A
+// references-only edition cannot promise to omit downloads left by a prior run.
+func SharedSiteIssue(paths map[string]string, cfg *config.BookConfig, strict bool) (message string, blocked bool) {
 	index := paths["site"]
 	if index == "" || len(paths) < 2 {
-		return false
+		return "", false
 	}
 	root := filepath.Dir(index)
 	for format, file := range paths {
 		if format != "site" && filepath.Dir(file) == root {
 			dir, err := os.Open(root)
 			if err != nil {
-				return false
+				return "", false
 			}
 			defer dir.Close() //nolint:errcheck
 			names, _ := dir.Readdirnames(1)
-			return len(names) > 0
+			if len(names) > 0 {
+				return "this website shares a nonempty directory with other formats; old pages or downloads may remain. For a clean edition use a new directory or an output base name such as release/manual.html",
+					strict || cfg.AttachmentMode == attachment.References
+			}
+			break
 		}
 	}
-	return false
+	return "", false
 }

@@ -263,9 +263,10 @@ func (v *validationRun) checkRequiredFields(cfg *config.BookConfig) {
 		v.pass("Author: %s", cfg.Book.Author)
 	}
 
-	if len(cfg.Chapters) == 0 {
+	// Each missing file gets its own issue in checkConfiguredContent.
+	if len(cfg.Chapters) == 0 && len(cfg.MissingChapters) == 0 {
 		v.fail("No chapters defined (chapters)")
-	} else {
+	} else if len(cfg.Chapters) != 0 {
 		v.pass("Chapter count: %d", countChapterDefs(cfg.Chapters))
 	}
 }
@@ -319,8 +320,7 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 	parser := build.NewChapterParser(cfg, nil, nil)
 	imageErrors := 0
 	imageChecked := 0
-	partialSite := v.delivery != nil && build.ContainsFormat(cfg.Output.Formats, "site") &&
-		(cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil)
+	partialSite := v.delivery != nil && build.ContainsFormat(cfg.Output.Formats, "site") && cfg.IsPartialEdition()
 	for _, ch := range flatChapters {
 		filePath := cfg.ResolvePath(ch.File)
 		if !utils.FileExists(filePath) {
@@ -562,11 +562,14 @@ func inspectChapterContentFor(ctx context.Context, cfg *config.BookConfig, deliv
 		htmlContent = wiki.PublishedContent(file, htmlContent, func(message string) {
 			warnings = append(warnings, chapterFindingAt(file, 0, "%s: %s", file, message))
 		})
-		selection := attachment.Selection{Mode: cfg.AttachmentMode, Answer: markdown.IsAssistantNote(doc.Markdown), SelectedFiles: cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil}
+		selection := attachment.Selection{Mode: cfg.AttachmentMode, Answer: markdown.IsAssistantNote(doc.Markdown), SelectedFiles: cfg.IsPartialEdition()}
 		if delivery != nil {
 			flat.Def.Title = flat.PublishedTitle(headings)
 			delivery.chapter(flat, doc.Markdown)
-			selection.Visit = delivery.download
+			selection.Visit = delivery.downloads.Visit
+			if build.ContainsFormat(cfg.Output.Formats, "site") {
+				selection.Navigation = delivery.downloads.Navigation
+			}
 		}
 		htmlContent = selection.Apply(htmlContent, cfg.BaseDir(), filepath.Dir(file))
 		attachment.Check(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, func(err error) {

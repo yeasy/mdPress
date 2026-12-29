@@ -424,15 +424,26 @@
     var place = visits[visit];
     clearMatch();
     if (!place) return;
-    var top = place.top;
+    var top = place.top, block;
     // A phone may have turned while this visit was off screen. Keep the
     // same paragraph in view even if all the lines above it have changed.
-    if (place.chapter !== undefined && place.height !== mainContent.scrollHeight) {
+    if (place.chapter !== undefined) {
       var chapter = mainContent.children[place.chapter];
-      var block = place.index === -1 ? chapter?.querySelector('.chapter-title') : chapter?.querySelector('.chapter-content')?.children[place.index];
-      if (block) top = mainContent.scrollTop + block.getBoundingClientRect().top - mainContent.getBoundingClientRect().top - place.offset;
+      block = place.index === -1 ? chapter?.querySelector('.chapter-title') : chapter?.querySelector('.chapter-content')?.children[place.index];
+      if (block && place.height !== mainContent.scrollHeight) {
+        top = mainContent.scrollTop + block.getBoundingClientRect().top - mainContent.getBoundingClientRect().top - place.offset;
+      }
     }
     mainContent.scrollTo({ top: top, behavior: 'instant' });
+    // Back can leave keyboard focus at a result many pages away. Forward
+    // from the cover can leave it at the pane itself, before the first link.
+    var focused = document.activeElement;
+    if (mainContent.contains(focused)) {
+      var rect = focused.getBoundingClientRect(), area = readingArea(mainContent);
+      if (focused === mainContent || rect.bottom <= area.top || rect.top >= area.bottom) {
+        focusReadingTarget(block || mainContent);
+      }
+    }
   }
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', function() {
@@ -776,19 +787,29 @@
     searchInput.select();
   }
 
-  function closeSearch() {
+  // A second search can be cancelled while reading the first match. Make
+  // the passage focusable again without adding a stop to the Tab order.
+  function focusReadingTarget(target) {
+    if (mainContent.contains(target) && target.tabIndex < 0 && !target.hasAttribute('tabindex')) {
+      target.tabIndex = -1;
+      target.addEventListener('blur', function() { target.removeAttribute('tabindex'); }, { once: true });
+      target.focus({ preventScroll: true, focusVisible: false });
+    } else {
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  function closeSearch(restoreFocus = true) {
     if (!searchOverlay.classList.contains('visible')) return;
     searchOverlay.classList.remove('visible');
     selectResult(-1);
-    if (searchPrevFocus && typeof searchPrevFocus.focus === 'function') {
-      searchPrevFocus.focus({ preventScroll: true });
-    }
+    if (restoreFocus && searchPrevFocus) focusReadingTarget(searchPrevFocus);
     searchPrevFocus = null;
   }
 
   var btnSearch = document.getElementById('btn-search');
   btnSearch.addEventListener('click', openSearch);
-  document.getElementById('search-close').addEventListener('click', closeSearch);
+  document.getElementById('search-close').addEventListener('click', function() { closeSearch(); });
 
   // Add keyboard shortcut badge to search button
   var isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -940,11 +961,14 @@
   }, { passive: true, capture: true });
 
   function showMatch(result) {
-    closeSearch();
+    closeSearch(false);
     startVisit('#' + encodeURIComponent(result.targetId));
     currentMatch = result.range;
     var start = currentMatch.startContainer.parentElement;
     mdpress.reveal(start);
+    // Page Down needs focus inside the reading pane. Start at the matched
+    // passage so Tab continues here instead of at the first link in the book.
+    focusReadingTarget(start.closest('p, li, dt, dd, th, td, pre, .chapter-content > *, .chapter-title') || start);
     if (CSS.highlights) CSS.highlights.set('mdpress-search-current', new Highlight(currentMatch));
     placeMatch(result.heading);
     if (!currentMatch) return;

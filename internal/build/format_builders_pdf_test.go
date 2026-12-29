@@ -126,8 +126,8 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 	}
 }
 
-// A link to a Markdown file outside the build used to resolve against the
-// local print server and ship as http://127.0.0.1:<port>/missing.md.
+// Local documents and missing chapters used to become links to the temporary
+// Chromium print server. That server is gone by the time someone reads the PDF.
 func TestBuildPDFUnlinksUnresolvedMarkdownLinks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("renders a PDF with Chromium; skipped in -short mode")
@@ -151,7 +151,16 @@ func TestBuildPDFUnlinksUnresolvedMarkdownLinks(t *testing.T) {
 			ChaptersHTML: []renderer.ChapterHTML{{
 				ID: "one", Title: "One",
 				Content: `<p><a href="missing.md" data-mdpress-link="unresolved-markdown">Missing</a> ` +
-					`<a href="https://example.test/kept">kept</a></p>`,
+					`<a href="../reports/roster.csv">Roster</a> ` +
+					`<a href="/evidence.pdf#page=2" title="mdpress:source">Evidence</a> ` +
+					`<a href="file:///private/report.txt">Original</a> ` +
+					`<a href="#reading">Read more</a></p><h2 id="reading">Reading</h2><p>` +
+					`<a href="https://example.test/kept">kept</a></p>` +
+					`<code><a href="example.pdf">CodeExcerpt</a></code>` +
+					`<pre><a href="docs/user.pdf">PreExcerpt</a></pre>` +
+					`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="65">` +
+					`<a href="report.pdf"><text x="2" y="23">SVGEvidence</text></a>` +
+					`<a xlink:href="other.pdf"><text x="2" y="54">SVGOther</text></a></svg>`,
 			}},
 		},
 	}
@@ -162,11 +171,27 @@ func TestBuildPDFUnlinksUnresolvedMarkdownLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte("missing.md")) {
-		t.Error("the PDF links to a Markdown file outside the build")
+	for _, local := range []string{
+		"127.0.0.1", "missing.md", "roster.csv", "evidence.pdf", "report.txt",
+		"example.pdf", "user.pdf", "report.pdf", "other.pdf",
+	} {
+		if bytes.Contains(data, []byte(local)) {
+			t.Errorf("the PDF still refers to %s", local)
+		}
 	}
 	if !bytes.Contains(data, []byte("https://example.test/kept")) {
 		t.Error("an ordinary link was dropped")
+	}
+	if _, err := exec.LookPath("pdftotext"); err == nil {
+		content, err := exec.CommandContext(t.Context(), "pdftotext", base+".pdf", "-").Output() //nolint:gosec // test output path
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, label := range []string{"Roster", "Evidence", "Original", "CodeExcerpt", "PreExcerpt", "SVGEvidence", "SVGOther"} {
+			if !bytes.Contains(content, []byte(label)) {
+				t.Errorf("lost the link text %q", label)
+			}
+		}
 	}
 }
 

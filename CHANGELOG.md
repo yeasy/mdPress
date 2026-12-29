@@ -8,6 +8,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.44.2] - 2026-12-29
+
+### Fixed
+
+- Website exports now match source citations to the actual files on disk, including differences in spelling, Unicode and directory index links. A page cannot be both an excluded source and a navigation target. Rebuild affected sites in a clean directory and check the files before sharing.
+- Both PDF engines keep the text of local download links without a link back to the author's computer. PDF-only export no longer requires the originals. HTML, EPUB and website exports still check downloads.
+- Export review lists missing chapter files even when the entire outline is stale. An explicit `--summary` replaces the default outline before validation.
+- Mac export review hides stale results while refreshing and shows when a selection cannot be exported. The cross-platform preview fits small windows and explains how to resolve conflicting links.
+- Keyboard reading in standalone HTML resumes at the visible passage after search, dismissal, Back and Forward.
+
+---
+
 ## [0.44.1] - 2026-12-29
 
 ### Fixed
@@ -2726,7 +2738,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.2...HEAD
+[0.44.2]: https://github.com/yeasy/mdpress/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/yeasy/mdpress/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/yeasy/mdpress/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/yeasy/mdpress/compare/v0.42.1...v0.43.0

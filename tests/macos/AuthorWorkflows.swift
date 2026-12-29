@@ -796,21 +796,65 @@ struct AuthorWorkflows {
 
     @MainActor
     private static func verifyExportProtection(in root: URL, engine: DesktopExport) async throws {
+        var options = ExportOptions(formats: [.pdf], choices: ExportChoices(byline: .custom, name: "  \n"))
+        precondition(!options.canAttachOriginals && options.issue == .byline)
+        precondition(!options.choices.arguments.contains("--author="))
+        options.choices.name = " A. Writer "
+        precondition(options.issue == nil && options.choices.author == "A. Writer")
+        options.choices.byline = .anonymous
+        precondition(options.issue == nil && options.choices.author == "")
+        options.formats.insert(.epub)
+        precondition(options.canAttachOriginals)
+        options.formats = []
+        precondition(options.issue == .format && !options.canAttachOriginals)
+        options.formats = [.html]
+        options.scope = .selection
+        precondition(options.issue == .chapters)
+        options.choices.chapters = ["a.md"]
+        precondition(options.issue == nil)
+
         let book = root.appendingPathComponent("Export protection", isDirectory: true)
         try FileManager.default.createDirectory(at: book, withIntermediateDirectories: false)
         func write(_ name: String, _ text: String) throws {
             try text.write(to: book.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         try write("a.md", "# First\n")
+        try write("SUMMARY.md", "* [Later](missing.md)\n")
+        let empty = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices())
+        precondition(empty.chapters.isEmpty && empty.draftBlocker != nil)
+        precondition(empty.preflight.issues.contains { $0.kind == "missing-chapter" && $0.summary.contains("missing.md") })
+        do {
+            let preview = try await engine.makePreview(book: book)
+            try? FileManager.default.removeItem(at: preview.deletingLastPathComponent())
+            preconditionFailure("A missing outline must not fall back to a different chapter")
+        } catch {
+            let notice = missingChapterRecovery(error) ?? ""
+            precondition(notice.contains("SUMMARY.md") && notice.contains("missing.md"), String(describing: error))
+        }
+        let yaml = DesktopError.commandFailed("chapter 2 references a missing file: Intro Notes.md (paths are relative to book.yaml)")
+        let notice = missingChapterRecovery(yaml) ?? ""
+        precondition(notice.contains("Intro Notes.md") && notice.contains("book.yaml"))
         try write("SUMMARY.md", "* [First](a.md)\n* [Later](missing.md)\n")
         let missing = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices())
         precondition(missing.chapters.count == 1 && missing.draftBlocker != nil)
         try write("SUMMARY.md", "* [First](a.md)\n")
         try write("a.md", "# First\n\n[Original](missing.pdf)\n")
         let broken = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices())
-        precondition(broken.draftBlocker != nil)
+        precondition(broken.hasAttachmentError && broken.draftBlocker != nil)
         let cited = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices(attachments: .references))
         precondition(cited.draftBlocker == nil)
+        try FileManager.default.createDirectory(at: book.appendingPathComponent("static"), withIntermediateDirectories: false)
+        try write("static/report.html", "Source")
+        let source = "[Source](/report.html \"mdpress:source\")"
+        try write("a.md", "# First\n\n[Read the report](/report.html)\n\n\(source)\n")
+        let site = try await engine.plan(book: book, file: nil, formats: [.site], choices: ExportChoices(attachments: .references))
+        let conflict = site.preflight.issues.first { $0.kind == "site-source-conflict" }
+        precondition(conflict?.target == "static/report.html" && conflict?.summary.contains("static/report.html") == true)
+        precondition(site.draftBlocker?.contains(words("navigation link", "导航链接")) == true)
+        precondition(site.draftBlocker?.contains(words("References Only", "仅列出处")) == false)
+        try write("a.md", "# First\n\n\(source)\n")
+        let resolved = try await engine.plan(book: book, file: nil, formats: [.site], choices: ExportChoices(attachments: .references))
+        precondition(resolved.draftBlocker == nil)
         try write("a.md", "# First\n")
         try write("draft.md", "# Private\n\n[Original](paper.html \"mdpress:source\")\n")
         try write("paper.html", "Original")

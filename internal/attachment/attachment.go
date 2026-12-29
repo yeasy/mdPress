@@ -10,10 +10,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 	"golang.org/x/net/html"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Only single-file formats hold the entire attachment in memory.
@@ -84,7 +86,8 @@ func VisitSources(content, root, sourceDir string, visit func(string, os.FileInf
 // VisitSource checks one parsed link without rendering an unpublished chapter.
 func VisitSource(href, root, sourceDir string, visit func(string, os.FileInfo)) {
 	link := html.Token{Data: "a", Attr: []html.Attribute{{Key: "href", Val: href}}}
-	_, _ = rewriteLink(&link, root, sourceDir, "site", linkAction{source: visit})
+	action := linkAction{source: visit}
+	_, _ = action.rewriteLink(&link, root, sourceDir, "site")
 }
 
 // RewriteTolerant publishes the downloads it can and reports the rest. A
@@ -101,19 +104,21 @@ type linkAction struct {
 	report         func(error)
 	source         func(string, os.FileInfo)
 	readingPreview bool
+	pdfReferences  bool
 	tolerant       bool
 	selection      *Selection
+	staticDirs     map[string][]os.DirEntry
 }
 
 func rewrite(content, root, sourceDir, format string, action linkAction) (string, error) {
 	keepText := action.readingPreview || action.tolerant
-	if root == "" || !strings.Contains(content, "<") {
+	if (root == "" && !action.pdfReferences) || (!strings.Contains(content, "<a") && !strings.Contains(content, "<A")) {
 		return content, nil
 	}
 	z := html.NewTokenizer(strings.NewReader(content))
 	var out strings.Builder
-	offset, last, skip := 0, 0, 0
-	closeUnavailable := false
+	offset, last, svgDepth := 0, 0, 0
+	closeAs := ""
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -126,31 +131,43 @@ func rewrite(content, root, sourceDir, format string, action linkAction) (string
 		}
 		name, more := z.TagName()
 		switch string(name) {
-		case "code", "pre", "svg":
+		case "svg":
 			if tt == html.StartTagToken {
-				skip++
-			} else if tt == html.EndTagToken && skip > 0 {
-				skip--
+				svgDepth++
+			} else if tt == html.EndTagToken && svgDepth > 0 {
+				svgDepth--
 			}
 		case "a":
-			if skip > 0 {
-				continue
-			}
+			// An anchor inside code/pre is still clickable. Escaped examples
+			// are text tokens and never reach this branch.
 			if tt == html.EndTagToken {
-				if closeUnavailable {
+				if closeAs != "" {
 					out.WriteString(content[last:start])
-					out.WriteString("</span>")
-					last, closeUnavailable = offset, false
+					out.WriteString("</" + closeAs + ">")
+					last, closeAs = offset, ""
 				}
 				continue
 			}
 			token := html.Token{Type: tt, Data: "a"}
+			xlink, hasHref := -1, false
 			for more {
 				key, value, rest := z.TagAttr()
+				if string(key) == "href" {
+					hasHref = true
+				} else if svgDepth > 0 && string(key) == "xlink:href" {
+					xlink = len(token.Attr)
+				}
 				token.Attr = append(token.Attr, html.Attribute{Key: string(key), Val: string(value)})
 				more = rest
 			}
-			changed, err := rewriteLink(&token, root, sourceDir, format, action)
+			// SVG 2 prefers href. Never leave an unchecked fallback URL.
+			dropFallback := xlink >= 0 && hasHref
+			if dropFallback {
+				token.Attr = slices.Delete(token.Attr, xlink, xlink+1)
+			} else if xlink >= 0 {
+				token.Attr[xlink].Key = "href"
+			}
+			changed, err := action.rewriteLink(&token, root, sourceDir, format)
 			if err != nil {
 				if action.source != nil {
 					continue
@@ -164,31 +181,35 @@ func rewrite(content, root, sourceDir, format string, action linkAction) (string
 				if !keepText {
 					return "", err
 				}
-				out.WriteString(content[last:start])
-				if action.readingPreview {
-					out.WriteString(`<span class="attachment-unavailable">`)
-				} else {
-					out.WriteString(`<span class="attachment-unavailable" title="` + html.EscapeString(Reason(err)) + `">`)
-				}
-				if tt == html.SelfClosingTagToken {
-					out.WriteString("</span>")
-				}
-				last, closeUnavailable = offset, tt == html.StartTagToken
+			} else if !changed && !dropFallback {
 				continue
 			}
-			if changed {
-				out.WriteString(content[last:start])
-				if token.Data == "span" {
-					out.WriteString("<span>")
-					closeUnavailable = tt == html.StartTagToken
-					if !closeUnavailable {
-						out.WriteString("</span>")
-					}
-				} else {
-					out.WriteString(token.String())
+			out.WriteString(content[last:start])
+			if err != nil || token.Data == "span" {
+				wrapper := "span"
+				if svgDepth > 0 {
+					wrapper = "g"
 				}
-				last = offset
+				out.WriteString("<" + wrapper)
+				if err != nil {
+					out.WriteString(` class="attachment-unavailable"`)
+					if !action.readingPreview {
+						out.WriteString(` title="` + html.EscapeString(Reason(err)) + `"`)
+					}
+				}
+				out.WriteByte('>')
+				if tt == html.SelfClosingTagToken {
+					out.WriteString("</" + wrapper + ">")
+				} else {
+					closeAs = wrapper
+				}
+			} else {
+				if xlink >= 0 && !dropFallback {
+					token.Attr[xlink].Key = "xlink:href"
+				}
+				out.WriteString(token.String())
 			}
+			last = offset
 		}
 	}
 	if last == 0 {
@@ -198,7 +219,7 @@ func rewrite(content, root, sourceDir, format string, action linkAction) (string
 	return out.String(), nil
 }
 
-func rewriteLink(t *html.Token, root, sourceDir, format string, action linkAction) (bool, error) {
+func (action *linkAction) rewriteLink(t *html.Token, root, sourceDir, format string) (bool, error) {
 	href, download := -1, -1
 	for i, attr := range t.Attr {
 		switch attr.Key {
@@ -213,8 +234,15 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, action linkActio
 	}
 	ref := t.Attr[href].Val
 	u, err := url.Parse(ref)
+	if action.pdfReferences {
+		if !strings.HasPrefix(ref, "#") && (err != nil || LocalPDFTarget(u)) {
+			t.Data = "span"
+			return true, nil
+		}
+		return false, nil
+	}
 	if action.selection != nil {
-		return action.selection.selectLink(t, u, err, root, sourceDir, download != -1), nil
+		return action.selectLink(t, u, err, root, sourceDir, download != -1), nil
 	}
 	if err == nil && action.readingPreview && strings.EqualFold(u.Scheme, "file") {
 		return false, errors.New("file URLs cannot open outside the reading preview")
@@ -223,20 +251,21 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, action linkActio
 		return false, nil
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
-	if ext == ".md" || ext == ".markdown" || (action.source == nil && (ext == "" || ext == ".html" || ext == ".htm" || ext == ".xhtml")) {
-		return false, nil // Chapter and page links are handled by their own renderer.
+	if action.source == nil {
+		if download != -1 && pageLink(ext) {
+			return false, fmt.Errorf("local download %q: pages cannot be packaged as downloads; remove the download attribute or use an HTTPS URL", ref)
+		}
+		if download == -1 && navigationLink(ext) {
+			return false, nil
+		}
+	} else if ext == ".md" || ext == ".markdown" {
+		return false, nil
 	}
 	mediaType := mediaTypes[ext]
 	// Do not turn arbitrary repository files into public downloads. Files
 	// served via static/ are already public. Recognize common unsupported
 	// distribution formats so authors can choose an explicit public URL.
 	explicit := mediaType != "" || download != -1 || isOtherDownload(ext)
-	if !explicit && action.source == nil {
-		switch ext {
-		case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".css", ".js":
-			return false, nil // Links used for image navigation and web assets.
-		}
-	}
 	lookup := u.Path
 	if strings.HasPrefix(lookup, "/") {
 		if format == "site" && !action.readingPreview && action.source == nil {
@@ -251,7 +280,7 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, action linkActio
 		}
 		sourceDir = "static"
 	}
-	file, err := resolve(root, sourceDir, lookup, mediaType, format, action.source)
+	file, err := action.resolve(root, sourceDir, lookup, mediaType, format)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) && !explicit && !action.readingPreview {
 			return false, nil // An unknown suffix may belong to an application route.
@@ -312,7 +341,63 @@ func (*UnpackagedScript) Error() string {
 	return "site does not package this file type; use an HTTPS download URL or publish it in static/ for a site"
 }
 
-func resolve(root, sourceDir, ref, mediaType, format string, visit func(string, os.FileInfo)) (File, error) {
+// staticPath returns the same spelling that WalkDir sees when it inventories
+// and copies static/. A case-insensitive lookup may have used another spelling
+// for any component. Keep exact matches, including distinct names on Linux.
+func (action *linkAction) staticPath(base, actual string) string {
+	first, rest, ok := strings.Cut(filepath.ToSlash(actual), "/")
+	if !ok || !strings.EqualFold(first, "static") {
+		return ""
+	}
+	if first != "static" {
+		got, err := os.Lstat(filepath.Join(base, first))
+		want, otherErr := os.Lstat(filepath.Join(base, "static"))
+		if err != nil || otherErr != nil || !os.SameFile(got, want) {
+			return ""
+		}
+	}
+	if action.staticDirs == nil {
+		action.staticDirs = make(map[string][]os.DirEntry)
+	}
+	rel := "static"
+	for part := range strings.SplitSeq(rest, "/") {
+		dir := filepath.Join(base, rel)
+		entries, seen := action.staticDirs[dir]
+		if !seen {
+			var err error
+			entries, err = os.ReadDir(dir)
+			if err != nil {
+				return ""
+			}
+			action.staticDirs[dir] = entries
+		}
+		_, exact := slices.BinarySearchFunc(entries, part, func(e os.DirEntry, name string) int {
+			return strings.Compare(e.Name(), name)
+		})
+		if !exact {
+			// Normalization only narrows the search. The filesystem decides
+			// whether the two names actually identify the same entry.
+			info, err := os.Lstat(filepath.Join(dir, part))
+			if err != nil {
+				return ""
+			}
+			key := norm.NFC.String(part)
+			for _, entry := range entries {
+				if !strings.EqualFold(norm.NFC.String(entry.Name()), key) {
+					continue
+				}
+				if match, err := entry.Info(); err == nil && os.SameFile(info, match) {
+					part = entry.Name()
+					break
+				}
+			}
+		}
+		rel = filepath.Join(rel, part)
+	}
+	return rel
+}
+
+func (action *linkAction) resolve(root, sourceDir, ref, mediaType, format string) (File, error) {
 	rel := filepath.Join(sourceDir, filepath.FromSlash(ref))
 	if !filepath.IsLocal(rel) || !publicPath(rel) || strings.Contains(ref, "\\") {
 		return File{}, errors.New("path must name a public file inside the book; use an HTTPS URL for an external download")
@@ -351,12 +436,15 @@ func resolve(root, sourceDir, ref, mediaType, format string, visit func(string, 
 		if !info.Mode().IsRegular() {
 			return File{}, errors.New("download target must be a regular file")
 		}
-		if visit != nil {
+		if visit := action.source; visit != nil {
 			visit(filepath.Join(base, candidate), info)
 			if actual != candidate {
 				visit(p, info)
 			}
 			return File{}, nil
+		}
+		if name := action.staticPath(base, actual); name != "" {
+			candidate = name
 		}
 		siteStatic := format == "site" && strings.HasPrefix(filepath.ToSlash(candidate), "static/")
 		if mediaType == "" && !siteStatic {
@@ -368,7 +456,7 @@ func resolve(root, sourceDir, ref, mediaType, format string, visit func(string, 
 		if format != "site" && info.Size() > maxEmbeddedBytes {
 			return File{}, fmt.Errorf("%s embeds files up to %d MiB; use an HTTPS download URL", format, maxEmbeddedBytes>>20)
 		}
-		return File{Path: filepath.ToSlash(candidate), Name: path.Base(ref), MediaType: mediaType, root: base, actual: actual}, nil
+		return File{Path: filepath.ToSlash(candidate), Name: filepath.Base(candidate), MediaType: mediaType, root: base, actual: actual}, nil
 	}
 	return File{}, fmt.Errorf("%w: add %q to the book or static/ directory, or link to its HTTPS URL", os.ErrNotExist, filepath.ToSlash(rel))
 }

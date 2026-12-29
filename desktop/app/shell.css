@@ -151,11 +151,19 @@ dialog .row { margin-top: 16px; }
 #byline { color: var(--muted); margin: 5px 0 14px; }
 #reviewList, #reviewIssues { max-height: 26vh; overflow-y: auto; }
 #reviewDialog details { margin: 0 0 8px; }
+#reviewDialog details:last-child { margin-bottom: 0; }
 #reviewDialog summary { font-weight: 550; color: var(--ink); }
 #reviewDialog ul { margin: 5px 0; padding-inline-start: 22px; font-size: 13px; }
 #attachmentChoice { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
 #attachments { width: auto; flex: 1; }
-#reviewIssues [role=alert] { color: var(--accent); font-weight: 600; }
+#reviewIssues [role=alert] { color: var(--accent); font-weight: 600; margin: 0 0 6px; }
+#reviewIssues li { color: var(--ink); margin-block-end: 7px; user-select: text; }
+@media (max-height: 580px) {
+  #reviewDialog { padding-block: 14px; }
+  #reviewDialog h2 { margin-bottom: 8px; }
+  #byline { margin: 2px 0 8px; }
+  #reviewDialog .row { margin-top: 8px; }
+}
 #message, #progress {
   position: fixed; z-index: 6; bottom: 48px; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: 80%; display: flex; align-items: center; gap: 10px;

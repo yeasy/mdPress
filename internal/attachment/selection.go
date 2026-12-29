@@ -1,6 +1,7 @@
 package attachment
 
 import (
+	"net/netip"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -22,25 +23,44 @@ type Selection struct {
 	Answer        bool
 	SelectedFiles bool
 	Visit         func(file string, included bool)
+	Navigation    func(file string) // A static page also needed for site navigation.
 }
 
 // Apply works on parsed links, leaving examples, images and external URLs
 // intact. A citation is rendered as text even when its original has moved.
 func (s Selection) Apply(body, root, dir string) string {
-	if s.Visit == nil && s.Mode != References && !s.Answer && !s.SelectedFiles && !strings.Contains(body, "mdpress:source") {
-		return body
-	}
+	// The tokenizer decodes title entities before checking the source marker.
+	// A literal string search would miss e.g. "mdpress&#58;source".
 	out, _ := rewrite(body, root, dir, "site", linkAction{selection: &s})
 	return out
 }
 
-func (s Selection) selectLink(t *html.Token, u *url.URL, parseErr error, root, dir string, download bool) bool {
+// PDFReferences keeps anchors and public links clickable in a printed book.
+// Neither local files nor the temporary preview server travel with the PDF.
+func PDFReferences(body string) string {
+	out, _ := rewrite(body, "", "", "", linkAction{pdfReferences: true})
+	return out
+}
+
+// LocalPDFTarget reports whether a parsed URL depends on the local project
+// or preview server. Callers preserve in-document fragments separately.
+func LocalPDFTarget(u *url.URL) bool {
+	if strings.EqualFold(u.Scheme, "file") || (!u.IsAbs() && u.Host == "") {
+		return true
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	ip, _ := netip.ParseAddr(host)
+	return strings.EqualFold(host, "localhost") || ip.IsLoopback()
+}
+
+func (action *linkAction) selectLink(t *html.Token, u *url.URL, parseErr error, root, dir string, download bool) bool {
+	s := action.selection
 	if parseErr != nil || u.Host != "" || u.Path == "" || u.IsAbs() && !strings.EqualFold(u.Scheme, "file") {
 		return false
 	}
 	marked := s.Answer
 	for _, attr := range t.Attr {
-		if attr.Key == "title" && attr.Val == "mdpress:source" {
+		if (attr.Key == "title" || attr.Key == "xlink:title") && attr.Val == "mdpress:source" {
 			marked = true
 		}
 	}
@@ -55,11 +75,9 @@ func (s Selection) selectLink(t *html.Token, u *url.URL, parseErr error, root, d
 	}
 	// Chapter and image navigation are separate from downloads. An explicit
 	// download attribute, however, can also name a file with an unusual suffix.
-	if !marked && !download {
-		switch ext {
-		case "", ".md", ".markdown", ".html", ".htm", ".xhtml", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".avif", ".webp", ".css", ".js":
-			return false
-		}
+	navigation := !marked && !download && navigationLink(ext)
+	if navigation && (s.Navigation == nil || s.Visit == nil || (ext != "" && !webPageLink(ext))) {
+		return false
 	}
 	name, chapterDir := u.Path, dir
 	if siteRoot {
@@ -67,27 +85,38 @@ func (s Selection) selectLink(t *html.Token, u *url.URL, parseErr error, root, d
 	}
 	known := download || SupportsExtension(ext) || isOtherDownload(ext) || marked
 	rel := filepath.Join(dir, filepath.FromSlash(name))
-	if !u.IsAbs() && filepath.IsLocal(rel) && publicPath(rel) && !strings.Contains(name, "\\") {
+	if !u.IsAbs() && filepath.IsLocal(rel) && (rel == "." || publicPath(rel)) && !strings.Contains(name, "\\") {
 		// Resolve the same static/ shadowing as the writers. Format and
 		// size limits apply later, only when the original is requested.
-		file, err := resolve(root, dir, name, "application/octet-stream", "site", nil)
-		if err == nil {
-			known, rel = true, file.Path
+		pageOrDir := ext == "" && !download
+		file := action.selectionPath(root, dir, name, pageOrDir)
+		published, static := strings.CutPrefix(file, "static/")
+		if navigation {
+			if static && (!pageOrDir || webPageLink(strings.ToLower(path.Ext(file)))) {
+				s.Navigation(file)
+				return publishHref(t, u, chapterDir, published, siteRoot)
+			}
+			return false
 		}
-		if known && s.Visit != nil && (!unsupported || strings.HasPrefix(filepath.ToSlash(rel), "static/")) {
-			s.Visit(filepath.ToSlash(rel), include)
+		if file != "" {
+			known, rel = true, file
+		} else if pageOrDir && strings.HasSuffix(u.Path, "/") {
+			// An unresolved directory is not a file to list in the plan.
+			rel = ""
 		}
-		// A partial edition does not copy static/ wholesale. Package a
-		// resolved download with this chapter, keeping its page fragment.
-		if err == nil && include && siteRoot && s.SelectedFiles {
-			if local, err := filepath.Rel(chapterDir, filepath.FromSlash(rel)); err == nil {
-				u.Path, u.RawPath = filepath.ToSlash(local), ""
-				for i := range t.Attr {
-					if t.Attr[i].Key == "href" {
-						t.Attr[i].Val = u.String()
-					}
-				}
-				return true
+		if known && rel != "" && s.Visit != nil && (!unsupported || strings.HasPrefix(filepath.ToSlash(rel), "static/")) {
+			// Preserve an explicit page download for Check to diagnose, but
+			// never promise an attachment the writer cannot deliver.
+			s.Visit(filepath.ToSlash(rel), include && !pageLink(ext))
+		}
+		// A whole site's public URL must also work on a case-sensitive host.
+		// A partial edition instead packages the download with its chapter.
+		if file != "" && include && siteRoot {
+			if s.SelectedFiles {
+				return publishHref(t, u, chapterDir, file, false)
+			}
+			if static {
+				return publishHref(t, u, chapterDir, published, true)
 			}
 		}
 	}
@@ -96,6 +125,43 @@ func (s Selection) selectLink(t *html.Token, u *url.URL, parseErr error, root, d
 		return true
 	}
 	return false
+}
+
+func (action *linkAction) selectionPath(root, dir, name string, pageOrDir bool) string {
+	if pageOrDir {
+		// Only a real static index is a site page. Chapter directories
+		// and application routes never acquire an invented index file.
+		index, err := action.resolve(root, dir, path.Join(name, "index.html"), "application/octet-stream", "site")
+		if err == nil && strings.HasPrefix(index.Path, "static/") {
+			return index.Path
+		}
+		if strings.HasSuffix(name, "/") || name == "" {
+			return ""
+		}
+	}
+	file, _ := action.resolve(root, dir, name, "application/octet-stream", "site")
+	return file.Path
+}
+
+func publishHref(t *html.Token, u *url.URL, chapterDir, published string, siteRoot bool) bool {
+	target := "/" + published
+	if !siteRoot {
+		local, err := filepath.Rel(chapterDir, filepath.FromSlash(published))
+		if err != nil {
+			return false
+		}
+		target = filepath.ToSlash(local)
+	}
+	if target == u.Path {
+		return false
+	}
+	u.Path, u.RawPath = target, ""
+	for i := range t.Attr {
+		if t.Attr[i].Key == "href" {
+			t.Attr[i].Val = u.String()
+		}
+	}
+	return true
 }
 
 // StaticDownload identifies originals that a references-only website must

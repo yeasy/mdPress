@@ -208,6 +208,114 @@ func TestDeliveryDownloads(t *testing.T) {
 	}
 }
 
+func TestDeliveryEncodedSourceMarker(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	// No static/ folder: the writer does not need to inventory extra files.
+	writeTestFile(t, filepath.Join(dir, "book.yaml"), "book: {title: Book, author: Editor}\nchapters: [a.md]\nmarkdown: {allow_html: true}\n")
+	writeTestFile(t, filepath.Join(dir, "a.md"), "# Book\n\n"+`<a href="paper.pdf" title="mdpress&#58;source">Reference</a>`+"\n")
+	writeTestFile(t, filepath.Join(dir, "paper.pdf"), "private original")
+	base := filepath.Join(out, "edition")
+	args := []string{dir, "--format=html,epub,site", "--output", base + ".html"}
+	plan := planDelivery(t, args...)
+	if len(plan.Attachments) != 1 || plan.Attachments[0].Included || plan.Attachments[0].File != "paper.pdf" {
+		t.Fatalf("wrong source selection: %+v", plan.Attachments)
+	}
+	if _, err := runDelivery(t, append(args, "--strict", "--expect-digest="+plan.Digest)...); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{base + ".html", filepath.Join(base+"_site", "index.html")} {
+		page, err := os.ReadFile(name)
+		if err != nil || !bytes.Contains(page, []byte("<span>Reference</span>")) || bytes.Contains(page, []byte("paper.pdf")) {
+			t.Fatalf("source did not remain a label in %s: %v", name, err)
+		}
+	}
+	if files, err := filepath.Glob(filepath.Join(base+"_site", "assets", "downloads", "*", "paper.pdf")); err != nil || len(files) != 0 {
+		t.Fatalf("website received the original: %v, %v", files, err)
+	}
+	z, err := zip.OpenReader(base + ".epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	for _, file := range z.File {
+		if strings.HasSuffix(file.Name, ".pdf") {
+			t.Fatalf("EPUB received the original: %s", file.Name)
+		}
+	}
+}
+
+func TestDeliveryRejectsLocalPageDownload(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "book.yaml"), "book: {title: Book, author: Editor}\nchapters: [a.md]\nmarkdown: {allow_html: true}\n")
+	writeTestFile(t, filepath.Join(dir, "a.md"), "# Book\n\n"+`<a download href="paper.html">Reference</a>`+"\n")
+	writeTestFile(t, filepath.Join(dir, "paper.html"), "original web page")
+	for _, format := range []string{"html", "epub", "site"} {
+		out := t.TempDir()
+		args := []string{dir, "--format=" + format, "--output", out}
+		plan := planDelivery(t, args...)
+		if len(plan.Attachments) != 1 || plan.Attachments[0].Included || !slices.ContainsFunc(plan.Issues, func(issue server.PublishIssue) bool {
+			return issue.Severity == "error" && issue.Kind == "attachment" && strings.Contains(issue.Message, "paper.html")
+		}) {
+			t.Fatalf("%s promised an unavailable download: %+v", format, plan)
+		}
+		if _, err := runDelivery(t, append(args, "--strict", "--expect-digest="+plan.Digest)...); err == nil || !strings.Contains(err.Error(), "paper.html") {
+			t.Fatalf("%s: missing download error: %v", format, err)
+		}
+		if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+			t.Fatalf("%s wrote files despite failed review: %v, %v", format, files, err)
+		}
+	}
+}
+
+func TestDeliveryStaticCitationUsesPublishedSpelling(t *testing.T) {
+	dir := t.TempDir()
+	static := filepath.Join(dir, "static", "资料")
+	if err := os.MkdirAll(static, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "book.yaml"), "book: {title: Book, author: Editor}\nchapters: [a.md]\n")
+	writeTestFile(t, filepath.Join(static, "甲 文献.pdf"), "original")
+	alias := filepath.Join(static, "甲 文献.PDF")
+	_, err := os.Stat(alias)
+	separate := os.IsNotExist(err)
+	if separate {
+		writeTestFile(t, alias, "distinct file")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	for _, publish := range []bool{false, true} {
+		doc := "# Chapter\n\n" + `[Source](static/资料/甲%20文献.PDF#page=2 "mdpress:source")`
+		if publish {
+			doc += " [Download](/资料/甲%20文献.pdf#page=2)"
+		}
+		writeTestFile(t, filepath.Join(dir, "a.md"), doc+"\n")
+		out := t.TempDir()
+		args := []string{dir, "--format=site", "--output", out}
+		plan := planDelivery(t, args...)
+		want := map[string]bool{"static/资料/甲 文献.pdf": publish || separate}
+		if separate {
+			want["static/资料/甲 文献.PDF"] = false
+		}
+		if len(plan.Attachments) != len(want) {
+			t.Fatalf("duplicate or missing files: %+v", plan.Attachments)
+		}
+		if _, err := runDelivery(t, append(args, "--strict", "--expect-digest="+plan.Digest)...); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range plan.Attachments {
+			included, ok := want[item.File]
+			if !ok || item.Included != included {
+				t.Fatalf("wrong selection: %+v", plan.Attachments)
+			}
+			name := filepath.Join(out, strings.TrimPrefix(item.File, "static/"))
+			data, err := os.ReadFile(name)
+			if included && (err != nil || string(data) != "original") || !included && !os.IsNotExist(err) {
+				t.Fatalf("wrong publication for %+v: %q, %v", item, data, err)
+			}
+		}
+	}
+}
+
 func TestDeliveryOldNotesAndSingleFile(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "note.md"), "---\nsource: ai-answer\n---\n# Notes\n\n[Page](orig.pdf#page=2) [Web](local.html) [Notes](other.md)\n")

@@ -123,6 +123,7 @@ v0.42.1  ███████████████████████�
 v0.43.0  █████████████████████████████████████████ released (2026-12-29)
 v0.44.0  █████████████████████████████████████████ released (2026-12-29)
 v0.44.1  █████████████████████████████████████████ released (2026-12-29)
+v0.44.2  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1644,6 +1645,10 @@ Resume the same passage after editing source, check quotations against a PDF, an
 ## v0.44.1 — Review simultaneous edits on Mac
 
 If another app saves a chapter while you type, mdPress retries an interrupted read. A conflict leaves your draft and the file on disk intact for review.
+
+## v0.44.2 — Verify the edition and resume reading
+
+Export review locates missing chapters and flags conflicts between website links and excluded sources. PDF readers see the text of local downloads and can follow public URLs. In standalone HTML, keyboard navigation resumes at the visible passage after search, Back or Forward.
 
 ## v1.0.0 - Stable Release
 

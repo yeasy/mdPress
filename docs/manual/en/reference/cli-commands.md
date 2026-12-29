@@ -37,7 +37,7 @@ Key flags:
 - `--plan --json` shows the byline, included and excluded chapters, linked downloads, issues and a digest for the selected inputs. Multilingual books list each language. Pass `--expect-digest=<digest>` to the build with the same formats and options to stop if the reviewed inputs changed.
 - Repeat `--chapter intro.md --chapter usage.md` in reading order to select from a local folder without a configuration file or explicit outline. This is separate from `--file`.
 - Use `--author="Author Name"` for a one-off byline or `--author=` for an anonymous edition. The project files stay unchanged.
-- `--attachments references` keeps only the labels of supported local downloads. `--attachments include` packages originals, including cited documents. By default, ordinary downloads travel with the book and citations retain only their labels.
+- `--attachments references` keeps only the labels of supported local downloads. `--attachments include` packages originals, including cited documents. By default, ordinary downloads travel with the book and citations retain only their labels. PDF and Typst PDF keep local download labels and do not require originals when exported alone.
 - `--strict` stops before writing if content checks find errors or a heading link is broken. It allows anonymous editions and reports excluded manuscripts.
 - `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
 - `--summary` loads chapters from a specific `SUMMARY.md`.

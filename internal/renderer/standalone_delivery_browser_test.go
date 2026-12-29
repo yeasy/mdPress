@@ -12,6 +12,52 @@ import (
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
+// This book scrolls in its own pane. If accepting a search result returns
+// focus to the toolbar, Page Down clears the highlight but cannot turn a page.
+func TestStandalonePageDownAfterSearch(t *testing.T) {
+	text := strings.Repeat("<p>More text.</p>", 60)
+	path := writeStandalone(t, `<a href="#a">Earlier</a>`+strings.Repeat("<p>More text.</p>", 18)+
+		`<a id="near-return" href="#a">Return here</a>`+text+`<p id="hit">Needle in a haystack.</p>
+		<a id="after-hit" href="#a">Continue here</a>`+text+`<pre><code>Codeword</code></pre>
+		<a id="after-code" href="#a">After the code</a>`+text)
+	ctx := newOfflineStandaloneBrowser(t)
+	js := chromedp.Evaluate[chromedp.Void]
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 760),
+		chromedp.Navigate("file://"+path), standaloneMotion("reduce"),
+		js(`document.getElementById('main-content').scrollTop = 620`),
+		chromedp.Click(chromedp.CSS("#btn-search")), browsertest.Keys(kb.Escape),
+		js(`if (document.activeElement.id !== 'btn-search') throw Error('cancel lost focus')`),
+		browsertest.Keys(kb.Tab), browsertest.Keys("k", chromedp.ModifierCtrl),
+		browsertest.Keys("Needle"), browsertest.Keys(kb.Enter),
+		chromedp.Poll[chromedp.Void](`CSS.highlights.has('mdpress-search-current') &&
+			document.getElementById('hit').getBoundingClientRect().bottom < innerHeight`),
+		js(`if (getComputedStyle(document.activeElement).outlineStyle !== 'none') throw Error('unexpected focus ring')`),
+		browsertest.Keys("k", chromedp.ModifierCtrl), browsertest.Keys(kb.Escape),
+		js(`if (document.activeElement.id !== 'hit') throw Error('cancel lost the previous match')`),
+		browsertest.Keys(kb.PageDown),
+		chromedp.Poll[chromedp.Void](`document.getElementById('hit').getBoundingClientRect().bottom < 0`),
+		browsertest.Keys(kb.Tab),
+		js(`if (document.activeElement.id !== 'after-hit') throw Error('Tab returned to the start of the book')`),
+		js(`history.back()`),
+		chromedp.Poll[chromedp.Void](`!location.hash && document.getElementById('main-content').scrollTop === 620`),
+		browsertest.Keys(kb.Tab),
+		js(`if (document.activeElement.id !== 'near-return') throw Error('Tab left the restored passage')`),
+		js(`document.getElementById('main-content').scrollTop = 0`),
+		browsertest.Keys("k", chromedp.ModifierCtrl), browsertest.Keys("Codeword"), browsertest.Keys(kb.Enter),
+		js(`if (!document.activeElement.matches('pre')) throw Error('focus lost at the code block')`),
+		browsertest.Keys(kb.Tab),
+		js(`if (document.activeElement.id !== 'after-code') throw Error('Tab went to an earlier link')`),
+		js(`history.back()`),
+		chromedp.Poll[chromedp.Void](`!location.hash && document.getElementById('main-content').scrollTop === 0`),
+		js(`history.forward()`),
+		chromedp.Poll[chromedp.Void](`location.hash === '#a' && document.getElementById('main-content').scrollTop > 3000`),
+		browsertest.Keys(kb.Tab),
+		js(`if (document.getElementById('main-content').scrollTop < 3000) throw Error('Tab undid Forward')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The number and chapter title sit outside .chapter-content. A section of
 // another chapter can have the same name, and a common word can fill all
 // fifty visible results long before the intended chapter.

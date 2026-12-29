@@ -224,7 +224,7 @@ If Ollama is running but the browser blocks the connection from a hosted book, a
 
 A normal local download link delivers the complete file in formats that support attachments. To cite a page without sending the document, write `[Field report, p. 2](refs/report.pdf#page=2 "mdpress:source")`. The Mac project can return to that page. Readers get the attribution. Use `--attachments references` to keep just the labels of supported downloads, or `--attachments include` to send the cited originals too. Inline pictures and external URLs are unaffected.
 
-Review the inventory with `mdpress build --format html,site,epub --plan --json`. Publish each site to a dedicated output directory to keep old pages and downloads in shared folders out of a new edition.
+Review the inventory with `mdpress build --format html,site,epub --plan --json`. Publish each site to a dedicated output directory to keep old pages and downloads in shared folders out of a new edition. If an excluded source is also a website navigation target, remove the navigation link or publish a separate page.
 
 A chapter can link to a document with ordinary Markdown, for example `[Incident checklist](../assets/checklist.csv)`. Paths are relative to the chapter. If both the book and its `static/` directory supply the same resolved path, the published copy in `static/` takes precedence. GitBook’s `.gitbook/assets/` directory is also supported.
 
@@ -233,7 +233,7 @@ A chapter can link to a document with ordinary Markdown, for example `[Incident 
 | Site | The linked document is copied with the site. Downloads supplied in `static/` keep their public paths. Links such as `manual.pdf#page=2` retain their fragment. |
 | Single-file HTML | The file is embedded and downloads with its original name, even when the HTML is opened offline. |
 | EPUB | The original is packaged with a readable fallback for reading systems that cannot display its format. The fallback gives the file’s location in the EPUB archive and shows the contents of small UTF-8 text attachments. |
-| PDF or Typst PDF | Use an HTTPS link for attachments that PDF readers should be able to download. |
+| PDF or Typst PDF | Local downloads keep their labels. Chapter jumps still work. Use an HTTPS link to offer a download. |
 
 Portable attachments support CSV, TSV, TXT, PDF, ZIP, DOCX, XLSX, PPTX, ODT, ODS and ODP. HTML and EPUB can embed up to 50 MiB per file. For larger or other file types, link to an HTTPS download. Sites can serve other file types and larger files directly from `static/`. Run `mdpress validate --strict` to check the source files and `mdpress build --format site,html,epub` to verify delivery in those formats.
 

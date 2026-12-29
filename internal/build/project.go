@@ -187,9 +187,17 @@ func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *sl
 		return nil, MissingConfigError(configPath)
 	}
 
+	var summaryPath string
+	if req.Summary != "" {
+		absolute, err := filepath.Abs(req.Summary)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve summary path: %w", err)
+		}
+		summaryPath = absolute
+	}
 	var cfg *config.BookConfig
 	if utils.FileExists(configPath) {
-		loaded, err := config.Load(configPath)
+		loaded, err := config.LoadProject(ctx, configPath, summaryPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load config: %w", err)
 		}
@@ -200,26 +208,14 @@ func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *sl
 		// pointed at — the current directory by default, the --subdir or the
 		// source argument when one was given.
 		logger.Info("zero-config mode: auto-discovering Markdown files", slog.String("dir", p.Dir))
-		discovered, err := config.Discover(ctx, p.Dir)
+		discovered, err := config.DiscoverProject(ctx, p.Dir, summaryPath)
 		if err != nil {
-			return nil, fmt.Errorf("%w (to start a new book, run 'mdpress quickstart my-book')", err)
+			return nil, err
 		}
 		cfg = discovered
 	}
-
-	if req.Summary != "" {
-		summaryPath, err := filepath.Abs(req.Summary)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve summary path: %w", err)
-		}
-		chapters, err := config.ParseSummary(summaryPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
-		}
-		cfg.Chapters = chapters
-		cfg.SummaryFile = summaryPath
-		cfg.OutlineFile = summaryPath
-		logger.Info("loaded chapters from SUMMARY.md", slog.String("path", summaryPath), slog.Int("chapters", len(chapters)))
+	if summaryPath != "" {
+		logger.Info("loaded chapters from summary", slog.String("path", summaryPath), slog.Int("chapters", len(cfg.Chapters)))
 	}
 	return cfg, nil
 }

@@ -480,7 +480,11 @@ class Library {
       '--', project.root]);
     this.#check(project);
     if (report.languages) throw new Error('Open a single language folder to export this book.');
-    if (!report.chapters?.length || !/^[a-f0-9]{64}$/.test(report.digest) ||
+    // An outline may name only missing files. Show their paths for repair
+    // without treating an arbitrary empty manifest as a book.
+    const missing = report.issues?.some(issue => issue.kind === 'missing-chapter' &&
+      issue.severity === 'error' && issue.target);
+    if (!Array.isArray(report.chapters) || (!report.chapters.length && !missing) || !/^[a-f0-9]{64}$/.test(report.digest) ||
         (source && (report.chapters.length !== 1 || report.chapters[0].file !== source))) {
       throw new Error('Could not confirm the selected chapters. Check the book configuration.');
     }

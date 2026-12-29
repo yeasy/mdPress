@@ -35,6 +35,27 @@ extension BookFormat {
     }
 }
 
+/// Preserve the original path spelling in both the file sidebar and the error panel.
+func missingChapterRecovery(_ error: Error) -> String? {
+    guard case let DesktopError.commandFailed(log) = error else { return nil }
+    for line in log.split(whereSeparator: \.isNewline) {
+        guard let marker = line.range(of: " references a missing file: ") else { continue }
+        let prefix = line[..<marker.lowerBound]
+        var file = line[marker.upperBound...]
+        let outline: String
+        if let start = prefix.range(of: "no chapters available: ") {
+            outline = String(prefix[start.upperBound...])
+        } else if let suffix = file.range(of: " (paths are relative to book.yaml)") {
+            file = file[..<suffix.lowerBound]
+            outline = "book.yaml"
+        } else { continue }
+        guard !outline.isEmpty, !file.isEmpty else { continue }
+        return words("Restore \(file) or open \(outline) and correct the path.",
+                     "缺少 \(file)。请补回文件，或打开 \(outline) 修正路径。")
+    }
+    return nil
+}
+
 private struct Problem {
     let title: String
     let recovery: String
@@ -70,7 +91,10 @@ private struct Problem {
         case let DesktopError.commandFailed(log):
             details = log
             let diagnostic = log.lowercased()
-            if diagnostic.contains("chrome/chromium was not found") || diagnostic.contains("chromium not available") ||
+            if let guidance = missingChapterRecovery(error) {
+                title = words("Missing chapter file", "目录中的章节文件缺失")
+                recovery = guidance
+            } else if diagnostic.contains("chrome/chromium was not found") || diagnostic.contains("chromium not available") ||
                 diagnostic.contains("resolve chrome path") {
                 title = words("PDF export needs Chrome or Chromium", "导出 PDF 需要 Chrome 或 Chromium")
                 recovery = words("Choose HTML or EPUB to export now, or install a supported browser and try PDF again.",
@@ -419,17 +443,14 @@ private final class Workspace: ObservableObject {
     private var outlineSyncTask: Task<Void, Never>?
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
-    @Published var exportFormats: Set<BookFormat> = [.html]
-    @Published var exportScope: DesktopExportScope = .book
+    @Published var exportOptions = ExportOptions()
     @Published private(set) var exportManuscript: String?
     @Published private(set) var exportPlan: ExportPlan?
     @Published private(set) var exportChanges: [String]?
     @Published private(set) var exportCandidates: [String] = []
-    @Published var exportChoices = ExportChoices()
     @Published var rememberExportByline = false
     @Published private(set) var isSampleBook = false
     private var organizeAfterExport = false
-    var exportDiagnostics: ExportPreflight? { exportPlan?.preflight }
     @Published private(set) var exportCheckError: String?
     @Published private(set) var exportCheckRevision = 0
     @Published private(set) var checkedExport: ExportCheckSelection?
@@ -670,7 +691,7 @@ private final class Workspace: ObservableObject {
         if case .markdown = folder.document { return folder.selected?.relativePath }
         return nil
     }
-    var selectedExportFile: String? { exportScope == .manuscript ? exportManuscript : nil }
+    var selectedExportFile: String? { exportOptions.scope == .manuscript ? exportManuscript : nil }
     var pagesCurrentFile: String? { selectedMarkdownFile }
     var canSelectChapters: Bool {
         guard let snapshot = folder?.snapshot, snapshot.bookCandidate == .none else { return false }
@@ -692,22 +713,31 @@ private final class Workspace: ObservableObject {
     }
 
     var exportCheckSelection: ExportCheckSelection? {
-        guard let manuscript, !exportFormats.isEmpty, exportScope != .manuscript || exportManuscript != nil else { return nil }
-        var choices = exportChoices
-        if exportScope != .selection { choices.chapters = [] }
-        return ExportCheckSelection(project: manuscript, file: selectedExportFile, scope: exportScope,
-                                    choices: choices, formats: exportFormats, revision: exportCheckRevision)
+        guard let manuscript, exportOptions.issue != .format,
+              exportOptions.scope != .manuscript || exportManuscript != nil else { return nil }
+        var choices = exportOptions.choices
+        if exportOptions.scope != .selection { choices.chapters = [] }
+        return ExportCheckSelection(project: manuscript, file: selectedExportFile, scope: exportOptions.scope,
+                                    choices: choices, formats: exportOptions.formats, revision: exportCheckRevision)
+    }
+
+    /// Keep the options editable while a new selection is being checked.
+    var exportInventoryState: ExportPlan.InventoryState {
+        guard let checkedExport, checkedExport == exportCheckSelection else { return .updating }
+        return exportCheckError == nil ? .current : .failed
+    }
+
+    var checkedPlan: ExportPlan? {
+        guard exportOptions.issue == nil, exportInventoryState == .current else { return nil }
+        return exportPlan
     }
 
     var mayContinueExport: Bool {
-        guard let check = exportCheckSelection, checkedExport == check, let exportPlan, exportCheckError == nil,
-              exportPlan.draftBlocker == nil, !exportPlan.pdfNeedsBrowser else { return false }
-        if check.scope == .selection, check.choices.chapters.isEmpty { return false }
-        if check.choices.byline == .custom, check.choices.author == "" { return false }
-        return true
+        guard let checkedPlan else { return false }
+        return checkedPlan.draftBlocker == nil && !checkedPlan.pdfNeedsBrowser
     }
 
-    var exportRequiresReview: Bool { exportDiagnostics?.issues.contains(where: { $0.severity == "error" }) == true }
+    var exportRequiresReview: Bool { checkedPlan?.preflight.issues.contains(where: { $0.severity == "error" }) == true }
     var canUseReader: Bool {
         preview != nil && !showsFileDocument && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil
@@ -2543,24 +2573,24 @@ private final class Workspace: ObservableObject {
         guard canExport, let manuscript else { return }
         let recipe = DesktopExportRecipe.load(for: manuscript)
         let savedFormats = recipe?.formats.compactMap(BookFormat.init(rawValue:)) ?? []
-        exportFormats = wholeSample || savedFormats.isEmpty ? [format] : Set(savedFormats)
+        exportOptions = ExportOptions(formats: wholeSample || savedFormats.isEmpty ? [format] : Set(savedFormats))
         exportManuscript = selectedMarkdownFile
         let initialFile = exportManuscript
-        exportChoices = ExportChoices()
+        exportPlan = nil
         exportCandidates = []
         exportChanges = nil
         rememberExportByline = recipe?.byline != nil
         if let byline = recipe?.byline {
-            exportChoices.byline = byline.isEmpty ? .anonymous : .custom
-            exportChoices.name = byline
+            exportOptions.choices.byline = byline.isEmpty ? .anonymous : .custom
+            exportOptions.choices.name = byline
         }
         if hasBookView, wholeSample || initialFile == nil || recipe?.scope == .book || (recipe == nil && isSampleBook) {
-            exportScope = .book
+            exportOptions.scope = .book
         } else if canSelectChapters, initialFile == nil || recipe?.scope == .selection {
-            exportScope = .selection
-            exportChoices.chapters = recipe?.chapters ?? []
+            exportOptions.scope = .selection
+            exportOptions.choices.chapters = recipe?.chapters ?? []
         } else {
-            exportScope = .manuscript
+            exportOptions.scope = .manuscript
         }
         batchParent = recipe?.directory ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         pendingCollection = nil
@@ -2573,7 +2603,7 @@ private final class Workspace: ObservableObject {
                 guard self.choosingFormat, self.manuscript == manuscript else { return }
                 if let path, self.folder?.snapshot?.item(at: path)?.kind == .markdown {
                     self.exportManuscript = path
-                    if !wholeSample, recipe?.scope == .manuscript { self.exportScope = .manuscript }
+                    if !wholeSample, recipe?.scope == .manuscript { self.exportOptions.scope = .manuscript }
                 }
             }
         }
@@ -2614,7 +2644,6 @@ private final class Workspace: ObservableObject {
 
     func recheckExport() {
         checkedExport = nil
-        exportPlan = nil
         exportCheckError = nil
         exportCheckRevision += 1
     }
@@ -2639,8 +2668,8 @@ private final class Workspace: ObservableObject {
     }
 
     var collection: ExportCollection? {
-        guard exportFormats.count > 1, let batchParent else { return nil }
-        return ExportCollection(parent: batchParent, name: exportName, formats: exportFormats)
+        guard exportOptions.formats.count > 1, let batchParent else { return nil }
+        return ExportCollection(parent: batchParent, name: exportName, formats: exportOptions.formats)
     }
 
     func changeCollectionLocation() {
@@ -2699,7 +2728,7 @@ private final class Workspace: ObservableObject {
             }
             return
         }
-        guard exportFormats.count == 1, let selectedFormat = exportFormats.first else { return }
+        guard exportOptions.formats.count == 1, let selectedFormat = exportOptions.formats.first else { return }
         let destination = selectedFormat == .site ? chooseWebsiteDestination() : chooseFileDestination(for: selectedFormat)
         guard let destination else { resumeExportOptions(); return }
         let previous = selectedFormat == .site ? nil : ReaderSourceMonitor.Revision.read(at: destination)
@@ -2721,9 +2750,9 @@ private final class Workspace: ObservableObject {
     }
 
     private func exportRecipe(directory: URL) -> DesktopExportRecipe {
-        DesktopExportRecipe(scope: exportScope, formats: BookFormat.allCases.filter(exportFormats.contains).map(\.rawValue),
-                            directory: directory, byline: rememberExportByline ? exportChoices.author : nil,
-                            chapters: exportScope == .selection ? exportChoices.chapters : nil,
+        DesktopExportRecipe(scope: exportOptions.scope, formats: BookFormat.allCases.filter(exportOptions.formats.contains).map(\.rawValue),
+                            directory: directory, byline: rememberExportByline ? exportOptions.choices.author : nil,
+                            chapters: exportOptions.scope == .selection ? exportOptions.choices.chapters : nil,
                             lastExport: exportPlan.map(ExportPlan.Record.init), file: selectedExportFile)
     }
 
@@ -3594,11 +3623,13 @@ private final class Workspace: ObservableObject {
                 }
                 folder.isOpeningBook = false
                 isLoadingBookContents = false
-                folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
-                                     "无法加载图书目录。仍可打开原始文件。")
-                if keepingFileOpen { return }
-                revealProjectSidebar()
-                restoreProjectFile(folder)
+                if !keepingFileOpen {
+                    revealProjectSidebar()
+                    restoreProjectFile(folder)
+                }
+                folder.issue = missingChapterRecovery(error) ??
+                    words("The book outline couldn’t be loaded. You can still open the original files.",
+                          "无法加载图书目录。仍可打开原始文件。")
             }
         }
     }
@@ -5191,7 +5222,6 @@ private struct WorkspaceView: View {
     /// Zero until the reader drags the edge: then the window decides.
     @AppStorage("projectKnowledgeWidth") private var knowledgeHomeWidth = 0.0
     @State private var showsSourceDiff = false
-    @State private var choosingChapters = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -5264,7 +5294,7 @@ private struct WorkspaceView: View {
         }
         .onAppear { workspace.watchSource() }
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
-            exportOptions
+            exportSheet
         }
         .sheet(item: $workspace.bookReferenceRequest) { request in
             BookReferencePicker(request: request)
@@ -5726,55 +5756,14 @@ private struct WorkspaceView: View {
         }
     }
 
-    private var exportOptions: some View {
+    private var exportSheet: some View {
         let collection = workspace.collection
         let selection = workspace.exportCheckSelection
-        let maySave = workspace.mayContinueExport && (workspace.exportFormats.count == 1 || collection != nil)
+        let maySave = workspace.mayContinueExport && (workspace.exportOptions.formats.count == 1 || collection != nil)
         return VStack(alignment: .leading, spacing: 14) {
-            Text(words("Export", "导出")).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Picker(words("Include", "导出范围"), selection: $workspace.exportScope) {
-                if workspace.hasBookView { Text(DesktopExportScope.book.title).tag(DesktopExportScope.book) }
-                if workspace.canSelectChapters { Text(DesktopExportScope.selection.title).tag(DesktopExportScope.selection) }
-                if workspace.exportManuscript != nil { Text(DesktopExportScope.manuscript.title).tag(DesktopExportScope.manuscript) }
-            }.pickerStyle(.segmented)
-            .onChange(of: workspace.exportScope) { _ in
-                if workspace.exportChoices.attachments == .include { workspace.exportChoices.attachments = .references }
-            }
-            .onChange(of: workspace.exportFormats) { _ in
-                if workspace.exportChoices.attachments == .include { workspace.exportChoices.attachments = .references }
-            }
-            .onChange(of: workspace.exportChoices.chapters) { _ in
-                if workspace.exportChoices.attachments == .include { workspace.exportChoices.attachments = .references }
-            }
-            if let file = workspace.selectedExportFile {
-                Text(words("Current manuscript only · \(file)", "仅导出当前文稿 · \(file)"))
-                    .font(.callout).lineLimit(1).truncationMode(.middle).help(file)
-            } else if workspace.exportScope == .selection {
-                HStack {
-                    Button(words("Choose Files…", "选择文件…")) { choosingChapters = true }
-                        .disabled(workspace.exportCandidates.isEmpty)
-                        .sheet(isPresented: $choosingChapters) {
-                            ExportChapterPicker(candidates: workspace.exportCandidates, selection: $workspace.exportChoices.chapters)
-                        }
-                    if workspace.exportChoices.chapters.isEmpty {
-                        Text(words("Choose at least one file to start.", "请至少选择一篇文稿。"))
-                    } else {
-                        Button(words("Start Over", "重新选稿")) { workspace.exportChoices.chapters = [] }
-                    }
-                }
-            }
-            HStack(spacing: 18) {
-                ForEach(BookFormat.allCases) { format in
-                    Toggle(format.displayName, isOn: Binding(
-                        get: { workspace.exportFormats.contains(format) },
-                        set: { selected in
-                            if selected { workspace.exportFormats.insert(format) }
-                            else { workspace.exportFormats.remove(format) }
-                        }))
-                        .toggleStyle(.checkbox)
-                        .help(format.explanation)
-                }
-            }
+            ExportOptionsHeader(options: $workspace.exportOptions, title: workspace.checkedPlan?.title ?? "",
+                                hasBook: workspace.hasBookView, canSelectChapters: workspace.canSelectChapters,
+                                manuscript: workspace.exportManuscript, candidates: workspace.exportCandidates)
             Divider()
             ScrollView {
                 exportDetails(collection).padding(.horizontal, 2).padding(.vertical, 4)
@@ -5788,7 +5777,7 @@ private struct WorkspaceView: View {
                 Spacer()
                 Button(words("Cancel", "取消")) { workspace.choosingFormat = false }
                     .keyboardShortcut(.cancelAction)
-                if let reason = workspace.exportPlan?.draftBlocker, workspace.checkedExport == selection {
+                if let reason = workspace.checkedPlan?.draftBlocker {
                     Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
                 } else if workspace.exportRequiresReview {
                     Button(words("Export Draft…", "仍然导出草稿…")) { workspace.chooseSaveLocation(collection: collection) }
@@ -5810,30 +5799,22 @@ private struct WorkspaceView: View {
 
     private func exportDetails(_ collection: ExportCollection?) -> some View {
         let organize: (() -> Void)?
-        if workspace.exportScope == .book, workspace.folder != nil { organize = workspace.organizeExportChapters }
+        if workspace.exportOptions.scope == .book, workspace.folder != nil { organize = workspace.organizeExportChapters }
         else { organize = nil }
         return VStack(alignment: .leading, spacing: 14) {
-            if workspace.exportFormats.isEmpty {
-                Text(words("Choose at least one format.", "请至少选择一种格式。"))
-            } else {
-                if let plan = workspace.exportPlan,
-                   workspace.exportScope != .selection || !workspace.exportChoices.chapters.isEmpty {
-                    if workspace.exportCheckError != nil {
-                        Label(words("Previous inventory. Check again before exporting.", "下方为上次的清单，请重新检查后再导出。"), systemImage: "clock.arrow.circlepath")
-                            .font(.callout).fontWeight(.medium)
-                    }
-                    ExportReview(plan: plan, changes: workspace.exportChanges, choices: $workspace.exportChoices,
-                                 rememberByline: $workspace.rememberExportByline,
+            if workspace.exportOptions.issue != .format {
+                if let plan = workspace.exportPlan, workspace.exportOptions.issue != .chapters {
+                    ExportReview(plan: plan, inventoryState: workspace.exportInventoryState, changes: workspace.exportChanges,
+                                 options: $workspace.exportOptions, rememberByline: $workspace.rememberExportByline,
                                  organize: organize)
                 }
-                if workspace.exportScope != .selection || !workspace.exportChoices.chapters.isEmpty ||
-                    workspace.exportCheckError != nil || workspace.exportPlan == nil {
-                    ExportPreflightView(report: workspace.exportDiagnostics, details: workspace.exportCheckError,
-                                        pending: workspace.checkedExport != workspace.exportCheckSelection,
+                if workspace.exportOptions.issue == nil || workspace.exportCheckError != nil || workspace.exportPlan == nil {
+                    ExportPreflightView(report: workspace.checkedPlan?.preflight, details: workspace.exportCheckError,
+                                        pending: workspace.exportInventoryState == .updating,
                                         retry: workspace.recheckExport, openIssue: workspace.chooseExportIssue,
                                         canOpen: { workspace.folder?.snapshot?.item(at: $0.file) != nil })
                 }
-                if workspace.exportFormats.count > 1 {
+                if workspace.exportOptions.formats.count > 1 {
                     Divider()
                     HStack {
                         Text(words("Export destinations", "最终保存位置")).font(.headline)
@@ -5841,8 +5822,6 @@ private struct WorkspaceView: View {
                         Button(words("Change Location…", "更改位置…"), action: workspace.changeCollectionLocation)
                     }
                     if let collection { exportPaths(collection) }
-                } else if let format = workspace.exportFormats.first {
-                    Text(format.explanation).font(.callout).foregroundStyle(.secondary)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -6820,10 +6799,16 @@ extension Workspace {
             try await Task.sleep(for: .milliseconds(10))
         }
         workspace.chooseExportFormat(.html)
-        precondition(workspace.isSampleBook && workspace.exportScope == .book && workspace.selectedExportFile == nil)
+        precondition(workspace.isSampleBook && workspace.exportOptions.scope == .book && workspace.selectedExportFile == nil)
         await workspace.checkExport(workspace.exportCheckSelection)
         precondition(workspace.exportPlan?.chapters.count == 4 && workspace.mayContinueExport, workspace.exportCheckError ?? "sample plan")
-        workspace.exportScope = .manuscript
+        precondition(workspace.exportInventoryState == .current)
+        workspace.exportOptions.formats = [.pdf]
+        precondition(workspace.exportInventoryState == .updating && workspace.checkedPlan == nil)
+        workspace.recheckExport()
+        precondition(workspace.exportPlan != nil && !workspace.mayContinueExport)
+        workspace.exportOptions.formats = [.html]
+        workspace.exportOptions.scope = .manuscript
         precondition(!workspace.mayContinueExport)
         await workspace.checkExport(workspace.exportCheckSelection)
         precondition(workspace.exportPlan?.chapters.map(\.file) == ["preface.md"] && workspace.mayContinueExport)
@@ -6833,8 +6818,8 @@ extension Workspace {
         defer { UserDefaults.standard.set(saved, forKey: key) }
         DesktopExportRecipe(scope: .manuscript, formats: ["epub"], directory: root, byline: "").save(for: root)
         workspace.chooseExportFormat(.html, wholeSample: true)
-        precondition(workspace.exportFormats == [.html] && workspace.exportScope == .book)
-        precondition(workspace.exportChoices.byline == .anonymous && workspace.rememberExportByline)
+        precondition(workspace.exportOptions.formats == [.html] && workspace.exportOptions.scope == .book)
+        precondition(workspace.exportOptions.choices.byline == .anonymous && workspace.rememberExportByline)
         workspace.choosingFormat = false
     }
 }

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -72,8 +73,8 @@ type BookConfig struct {
 	// SummaryFile records the table of contents used to load chapters. It
 	// stays empty when the chapters came from YAML or directory scanning.
 	SummaryFile string `yaml:"-" json:"-"`
-	// MissingChapters lists SUMMARY.md entries whose files are gone, left
-	// out of Chapters when the book was opened WithMissingChapters.
+	// MissingChapters lists unavailable outline entries found while reading
+	// or reviewing a book. A normal build requires every chapter.
 	MissingChapters []ChapterDef `yaml:"-" json:"-"`
 	// OutlineFile is the source of the active chapter list, empty for directory discovery.
 	OutlineFile string `yaml:"-" json:"-"`
@@ -444,6 +445,12 @@ func DefaultConfig() *BookConfig {
 // If chapters are empty, it attempts to load them from SUMMARY.md in the same directory.
 // It also auto-detects GLOSSARY.md and LANGS.md.
 func Load(path string) (*BookConfig, error) {
+	return LoadProject(context.Background(), path, "")
+}
+
+// LoadProject reads a YAML project. An explicit summary replaces its default
+// outline before validation, so obsolete entries cannot block that edition.
+func LoadProject(ctx context.Context, path, summaryPath string) (*BookConfig, error) {
 	// Limit config size to guard against malformed or malicious YAML inputs.
 	// Use os.Open + Fstat + LimitReader to avoid TOCTOU between stat and read.
 	const maxConfigSize = 10 * 1024 * 1024 // 10MB
@@ -491,23 +498,20 @@ func Load(path string) (*BookConfig, error) {
 	cfg.baseDir = filepath.Dir(absPath)
 	cfg.OutlineFile = absPath
 
-	// If chapters are missing in YAML, try SUMMARY.md.
-	if len(cfg.Chapters) == 0 {
-		summaryPath := filepath.Join(cfg.baseDir, "SUMMARY.md")
-		if IsAutomaticMarkdown(summaryPath) {
-			chapters, err := ParseSummary(summaryPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
-			}
-			cfg.Chapters = chapters
-			cfg.SummaryFile = summaryPath
-			cfg.OutlineFile = summaryPath
+	if summaryPath == "" && len(cfg.Chapters) == 0 {
+		if name := filepath.Join(cfg.baseDir, "SUMMARY.md"); IsAutomaticMarkdown(name) {
+			summaryPath = name
+		}
+	}
+	if summaryPath != "" {
+		if err := cfg.setSummary(summaryPath); err != nil {
+			return nil, err
 		}
 	}
 
 	cfg.detectAuxFiles()
 
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validateOutline(ctx); err != nil {
 		return nil, fmt.Errorf("config validation failed: %w", err)
 	}
 
@@ -577,11 +581,11 @@ func (c *BookConfig) detectAuxFiles() {
 // cycles to clean up. The result is an [errors.Join] value, so callers that
 // want to render one line per problem can unwrap it with ValidationErrors.
 func (c *BookConfig) Validate() error {
-	var errs []error
+	return c.validate(nil)
+}
 
-	if c.Book.Title == "" {
-		errs = append(errs, errors.New("book title cannot be empty (set book.title in book.yaml)"))
-	}
+func (c *BookConfig) validate(missing map[string]bool) error {
+	var errs []error
 
 	if len(c.Chapters) == 0 {
 		// A multi-language project's root book.yaml carries shared metadata;
@@ -589,11 +593,23 @@ func (c *BookConfig) Validate() error {
 		// made the obvious thing to write — a root book.yaml with the title and
 		// author — fail the build with an error about chapters that named a
 		// file the user had not been asked to create.
-		if c.LangsFile == "" {
+		if len(c.MissingChapters) != 0 {
+			errs = append(errs, fmt.Errorf("no chapters available: %s references a missing file: %s", c.OutlineSourceName(), c.MissingChapters[0].File))
+		} else if c.LangsFile == "" {
 			errs = append(errs, errors.New("at least one chapter is required (add chapters in book.yaml or create SUMMARY.md)"))
 		}
 	} else {
-		errs = append(errs, c.validateChapters(c.Chapters, "")...)
+		errs = append(errs, c.validateChapters(c.Chapters, "", 0, missing)...)
+	}
+
+	return errors.Join(append(errs, c.settingErrors()...)...)
+}
+
+// Overlays can update settings, but cannot change the chapter list.
+func (c *BookConfig) settingErrors() []error {
+	var errs []error
+	if c.Book.Title == "" {
+		errs = append(errs, errors.New("book title cannot be empty (set book.title in book.yaml)"))
 	}
 
 	if c.Style.PageSize != "" && !IsValidPageSize(c.Style.PageSize) {
@@ -719,7 +735,7 @@ func (c *BookConfig) Validate() error {
 		}
 	}
 
-	return errors.Join(errs...)
+	return errs
 }
 
 // ValidationErrors flattens an error returned by [BookConfig.Validate] (or a
@@ -753,11 +769,7 @@ const maxChapterNestingDepth = 20
 // validateChapters recursively validates chapter definitions and their nested
 // sections, returning every problem it finds. Four missing chapter files used
 // to mean four runs of `mdpress validate`, one per file.
-func (c *BookConfig) validateChapters(chapters []ChapterDef, prefix string) []error {
-	return c.validateChaptersDepth(chapters, prefix, 0)
-}
-
-func (c *BookConfig) validateChaptersDepth(chapters []ChapterDef, prefix string, depth int) []error {
+func (c *BookConfig) validateChapters(chapters []ChapterDef, prefix string, depth int, missing map[string]bool) []error {
 	if depth > maxChapterNestingDepth {
 		return []error{fmt.Errorf("chapter nesting exceeds maximum depth of %d", maxChapterNestingDepth)}
 	}
@@ -800,12 +812,15 @@ func (c *BookConfig) validateChaptersDepth(chapters []ChapterDef, prefix string,
 		}
 		// Check whether the referenced chapter file exists.
 		if _, err := os.Stat(resolvedPath); errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("chapter %s references a missing file: %s (paths are relative to book.yaml)", label, ch.File))
-			continue
+			if missing == nil {
+				errs = append(errs, fmt.Errorf("chapter %s references a missing file: %s (paths are relative to book.yaml)", label, ch.File))
+				continue
+			}
+			missing[ch.File] = true
 		}
 		// Recursively validate nested sections.
 		if len(ch.Sections) > 0 {
-			errs = append(errs, c.validateChaptersDepth(ch.Sections, label+".", depth+1)...)
+			errs = append(errs, c.validateChapters(ch.Sections, label+".", depth+1, missing)...)
 		}
 	}
 	return errs

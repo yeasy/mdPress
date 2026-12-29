@@ -65,6 +65,8 @@ struct PublishReport: Decodable {
             case "link-target": words("The Markdown link points outside this export.", "链接指向本次导出未包含的 Markdown 文稿。")
             case "link-anchor": words("The linked heading was not found.", "链接指向的小节未找到。")
             case "unpackaged-site-attachment": words("This linked script is missing from the website download files.", "网站的下载文件中缺少这个脚本。")
+            case "site-source-conflict":
+                words("Site navigation links to an excluded source", "网站导航指向未随书发布的来源文件") + (target.map { " · " + $0 } ?? "")
             case "site-root-image": words("This image needs the website root. Use a relative path to include it in the export.", "此图片依赖网站根路径。要随选章一起导出，请改用相对路径。")
             case "missing-image": words("A referenced image is missing.", "找不到引用的图片。")
             case "missing-chapter":

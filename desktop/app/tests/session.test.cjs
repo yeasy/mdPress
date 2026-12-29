@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Drafts } = require('../drafts.cjs');
-const { explain } = require('../errors.cjs');
+const { explain, explainIssue } = require('../errors.cjs');
 const { Library } = require('../library.cjs');
 const { bookmark, readHistory, rememberProject } = require('../recents.cjs');
 const { countWords } = require('../words.js');
@@ -86,6 +86,28 @@ test('errors are explained in the language of the window', async t => {
   const internal = /changed on disk|engine|executable|library|current selection|document path|project images|image format|for extraction|export format|New files|Markdown image|Import documents|search phrase|question and|destination already|Select documents|Choose a Markdown or text/;
   for (const [, message] of source.matchAll(/new Error\('([^']+\.)'\)/g)) {
     if (!internal.test(message)) assert.notEqual(explain(new Error(message), 'zh'), message, message);
+  }
+});
+
+test('export errors explain how to recover and keep the source location separate', () => {
+  const empty = new Error("Error: no .md files found in directory: /notes (to start a new book, run 'mdpress quickstart my-book')");
+  assert.match(explain(empty, 'zh'), /请添加 \.md 文件/);
+  assert.match(explain(empty, 'en'), /Add a \.md file/);
+  for (const language of ['en', 'zh']) {
+    assert.doesNotMatch(explain(empty, language), /quickstart|\/notes/);
+    const script = { kind: 'unpackaged-site-attachment', file: 'intro.md', target: 'labs/code.py',
+      message: 'intro.md: local attachment "code.py": site does not package this file type' };
+    const text = explainIssue(script, language);
+    assert.match(text, /labs\/code\.py/);
+    assert.doesNotMatch(text, /intro\.md/);
+    assert.match(text, language === 'zh' ? /复制到 static\// : /copy it into static\//);
+    const missing = { file: 'intro.md', kind: 'attachment',
+      message: 'intro.md: local attachment "notes.txt": file does not exist: add "notes.txt" to the book or static/ directory' };
+    assert.equal(explainIssue(missing, language), language === 'zh' ? '找不到附件 notes.txt。' : 'Attachment not found: notes.txt');
+    const anchor = { file: 'intro.md', kind: 'link-anchor', target: 'intro.md',
+      message: 'Link anchor not found in intro.md: #spring (referenced from intro.md)' };
+    assert.equal(explainIssue(anchor, language), language === 'zh' ? '找不到链接指向的小节 #spring。' : 'Section not found: #spring');
+    assert.equal(explainIssue({ file: 'intro.md', message: 'intro.md: Other detail' }, language), 'Other detail');
   }
 });
 

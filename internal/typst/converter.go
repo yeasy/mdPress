@@ -18,6 +18,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
@@ -598,8 +599,14 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 		if n.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(u), "mailto:") {
 			u = "mailto:" + u
 		}
-		r.w.raw("#link(" + typstString(u) + ")[")
-		r.w.text(r.source(string(n.Label(r.src))))
+		label := r.source(string(n.Label(r.src)))
+		target := r.linkTarget(u)
+		if target == "" {
+			r.w.text(label)
+			return
+		}
+		r.w.raw("#link(" + target + ")[")
+		r.w.text(label)
 		r.w.raw("]")
 		r.w.afterCall = true
 	case *extast.TaskCheckBox:
@@ -658,6 +665,9 @@ func (r *typstRenderer) renderLink(n *ast.Link) {
 // names nothing inside the PDF either, and keeps its text silently.
 func (r *typstRenderer) linkTarget(dest string) string {
 	if hasURLScheme(dest) {
+		if u, err := url.Parse(dest); err != nil || attachment.LocalPDFTarget(u) {
+			return ""
+		}
 		return typstString(dest)
 	}
 	t := r.book.resolveLink(r.ch, dest)

@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md)
 
-> 版本: v0.44.1
+> 版本: v0.44.2
 > 更新日期: 2026-12-29
 
 ## 1. 系统架构总览
@@ -180,6 +180,12 @@ func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
 ### 3.1b internal/assets — 本地文件解析
 
 `Resolve(root, chapterDir, src)` 是章节引用本地文件的唯一规则：`src` 相对于章节所在目录，拒绝根路径，结果无论按字面还是跟随符号链接都必须位于 `root` 之内；否则返回 `ErrRooted`、`ErrOutsideRoot` 或 `ErrNotFound`。章节流水线（`pkg/utils` 图片处理）、站点资源发布、EPUB 打包与 Typst 图片改写都使用它。章节流水线对每张无法解析的图片只警告一次并注明章节；各格式再次解析同一引用时不再重复警告。
+
+### 3.1c internal/attachment — 附件与出处
+
+`internal/config` 先确定本次使用的目录。清单预检可逐项报告失效条目，实际构建仍要求章节齐全。叠加配置只校验可改动的设置，保留目录诊断。
+
+`internal/build` 根据成品格式确定附件选项。命令行清单和站点生成器都用 `attachment.Selection` 解析链接，按磁盘上的实际文件名汇总到 `attachment.Inventory`。同一原件既有引用又有下载链接时，只需附一份。若某网页既被排除又是导航目标，生成前报告冲突。两种 PDF 引擎共用本机链接判定，保留书内跳转和外部网址。
 
 ### 3.2 internal/config — 配置管理
 

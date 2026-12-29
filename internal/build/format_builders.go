@@ -154,6 +154,10 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	// A link to a Markdown file outside the build has nowhere to go in a PDF;
 	// left alone it pointed at the local print server. Keep its text.
 	fullHTML = linkrewrite.UnlinkUnresolved(fullHTML)
+	// A PDF carries no local downloads. Preserve their labels after the
+	// final render hook, before Chromium can resolve them against its
+	// temporary print server. Other formats retain their own attachments.
+	fullHTML = attachment.PDFReferences(fullHTML)
 	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)

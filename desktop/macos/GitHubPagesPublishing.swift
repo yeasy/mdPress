@@ -4,7 +4,7 @@ import Foundation
 enum GitHubPagesPublishing {
     static let fileName = "mdpress-pages.yml"
     static let workflowPath = ".github/workflows/" + fileName
-    static let buildVersion = "v0.44.1"
+    static let buildVersion = "v0.44.2"
 
     struct Remote: Sendable, Hashable, Identifiable {
         let name: String

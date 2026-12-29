@@ -194,7 +194,7 @@ func readShareMkDocs(data []byte) (BookMeta, []ChapterDef, error) {
 	}
 	var cfg BookConfig
 	var previousGroup string
-	if err := readMkDocsNav(&cfg, &spec.Nav, "", &previousGroup, nil, true); err != nil {
+	if err := readMkDocsNav(&cfg, &spec.Nav, "", &previousGroup, nil, mkDocsOutlineOnly); err != nil {
 		return BookMeta{}, nil, err
 	}
 	for i := range cfg.Chapters {

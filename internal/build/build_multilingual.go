@@ -73,7 +73,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 	}
 	var editions []Edition
 	for _, variant := range variants {
-		shared.Run.Delivery.apply(variant.config)
+		shared.Run.Delivery.apply(variant.config, formats)
 		if err := shared.Run.checkSharedSite(variant.summary.Outputs, variant.config, logger); err != nil {
 			return fmt.Errorf("language %s: %w", variant.summary.Dir, err)
 		}

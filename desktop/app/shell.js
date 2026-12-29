@@ -407,7 +407,11 @@
     const details = text('details', '');
     details.open = expanded;
     const list = text('ul', '');
-    list.append(...rows.map(row => text('li', row)));
+    for (const row of rows) {
+      const item = text('li', '');
+      item.append(row);
+      list.append(item);
+    }
     details.append(text('summary', label + ' (' + rows.length + ')'), list);
     $(parent).append(details);
   }
@@ -417,9 +421,10 @@
     if (doc && (dirty() || (!book && !doc.path)) && !await save()) return;
     if (!book && doc && !/\.(md|markdown)$/i.test(doc.path) && !await save(true)) return;
     const plan = await api.plan(format, book, $('#attachments').value);
-    const { chapters, attachments, unlisted, issues } = plan;
+    const { chapters, attachments, unlisted, issues, blocked } = plan;
     const scope = book ? tr('Whole book', '整本书') : tr('Current document', '当前文档');
-    $('#reviewScope').textContent = [format.toUpperCase(), scope, plan.title].join(' · ');
+    const label = format === 'site' ? tr('Website', '网站') : format.toUpperCase();
+    $('#reviewScope').textContent = [label, scope, plan.title].join(' · ');
     const source = { git: 'Git', readme: 'README', config: tr('Book settings', '书稿配置'), example: tr('Sample', '示例') };
     $('#byline').textContent = plan.author ? [tr('Author', '作者'), plan.author, source[plan.authorSource]].filter(Boolean).join(' · ') :
       tr('No byline', '未署名');
@@ -428,25 +433,22 @@
     reviewList('#reviewList', tr('Included chapters', '将导出的章节'),
       chapters.map(c => c.title ? c.title + ' · ' + c.file : c.file), chapters.length <= 5 || !attachments.length);
     reviewList('#reviewList', tr('Not included', '未列入的文稿'), unlisted);
-    for (const include of [true, false]) {
-      reviewList('#reviewList', include ? tr('Attached files', '随书附件') : tr('References only', '仅列出处'),
-        attachments.filter(a => a.included === include).map(a => a.file), true);
-    }
     const errors = issues.filter(i => i.severity === 'error');
     const missingChapter = !chapters.length || errors.some(i => i.kind === 'missing-chapter');
     const attachmentError = errors.some(i => i.kind === 'attachment' || i.kind === 'unpackaged-site-attachment');
-    // Drafts can skip strict validation, but the build still needs the
-    // listed chapters and any files the writer chose to package.
-    const blocked = missingChapter || attachmentError;
+    const pageConflict = errors.some(i => i.kind === 'site-source-conflict');
     const draft = !blocked && errors.length > 0;
+    const selected = attachmentError ? tr('Selected files', '已选附件') : tr('Attached files', '随书附件');
+    reviewList('#reviewList', selected, attachments.filter(a => a.included).map(a => a.file), true);
+    reviewList('#reviewList', tr('References only', '仅列出处'), attachments.filter(a => !a.included).map(a => a.file), true);
     $('#attachmentChoice').hidden = format === 'pdf' || (!attachments.length && !attachmentError);
-    const included = attachments.filter(a => a.included).length;
-    $('#attachmentChoice span').textContent = tr('Attached files · ', '随书附件 · ') + included;
     $('#reviewIssues').replaceChildren();
     if (blocked || draft) {
       const advice = [];
       if (missingChapter) advice.push(tr('Check the table of contents and restore the missing chapters before trying again.',
         '请检查目录，补齐缺失的章节后重试。'));
+      if (pageConflict) advice.push(tr('Remove the navigation link or point it to a separately published page.',
+        '请移除这条导航链接，或改为链接到单独发布的网页。'));
       if (attachmentError) advice.push($('#attachments').value === 'include' && format !== 'pdf' ?
         tr('Fix the attachments and try again, or choose “References only”.', '请修复附件后重试，或改选“仅列出处，不附文件”。') :
         tr('Fix the attachments and try again.', '请修复附件后重试。'));
@@ -455,7 +457,12 @@
       notice.setAttribute('role', 'alert');
       $('#reviewIssues').append(notice);
     }
-    const issueText = issue => [issue.file, issue.line, issue.message].filter(Boolean).join(' · ');
+    const issueText = issue => {
+      const detail = document.createDocumentFragment();
+      detail.append(issue.message);
+      if (issue.file) detail.append(text('small', [issue.file, issue.line].filter(Boolean).join(':')));
+      return detail;
+    };
     reviewList('#reviewIssues', tr('Errors', '错误'), errors.map(issueText), true);
     reviewList('#reviewIssues', tr('Warnings', '提醒'), issues.filter(i => i.severity !== 'error').map(issueText));
     $('#confirmExport').disabled = blocked;
