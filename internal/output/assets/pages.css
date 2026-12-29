@@ -259,3 +259,29 @@
   html[data-line-numbers] .content { padding-left: 38px; }
   .line-numbers span { translate: calc(-100% - 8px) -50%; }
 }
+
+/* ===== Focus reading (site.js) =====
+   The text has the window to itself. The header keeps its room above the
+   scrolling page, so no line moves when it goes, and slides back in over the
+   text (focus-tools). While the reader's panel is open it stays (focus-panel). */
+html:not(.focus-reading) #mdpress-focus-leave { display: none; }
+#mdpress-focus-leave { order: 2; }
+@media screen {
+  html.focus-reading .main { position: relative; margin-left: 0 !important; }
+  html.focus-reading .page-header { transition: transform var(--quick) ease-out; }
+  html.focus-reading:not(.focus-tools) .page-header { transform: translateY(-101%); pointer-events: none; }
+  html.focus-reading .main-body:not(:has(> #reader-panel:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+  html.focus-reading .main-body > .page-toc { display: none; }
+  /* Two pages take the room of the header as well. */
+  html.focus-reading.two-pages:not(.focus-panel) .page-header { position: absolute; inset: 0 0 auto; }
+}
+@media screen and (min-width: 769px) {
+  html.focus-reading .sidebar { transform: translateX(-100%); visibility: hidden; }
+  html.focus-reading .sidebar-toggle { display: none; }
+  html.focus-reading body.sidebar-collapsed .page-header { padding-left: 50px; }
+}
+@media screen and (max-width: 768px) {
+  html.focus-reading .main { -webkit-tap-highlight-color: transparent; }
+  html.focus-reading:not(.focus-tools) .sidebar-toggle { opacity: 0; pointer-events: none; }
+}
+@media (prefers-reduced-motion: reduce) { html.focus-reading .page-header { transition: none; } }

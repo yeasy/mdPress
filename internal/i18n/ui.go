@@ -20,33 +20,37 @@ type UI struct {
 	MermaidFailed    string // shown above a diagram whose library could not be loaded
 
 	// Site: page chrome.
-	Previous      string
-	Next          string
-	EditPage      string
-	PageOf        string // "%d" is the page, then the page count
-	BuiltWith     string // "%s" is the generator
-	HideSidebar   string
-	LightMode     string
-	WarmMode      string
-	DarkMode      string
-	SystemDefault string
-	Copy          string // code copy button
-	Copied        string
-	TwoPages      string // shows two facing pages
-	TwoPagesHint  string // says once that two pages have room
-	LineNumbers   string // numbers the lines of the text in the margin
-	TextSize      string // names the choice of text size
-	TextSmaller   string
-	TextLarger    string
-	TextNormal    string // goes back to the book's own size
-	Spacing       string // names the choice of space between lines
-	SpacingTight  string
-	SpacingNormal string
-	SpacingLoose  string
-	Print         string // prints the page
-	PrintFailed   string
-	NotFoundTitle string // 404 page
-	NotFoundHome  string
+	Previous       string
+	Next           string
+	EditPage       string
+	PageOf         string // "%d" is the page, then the page count
+	BuiltWith      string // "%s" is the generator
+	HideSidebar    string
+	LightMode      string
+	WarmMode       string
+	DarkMode       string
+	SystemDefault  string
+	Copy           string // code copy button
+	Copied         string
+	TwoPages       string // shows two facing pages
+	TwoPagesHint   string // says once that two pages have room
+	LineNumbers    string // numbers the lines of the text in the margin
+	FocusReading   string // leaves the text alone on the screen
+	FocusLeave     string
+	FocusHint      string // says once how to reach the toolbar and leave, with a mouse
+	FocusHintTouch string // the same for a touch screen
+	TextSize       string // names the choice of text size
+	TextSmaller    string
+	TextLarger     string
+	TextNormal     string // goes back to the book's own size
+	Spacing        string // names the choice of space between lines
+	SpacingTight   string
+	SpacingNormal  string
+	SpacingLoose   string
+	Print          string // prints the page
+	PrintFailed    string
+	NotFoundTitle  string // 404 page
+	NotFoundHome   string
 
 	// Site: accessible names of controls and landmarks.
 	NavToggle      string
@@ -139,6 +143,10 @@ var uiStrings = map[string]UI{
 		TwoPages:                "Two pages",
 		TwoPagesHint:            "Room for two pages – try it",
 		LineNumbers:             "Line numbers",
+		FocusReading:            "Focus reading",
+		FocusLeave:              "Leave focus reading",
+		FocusHint:               "Move the pointer to the top for the toolbar. Press Esc to leave.",
+		FocusHintTouch:          "Tap the page to show the toolbar.",
 		TextSize:                "Text size",
 		TextSmaller:             "Smaller text",
 		TextLarger:              "Larger text",
@@ -228,6 +236,10 @@ var uiStrings = map[string]UI{
 		TwoPages:                "双页阅读",
 		TwoPagesHint:            "窗口够宽，试试双页阅读",
 		LineNumbers:             "正文行号",
+		FocusReading:            "专注阅读",
+		FocusLeave:              "退出专注阅读",
+		FocusHint:               "指针移到顶部可显示工具栏，按 Esc 退出",
+		FocusHintTouch:          "轻点页面可显示工具栏",
 		TextSize:                "字号",
 		TextSmaller:             "缩小文字",
 		TextLarger:              "放大文字",
@@ -317,6 +329,10 @@ var uiStrings = map[string]UI{
 		TwoPages:                "見開き表示",
 		TwoPagesHint:            "見開き表示で読めます",
 		LineNumbers:             "行番号",
+		FocusReading:            "集中モード",
+		FocusLeave:              "集中モードを終了",
+		FocusHint:               "ポインタを上端に移動するとツールバーが表示されます。Esc で終了します",
+		FocusHintTouch:          "ページをタップするとツールバーが表示されます",
 		TextSize:                "文字サイズ",
 		TextSmaller:             "文字を小さく",
 		TextLarger:              "文字を大きく",
@@ -406,6 +422,10 @@ var uiStrings = map[string]UI{
 		TwoPages:                "두 쪽 보기",
 		TwoPagesHint:            "두 쪽 보기로 읽어 보세요",
 		LineNumbers:             "줄 번호",
+		FocusReading:            "집중해서 읽기",
+		FocusLeave:              "집중해서 읽기 끝내기",
+		FocusHint:               "포인터를 맨 위로 옮기면 도구 막대가 나타납니다. Esc를 누르면 끝납니다",
+		FocusHintTouch:          "페이지를 탭하면 도구 막대가 나타납니다",
 		TextSize:                "글자 크기",
 		TextSmaller:             "글자 작게",
 		TextLarger:              "글자 크게",
@@ -495,6 +515,10 @@ var uiStrings = map[string]UI{
 		TwoPages:                "Deux pages",
 		TwoPagesHint:            "Essayez la lecture sur deux pages",
 		LineNumbers:             "Numéros de ligne",
+		FocusReading:            "Lecture concentrée",
+		FocusLeave:              "Quitter la lecture concentrée",
+		FocusHint:               "Placez la souris en haut pour afficher la barre d’outils. Échap pour quitter.",
+		FocusHintTouch:          "Touchez la page pour afficher la barre d’outils.",
 		TextSize:                "Taille du texte",
 		TextSmaller:             "Texte plus petit",
 		TextLarger:              "Texte plus grand",

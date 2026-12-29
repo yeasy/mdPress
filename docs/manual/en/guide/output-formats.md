@@ -196,6 +196,17 @@ Where a page would hold less than about 23 Chinese characters or 36 letters in a
 
 Chapters come from the book's contents: an entry and everything below it are one chapter. Where most of the entries below it have entries of their own, it is a part, and each of those entries is a chapter. In a chapter of more than 40 web pages, and in a site opened straight from disk, each section still starts on a page of its own.
 
+### Focus reading
+
+Press `f`, or open **More** (⋯) in the header and choose **Focus reading**. The sidebar, the page outline and the toolbar step aside for the text, which fills the whole screen where the browser allows it. The words you are reading stay at the same height. On a wide screen it goes well with [two facing pages](#two-facing-pages): the pages take the room of the header too and hold a few more lines.
+
+- Move the pointer to the top of the window for the toolbar; it goes when the pointer leaves. It lies over the text and moves none of it. On a touch screen, tap the text to show or hide it; it also appears at the top of the page. With a keyboard, Tab to it.
+- Press Escape or `f` again, or click **Leave focus reading** at the right end of the toolbar, to return. While a search, a menu or your notes are open, Escape closes them first. In Safari and some other browsers the first Escape leaves the full screen, the second closes what is open, and the third ends focus reading.
+- Turning chapters, searching and taking notes work as usual. The toolbar stays while the notes are open.
+- After a reload the page is still in focus reading, but the browser has left the full screen. In a site opened straight from disk, each new page does the same. Closing the tab ends it.
+
+An iPhone does not let a web page fill the screen: there only the toolbar and the contents go. You can read and write this way in a preview you can edit; on a touch screen a tap on the text edits it, so tap the margin or go to the top of the page for the toolbar. Single-file HTML, shared books and the Mac app do not have this option.
+
 ### Reading tools
 
 **On this page** lists the headings of the page down to level four. Click one to go to it, or click the words **On this page** to return to the start.

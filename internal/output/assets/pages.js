@@ -38,13 +38,17 @@
   // smallest characters in a line.
   var narrowest = 23, fewest = 11, smallest = 16;
 
+  // The room of the header above the text. In focus reading it has none.
+  function headerHeight() {
+    var header = document.querySelector('.page-header');
+    return !header || root.matches('.focus-reading:not(.focus-panel)') ? 0 : header.offsetHeight;
+  }
   function room() {
     var style = getComputedStyle(section()), size = parseFloat(style.fontSize);
     var panel = document.getElementById('reader-panel');
     var beside = panel && panel.parentNode === body && !panel.hidden && getComputedStyle(panel).position !== 'fixed' ? panel.offsetWidth : 0;
-    var header = document.querySelector('.page-header');
     var width = main.clientWidth - beside;
-    var height = root.clientHeight - (header ? header.offsetHeight : 0);
+    var height = root.clientHeight - headerHeight();
     var margin = Math.round(Math.max(36, Math.min(64, width * .04)));
     var ideographs = /^(zh|ja|ko)/i.test(root.lang);
     // The line length the reader chose, in Chinese characters. Latin letters
@@ -642,8 +646,7 @@
     if (mdpress.setPhraseLines) mdpress.setPhraseLines();
     if (!keepDestination()) {
       // The line that was at the top of the page is at the top of the window.
-      var header = document.querySelector('.page-header');
-      var top = spot && from > 0 ? window.scrollY + spot.getBoundingClientRect().top - (header ? header.offsetHeight : 0) - 24 : 0;
+      var top = spot && from > 0 ? window.scrollY + spot.getBoundingClientRect().top - headerHeight() - 24 : 0;
       window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
     }
     settled();
@@ -857,8 +860,8 @@
   // is kept when the reader turns a page, not when the pages are divided
   // anew, so resizing back and forth returns to the same words.
   function remember() {
-    var from = active ? spread * 2 : 0, header = document.querySelector('.page-header');
-    var top = active ? 0 : (header ? header.offsetHeight : 0) + 8;
+    var from = active ? spread * 2 : 0;
+    var top = active ? 0 : headerHeight() + 8;
     place = null;
     followed = wanted;
     if (!active && window.scrollY < 8) return;

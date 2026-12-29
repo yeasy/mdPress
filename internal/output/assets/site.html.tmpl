@@ -34,6 +34,8 @@ try{if(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))[['theme','s
 try{var z=localStorage.getItem('mdpress-text-size');if(/^(90|1[1-4]0)$/.test(z))d.setAttribute('data-text-size',z)}catch(e){}
 /* The margin of the line numbers on a phone. */
 try{if(localStorage.getItem('mdpress-line-numbers')==='on')d.setAttribute('data-line-numbers','')}catch(e){}
+/* Focus reading goes on after a reload, in this tab alone. */
+try{if(sessionStorage.getItem('mdpress-focus')==='1')d.classList.add('focus-reading')}catch(e){}
 {{end}}/* On a touch screen a button follows each link to a chapter. Its room is kept until the page's script adds it. */
 d.setAttribute('data-previews-wait','');addEventListener('load',function(){d.removeAttribute('data-previews-wait')});
 /* The lines of Chinese text are chosen by the page's script. Shown before, the text would move; it does not wait longer than one notices. */
@@ -134,12 +136,14 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
             </div>{{end}}
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-pages" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.7v13.6c4-.2 7 .3 9 1.8 2-1.5 5-2 9-1.8V4.7c-4-.2-7 .3-9 1.8zm0 0v13.6"></path></svg><span>{{.UI.TwoPages}}</span></button>{{end}}
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-line-numbers" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M4 4l1.5-1v6M3.6 14.6a1.5 1.5 0 0 1 2.9.6c0 1.6-2.9 2.6-2.9 4.8h3"></path></svg><span>{{.UI.LineNumbers}}</span></button>{{end}}
+            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-focus" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"></path></svg><span>{{.UI.FocusReading}}</span></button>{{end}}
             <hr>
             {{with .MenuHTML}}{{safeHTML .}}{{end}}
             {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <template id="mdpress-language-menu" hidden></template>
           </div>
         </div>
+        {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-focus-leave" title="{{.UI.FocusLeave}}" aria-label="{{.UI.FocusLeave}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h4V4M20 8h-4V4M4 16h4v4M20 16h-4v4"></path></svg></button>{{end}}
       </div>
     </header>
     <div class="main-body">
@@ -217,6 +221,10 @@ try{if(localStorage.getItem('mdpress-pages')==='2'&&innerWidth>1000){d.setAttrib
     keyTurnPage: "{{.UI.KeyTurnPage}}",
     twoPagesHint: "{{.UI.TwoPagesHint}}",
     keyMatches: "{{.UI.KeyMatches}}",
+    focusReading: "{{.UI.FocusReading}}",
+    focusHint: "{{.UI.FocusHint}}",
+    focusHintTouch: "{{.UI.FocusHintTouch}}",
+    twoPages: "{{.UI.TwoPages}}",
     search: "{{.UI.Search}}",
     previous: "{{.UI.Previous}}",
     next: "{{.UI.Next}}"

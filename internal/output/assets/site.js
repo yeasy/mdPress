@@ -2068,7 +2068,7 @@
 
   // Reading keys in the manner of Vim and less: they move the page, never
   // turn it, and stay out of the way wherever a key would be typed.
-  var pendingG = 0, scrollGoal = null, scrollFrame = 0;
+  var pendingG = 0, scrollGoal = null, scrollFrame = 0, toggleFocusReading = null;
   // Quick presses add up: each one extends the glide still under way
   // instead of restarting it from wherever the page happens to be. The
   // glide is stepped here because a browser's own smooth scroll, restarted
@@ -2118,6 +2118,10 @@
       if (first) { scrollGoal = null; goTo(0); }
       else pendingG = Date.now();
       return true;
+    case 'f':
+      if (!toggleFocusReading || e.repeat) return false;
+      toggleFocusReading();
+      return true;
     case 'n': case 'N':
       return typeof window.__mdpressSearchMatch === 'function' && window.__mdpressSearchMatch(e.key === 'n' ? 1 : -1);
     }
@@ -2142,6 +2146,7 @@
       else list.push([__ui.keyScroll, ['j', 'k']], [__ui.keyHalfPage, ['d', 'u']]);
       list.push([__ui.keyTopBottom, ['g g', 'G']]);
       if (document.querySelector('.text-size')) list.push([__ui.textSize, mac ? ['\u2318 +', '\u2318 \u2212', '\u2318 0'] : ['Ctrl +', 'Ctrl \u2212', 'Ctrl 0']]);
+      if (toggleFocusReading) list.push([__ui.focusReading, ['f']]);
       if (window.CSS && CSS.highlights && CSS.highlights.has('mdpress-search')) list.push([__ui.keyMatches, ['n', 'N']]);
       // The editor of a local preview adds the keys it owns.
       return list.concat(window.__mdpressShortcuts ? window.__mdpressShortcuts(mac) : [], [[__ui.shortcuts, ['?']]]);
@@ -2432,7 +2437,8 @@
     if (!sidebar) return;
     var drawer = usesSidebarDrawer();
     var open = drawer && sidebar.classList.contains('open');
-    var expanded = !(readingPreview && !desktopBook) && (drawer ? open : !body.classList.contains('sidebar-collapsed'));
+    var expanded = !(readingPreview && !desktopBook) && (drawer ? open :
+      !body.classList.contains('sidebar-collapsed') && !document.documentElement.classList.contains('focus-reading'));
     body.classList.toggle('sidebar-open', open);
     document.querySelector('.main').inert = open;
     if (!expanded && sidebar.contains(document.activeElement)) {
@@ -3820,6 +3826,124 @@
     }
   })();
 
+  /* ===== Focus reading ===== */
+  // The text alone, in the whole screen where the browser allows it. The
+  // toolbar comes back for a pointer at the top of the window, a tap on the
+  // page or the Tab key. A page loaded anew stays in this mode, though the
+  // browser leaves the full screen.
+  if (!readingPreview && !readingShare) (function() {
+    var key = 'mdpress-focus', hintKey = 'mdpress-focus-hint', root = document.documentElement;
+    var button = document.getElementById(key), header = document.querySelector('.page-header'), page = document.querySelector('.main');
+    if (!button || !header) return;
+    var filled = false, waiting = 0, touched = false, shownAt = 0, front = false;
+    function on() { return root.classList.contains('focus-reading'); }
+    function panelOpen() { return !!document.querySelector('#reader-panel:not([hidden])'); }
+    function tools(open) {
+      clearTimeout(waiting);
+      waiting = 0;
+      if (open) shownAt = window.scrollY;
+      root.classList.toggle('focus-panel', on() && panelOpen());
+      root.classList.toggle('focus-tools', on() && (open || panelOpen()));
+    }
+    function shown() { return root.classList.contains('focus-tools'); }
+    // Someone is at work in the toolbar.
+    function inUse() {
+      return !!document.querySelector('.header-more-menu:not([hidden]), .chapter-location[aria-expanded="true"], body.sidebar-open') ||
+        !root.hasAttribute('data-pointer') && header.contains(document.activeElement);
+    }
+    // What Escape closes before it ends this mode.
+    function inFront() {
+      return !!document.querySelector('dialog[open], #reader-panel:not([hidden]), .header-more-menu:not([hidden]), .shortcut-list:not([hidden]), ' +
+        '.chapter-location[aria-expanded="true"], body.sidebar-open, .reader-selection-tools:not([hidden]), .reader-note-bubble:not([hidden]), .mdpress-inline-edit') ||
+        !!(window.CSS && CSS.highlights && CSS.highlights.has('mdpress-search'));
+    }
+
+    // The words at the top stay while the browser changes the size of the window.
+    function resized(change) {
+      document.dispatchEvent(new Event('mdpress-typography-start'));
+      function done() {
+        document.dispatchEvent(new Event('mdpress-typography'));
+        // Left again before the screen was full.
+        if (!on() && document.fullscreenElement === root) document.exitFullscreen();
+      }
+      return change.then(done, done);
+    }
+    function set(wanted) {
+      if (wanted === on()) return;
+      var at = document.activeElement;
+      if (at && at.closest('.page-header, .sidebar, .page-toc')) at.blur();
+      changeType(function() {
+        root.classList.toggle('focus-reading', wanted);
+        tools(false);
+        syncSidebarState();
+      });
+      button.setAttribute('aria-pressed', String(wanted));
+      try {
+        if (wanted) sessionStorage.setItem(key, '1');
+        else sessionStorage.removeItem(key);
+      } catch (e) {}
+      if (!wanted) {
+        if (document.fullscreenElement === root) resized(document.exitFullscreen());
+      } else if (root.requestFullscreen) {
+        resized(root.requestFullscreen({ navigationUI: 'hide' })).then(hint);
+      } else hint();
+    }
+    toggleFocusReading = function() { set(!on()); };
+    button.addEventListener('click', toggleFocusReading);
+    document.getElementById('mdpress-focus-leave').addEventListener('click', toggleFocusReading);
+    button.setAttribute('aria-pressed', String(on()));
+
+    // Said once: how to reach the toolbar, and that two pages have room.
+    function hint() {
+      try {
+        if (!on() || !window.mdpressReader || localStorage.getItem(hintKey) === '1') return;
+        localStorage.setItem(hintKey, '1');
+      } catch (e) { return; }
+      var both = document.getElementById('mdpress-pages');
+      window.mdpressReader.notify(touched ? __ui.focusHintTouch : __ui.focusHint,
+        both && pages.inviting ? { label: __ui.twoPages, run: function() { if (pages.inviting) both.click(); } } : null);
+    }
+
+    // The browser's own way out of the full screen ends the mode, unless it
+    // was meant for a dialog.
+    document.addEventListener('fullscreenchange', function() {
+      var full = document.fullscreenElement;
+      if (filled && !full && on() && !inFront()) set(false);
+      filled = full === root || filled && !!full;
+    });
+    // Others close what is theirs first, and it is gone when the key gets here.
+    window.addEventListener('keydown', function(e) { if (e.key === 'Escape') front = inFront(); }, true);
+    window.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && on() && !front && !readerOwnsKey(e)) set(false);
+    });
+    document.addEventListener('reader-modal-change', function() { if (on()) tools(false); });
+
+    window.addEventListener('pointerdown', function(e) { touched = e.pointerType === 'touch'; }, true);
+    document.addEventListener('pointermove', function(e) {
+      if (!on() || e.pointerType === 'touch') return;
+      if (e.clientY < 16) {
+        // Not for a pointer on its way to the browser's own tabs.
+        if (!shown() && !waiting) waiting = setTimeout(function() { tools(true); }, 120);
+      } else if (waiting) tools(false);
+      else if (shown() && e.clientY > header.offsetHeight + 16 && !inUse()) tools(false);
+    });
+    root.addEventListener('pointerleave', function(e) { if (on() && e.pointerType !== 'touch' && !inUse()) tools(false); });
+    header.addEventListener('focusin', function() { if (on() && !root.hasAttribute('data-pointer')) tools(true); });
+    header.addEventListener('focusout', function(e) { if (on() && e.relatedTarget && !header.contains(e.relatedTarget)) tools(false); });
+    // Safari tells of a tap only where an element of the page listens.
+    page.addEventListener('click', function(e) {
+      if (!on() || !touched || e.defaultPrevented || !getSelection().isCollapsed || header.contains(e.target) ||
+          e.target.closest('a, button, summary, input, textarea, select, label, img, video, audio, mark, #reader-panel, [data-mdpress-inline], [contenteditable="true"]')) return;
+      tools(!shown());
+    });
+    // Where a tap opens the text for editing, the top of the page shows it too.
+    window.addEventListener('scroll', function() {
+      if (!on() || !touched || pages.active) return;
+      if (window.scrollY <= 0) tools(true);
+      else if (shown() && !inUse() && Math.abs(window.scrollY - shownAt) > 24) tools(false);
+    }, { passive: true });
+  })();
+
   /* ===== Two facing pages (pages.js) ===== */
   if (pages.start) (function() {
     var button = document.getElementById('mdpress-pages');
@@ -3879,7 +4003,7 @@
       hintTimer = setTimeout(showHint, 2500);
     }
     function showHint() {
-      if (hinted || document.hidden || !pages.inviting || !getSelection().isCollapsed ||
+      if (hinted || document.hidden || document.documentElement.classList.contains('focus-reading') || !pages.inviting || !getSelection().isCollapsed ||
           document.querySelector('dialog[open], .header-more-btn[aria-expanded="true"], .chapter-location[aria-expanded="true"]')) return;
       var tools = document.querySelector('.header-right');
       var offer = document.createElement('div');
