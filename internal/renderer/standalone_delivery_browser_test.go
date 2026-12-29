@@ -38,8 +38,34 @@ func TestStandalonePageDownAfterSearch(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`document.getElementById('hit').getBoundingClientRect().bottom < 0`),
 		browsertest.Keys(kb.Tab),
 		js(`if (document.activeElement.id !== 'after-hit') throw Error('Tab returned to the start of the book')`),
-		js(`history.back()`),
-		chromedp.Poll[chromedp.Void](`!location.hash && document.getElementById('main-content').scrollTop === 620`),
+		// The compositor may deliver the last few frames of Page Down
+		// after popstate. Verify the settled position and the stored visit.
+		js(`window.restoreTest = async (gesture) => {
+			const pane = document.getElementById('main-content');
+			const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+			const travel = method => new Promise(resolve => {
+				window.addEventListener('popstate', resolve, {once:true});
+				history[method]();
+			});
+			await travel('back');
+			if (gesture) {
+				pane.dispatchEvent(new WheelEvent('wheel', {bubbles: true, deltaY: 123}));
+				pane.scrollTop = 123;
+			} else {
+				await frame();
+				pane.scrollTop += 29;
+				await travel('forward');
+				await travel('back');
+				for (const delta of [29, 20, 10]) {
+					await frame();
+					pane.scrollTop += delta;
+				}
+			}
+			for (let i = 0; i < 12; i++) await frame();
+			if (location.hash || pane.scrollTop !== (gesture ? 123 : 620)) {
+				throw Error('wrong reading position after Back: ' + pane.scrollTop);
+			}
+		}; window.restoreTest(false)`, chromedp.EvalAwaitPromise),
 		browsertest.Keys(kb.Tab),
 		js(`if (document.activeElement.id !== 'near-return') throw Error('Tab left the restored passage')`),
 		js(`document.getElementById('main-content').scrollTop = 0`),
@@ -53,6 +79,8 @@ func TestStandalonePageDownAfterSearch(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`location.hash === '#a' && document.getElementById('main-content').scrollTop > 3000`),
 		browsertest.Keys(kb.Tab),
 		js(`if (document.getElementById('main-content').scrollTop < 3000) throw Error('Tab undid Forward')`),
+		// A fresh scroll gesture after Back takes priority over restoration.
+		js(`window.restoreTest(true)`, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatal(err)
 	}

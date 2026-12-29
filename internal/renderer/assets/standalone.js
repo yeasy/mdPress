@@ -412,7 +412,36 @@
     visits[visit] = place;
   }
 
+  // Chromium can deliver several frames of Page Down after Back. Hold
+  // the saved position until scrolling settles, never across a new gesture
+  // or a layout change. Bound the work even if a widget keeps scrolling.
+  var restoreFrame = null;
+  function stopRestoring() {
+    if (restoreFrame !== null) cancelAnimationFrame(restoreFrame);
+    restoreFrame = null;
+  }
+  function settleHistoryScroll() {
+    var top = mainContent.scrollTop, size = paneSize(), stable = 0, remaining = 12;
+    function check() {
+      // A jump of a whole page or more cannot be the remaining fraction
+      // of a page turn. Respect it, for instance when resuming elsewhere.
+      if (paneSize() !== size || Math.abs(mainContent.scrollTop - top) >= mainContent.clientHeight) return stopRestoring();
+      if (mainContent.scrollTop !== top) {
+        mainContent.scrollTo({ top: top, behavior: 'instant' });
+        stable = 0;
+      } else {
+        stable++;
+      }
+      restoreFrame = stable < 3 && --remaining > 0 ? requestAnimationFrame(check) : null;
+    }
+    restoreFrame = requestAnimationFrame(check);
+  }
+  ['keydown', 'pointerdown', 'wheel', 'touchstart', 'pagehide'].forEach(function(type) {
+    window.addEventListener(type, stopRestoring, { capture: true, passive: true });
+  });
+
   function startVisit(hash) {
+    stopRestoring();
     savePlace();
     try {
       history.pushState({ mdpressVisit: visit + 1 }, '', hash);
@@ -420,7 +449,8 @@
     } catch (e) {}
   }
 
-  function restorePlace() {
+  function restorePlace(fromHistory) {
+    stopRestoring();
     var place = visits[visit];
     clearMatch();
     if (!place) return;
@@ -435,6 +465,7 @@
       }
     }
     mainContent.scrollTo({ top: top, behavior: 'instant' });
+    if (fromHistory) settleHistoryScroll();
     // Back can leave keyboard focus at a result many pages away. Forward
     // from the cover can leave it at the pane itself, before the first link.
     var focused = document.activeElement;
@@ -447,9 +478,11 @@
   }
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', function() {
-    savePlace();
+    // Back followed immediately by Forward must not overwrite the saved
+    // passage with an intermediate scroll position.
+    if (restoreFrame === null) savePlace();
     visit = currentVisit();
-    restorePlace();
+    restorePlace(true);
   });
   window.addEventListener('pagehide', function() {
     savePlace();
