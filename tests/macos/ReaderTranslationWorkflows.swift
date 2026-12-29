@@ -115,7 +115,7 @@ struct ReaderTranslationWorkflows {
     private static func verifyText() throws {
         let source = "Run ⟦x1=git push⟧ as ⟦a2⟧the guide⟦/a2⟧ ⟦e3⟧says⟦/e3⟧."
         try require(TranslationMarks.plain(source) == "Run git push as the guide says.", "Plain words: \(TranslationMarks.plain(source))")
-        try require(SystemTranslator.bare(source) == "Run ⟦1⟧ as ⟦2⟧the guide⟦/2⟧ says.", "What the system gets")
+        try require(SystemTranslator.bare(source) == "Run ⟦1⟧ as ⟦2⟧the guide⟦/2⟧ ⟦3⟧says⟦/3⟧.", "What the system gets")
         try require(SystemTranslator.restored("按⟦2⟧指南⟦/2⟧运行⟦1⟧。", from: source) == "按⟦a2⟧指南⟦/a2⟧运行⟦x1⟧。", "What the page gets back")
         for (text, good) in [("按⟦a2⟧指南⟦/a2⟧运行⟦x1⟧。", true), ("按⟦a2⟧指南⟦/a2⟧⟦e3⟧运行⟦/e3⟧⟦x1=git push⟧。", true),
                              ("按指南运行⟦x1⟧。", false), ("按⟦a2⟧指南⟦/a2⟧运行。", false), ("⟦x1⟧⟦x1⟧⟦a2⟧指南⟦/a2⟧", false),
@@ -607,12 +607,18 @@ struct ReaderTranslationWorkflows {
         translation.toggle()
         try require(translation.mode == .translated && translation.modes == [.original, .translated], "A PDF has no bilingual view")
         try require(defaults.string(forKey: "readerTranslationMode") == preferred, "It says nothing about other books")
-        try await wait("this page and the next") { drawings(0) == 4 && drawings(1) == 2 && translation.status == .idle }
+        try await wait("this page and the next") { drawings(0) == 10 && drawings(1) == 2 && translation.status == .idle }
         try await Task.sleep(for: .milliseconds(200))
         let first = "The first paragraph is set over a few lines, so that its words have to be put together again before anyone can translate them well."
         try require(stub.asked == ["Page 1 of the paper", first, "• An item of a list that goes on to a second line, where it stands in as far as the words above it do.",
-                                   "The last words of page 1 come after the table.", "Page 2 of the paper"],
-                    "Whole paragraphs, once each, without the table, the formula and the code: \(stub.asked)")
+                                   "Name", "Kind", "Meaning", "cover", "file", "a picture that is shown first",
+                                   "The ⟦e1⟧last words⟦/e1⟧ of page 1 come after ⟦e2⟧the table.⟦/e2⟧", "Page 2 of the paper"],
+                    "Whole paragraphs and cells, once each, without the formula and the code: \(stub.asked)")
+        let looks = CTFrameGetLines((document.page(at: 0) as! TranslatedPDFPage).drawings.last!.text) as! [CTLine]
+        let runs = (CTLineGetGlyphRuns(looks[0]) as! [CTRun]).map { CTRunGetAttributes($0) as! [NSAttributedString.Key: Any] }
+        try require(runs.contains { ($0[.font] as! NSFont).fontDescriptor.symbolicTraits.contains(.bold) }
+                        && runs.contains { ($0[.init(kCTForegroundColorAttributeName as String)] as! CGColor).components == [1, 0, 0, 1] },
+                    "Bold and coloured words stay so: \(runs)")
         try require(drawings(2) == 0, "The page after the next one waits")
         try require(picture(0) != original, "The page shows it")
 
@@ -626,7 +632,7 @@ struct ReaderTranslationWorkflows {
         try await wait("the screen to follow", for: .seconds(2)) { draws() > drawn }
         try require(picture(0) == original, "The page as it was")
         translation.toggle()
-        try await wait("the translation again") { drawings(0) == 4 && drawings(1) == 2 }
+        try await wait("the translation again") { drawings(0) == 10 && drawings(1) == 2 }
         try require(stub.asked.count == asked, "Nothing is asked for twice")
 
         view.go(to: document.page(at: 2)!)
@@ -688,8 +694,10 @@ struct ReaderTranslationWorkflows {
     private static func writePDF(to file: URL) throws {
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
         guard let context = CGContext(file as CFURL, mediaBox: &box, nil) else { throw Failure("No PDF to write") }
-        func put(_ text: String, _ x: CGFloat, _ y: CGFloat, size: CGFloat = 12, font: String = "Times-Roman") {
-            let string = NSAttributedString(string: text, attributes: [.font: NSFont(name: font, size: size)!, .foregroundColor: NSColor.black])
+        func put(_ text: String, _ x: CGFloat, _ y: CGFloat, size: CGFloat = 12, font: String = "Times-Roman", bold: String = "", red: String = "") {
+            let string = NSMutableAttributedString(string: text, attributes: [.font: NSFont(name: font, size: size)!, .foregroundColor: NSColor.black])
+            string.addAttribute(.font, value: NSFont(name: "Times-Bold", size: size)!, range: (text as NSString).range(of: bold))
+            string.addAttribute(.foregroundColor, value: NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), range: (text as NSString).range(of: red))
             context.textPosition = CGPoint(x: x, y: y)
             CTLineDraw(CTLineCreateWithAttributedString(string), context)
         }
@@ -706,13 +714,13 @@ struct ReaderTranslationWorkflows {
                 put("•", 72, 615)
                 put("An item of a list that goes on to a second line, where it stands in as far", 90, 615)
                 put("as the words above it do.", 90, 600)
-                for (row, words) in [["Name", "Kind", "Meaning"], ["cover", "file", "a picture"]].enumerated() {
-                    for (column, word) in words.enumerated() { put(word, 72 + CGFloat(column) * 160, 560 - CGFloat(row) * 16) }
+                for (row, words) in [["Name", "Kind", "Meaning"], ["cover", "file", "a picture that"], ["", "", "is shown first"]].enumerated() {
+                    for (column, word) in words.enumerated() { put(word, 72 + CGFloat(column) * 160, 560 - CGFloat(row) * 14) }
                 }
                 put("The sum ∑ x is ≥ 0 for every page of it.", 72, 500)
                 put("let words = page.translated()", 72, 460, size: 10, font: "Menlo-Regular")
                 put("print(words)", 72, 447, size: 10, font: "Menlo-Regular")
-                put("The last words of page 1 come after the table.", 72, 400)
+                put("The last words of page 1 come after the table.", 72, 400, bold: "last words", red: "the table")
             }
             context.endPDFPage()
         }

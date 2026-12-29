@@ -222,7 +222,7 @@ final class SystemTranslator: ObservableObject {
     }
 
     /// The system keeps bare numbered marks in place. It is not told what
-    /// they stand for, and emphasis would only get in the way.
+    /// they stand for.
     @available(macOS 15, *)
     private static func run(_ request: Request, in session: TranslationSession) async throws {
         var left = Array(request.passages.indices)
@@ -246,9 +246,7 @@ final class SystemTranslator: ObservableObject {
     }
 
     static func bare(_ passage: String) -> String {
-        TranslationMarks.rewriting(passage) { mark in
-            mark.kind == "e" ? "" : "⟦\(mark.closes ? "/" : "")\(mark.number)⟧"
-        }
+        TranslationMarks.rewriting(passage) { "⟦\($0.closes ? "/" : "")\($0.number)⟧" }
     }
 
     /// The marks as the page wrote them.

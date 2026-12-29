@@ -126,7 +126,7 @@ Translations are kept on this Mac, so a chapter opens translated the next time, 
 
 You can select, copy, look up and ask about translated text (macOS 14 or later). Highlights and notes belong to the original, so switch to **Bilingual** or **Original** to add them.
 
-A PDF is translated page by page: the pages on screen first, then the next one. Each translation takes the place of its paragraph, in smaller type where room is short, and the toolbar button brings back the original at any time. A PDF has no bilingual view. Tables, formulas, code, words in figures, rotated pages and scans without a text layer stay as they are, and so do paragraphs that contain a formula or whose translation does not fit. Selecting, copying and searching still work on the original words, and the PDF file never changes.
+A PDF is translated page by page: the pages on screen first, then the next one. Each translation takes the place of its paragraph, in smaller type where room is short, and the toolbar button brings back the original at any time. Bold, italic, code type and coloured words stay so, but underlines are lost. Tables are translated cell by cell and keep their alignment, shading and rules. A PDF has no bilingual view. Formulas, code, words in figures, rotated pages and scans without a text layer stay as they are, and so do paragraphs that contain a formula and paragraphs or cells whose translation does not fit. Selecting, copying and searching still work on the original words, and the PDF file never changes.
 
 ## Optional AI tools
 

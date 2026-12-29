@@ -36,6 +36,18 @@ enum TranslationMarks {
         return result + source.substring(from: from)
     }
 
+    /// The words between the marks, each with the number of the emphasis they are in.
+    static func pieces(of text: String) -> [(text: String, emphasis: Int?)] {
+        var open: [Int] = [], pieces: [(String, Int?)] = [], from = text.startIndex
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            let range = Range(match.range, in: text)!, mark = marks(in: String(text[range]))[0]
+            pieces.append((String(text[from..<range.lowerBound]), open.last))
+            if mark.closes { _ = open.popLast() } else if mark.kind == "e" { Int(mark.number).map { open.append($0) } }
+            from = range.upperBound
+        }
+        return (pieces + [(String(text[from...]), open.last)]).filter { !$0.0.isEmpty }
+    }
+
     /// The words alone, with what the kept marks stand for.
     static func plain(_ text: String) -> String {
         rewriting(text) { mark in

@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
-- The Mac app translates PDFs in place. Press ⌃⌘T or click the speech bubble in the toolbar, and each paragraph, heading and list item gives way to its translation where it stands; press again for the original. The pages on screen come first, then the next one. Tables, formulas, code and figures stay as they are, and the PDF file never changes. Scanned pages without a text layer are not translated.
+- The Mac app translates PDFs in place. Press ⌃⌘T or click the speech bubble in the toolbar, and each paragraph, heading and list item gives way to its translation where it stands; press again for the original. The pages on screen come first, then the next one. Bold, italic, code type and colours are kept, and tables are translated cell by cell, with their alignment, shading and rules. Formulas, code and figures stay as they are, and the PDF file never changes. Scanned pages without a text layer are not translated.
 - Line numbers beside the text of a book, for proofreading: **More → Line numbers** on a site and in `mdpress serve`, **View → Line Numbers in Text** in the Mac app. They count the lines as you see them, from 1 in each section, and are off by default. Copied text and print leave them out. The Mac app's command for the Markdown source is now called **Show Line Numbers in Source**.
 
 ### Fixed

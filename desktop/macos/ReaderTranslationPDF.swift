@@ -135,7 +135,7 @@ final class PDFTranslationPage: NSObject, TranslationPage {
                 guard batch.isEmpty || length + passage.text.count <= size else { return batch }
                 length += passage.text.count
                 taken.insert(passage.text)
-                batch.append(["text": passage.text, "chapter": String(page), "before": String(before.suffix(300))])
+                batch.append(["text": passage.text, "chapter": String(page), "before": String(TranslationMarks.plain(before).suffix(300))])
             }
         }
         return batch
@@ -203,22 +203,27 @@ final class TranslatedPDFPage: PDFPage {
 struct PDFPassage: @unchecked Sendable {
     let text: String
     let area: CGRect
-    /// How far a single line may go on to the right.
-    let limit: CGFloat
+    /// From where to where a line may go.
+    let room: (from: CGFloat, to: CGFloat)
     let lines: Int
     let size: CGFloat
     /// How far the lines after the first stand in, as in a list.
     let hang: CGFloat
-    let isBold: Bool
     let alignment: NSTextAlignment
+    /// How most of it looks, and then each of the words that stand out, by
+    /// the number of their mark.
+    let styles: [PDFPageLook.Style]
     let ink: CGColor
     let paper: CGColor
+    /// What the paper goes over: the words, and no line of a table around them.
+    let ground: CGRect
 
     /// The translation in the place of the original, a little smaller if it
     /// has to be. Without room for it the original stays.
     func drawing(of translation: String, in language: String) -> TranslatedPDFPage.Drawing? {
+        guard TranslationMarks.plain(translation) != TranslationMarks.plain(text) else { return nil }
         var translation = translation
-        let paragraph = NSMutableParagraphStyle(), mark = text.prefix { $0 != " " }
+        let paragraph = NSMutableParagraphStyle(), mark = text.prefix { $0 != " " }, marks = "((?:⟦[^⟧]*⟧)*)", han = #"[\p{Han}\p{Hiragana}\p{Katakana}]"#
         if hang > 0, translation.hasPrefix(mark) {
             translation = mark + "\t" + translation.dropFirst(mark.count).drop { $0 == " " }
             paragraph.headIndent = hang
@@ -226,29 +231,33 @@ struct PDFPassage: @unchecked Sendable {
         }
         // Lines are filled by their spaces. Those beside Chinese text are not
         // needed, as the type itself keeps Latin words a little apart.
-        translation = translation.replacingOccurrences(of: #"(?<=[\p{Han}\p{Hiragana}\p{Katakana}]) +| +(?=[\p{Han}\p{Hiragana}\p{Katakana}])"#,
-                                                       with: "", options: .regularExpression)
+        translation = translation.replacingOccurrences(of: "(?<=\(han))\(marks) +| +\(marks)(?=\(han))", with: "$1$2", options: .regularExpression)
+        let pieces = TranslationMarks.pieces(of: translation)
         paragraph.alignment = alignment == .natural && lines > 2 ? .justified : alignment
         let isOne = lines == 1
-        let width = isOne && alignment == .natural ? max(area.width, limit - area.minX) : area.width + 1
+        let width = room.to - room.from + 1
         let height = isOne ? size * 1.6 : area.height + size * 0.4
         let looser: [(CGFloat, CGFloat)] = [(1, 1.4), (1, 1.3), (1, 1.2)]
         for (scale, leading) in looser + stride(from: 0.95, to: 0.6, by: -0.05).map({ ($0, 1.2) }) {
             let size = size * scale
             paragraph.minimumLineHeight = size * leading
             paragraph.maximumLineHeight = size * leading
-            let string = NSAttributedString(string: translation, attributes: [
-                .font: NSFont.systemFont(ofSize: size, weight: isBold ? .semibold : .regular), .paragraphStyle: paragraph,
-                .init(kCTForegroundColorAttributeName as String): ink, .init(kCTLanguageAttributeName as String): language
-            ])
+            let string = NSMutableAttributedString()
+            for (text, number) in pieces {
+                let style = styles[number.flatMap { styles.indices.contains($0) ? $0 : nil } ?? 0]
+                string.append(NSAttributedString(string: text, attributes: [
+                    .font: style.font(ofSize: size), .paragraphStyle: paragraph, .init(kCTLanguageAttributeName as String): language,
+                    .init(kCTForegroundColorAttributeName as String): style.color == styles[0].color ? ink : style.ink
+                ]))
+            }
             let setter = CTFramesetterCreateWithAttributedString(string)
             var fitting = CFRange()
             let needed = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: width, height: height), &fitting)
-            if fitting.length == string.length {
+            if fitting.length == string.length, !isOne || needed.height < size * leading * 1.5 {
                 // One line keeps its middle, more keep their top.
                 let top = isOne ? area.midY + needed.height / 2 : area.maxY + size * 0.12
-                let frame = CGRect(x: area.minX, y: top - needed.height - 1, width: width, height: needed.height + 1)
-                return .init(paper: paper, area: area.insetBy(dx: -1, dy: isOne ? -1 : -2.5),
+                let frame = CGRect(x: room.from, y: top - needed.height - 1, width: width, height: needed.height + 1)
+                return .init(paper: paper, area: ground,
                              text: CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: frame, transform: nil), nil))
             }
         }
@@ -270,15 +279,17 @@ actor PDFPassageReader {
         return autoreleasepool { Self.passages(of: page, index: index) }
     }
 
-    /// Only text that is safe to replace: tables, formulas and code stay.
+    /// Only text that is safe to replace: formulas and code stay.
     static func passages(of page: PDFPage, index: Int) -> [PDFPassage] {
         let lines = PDFMarkdownImport.pageLines(page, index: index, gap: 1.6)
         guard !lines.isEmpty, let picture = Picture(page) else { return [] }
         let bounds = page.bounds(for: .cropBox), body = PDFMarkdownImport.bodySize(lines)
         var code = PDFMarkdownImport.codeLines(lines, body: body, margin: lines.map(\.rect.minX).min() ?? 0)
+        let table = Table(lines.filter { !$0.monospaced }, width: bounds.width * 0.3)
+        for index in lines.indices where table.has(lines[index]) { code[index] = false }
         // PDFKit breaks lines of code at some signs. The rest is code as well.
         for order in [Array(lines.indices), lines.indices.reversed()] {
-            for index in order where !code[index] {
+            for index in order where !code[index] && !table.has(lines[index]) {
                 let line = lines[index]
                 guard line.size < body - 0.5 || line.text.contains(where: "_(){}[]=<>;`".contains), line.text.split(separator: " ").count < 7 else { continue }
                 code[index] = lines.indices.contains { code[$0] && lines[$0].size == line.size && abs(lines[$0].rect.minY - line.rect.minY) < body * 1.6 }
@@ -286,36 +297,49 @@ actor PDFPassageReader {
         }
         var blocks: [[Line]] = []
         for (line, isCode) in zip(lines, code) where !isCode {
-            if let block = blocks.last, continues(block, line) { blocks[blocks.count - 1].append(line) } else { blocks.append([line]) }
+            // The lines of a cell come between those of the cells beside it.
+            let isCell = table.has(line)
+            if let block = blocks.indices.suffix(isCell || blocks.last.map { table.has($0.last!) } == true ? 12 : 1).last(where: {
+                continues(blocks[$0], line) && (!isCell || !table.has(blocks[$0].last!) || table.wraps(blocks[$0].last!, line))
+            }) { blocks[block].append(line) } else { blocks.append([line]) }
         }
         let areas = blocks.map { $0.dropFirst().reduce($0[0].rect) { $0.union($1.rect) } }
         // PDFKit takes some fonts for bold ones. Then only headings are.
         let plain = zip(lines, code).filter { !$0.1 && abs($0.0.size - body) < 0.7 }.map(\.0)
-        let allBold = plain.filter(\.bold).count * 4 > plain.count
+        func isGuess(_ line: Line) -> Bool { line.letters.first?.isGuess == true }
+        let allBold = plain.filter { $0.bold && isGuess($0) }.count * 4 > plain.count
         let whole = lines.dropFirst().reduce(lines[0].rect) { $0.union($1.rect) }
         let columns = zip(blocks, areas).filter { $0.0.count > 1 }.map(\.1)
         return zip(blocks, areas).compactMap { block, area in
             let text = block.dropFirst().reduce(block[0].text) { joined($0, $1) }.trimmingCharacters(in: .whitespaces)
             // A word in small type is a label of a figure.
-            let isLabel = block.count == 1 && block[0].size < body - 1 && text.split(separator: " ").count < 2
+            let isCell = table.has(block[0]), isLabel = !isCell && block.count == 1 && block[0].size < body - 1 && text.split(separator: " ").count < 2
             // PDFKit can put a letter in the wrong line. What reaches into others stays.
             let isApart = !lines.contains { line in
                 let shared = line.rect.intersection(area)
                 return shared.width > 4 && shared.height > line.rect.height * 0.35 && !block.contains { $0.rect == line.rect }
             }
-            guard isProse(text), !isLabel, isApart, !block.contains(where: \.isSet), !isRagged(block, area),
-                  !(block.count < 4 && isCell(area, beside: lines, on: bounds)) else { return nil }
+            guard isProse(text, atLeast: isCell ? 2 : 3), !isLabel, isApart, !block.contains(where: \.isSet), !isRagged(block, area),
+                  isCell || block.count > 3 || !isFigure(area, beside: lines, on: bounds) else { return nil }
             let onPage = CGRect(x: area.minX + bounds.minX, y: bounds.maxY - area.maxY, width: area.width, height: area.height)
-            guard let (ink, paper) = picture.colors(in: area) else { return nil }
-            let column = columns.first { $0.minX - 2 <= area.minX && $0.maxX + 2 >= area.maxX && $0 != area }
-                ?? whole
-            let isCentered = abs(column.midX - area.midX) < body * 0.6 && area.minX - column.minX > body * 2
+            // PDFKit leaves out the hyphen of a broken word.
+            let right = block.contains(where: \.continuesWord) ? block[0].size * 0.5 : 1
+            guard let (ink, paper, ground) = picture.colors(in: CGRect(x: area.minX - 1, y: area.minY, width: area.width + 1 + right, height: area.height)
+                .insetBy(dx: 0, dy: block.count > 1 ? -2.5 : -1)) else { return nil }
+            let around = columns.filter { $0.minX - 2 <= area.minX && $0.maxX + 2 >= area.maxX && $0 != area } + [whole]
+            let middle = around.first { abs($0.midX - area.midX) < body * 0.6 && area.minX - $0.minX > body * 2 }
+            let column = middle ?? around[0], isCentered = middle != nil
             let isRight = block.count == 1 && area.minX > column.midX && abs(area.maxX - whole.maxX) < 2
-            let right = lines.filter { $0.rect.minX >= area.maxX && $0.rect.minY < area.maxY && $0.rect.maxY > area.minY }.map(\.rect.minX).min()
-            return PDFPassage(text: text, area: onPage, limit: bounds.minX + min(right.map { $0 - 6 } ?? .infinity, max(column.maxX, area.maxX)),
+            let next = lines.filter { $0.rect.minX >= area.maxX && $0.rect.minY < area.maxY && $0.rect.maxY > area.minY }.map(\.rect.minX).min()
+            let (marked, styles) = marked(text, block, isBold: !allBold || !isGuess(block[0]) || block[0].size > body * 1.1)
+            let inTable = isCell ? table.alignment(of: block[0]) : nil
+            let alignment = inTable ?? (isCentered ? .center : isRight ? .right : .natural)
+            let room = inTable != nil ? table.room(of: block[0], in: area, alignment, next: block.count > 1 ? area.maxX : next ?? whole.maxX)
+                : isCentered ? (column.minX, column.maxX) : (area.minX, block.count > 1 || alignment != .natural ? area.maxX : min(next.map { $0 - 6 } ?? .infinity, max(column.maxX, area.maxX)))
+            return PDFPassage(text: marked, area: onPage, room: (room.0 + bounds.minX, room.1 + bounds.minX),
                               lines: block.count, size: block[0].size, hang: block.count > 1 && isItem(text) ? max(0, block[1].rect.minX - area.minX) : 0,
-                              isBold: block[0].bold && (!allBold || block[0].size > body * 1.1),
-                              alignment: isCentered ? .center : isRight ? .right : .natural, ink: ink, paper: paper)
+                              alignment: alignment, styles: styles, ink: styles.contains { $0.color != styles[0].color } ? styles[0].ink : ink, paper: paper,
+                              ground: CGRect(x: ground.minX + bounds.minX, y: bounds.maxY - ground.maxY, width: ground.width, height: ground.height))
         }
     }
 
@@ -340,10 +364,41 @@ actor PDFPassageReader {
         return PDFMarkdownImport.join(text, line.text)
     }
 
+    /// Puts marks around the words that do not look like most of the text.
+    private static func marked(_ text: String, _ block: [Line], isBold: Bool) -> (String, [PDFPageLook.Style]) {
+        let letters = block.flatMap(\.letters).flatMap { letter in letter.text.map { ($0, letter.style) } }
+        // The number of an item is no word that stands out.
+        let label = isItem(text) ? text.prefix { $0 != " " }.count : 0
+        var next = 0, last: PDFPageLook.Style?
+        var runs: [(text: String, style: PDFPageLook.Style?)] = []
+        for (index, character) in text.enumerated() {
+            // The text leaves out hyphens, and PDFKit has some letters twice.
+            if let found = letters.indices.dropFirst(next).prefix(4).first(where: { letters[$0].0 == character }) {
+                next = found + 1
+                if index >= label, character.isLetter || character.isNumber || last == nil { last = letters[found].1 }
+            }
+            if let run = runs.last, character == " " || run.style == last { runs[runs.count - 1].text.append(character) } else { runs.append((String(character), last)) }
+        }
+        let counts = runs.reduce(into: [PDFPageLook.Style: Int]()) { if let style = $1.style { $0[style, default: 0] += $1.text.count } }
+        let most = counts.max { $0.value < $1.value }?.key ?? .init()
+        var styles = [most], result = ""
+        for run in runs {
+            var words = run.text.trimmingCharacters(in: .whitespaces)
+            if words.last.map(",;".contains) == true { words.removeLast() }
+            // Slanted letters by themselves are signs of a formula.
+            guard let style = run.style, style != most, style.isBold != most.isBold || style.color != most.color
+                    || words.range(of: #"\p{L}{3}|\p{L}\."#, options: .regularExpression) != nil else { result += run.text; continue }
+            result += "⟦e\(styles.count)⟧\(words)⟦/e\(styles.count)⟧" + run.text.dropFirst(words.count)
+            styles.append(style)
+        }
+        if !isBold { for index in styles.indices { styles[index].isBold = false } }
+        return (result, styles)
+    }
+
     /// Words, and not a number, a formula or a line of a table of contents.
-    private static func isProse(_ text: String) -> Bool {
+    private static func isProse(_ text: String, atLeast count: Int) -> Bool {
         let letters = text.filter(\.isLetter).count
-        return letters >= 3 && letters * 2 >= text.count && text.range(of: #"(\. ?){4}"#, options: .regularExpression) == nil
+        return letters >= count && letters * 2 >= text.count && text.range(of: #"(\. ?){4}"#, options: .regularExpression) == nil
     }
 
     /// Lines that end anywhere are not a paragraph: an algorithm, an address.
@@ -352,9 +407,71 @@ actor PDFPassageReader {
         return block.count > 2 && short * 3 >= block.count
     }
 
-    /// Whether it is one of several short pieces side by side, as in a table
-    /// or a figure, or stands beside a formula.
-    private static func isCell(_ area: CGRect, beside lines: [Line], on bounds: CGRect) -> Bool {
+    /// The cells of tables: short pieces with others beside them, and more
+    /// above or below in line with them.
+    private struct Table {
+        private typealias Side = (CGRect) -> CGFloat
+        private static let (left, center, right): (Side, Side, Side) = ({ $0.minX }, { $0.midX }, { $0.maxX })
+        private var cells: [Line] = []
+
+        init(_ lines: [Line], width: CGFloat) {
+            // No dots that lead to the number of a page.
+            let lines = lines.filter { $0.text.contains { $0.isLetter || $0.isNumber } }
+            cells = lines.filter { $0.rect.width < width }
+            cells = cells.filter { !row($0).isEmpty }
+            cells = cells.filter { cell in
+                lines.contains { Self.isApart($0, cell, 4) && (Self.isAligned($0, cell, Self.left) || Self.isAligned($0, cell, Self.center) || Self.isAligned($0, cell, Self.right)) }
+            }
+        }
+
+        func has(_ line: Line) -> Bool { cells.contains { $0.rect == line.rect } }
+
+        private static func isApart(_ line: Line, _ cell: Line, _ most: CGFloat) -> Bool {
+            let distance = abs(line.rect.midY - cell.rect.midY)
+            return distance > cell.rect.height * 0.5 && distance < cell.rect.height * most
+        }
+
+        private static func isAligned(_ line: Line, _ cell: Line, _ side: Side) -> Bool { abs(side(line.rect) - side(cell.rect)) < 1.5 }
+
+        private func row(_ cell: Line) -> [Line] {
+            cells.filter { $0.rect != cell.rect && abs($0.rect.midY - cell.rect.midY) < cell.rect.height * 0.5 }
+        }
+
+        private func column(_ cell: Line, _ side: Side) -> [Line] {
+            cells.filter { Self.isApart($0, cell, 12) && Self.isAligned($0, cell, side) }
+        }
+
+        func alignment(of cell: Line) -> NSTextAlignment? {
+            let (left, center, right) = (column(cell, Self.left).count, column(cell, Self.center).count, column(cell, Self.right).count)
+            return max(left, center, right) == 0 ? nil : left >= max(center, right) ? .natural : center >= right ? .center : .right
+        }
+
+        /// A cell has as much room as the widest one in its column, and a
+        /// single line on the right half the way to the next, where a line may be.
+        func room(of cell: Line, in area: CGRect, _ alignment: NSTextAlignment, next: CGFloat) -> (CGFloat, CGFloat) {
+            func widest(_ side: Side) -> CGFloat { column(cell, side).map(\.rect.width).reduce(area.width, max) + 2 }
+            switch alignment {
+            case .center: return (area.midX - widest(Self.center) / 2, area.midX + widest(Self.center) / 2)
+            case .right: return (area.maxX - widest(Self.right), area.maxX)
+            default: return (area.minX, max(area.minX + widest(Self.left), (area.minX + widest(Self.left) + next) / 2 - 2))
+            }
+        }
+
+        /// Whether a line goes on from the one above, and is no row of its own:
+        /// there was no room for its first word, and it goes on with a sentence
+        /// or has fewer cells beside it.
+        func wraps(_ above: Line, _ line: Line) -> Bool {
+            let widest = [Self.left, Self.center, Self.right].flatMap { column(line, $0) + column(above, $0) }.map(\.rect.width).max() ?? 0
+            let word = line.rect.width * CGFloat(line.text.prefix { $0 != " " }.count + 1) / CGFloat(line.text.count)
+            guard above.rect.width > widest * 0.6, above.rect.width + word > widest else { return false }
+            let isSentence = above.text.last == "-" || above.text.split(separator: " ").count > 2
+            return line.text.first!.isLowercase && isSentence || row(line).count < row(above).count
+        }
+    }
+
+    /// Whether it is one of several short pieces side by side, as in a
+    /// figure, or stands beside a formula.
+    private static func isFigure(_ area: CGRect, beside lines: [Line], on bounds: CGRect) -> Bool {
         guard area.width < bounds.width * 0.3 else { return false }
         let row = lines.filter { $0.rect.midY > area.minY && $0.rect.midY < area.maxY && !area.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) }
         return row.filter { $0.rect.width < bounds.width * 0.3 }.count >= 2
@@ -376,28 +493,33 @@ actor PDFPassageReader {
             self.context = context
         }
 
-        /// Its text and its ground. None if the ground is a picture.
-        func colors(in area: CGRect) -> (ink: CGColor, paper: CGColor)? {
+        /// Its text and its ground, and how far that goes before a line of a
+        /// table or another colour. None if the ground is a picture.
+        func colors(in area: CGRect) -> (ink: CGColor, paper: CGColor, ground: CGRect)? {
             guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-            let area = area.insetBy(dx: -2, dy: -1).intersection(CGRect(x: 0, y: 0, width: context.width, height: context.height)).integral
-            guard !area.isEmpty else { return nil }
-            var counts: [SIMD3<Int>: Int] = [:], around: [SIMD3<Int>: Int] = [:]
-            for y in Int(area.minY)..<min(Int(area.maxY), context.height) {
-                for x in Int(area.minX)..<min(Int(area.maxX), context.width) {
-                    let pixel = data + y * context.bytesPerRow + x * 4
-                    let color = SIMD3(Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
-                    counts[color, default: 0] += 1
-                    if y == Int(area.minY) || y == Int(area.maxY) - 1 || x == Int(area.minX) { around[color, default: 0] += 1 }
-                }
+            let area = area.intersection(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            guard area.width >= 1, area.height >= 1 else { return nil }
+            let columns = Int(area.minX)..<min(Int(area.maxX.rounded(.up)), context.width)
+            var rows = Int(area.minY)..<min(Int(area.maxY.rounded(.up)), context.height)
+            func color(_ x: Int, _ y: Int) -> SIMD3<Int> {
+                let pixel = data + y * context.bytesPerRow + x * 4
+                return SIMD3(Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
             }
-            guard let paper = around.max(by: { $0.value < $1.value })?.key, counts[paper]! * 3 > counts.values.reduce(0, +) else { return nil }
+            func counts() -> [SIMD3<Int>: Int] { rows.reduce(into: [:]) { counts, y in for x in columns { counts[color(x, y), default: 0] += 1 } } }
+            guard let paper = counts().max(by: { $0.value < $1.value })?.key else { return nil }
+            func isLine(_ y: Int) -> Bool {
+                let middle = color(columns.lowerBound + columns.count / 2, y)
+                return middle != paper && columns.filter { color($0, y) == middle }.count * 10 > columns.count * 9
+            }
+            let edge = min(5, rows.count / 3), (top, bottom) = (rows.prefix(edge).last(where: isLine), rows.suffix(edge).first(where: isLine))
+            rows = (top.map { $0 + 1 } ?? rows.lowerBound)..<(bottom ?? rows.upperBound)
+            let inside = counts()
+            guard inside[paper]! * 3 > inside.values.reduce(0, +) else { return nil }
             // The strokes are thin: what is furthest from the ground is the ink.
             func distance(_ color: SIMD3<Int>) -> Int { let apart = color &- paper; return (apart &* apart).wrappedSum() }
-            let ink = counts.keys.max { distance($0) < distance($1) } ?? paper
-            func color(_ value: SIMD3<Int>) -> CGColor {
-                CGColor(srgbRed: Double(value.x) / 255, green: Double(value.y) / 255, blue: Double(value.z) / 255, alpha: 1)
-            }
-            return (color(ink), color(paper))
+            let ink = inside.keys.max { distance($0) < distance($1) } ?? paper
+            let from = top == nil ? area.minY : CGFloat(rows.lowerBound), to = bottom == nil ? area.maxY : CGFloat(rows.upperBound)
+            return (PDFPageLook.Style(color: ink).ink, PDFPageLook.Style(color: paper).ink, CGRect(x: area.minX, y: from, width: area.width, height: to - from))
         }
     }
 }

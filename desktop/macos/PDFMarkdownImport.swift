@@ -56,8 +56,11 @@ enum PDFMarkdownImport {
         let bold: Bool
         let monospaced: Bool
         var continuesWord = false
-        /// Whether it has signs of a formula, or cells of a table. Only looked at with a gap.
+        // Only looked at with a gap: whether it has signs of a formula, is a
+        // cell beside another one, and how its letters look.
         var isSet = false
+        var startsCell = false
+        var letters: [PDFPageLook.Letter] = []
     }
 
     /// Reads the PDF and splits it into chapters at its top-level outline entries.
@@ -219,7 +222,9 @@ enum PDFMarkdownImport {
         guard let selection = page.selection(for: bounds) else { return [] }
         var lines: [Line] = []
         var wordEnd: Int?
-        for line in selection.selectionsByLine() {
+        let printed = selection.selectionsByLine()
+        for piece in gap.isFinite ? PDFPageLook(page, lines: printed).pieces : printed.map({ .init(selection: $0, letters: [], startsCell: false) }) {
+            let line = piece.selection
             guard let attributed = line.attributedString else { continue }
             let text = attributed.string.replacingOccurrences(of: "\u{00A0}", with: " ")
                 .replacingOccurrences(of: #"\s*\n\s*"#, with: " ", options: .regularExpression)
@@ -248,7 +253,10 @@ enum PDFMarkdownImport {
                 }
             }
             let size = sizes.max { $0.value < $1.value }?.key ?? 0
-            let rect = line.bounds(for: page)
+            var rect = line.bounds(for: page)
+            // PDFKit takes some lines for much wider than their letters.
+            let inside = piece.letters.reduce(CGRect.null) { $0.union($1.box) }
+            if inside.width > 0, rect.width > inside.width + size * 2 { rect = inside }
             // Distances from the top of the page, so lines read in order.
             let flipped = CGRect(x: rect.minX - bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
             // PDFKit sometimes drops a soft hyphen and joins the word in
@@ -257,34 +265,19 @@ enum PDFMarkdownImport {
             let range = line.numberOfTextRanges(on: page) == 1 ? line.range(at: 0, on: page) : nil
             let continues = wordEnd != nil && range?.location == wordEnd && text.first?.isLetter == true
             wordEnd = range?.length == attributed.length && attributed.string.last?.isLetter == true ? range?.upperBound : nil
-            if gap.isFinite {
-                let letterBoxes = boxes(of: line, on: page), widths = letterBoxes.map(\.box.width).sorted()
-                // For a code font it does not know, PDFKit names another. The
-                // letters of one are all as wide.
-                if text.allSatisfy(\.isASCII), let middle = widths.dropFirst(widths.count / 2).first,
-                   widths.filter({ abs($0 - middle) < middle * 0.04 }).count * 10 >= widths.count * 9 { monospaced = letters }
+            if !piece.letters.isEmpty {
+                func most(_ has: (PDFPageLook.Style) -> Bool) -> Int { piece.letters.filter { has($0.style) }.count * letters / piece.letters.count }
+                (bold, monospaced) = (most(\.isBold), most(\.isCode))
                 // Not the space after a number, a bullet or a sentence.
-                isSet = isSet || zip(letterBoxes, letterBoxes.dropFirst()).dropFirst(4).contains {
-                    $1.box.minX - $0.box.maxX > size * gap * 1.5 && !endsSentence($0.letter)
+                isSet = isSet || zip(piece.letters, piece.letters.dropFirst()).dropFirst(4).contains {
+                    $1.box.minX - $0.box.maxX > size * gap * 1.5 && !endsSentence($0.text)
                 }
             }
             lines.append(Line(text: text, page: index, rect: flipped, size: size,
                               bold: letters > 0 && bold * 10 >= letters * 8,
-                              monospaced: letters > 0 && monospaced * 10 >= letters * 8, continuesWord: continues, isSet: isSet))
+                              monospaced: letters > 0 && monospaced * 10 >= letters * 8, continuesWord: continues, isSet: isSet, startsCell: piece.startsCell, letters: piece.letters))
         }
         return merged(lines, gap: gap)
-    }
-
-    /// Where each letter of a line stands, without the spaces.
-    private static func boxes(of line: PDFSelection, on page: PDFPage) -> [(letter: String, box: CGRect)] {
-        (0..<line.numberOfTextRanges(on: page)).flatMap { index in
-            let range = line.range(at: index, on: page)
-            return (range.location..<NSMaxRange(range)).compactMap { place -> (String, CGRect)? in
-                guard let letter = page.selection(for: NSRange(location: place, length: 1)),
-                      let text = letter.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-                return (text, letter.bounds(for: page))
-            }
-        }
     }
 
     /// PDFKit can split one printed line into several pieces, sometimes in
@@ -294,7 +287,7 @@ enum PDFMarkdownImport {
         var lines: [Line] = []
         var weights: [CGFloat] = []
         for piece in pieces {
-            guard let last = lines.last, last.page == piece.page,
+            guard let last = lines.last, last.page == piece.page, !piece.startsCell,
                   abs(piece.rect.minY - last.rect.minY) <= max(piece.rect.height, last.rect.height) * 0.35,
                   piece.rect.maxX > last.rect.maxX - 1,
                   // A justified line is widest after a sentence.
@@ -314,7 +307,8 @@ enum PDFMarkdownImport {
                                           rect: last.rect.union(piece.rect),
                                           size: weight >= piece.rect.width ? last.size : piece.size,
                                           bold: last.bold && piece.bold, monospaced: last.monospaced && piece.monospaced,
-                                          continuesWord: last.continuesWord, isSet: last.isSet || piece.isSet)
+                                          continuesWord: last.continuesWord, isSet: last.isSet || piece.isSet,
+                                          startsCell: last.startsCell, letters: last.letters + piece.letters)
             weights[weights.count - 1] = weight + piece.rect.width
         }
         return lines.map { line in
