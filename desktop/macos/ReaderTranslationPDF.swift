@@ -9,7 +9,7 @@ final class PDFTranslationPage: NSObject, TranslationPage {
     var view: NSView { pdf }
     var chapter: String { String(shown.first ?? 0) }
 
-    private unowned let pdf: PDFView
+    private let pdf: PDFView
     private let reader: PDFPassageReader
     private var passages: [Int: [PDFPassage]] = [:]
     private var reading: Set<Int> = []

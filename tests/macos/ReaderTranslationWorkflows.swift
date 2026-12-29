@@ -648,6 +648,21 @@ struct ReaderTranslationWorkflows {
         later.hide(pdfView(in: again.contentView!)!)
         try require(changes == 0, "Nothing changes while a window closes: \(changes)")
         watch.cancel()
+
+        // A window that closes in the middle takes its PDF with it.
+        let slow = Stub(), last = ReaderTranslation(cache: TranslationCache(folder: root.appendingPathComponent("slow")), defaults: defaults)
+        slow.delay = .milliseconds(150)
+        stand(slow, in: last)
+        weak var gone: PDFView?
+        try await {
+            let brief = mount(StandaloneReaderView(document: .pdf(file), actions: StandaloneReaderActions()), last, defaults)
+            try await wait("a translation under way") { !slow.asked.isEmpty }
+            gone = pdfView(in: brief.contentView!)
+            unmount(brief)
+        }()
+        try await Task.sleep(for: .milliseconds(600))
+        try require(!last.hasPage, "The closed window has no page")
+        try await wait("the closed PDF to be let go") { gone == nil }
     }
 
     /// How often PDFKit has drawn a page.
