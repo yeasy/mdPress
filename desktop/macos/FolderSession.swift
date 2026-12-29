@@ -699,7 +699,12 @@ final class FolderSession: ObservableObject {
         pendingSourceRefresh = nil
         sourceRefreshTask = Task { [weak self] in
             guard let self else { return }
-            let synchronized = await synchronizeActiveEditor()
+            var synchronized = await synchronizeActiveEditor()
+            // Typing during a snapshot invalidates it. The change callback then
+            // sees this task running, so there may be no later event to retry it.
+            if !synchronized, !Task.isCancelled, !openingFile, !isComposingMarkdown, selected?.id == pending.file {
+                synchronized = await synchronizeActiveEditor()
+            }
             if synchronized, !openingFile, selected?.id == pending.file,
                await showNewerFile(pending.file, change: (pendingSourceRefresh ?? pending).change) {
                 sourceRefreshTask = nil
@@ -709,9 +714,18 @@ final class FolderSession: ObservableObject {
                 return
             }
             sourceRefreshTask = nil
-            guard synchronized, !openingFile, selected?.id == pending.file else {
+            guard synchronized, !openingFile, !isComposingMarkdown, selected?.id == pending.file else {
                 guard !Task.isCancelled else { return }
                 if selected?.id == pending.file {
+                    // A known conflict can be shown without a fresh snapshot.
+                    // Never replace text until the editor has synchronized.
+                    if !openingFile, !isComposingMarkdown, let draft = markdownDraft, draft.isDirty,
+                       let disk = readSource(pending.file), !draft.hasSameRevision(as: disk), !draft.matchesDisk(disk) {
+                        keepOutsideChange((pendingSourceRefresh ?? pending).change, of: pending.file, before: draft, after: disk)
+                        pendingSourceRefresh = nil
+                        showDiskConflict()
+                        return
+                    }
                     if pendingSourceRefresh == nil { pendingSourceRefresh = pending }
                     reportUnsynchronizedEditor()
                 } else {

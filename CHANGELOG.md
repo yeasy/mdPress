@@ -8,6 +8,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.44.1] - 2026-12-29
+
+### Fixed
+
+- On Mac, typing while another app saves the same chapter could leave the editor waiting for another keystroke before showing the conflict. mdPress now retries the interrupted read and keeps both versions available for review.
+
+---
+
 ## [0.44.0] - 2026-12-29
 
 ### Added
@@ -2718,7 +2726,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.1...HEAD
+[0.44.1]: https://github.com/yeasy/mdpress/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/yeasy/mdpress/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/yeasy/mdpress/compare/v0.42.1...v0.43.0
 [0.42.1]: https://github.com/yeasy/mdpress/compare/v0.42.0...v0.42.1

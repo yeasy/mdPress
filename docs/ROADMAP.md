@@ -122,6 +122,7 @@ v0.42.0  ███████████████████████�
 v0.42.1  █████████████████████████████████████████ released (2026-12-28)
 v0.43.0  █████████████████████████████████████████ released (2026-12-29)
 v0.44.0  █████████████████████████████████████████ released (2026-12-29)
+v0.44.1  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1639,6 +1640,10 @@ The Mac app translates PDFs in place. Each paragraph, heading and table cell giv
 ## v0.44.0 — From a cited passage to a finished book
 
 Resume the same passage after editing source, check quotations against a PDF, and review authorship, chapters and downloads before export. Compare the next edition with the last one. Readers can find a chapter by title and return to their previous place.
+
+## v0.44.1 — Review simultaneous edits on Mac
+
+If another app saves a chapter while you type, mdPress retries an interrupted read. A conflict leaves your draft and the file on disk intact for review.
 
 ## v1.0.0 - Stable Release
 

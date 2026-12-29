@@ -240,6 +240,14 @@ struct PagesPublishingWorkflows {
         try await wait("the typed words") { session.hasActiveChanges }
         precondition(session.saveMarkdown() && !session.hasActiveChanges)
         let revision = session.editorRevision
+        // A missed snapshot on a clean document must not strand an external save.
+        _ = try await run("""
+            const snapshot = mdpressEditor.snapshot
+            mdpressEditor.snapshot = () => {
+                mdpressEditor.snapshot = snapshot
+                return null
+            }
+            """)
         try "# Note\r\n\r\nFirst Typed.\r\n\r\nAdded outside.\r\n\r\nLast.\r\n".write(to: chapter, atomically: true, encoding: .utf8)
         session.fileDidChangeExternally(chapter)
         try await wait("the change from outside") { session.markdownDraft?.text.contains("Added outside.") == true }
@@ -252,11 +260,36 @@ struct PagesPublishingWorkflows {
         _ = try await run("return mdpressEditor.editHistory('undo')")
         try await wait("Undo") { session.markdownDraft?.text == "# Note\r\n\r\nFirst.\r\n\r\nAdded outside.\r\n\r\nLast.\r\n" }
         precondition(session.hasActiveChanges)
+        // Type during the first read and fail both requests, regardless of
+        // when WebKit delivers the change message relative to the replies.
+        _ = try await run("""
+            const snapshot = mdpressEditor.snapshot
+            window.snapshotAttempts = 0
+            mdpressEditor.snapshot = () => {
+                if (++window.snapshotAttempts === 1) {
+                    mdpressEditor.replaceRange({location: 0, length: 0}, 'X', {location: 1, length: 0})
+                } else {
+                    mdpressEditor.snapshot = snapshot
+                }
+                return null
+            }
+            """)
         try "Something else.\r\n".write(to: chapter, atomically: true, encoding: .utf8)
         session.fileDidChangeExternally(chapter)
-        try await wait("the question which to keep") { session.hasDiskConflict }
+        try await wait("the question which to keep") {
+            session.hasDiskConflict && session.markdownDraft?.text.hasPrefix("X") == true
+        }
+        let attempts = try await run("return window.snapshotAttempts") as? Int
+        precondition(attempts == 2)
+        let draft = "X# Note\r\n\r\nFirst.\r\n\r\nAdded outside.\r\n\r\nLast.\r\n"
+        precondition(session.hasActiveChanges && session.markdownDraft?.text == draft)
         let kept = await shown()
-        precondition(session.hasActiveChanges && kept?.contains("Added outside.") == true, "A draft is not replaced")
+        precondition(kept == draft.replacingOccurrences(of: "\r\n", with: "\n"))
+        let outside = try String(contentsOf: chapter, encoding: .utf8)
+        precondition(outside == "Something else.\r\n")
+        session.compareDiskChanges()
+        try await wait("a comparison with the latest keystroke") { session.diskComparison?.draft == draft }
+        precondition(session.diskComparison?.disk == outside)
     }
 
     /// Exercise the WebKit paste event, the native write and the editor's
