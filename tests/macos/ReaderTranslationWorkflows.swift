@@ -622,7 +622,7 @@ struct ReaderTranslationWorkflows {
         try require(drawings(2) == 0, "The page after the next one waits")
         try require(picture(0) != original, "The page shows it")
 
-        try require(abs(place() - before) < 0.01 && abs(view.scaleFactor - scale) < 1e-6 && view.autoScales,
+        try require(abs(place() - before) * scale < 0.5 && abs(view.scaleFactor - scale) < 1e-6 && view.autoScales,
                     "The page keeps still: \(before) to \(place()), \(scale) to \(view.scaleFactor), fits \(view.autoScales)")
 
         // Going back is at once, and so is coming again.

@@ -160,9 +160,15 @@ final class PDFTranslationPage: NSObject, TranslationPage {
             guard let self else { return }
             isRedrawing = false
             let scale = pdf.scaleFactor, fits = pdf.autoScales
+            let scroll = pdf.documentView?.enclosingScrollView, place = scroll?.contentView.bounds.origin
             pdf.scaleFactor = scale * 1.0001
             pdf.scaleFactor = scale
             pdf.autoScales = fits
+            // On macOS 26 the page slips by a pixel each time.
+            if let scroll, let place, scroll.contentView.bounds.origin != place {
+                scroll.contentView.scroll(to: place)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
         }
     }
 }
