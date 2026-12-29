@@ -86,8 +86,8 @@ final class PDFTranslationPage: NSObject, TranslationPage {
         case "announce()": announce()
         case "next(size)": return batch(arguments["size"] as? Int ?? 0)
         case "count()":
-            let total = shown.reduce(0) { $0 + passages[$1, default: []].count }, open = shown.reduce(0) { $0 + open($1).count }
-            return ["total": total, "open": open, "waiting": open > 0]
+            let total = shown.reduce(0) { $0 + passages[$1, default: []].count }, left = shown.reduce(0) { $0 + open($1).count }
+            return ["total": total, "open": left, "waiting": left > 0]
         case "texts()": return shown.flatMap { page in passages[page, default: []].map { ["text": $0.text, "chapter": String(page)] } }
         default: break
         }
@@ -331,12 +331,12 @@ actor PDFPassageReader {
             let column = middle ?? around[0], isCentered = middle != nil
             let isRight = block.count == 1 && area.minX > column.midX && abs(area.maxX - whole.maxX) < 2
             let next = lines.filter { $0.rect.minX >= area.maxX && $0.rect.minY < area.maxY && $0.rect.maxY > area.minY }.map(\.rect.minX).min()
-            let (marked, styles) = marked(text, block, isBold: !allBold || !isGuess(block[0]) || block[0].size > body * 1.1)
+            let (words, styles) = marked(text, block, isBold: !allBold || !isGuess(block[0]) || block[0].size > body * 1.1)
             let inTable = isCell ? table.alignment(of: block[0]) : nil
             let alignment = inTable ?? (isCentered ? .center : isRight ? .right : .natural)
             let room = inTable != nil ? table.room(of: block[0], in: area, alignment, next: block.count > 1 ? area.maxX : next ?? whole.maxX)
                 : isCentered ? (column.minX, column.maxX) : (area.minX, block.count > 1 || alignment != .natural ? area.maxX : min(next.map { $0 - 6 } ?? .infinity, max(column.maxX, area.maxX)))
-            return PDFPassage(text: marked, area: onPage, room: (room.0 + bounds.minX, room.1 + bounds.minX),
+            return PDFPassage(text: words, area: onPage, room: (room.0 + bounds.minX, room.1 + bounds.minX),
                               lines: block.count, size: block[0].size, hang: block.count > 1 && isItem(text) ? max(0, block[1].rect.minX - area.minX) : 0,
                               alignment: alignment, styles: styles, ink: styles.contains { $0.color != styles[0].color } ? styles[0].ink : ink, paper: paper,
                               ground: CGRect(x: ground.minX + bounds.minX, y: bounds.maxY - ground.maxY, width: ground.width, height: ground.height))

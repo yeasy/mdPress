@@ -40,7 +40,7 @@ struct PDFPageLook {
         let text = page.attributedString ?? NSAttributedString(), fonts = PDFPageFonts(page)
         let found = lines.map { line in
             var last = CGRect.null, isWide = false
-            let fonts = fonts.shows(on: line.bounds(for: page))
+            let shows = fonts.shows(on: line.bounds(for: page))
             return (0..<line.numberOfTextRanges(on: page)).flatMap { index -> [(place: Int, letter: Letter)] in
                 let range = line.range(at: index, on: page)
                 return (range.location..<NSMaxRange(range)).compactMap { place in
@@ -57,7 +57,7 @@ struct PDFPageLook {
                     if isWide { box = CGRect(x: wasWide ? box.maxX - box.height * 0.6 : box.minX, y: box.minY, width: box.height * 0.6, height: box.height) }
                     let known = text.attributes(at: place, effectiveRange: nil)
                     let font = known[.font] as? NSFont, traits = font?.fontDescriptor.symbolicTraits ?? []
-                    let named = fonts.last { $0.origin.x < box.midX && $0.origin.y > box.minY - 1 && $0.origin.y < box.maxY }?.style
+                    let named = shows.last { $0.origin.x < box.midX && $0.origin.y > box.minY - 1 && $0.origin.y < box.maxY }?.style
                     var style = named ?? Style(isBold: traits.contains(.bold), isItalic: traits.contains(.italic), isCode: traits.contains(.monoSpace))
                     if let color = (known[.foregroundColor] as? NSColor)?.usingColorSpace(.sRGB) {
                         style.color = SIMD3(Int(color.redComponent * 255), Int(color.greenComponent * 255), Int(color.blueComponent * 255))
