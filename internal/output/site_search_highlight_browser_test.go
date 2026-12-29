@@ -571,6 +571,11 @@ func TestSiteSearchRevealsWideContent(t *testing.T) {
 				t.Fatalf("keep %q visible after automatic scroll clamping: %v", term, err)
 			}
 		}
+		// A slow browser can still have the last resize to deliver. Between the
+		// reader's scroll and its event, it would hide that the reader moved.
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise)); err != nil {
+			t.Fatal(err)
+		}
 		// The reader scrolls left during a resize. The deferred layout can
 		// run before the browser delivers the scrollbar's scroll event.
 		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {

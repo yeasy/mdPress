@@ -137,6 +137,9 @@ func TestStandalonePageDownAfterSearch(t *testing.T) {
 		js(`if (getComputedStyle(document.activeElement).outlineStyle !== 'none') throw Error('unexpected focus ring')`),
 		browsertest.Keys("k", chromedp.ModifierCtrl), browsertest.Keys(kb.Escape),
 		js(`if (document.activeElement.id !== 'hit') throw Error('cancel lost the previous match')`),
+		// The browser drops a scroll by key until it has drawn the page
+		// without the search window.
+		js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise),
 		browsertest.Keys(kb.PageDown),
 		chromedp.Poll[chromedp.Void](`document.getElementById('hit').getBoundingClientRect().bottom < 0`),
 		browsertest.Keys(kb.Tab),

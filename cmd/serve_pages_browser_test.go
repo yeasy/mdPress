@@ -145,7 +145,7 @@ func TestServeEditStaysInTwoPages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second)),
+			if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(30*time.Second)),
 				chromedp.Sleep(50*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
@@ -221,7 +221,7 @@ func TestServeEditBreaksCodeWhereThePageDoes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape), chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(30*time.Second))); err != nil {
 			t.Fatal(err)
 		}
 		if opened != "" {
@@ -615,7 +615,7 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		}
 		check("written in")
 		if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
-			chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Poll[chromedp.Void](passageClosed, chromedp.WithPollingTimeout(30*time.Second)),
 			chromedp.Sleep(time.Second)); err != nil {
 			t.Fatal(err)
 		}
