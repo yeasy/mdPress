@@ -39,12 +39,20 @@ struct FolderPDFReader: NSViewRepresentable {
                 Button(words("Open in Default App", "用默认应用打开")) { NSWorkspace.shared.open(url) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity))
         }
+        let coordinator = context.coordinator
+        document.delegate = coordinator
         let view = PageView()
         view.displayMode = .singlePageContinuous
         view.autoScales = true
         view.document = document
-        let coordinator = context.coordinator
         coordinator.attachSearch(to: view)
+        coordinator.translation = context.environment.readerTranslation
+        coordinator.onConnect = { [weak coordinator, weak view] in
+            guard let view, let coordinator, coordinator.isAttached(to: view) else { return }
+            let title = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""
+            coordinator.translation?.show(PDFTranslationPage(view), of: .init(
+                id: url.path, title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title))
+        }
         view.onLayout = { [weak coordinator, weak view] in
             if let view { coordinator?.connect(to: view) }
         }
@@ -60,11 +68,15 @@ struct FolderPDFReader: NSViewRepresentable {
 
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
         (view as? PageView)?.onLayout = nil
+        coordinator.translation?.hide(view)
         coordinator.stopObserving(view as? PageView)
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, PDFDocumentDelegate {
+        weak var translation: ReaderTranslation?
+        /// Called once the view is laid out and at its place.
+        var onConnect: (() -> Void)?
         var onPositionChange: (FolderPDFPosition) -> Void
         private let startingPosition: FolderPDFPosition?
         private let search: FolderPDFSearch
@@ -81,6 +93,10 @@ struct FolderPDFReader: NSViewRepresentable {
             pendingJump = jump
             self.onPositionChange = onPositionChange
         }
+
+        nonisolated func classForPage() -> AnyClass { TranslatedPDFPage.self }
+
+        func isAttached(to view: PDFView) -> Bool { self.view === view }
 
         func attachSearch(to view: PDFView) {
             self.view = view
@@ -107,6 +123,8 @@ struct FolderPDFReader: NSViewRepresentable {
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
                                                    name: NSView.boundsDidChangeNotification, object: clip)
+            // SwiftUI is laying out its views, when nothing may be published.
+            Task { onConnect?() }
         }
 
         func applyJump(_ jump: FolderPDFJump, in targetView: PDFView?) {

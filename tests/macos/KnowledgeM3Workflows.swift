@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 @main
-struct KnowledgeM3Tests {
+struct KnowledgeM3Workflows {
     @MainActor
     static func main() async throws {
         testProjectKnowledgeBackPath()

@@ -1,6 +1,21 @@
 import AppKit
 import SwiftUI
-import WebKit
+
+/// A page a reader shows, with what is needed to translate it. It answers the
+/// messages of the script in ReaderTranslationBridge, whether or not it is on
+/// the web.
+@MainActor
+protocol TranslationPage {
+    var view: NSView { get }
+    /// Which chapter the text belongs to, where the page does not say.
+    var chapter: String { get }
+    /// Whether nothing on it can move, as in a PDF. A translation then stands
+    /// in place of the original, and a chapter is a printed page.
+    var isFixed: Bool { get }
+    func prepare()
+    func call(_ message: String, _ arguments: [String: Any]) async throws -> Any?
+    func send(_ message: String, _ arguments: [String: Any])
+}
 
 /// Translates the chapter being read where it stands, and the next one before
 /// the reader gets there. Each window has one.
@@ -66,7 +81,7 @@ final class ReaderTranslation: ObservableObject {
     private let cache: TranslationCache
     private let defaults: UserDefaults
     private var book: Book?
-    private var page: ReaderTranslationBridge.Page?
+    private var page: (any TranslationPage)?
     private var kind: TranslationKind?
     private var engine: (any TranslationEngine)?
     /// The AI service the engine sends to, if it is a model.
@@ -103,18 +118,23 @@ final class ReaderTranslation: ObservableObject {
         SystemTranslator.isAvailable ? defaults.string(forKey: Choice.preference).flatMap(Choice.init) ?? .automatic : .model
     }
 
+    /// Whether the page is one of a PDF.
+    var isFixed: Bool { page?.isFixed == true }
+    var modes: [Mode] { isFixed ? [.original, .translated] : Mode.allCases }
+
     var canClear: Bool { book.map { cache.hasAny(of: $0.id) } == true }
 
     // MARK: - The page
 
     /// A reader shows a page of a book, newly loaded.
-    func show(_ page: ReaderTranslationBridge.Page, of book: Book) {
+    func show(_ page: any TranslationPage, of book: Book) {
         if self.book?.id != book.id {
             stopWork()
             mode = defaults.string(forKey: Self.key(book.id)).flatMap(Mode.init) ?? .original
         }
         self.book = book
         self.page = page
+        if mode != .original, isFixed { mode = .translated }
         hasPage = true
         listening?.cancel()
         workers?.cancel()
@@ -126,7 +146,7 @@ final class ReaderTranslation: ObservableObject {
     }
 
     /// The reader no longer has this page.
-    func hide(_ view: WKWebView) {
+    func hide(_ view: NSView) {
         guard page?.view === view else { return }
         stopWork()
         cache.save()
@@ -158,7 +178,8 @@ final class ReaderTranslation: ObservableObject {
             defaults.removeObject(forKey: Self.key(book.id))
         } else {
             defaults.set(mode.rawValue, forKey: Self.key(book.id))
-            defaults.set(mode.rawValue, forKey: "readerTranslationMode")
+            // A PDF leaves no choice, so it says nothing about other books.
+            if !isFixed { defaults.set(mode.rawValue, forKey: "readerTranslationMode") }
         }
         self.mode = mode
         if mode == .original {
@@ -170,7 +191,7 @@ final class ReaderTranslation: ObservableObject {
         }
     }
 
-    func toggle() { setMode(mode == .original ? preferredMode : .original) }
+    func toggle() { setMode(mode != .original ? .original : isFixed ? .translated : preferredMode) }
 
     func setLanguage(_ language: String) {
         defaults.set(language, forKey: TranslationLanguage.preference)
@@ -193,7 +214,7 @@ final class ReaderTranslation: ObservableObject {
         stopWork()
         Task {
             for chapter in await chapters(on: page).keys { cache.remove(chapter, of: book.id, as: kind) }
-            _ = try? await ReaderTranslationBridge.call("forget()", on: page)
+            _ = try? await page.call("forget()", [:])
             begin()
         }
     }
@@ -249,9 +270,7 @@ final class ReaderTranslation: ObservableObject {
     }
 
     private func send(_ call: String, _ arguments: [String: Any] = [:]) {
-        guard let page else { return }
-        page.view.callAsyncJavaScript("return window.__mdpressTranslation?." + call, arguments: arguments,
-                                      in: nil, in: page.world, completionHandler: nil)
+        page?.send(call, arguments)
     }
 
     private func begin() {
@@ -277,7 +296,7 @@ final class ReaderTranslation: ObservableObject {
         if case .failed = status { status = .idle }
         // The page draws what is known before it goes to the reader's place.
         let known = cache.known(page.chapter, of: book.id, as: kind)
-        page.view.evaluateJavaScript(ReaderTranslationBridge.script + "\n;0", in: nil, in: page.world)
+        page.prepare()
         let anew = listening == nil || listening?.isCancelled == true
         send("start(settings)", ["settings": ["anew": anew, "mode": mode.rawValue, "language": kind.language, "engine": kind.engine.rawValue, "known": known,
                                               "taken": Array(aheadTexts)] as [String: Any]])
@@ -300,10 +319,10 @@ final class ReaderTranslation: ObservableObject {
         return (.init(engine: .system, language: language), nil)
     }
 
-    private func listen(to page: ReaderTranslationBridge.Page) async {
+    private func listen(to page: any TranslationPage) async {
         // The call fails once the page is gone. The reader shows the next one.
         while !Task.isCancelled,
-              let event = try? await ReaderTranslationBridge.call("event()", on: page) as? [String: Any], !Task.isCancelled {
+              let event = try? await page.call("event()", [:]) as? [String: Any], !Task.isCancelled {
             if let chapters = event["wanted"] as? [String] {
                 await start(chapters, sample: event["sample"] as? String ?? "", on: page)
             }
@@ -315,11 +334,11 @@ final class ReaderTranslation: ObservableObject {
     }
 
     /// EPUB and HTML pages do not name their chapter, a book's pages do.
-    private func name(_ chapter: String, on page: ReaderTranslationBridge.Page) -> String {
+    private func name(_ chapter: String, on page: any TranslationPage) -> String {
         chapter.isEmpty ? page.chapter : chapter
     }
 
-    private func start(_ chapters: [String], sample: String, on page: ReaderTranslationBridge.Page) async {
+    private func start(_ chapters: [String], sample: String, on page: any TranslationPage) async {
         guard let book, let kind else { return }
         let chapters = chapters.map { name($0, on: page) }.filter { !native.contains($0) }
         guard !chapters.isEmpty else { return }
@@ -372,12 +391,12 @@ final class ReaderTranslation: ObservableObject {
         }
     }
 
-    private func work(on page: ReaderTranslationBridge.Page, with engine: any TranslationEngine, from source: String?,
+    private func work(on page: any TranslationPage, with engine: any TranslationEngine, from source: String?,
                       isFirst: Bool) async throws {
         guard let book, let kind else { return }
         var size = isFirst ? engine.sizes.first : engine.sizes.later
         while !Task.isCancelled, isCurrent(),
-              let batch = try await ReaderTranslationBridge.call("next(size)", ["size": size], on: page) as? [[String: Any]],
+              let batch = try await page.call("next(size)", ["size": size]) as? [[String: Any]],
               !batch.isEmpty {
             size = engine.sizes.later
             var texts: [(text: String, chapter: String)] = []
@@ -416,12 +435,12 @@ final class ReaderTranslation: ObservableObject {
         }
     }
 
-    private func learn(_ pairs: [String: String], on page: ReaderTranslationBridge.Page) async {
-        _ = try? await ReaderTranslationBridge.call("learn(pairs)", ["pairs": pairs], on: page)
+    private func learn(_ pairs: [String: String], on page: any TranslationPage) async {
+        _ = try? await page.call("learn(pairs)", ["pairs": pairs])
     }
 
-    private func report(on page: ReaderTranslationBridge.Page) async {
-        guard let counts = try? await ReaderTranslationBridge.call("count()", on: page) as? [String: Any],
+    private func report(on page: any TranslationPage) async {
+        guard let counts = try? await page.call("count()", [:]) as? [String: Any],
               let total = counts["total"] as? Int, let open = counts["open"] as? Int, self.page?.view === page.view else { return }
         if case .failed = status { return }
         isWaiting = counts["waiting"] as? Bool == true
@@ -432,13 +451,13 @@ final class ReaderTranslation: ObservableObject {
         }
     }
 
-    private func chapters(on page: ReaderTranslationBridge.Page) async -> [String: Set<String>] {
-        let items = try? await ReaderTranslationBridge.call("texts()", on: page) as? [[String: String]]
+    private func chapters(on page: any TranslationPage) async -> [String: Set<String>] {
+        let items = try? await page.call("texts()", [:]) as? [[String: String]]
         return (items ?? []).reduce(into: [:]) { $0[name($1["chapter"] ?? "", on: page), default: []].insert($1["text"] ?? "") }
     }
 
     /// Once a chapter is done, what it said before an edit is not needed.
-    private func prune(on page: ReaderTranslationBridge.Page) async {
+    private func prune(on page: any TranslationPage) async {
         guard let book, let kind else { return }
         for (chapter, texts) in await chapters(on: page) { cache.keep(only: texts, in: chapter, of: book.id, as: kind) }
         cache.save()
@@ -462,10 +481,10 @@ final class ReaderTranslation: ObservableObject {
     }
 
     private func prepare(_ next: Chapter, of book: Book, as kind: TranslationKind, with engine: any TranslationEngine,
-                         on page: ReaderTranslationBridge.Page) async {
+                         on page: any TranslationPage) async {
         let file = next.file
         guard let source = try? await Task.detached(operation: { try String(contentsOf: file, encoding: .utf8) }).value,
-              let all = try? await ReaderTranslationBridge.call("read(source, type)", ["source": source, "type": next.type], on: page)
+              let all = try? await page.call("read(source, type)", ["source": source, "type": next.type])
                 as? [String], !Task.isCancelled else { return }
         let known = cache.known(next.name, of: book.id, as: kind)
         // A page that turns without loading shows them at once.
@@ -514,7 +533,7 @@ final class ReaderTranslation: ObservableObject {
 
     private func isAgreed(_ configuration: AIConfiguration) -> Bool { defaults.bool(forKey: agreement(configuration)) }
 
-    private func ask(_ configuration: AIConfiguration, page: ReaderTranslationBridge.Page) {
+    private func ask(_ configuration: AIConfiguration, page: any TranslationPage) {
         Task {
             let agreed = await confirm(configuration, page.view.window)
             guard self.page?.view === page.view, mode != .original else { return }
@@ -533,8 +552,8 @@ final class ReaderTranslation: ObservableObject {
         let service = configuration.provider == .custom ? configuration.baseURL.host() ?? configuration.providerTitle : configuration.providerTitle
         alert.messageText = words("Translate with \(service)?", "使用 \(service) 翻译？")
         alert.informativeText = words(
-            "The text of the chapters you read, and of the next chapter, will be sent to \(service) · \(configuration.model), which may charge for it. Finished translations are kept on this Mac and not sent again.",
-            "你阅读的章节及其下一章的文字会发送给 \(service) · \(configuration.model)，服务商可能据此计费。译文保存在本机，不会重复发送。")
+            "The text of the chapters you read, and of the next chapter (in a PDF, page by page), will be sent to \(service) · \(configuration.model), which may charge for it. Finished translations are kept on this Mac and not sent again.",
+            "你阅读的章节及其下一章（PDF 按页计）的文字会发送给 \(service) · \(configuration.model)，服务商可能据此计费。译文保存在本机，不会重复发送。")
         alert.addButton(withTitle: words("Translate", "翻译"))
         alert.addButton(withTitle: words("Cancel", "取消"))
         guard let window else { return alert.runModal() == .alertFirstButtonReturn }

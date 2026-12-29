@@ -1,4 +1,6 @@
 import AppKit
+import os
+import PDFKit
 import SwiftUI
 import WebKit
 
@@ -72,6 +74,7 @@ struct ReaderTranslationWorkflows {
         try await verifyTwoPages(book, root: root, engine: engine, defaults: defaults)
         try await verifyEPUB(book, root: root, engine: engine, defaults: defaults)
         try await verifyHTML(root: root, defaults: defaults)
+        try await verifyPDF(root: root, defaults: defaults)
     }
 
     private static func write(_ book: URL) throws {
@@ -572,6 +575,133 @@ struct ReaderTranslationWorkflows {
         defaults.removeObject(forKey: ReaderTranslation.Choice.preference)
         translation.setMode(.original)
         try await wait("the web page as it was") { (try? await javascript(view, "return document.body.innerHTML", world)) as? String == markup }
+    }
+
+    // MARK: - PDF
+
+    /// A page of a PDF is translated where it stands, and the next one after it.
+    @MainActor
+    private static func verifyPDF(root: URL, defaults: UserDefaults) async throws {
+        let file = root.appendingPathComponent("paper.pdf")
+        try writePDF(to: file)
+        let folder = root.appendingPathComponent("pdf"), stub = Stub()
+        let translation = ReaderTranslation(cache: TranslationCache(folder: folder), defaults: defaults)
+        stand(stub, in: translation)
+        let window = mount(StandaloneReaderView(document: .pdf(file), actions: StandaloneReaderActions()), translation, defaults)
+        defer { unmount(window) }
+        try await wait("the PDF to translate") { translation.hasPage }
+        guard let view = pdfView(in: window.contentView!), let document = view.document else { throw Failure("No PDF on screen") }
+        func drawings(_ page: Int) -> Int { (document.page(at: page) as? TranslatedPDFPage)?.drawings.count ?? -1 }
+        func picture(_ page: Int) -> Data? {
+            let context = CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            document.page(at: page)?.draw(with: .cropBox, to: context)
+            return context.makeImage()?.dataProvider?.data as Data?
+        }
+        let original = picture(0)
+
+        let draws = countDraws(), scale = view.scaleFactor
+        func place() -> CGFloat { view.documentView?.visibleRect.minY ?? .nan }
+        let before = place()
+        let preferred = defaults.string(forKey: "readerTranslationMode")
+        translation.toggle()
+        try require(translation.mode == .translated && translation.modes == [.original, .translated], "A PDF has no bilingual view")
+        try require(defaults.string(forKey: "readerTranslationMode") == preferred, "It says nothing about other books")
+        try await wait("this page and the next") { drawings(0) == 4 && drawings(1) == 2 && translation.status == .idle }
+        try await Task.sleep(for: .milliseconds(200))
+        let first = "The first paragraph is set over a few lines, so that its words have to be put together again before anyone can translate them well."
+        try require(stub.asked == ["Page 1 of the paper", first, "• An item of a list that goes on to a second line, where it stands in as far as the words above it do.",
+                                   "The last words of page 1 come after the table.", "Page 2 of the paper"],
+                    "Whole paragraphs, once each, without the table, the formula and the code: \(stub.asked)")
+        try require(drawings(2) == 0, "The page after the next one waits")
+        try require(picture(0) != original, "The page shows it")
+
+        try require(abs(place() - before) < 0.01 && abs(view.scaleFactor - scale) < 1e-6 && view.autoScales,
+                    "The page keeps still: \(before) to \(place()), \(scale) to \(view.scaleFactor), fits \(view.autoScales)")
+
+        // Going back is at once, and so is coming again.
+        let asked = stub.asked.count, drawn = draws()
+        translation.toggle()
+        try require(drawings(0) == 0, "No translation is left")
+        try await wait("the screen to follow", for: .seconds(2)) { draws() > drawn }
+        try require(picture(0) == original, "The page as it was")
+        translation.toggle()
+        try await wait("the translation again") { drawings(0) == 4 && drawings(1) == 2 }
+        try require(stub.asked.count == asked, "Nothing is asked for twice")
+
+        view.go(to: document.page(at: 2)!)
+        try await wait("the last page") { drawings(2) == 2 && translation.status == .idle && stub.asked.count > asked }
+        try require(stub.asked.count == asked + 2, "The page that was turned to: \(stub.asked[asked...])")
+
+        // Another window opens at the same place and finds it done, and none changes anything as it closes.
+        let next = Stub(), later = ReaderTranslation(cache: TranslationCache(folder: folder), defaults: defaults)
+        stand(next, in: later)
+        translation.hide(view)
+        let again = mount(StandaloneReaderView(document: .pdf(file), actions: StandaloneReaderActions()), later, defaults)
+        defer { unmount(again) }
+        try await wait("the kept translation") {
+            (pdfView(in: again.contentView!)?.document?.page(at: 2) as? TranslatedPDFPage)?.drawings.count == 2
+        }
+        try require(next.asked.isEmpty, "Kept translations are not asked for: \(next.asked)")
+        var changes = 0
+        let watch = later.objectWillChange.sink { changes += 1 }
+        later.hide(pdfView(in: again.contentView!)!)
+        try require(changes == 0, "Nothing changes while a window closes: \(changes)")
+        watch.cancel()
+    }
+
+    /// How often PDFKit has drawn a page.
+    private static func countDraws() -> () -> Int {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let selector = #selector(PDFPage.draw(with:to:)), method = class_getInstanceMethod(TranslatedPDFPage.self, selector)!
+        typealias Draw = @convention(c) (PDFPage, Selector, PDFDisplayBox, CGContext) -> Void
+        let draw = unsafeBitCast(method_getImplementation(method), to: Draw.self)
+        let counted: @convention(block) (PDFPage, PDFDisplayBox, CGContext) -> Void = { page, box, context in
+            count.withLock { $0 += 1 }
+            draw(page, selector, box, context)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(counted))
+        return { count.withLock { $0 } }
+    }
+
+    @MainActor
+    private static func pdfView(in view: NSView) -> PDFView? {
+        (view as? PDFView) ?? view.subviews.lazy.compactMap { pdfView(in: $0) }.first
+    }
+
+    @MainActor
+    private static func writePDF(to file: URL) throws {
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let context = CGContext(file as CFURL, mediaBox: &box, nil) else { throw Failure("No PDF to write") }
+        func put(_ text: String, _ x: CGFloat, _ y: CGFloat, size: CGFloat = 12, font: String = "Times-Roman") {
+            let string = NSAttributedString(string: text, attributes: [.font: NSFont(name: font, size: size)!, .foregroundColor: NSColor.black])
+            context.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(string), context)
+        }
+        for page in 1...3 {
+            context.beginPDFPage(nil)
+            put("Page \(page) of the paper", 72, 700, size: 20, font: "Times-Bold")
+            if page == 3 {
+                put("Nothing on this page was on another.", 72, 660)
+            } else {
+                put("The first paragraph is set over a few lines, so that its words have to be put to-", 72, 660)
+                put("gether again before anyone can translate them well.", 72, 645)
+            }
+            if page == 1 {
+                put("•", 72, 615)
+                put("An item of a list that goes on to a second line, where it stands in as far", 90, 615)
+                put("as the words above it do.", 90, 600)
+                for (row, words) in [["Name", "Kind", "Meaning"], ["cover", "file", "a picture"]].enumerated() {
+                    for (column, word) in words.enumerated() { put(word, 72 + CGFloat(column) * 160, 560 - CGFloat(row) * 16) }
+                }
+                put("The sum ∑ x is ≥ 0 for every page of it.", 72, 500)
+                put("let words = page.translated()", 72, 460, size: 10, font: "Menlo-Regular")
+                put("print(words)", 72, 447, size: 10, font: "Menlo-Regular")
+                put("The last words of page 1 come after the table.", 72, 400)
+            }
+            context.endPDFPage()
+        }
+        context.closePDF()
     }
 
     // MARK: - Helpers

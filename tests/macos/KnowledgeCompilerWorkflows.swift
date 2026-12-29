@@ -1,7 +1,7 @@
 import Foundation
 
 @main
-struct KnowledgeCompilerTests {
+struct KnowledgeCompilerWorkflows {
     @MainActor
     static func main() async throws {
         testSanitizerAndSlugs()

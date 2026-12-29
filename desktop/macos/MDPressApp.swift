@@ -677,7 +677,7 @@ private final class Workspace: ObservableObject {
     /// Whether the window shows a page that can be translated where it stands.
     var canTranslate: Bool {
         if case .html? = standalone { return true }
-        return canUseReader || epub != nil
+        return canUseReader || epub != nil || canFindInPDF
     }
     var translatedBook: ReaderTranslation.Book {
         let contents = bookContents

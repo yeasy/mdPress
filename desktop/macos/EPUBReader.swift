@@ -490,7 +490,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
             pendingNavigation = nil
             if book.chapters[index].fixedLayout != true {
                 typography?.applyDocument(to: view, world: Self.world, epub: true)
-                translation?.show(.init(view: view, world: Self.world, chapter: book.chapters[index].path), of: EPUBReaderPage.translated(book))
+                translation?.show(ReaderTranslationBridge.Page(web: view, world: Self.world, chapter: book.chapters[index].path), of: EPUBReaderPage.translated(book))
             } else {
                 translation?.hide(view)
             }

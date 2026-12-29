@@ -78,7 +78,7 @@ Version history is a safety net, not a backup. It misses changes made while the 
 3. Review the destination and any warnings. You can jump to a missing image or broken link and fix it before exporting. When you choose several formats, the panel shows where each will be saved.
 4. Open the exported file. For a website, choose **Preview Website** to open the generated folder's `index.html`.
 
-To print what you are reading, choose **File → Print…** (⌘P). A book page or HTML or EPUB chapter prints without the sidebar and toolbars, a PDF prints its pages, and a Markdown file or plain text prints as text, including in the Markdown editor. **File → Page Setup…** (⇧⌘P) sets the paper size and orientation. For the whole book as one document, export a PDF instead.
+To print what you are reading, choose **File → Print…** (⌘P). A book page or HTML or EPUB chapter prints without the sidebar and toolbars, a PDF prints its pages, with the translations that are showing, and a Markdown file or plain text prints as text, including in the Markdown editor. **File → Page Setup…** (⇧⌘P) sets the paper size and orientation. For the whole book as one document, export a PDF instead.
 
 To check the whole project in advance, open **File → Publish Check**. Use **Organize Project** to review and add a draft that is missing from the outline. To rename a Markdown file, choose **Move or Rename** from its context menu and review the affected links before applying the change.
 
@@ -124,7 +124,9 @@ Under **Translate Into**, choose one of 20 languages; the first time it is your 
 
 Translations are kept on this Mac, so a chapter opens translated the next time, and after an edit only the changed paragraphs are translated again. **Translate This Chapter Again** starts the chapter afresh. **Remove This Book’s Translations** deletes them all. The book's own files never change, and an exported copy has no translations.
 
-You can select, copy, look up and ask about translated text (macOS 14 or later). Highlights and notes belong to the original, so switch to **Bilingual** or **Original** to add them. PDF documents cannot be translated in place yet.
+You can select, copy, look up and ask about translated text (macOS 14 or later). Highlights and notes belong to the original, so switch to **Bilingual** or **Original** to add them.
+
+A PDF is translated page by page: the pages on screen first, then the next one. Each translation takes the place of its paragraph, in smaller type where room is short, and the toolbar button brings back the original at any time. A PDF has no bilingual view. Tables, formulas, code, words in figures, rotated pages and scans without a text layer stay as they are, and so do paragraphs that contain a formula or whose translation does not fit. Selecting, copying and searching still work on the original words, and the PDF file never changes.
 
 ## Optional AI tools
 

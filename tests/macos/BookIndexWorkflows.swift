@@ -4,7 +4,7 @@ import Foundation
 /// The assistant's and Section Relations' indexes are read from files, and a
 /// changed book takes over what has not changed. Neither may change a result.
 @main
-struct BookIndexTests {
+struct BookIndexWorkflows {
     static let files = FileManager.default
 
     static func main() throws {

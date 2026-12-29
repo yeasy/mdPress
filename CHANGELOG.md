@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- The Mac app translates PDFs in place. Press ⌃⌘T or click the speech bubble in the toolbar, and each paragraph, heading and list item gives way to its translation where it stands; press again for the original. The pages on screen come first, then the next one. Tables, formulas, code and figures stay as they are, and the PDF file never changes. Scanned pages without a text layer are not translated.
+
 ### Fixed
 
 - Deleting the marker of a list item while editing on the page takes its bullet or number away at once, in a browser and in the Mac app. It used to stay until the page was built again, often until you left the item.

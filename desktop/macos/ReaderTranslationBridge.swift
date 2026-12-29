@@ -6,17 +6,25 @@ import WebKit
 /// positions, search and editing count the same characters as before.
 @MainActor
 enum ReaderTranslationBridge {
-    /// A page a reader shows, with what is needed to translate it.
-    struct Page {
-        let view: WKWebView
+    /// A web page a reader shows.
+    struct Page: TranslationPage {
+        let web: WKWebView
         let world: WKContentWorld
-        /// Which chapter the text belongs to, where the page does not say.
         let chapter: String
-    }
+        var view: NSView { web }
+        let isFixed = false
 
-    static func call(_ body: String, _ arguments: [String: Any] = [:], on page: Page) async throws -> Any? {
-        try await page.view.callAsyncJavaScript("return await window.__mdpressTranslation?." + body,
-                                                arguments: arguments, in: nil, contentWorld: page.world)
+        func prepare() { web.evaluateJavaScript(script + "\n;0", in: nil, in: world) }
+
+        func call(_ message: String, _ arguments: [String: Any]) async throws -> Any? {
+            try await web.callAsyncJavaScript("return await window.__mdpressTranslation?." + message,
+                                              arguments: arguments, in: nil, contentWorld: world)
+        }
+
+        func send(_ message: String, _ arguments: [String: Any]) {
+            web.callAsyncJavaScript("return window.__mdpressTranslation?." + message, arguments: arguments,
+                                    in: nil, in: world, completionHandler: nil)
+        }
     }
 
     static let script = #"""

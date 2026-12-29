@@ -296,7 +296,7 @@ struct LocalHTMLReader: NSViewRepresentable {
             typography?.applyDocument(to: view, world: Self.world)
             actions?.update(in: view)
             guard let page = view.url else { return }
-            translation?.show(.init(view: view, world: Self.world, chapter: page.path), of: translated(view.title ?? ""))
+            translation?.show(ReaderTranslationBridge.Page(web: view, world: Self.world, chapter: page.path), of: translated(view.title ?? ""))
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
                 remember(saved)
                 view.callAsyncJavaScript("""

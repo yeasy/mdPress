@@ -789,7 +789,7 @@ struct LocalBookReader: NSViewRepresentable {
                 guard let self, let link, let file = pages.file(at: link), let name = self.chapter(at: link) else { return nil }
                 return .init(name: name, file: file, type: "text/html")
             }
-            translation.show(.init(view: view, world: ReaderPositionBridge.world, chapter: chapter), of: book)
+            translation.show(ReaderTranslationBridge.Page(web: view, world: ReaderPositionBridge.world, chapter: chapter), of: book)
         }
 
         /// Gives the page its editor soon after the text shows, which does not

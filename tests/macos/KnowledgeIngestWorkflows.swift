@@ -4,11 +4,11 @@ import PDFKit
 import zlib
 
 @main
-struct KnowledgeIngestTests {
+struct KnowledgeIngestWorkflows {
     @MainActor
     static func main() async throws {
         guard CommandLine.arguments.count >= 2 else {
-            fputs("Usage: KnowledgeIngestTests <path-to-mdpress-binary>\n", stderr)
+            fputs("Usage: KnowledgeIngestWorkflows <path-to-mdpress-binary>\n", stderr)
             exit(2)
         }
         let engine = URL(fileURLWithPath: CommandLine.arguments[1])

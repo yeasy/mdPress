@@ -32,8 +32,9 @@ private struct ReaderTranslationNotice: View {
                 .modifier(Plate())
                 .allowsHitTesting(false)
             case .same where !saidSame:
-                Label(words("This chapter is already in \(TranslationLanguage.title(translation.language)).",
-                            "本章已是\(TranslationLanguage.title(translation.language))。"), systemImage: "checkmark")
+                let language = TranslationLanguage.title(translation.language)
+                Label(translation.isFixed ? words("This page is already in \(language).", "本页已是\(language)。")
+                      : words("This chapter is already in \(language).", "本章已是\(language)。"), systemImage: "checkmark")
                     .modifier(Plate())
                     .allowsHitTesting(false)
                     .task {
@@ -77,6 +78,12 @@ private struct ReaderTranslationNotice: View {
     }
 }
 
+extension ReaderTranslation {
+    var againTitle: String {
+        isFixed ? words("Translate This Page Again", "重新翻译本页") : words("Translate This Chapter Again", "重新翻译本章")
+    }
+}
+
 extension ReaderTranslation.Choice {
     @MainActor var title: String {
         switch self {
@@ -102,7 +109,7 @@ struct ReaderTranslationCommands: View {
             .disabled(!translation.hasPage)
         Menu(words("Translation", "翻译选项")) {
             Picker(words("Show", "显示"), selection: Binding(get: { translation.mode }, set: translation.setMode)) {
-                ForEach(ReaderTranslation.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(translation.modes, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.inline)
             Picker(words("Translate Into", "译为"), selection: Binding(get: { translation.language }, set: translation.setLanguage)) {
@@ -112,7 +119,7 @@ struct ReaderTranslationCommands: View {
                 ForEach(ReaderTranslation.Choice.offered, id: \.self) { Text($0.title).tag($0) }
             }
             Divider()
-            Button(words("Translate This Chapter Again", "重新翻译本章"), action: translation.translateAgain)
+            Button(translation.againTitle, action: translation.translateAgain)
                 .disabled(translation.mode == .original)
             Button(words("Remove This Book’s Translations", "清除本书译文"), action: translation.clear)
                 .disabled(!translation.canClear)
@@ -147,7 +154,7 @@ enum ReaderTranslationMenu {
             parent.submenu = menu
             return parent
         }
-        for mode in ReaderTranslation.Mode.allCases {
+        for mode in translation.modes {
             menu.addItem(item(mode.title, isOn: translation.mode == mode) { translation.setMode(mode) })
         }
         menu.addItem(.separator())
@@ -158,7 +165,7 @@ enum ReaderTranslationMenu {
             item(choice.title, isOn: translation.choice == choice) { translation.setChoice(choice) }
         }))
         menu.addItem(.separator())
-        menu.addItem(item(words("Translate This Chapter Again", "重新翻译本章"), isEnabled: translation.mode != .original) {
+        menu.addItem(item(translation.againTitle, isEnabled: translation.mode != .original) {
             translation.translateAgain()
         })
         menu.addItem(item(words("Remove This Book’s Translations", "清除本书译文"), isEnabled: translation.canClear) { translation.clear() })
