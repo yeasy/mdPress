@@ -2,6 +2,8 @@
 
 Search PDFs, Markdown, plain text, DOCX, EPUB, HTML, and RTF files together. Leave files where they are, in their original formats, without tagging anything by hand.
 
+Generated answer notes stay out of automatic chapter discovery. List one in the outline to include it. Local export records and content fingerprints help the index skip this project's own output. Renaming or changing an export, or clearing the cache, can make it appear again. List persistent exclusions in `.mdpressignore`.
+
 ## macOS desktop app
 
 The [native Mac app](../getting-started/installation.md#macos-desktop-app) indexes your folder locally and reads scanned pages with built-in text recognition. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them with `mdpress kb` on Windows, macOS, or Linux.

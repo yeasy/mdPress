@@ -149,7 +149,9 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.readme: %w", err)
 	}
-	cfg.ReadmeFile = readmePath
+	if raw.Structure.Readme != "" || IsAutomaticMarkdown(readmePath) {
+		cfg.ReadmeFile = readmePath
+	}
 
 	// The table of contents is read by Discover, which orchestrates chapter
 	// sources; record where it lives. A name the author chose explicitly
@@ -161,7 +163,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 		}
 		cfg.SummaryFile = summaryPath
 	}
-	meta := ExtractReadmeMetadata(ctx, readmePath)
+	meta := extractReadmeMetadata(ctx, cfg.ReadmeFile, filepath.Join(dir, "SUMMARY.md"), raw.Structure.Readme != "")
 	// Only guess a version when book.json declared none. Testing the value
 	// against DefaultConfig's "1.0.0" treated the single most common version
 	// string — the one `mdpress init` scaffolds — as "unset", so a book pinned
@@ -176,6 +178,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	}
 	if cfg.Book.Author == "" && meta.Author != "" {
 		cfg.Book.Author = meta.Author
+		cfg.AuthorSource = meta.AuthorSource
 	}
 
 	// Auto-detect GLOSSARY.md (honor structure.glossary override).
@@ -187,7 +190,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.glossary: %w", err)
 	}
-	if _, err := os.Stat(glossaryPath); err == nil {
+	if _, err := os.Stat(glossaryPath); err == nil && (raw.Structure.Glossary != "" || IsAutomaticMarkdown(glossaryPath)) {
 		cfg.GlossaryFile = glossaryPath
 	}
 
@@ -200,7 +203,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.languages: %w", err)
 	}
-	if _, err := os.Stat(langsPath); err == nil {
+	if _, err := os.Stat(langsPath); err == nil && (raw.Structure.Langs != "" || IsAutomaticMarkdown(langsPath)) {
 		cfg.LangsFile = langsPath
 	}
 

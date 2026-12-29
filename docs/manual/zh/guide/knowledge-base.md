@@ -2,6 +2,8 @@
 
 在一个文件夹里一起搜索 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。无需移动文件、转换格式或手工打标签。
 
+自动发现章节时会跳过应用生成的问答笔记。要收录某篇笔记，请在目录中明确列出。知识库根据本机导出记录和文件摘要识别本项目的成品，减少搜到旧版的情况。改名、修改或清除缓存后，成品可能被重新收录。可在 `.mdpressignore` 中列出要长期排除的输出路径。
+
 ## macOS 桌面版
 
 [原生 Mac 版](../getting-started/installation.md#macos-桌面版)在本机建立索引，用系统自带的文字识别读取扫描件。开启自动整理后，资料卡和概念页以 Markdown 保存在 `.mdpress/knowledge/`，可在 Windows、macOS 和 Linux 上用 `mdpress kb` 查询。

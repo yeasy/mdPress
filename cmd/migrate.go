@@ -197,15 +197,15 @@ func executeMigrate(dir string, dryRun, force bool) error {
 		if err != nil {
 			return err
 		}
+		if layout == nil && !config.IsAutomaticMarkdown(summaryPath) {
+			return fmt.Errorf("no GitBook project detected in %s (expected .gitbook.yaml, book.json or SUMMARY.md)", absDir)
+		}
 		if layout != nil {
 			contentDir, summaryPath = layout.Root, layout.Summary
 			if layout.HasRedirects {
 				report.addWarning("GitBook redirects are not exported; configure the old URLs on your static host")
 			}
 		}
-	}
-	if !hasBookJSON && !utils.FileExists(summaryPath) {
-		return fmt.Errorf("no GitBook project detected in %s (expected .gitbook.yaml, book.json or SUMMARY.md)", absDir)
 	}
 
 	var gb *gitBookConfig
@@ -413,7 +413,7 @@ func gitBookChapters(gb *gitBookConfig, projectDir string, report *migrateReport
 	if contentDir == projectDir && summaryName == "SUMMARY.md" {
 		return nil, nil
 	}
-	if !utils.FileExists(summaryPath) {
+	if !utils.FileExists(summaryPath) || (gb.Structure.Summary == "" && !config.IsAutomaticMarkdown(summaryPath)) {
 		if gb.Structure.Summary != "" {
 			return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
 		}
@@ -624,12 +624,12 @@ func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport)
 		if d.IsDir() {
 			// Skip hidden and vendor directories.
 			base := d.Name()
-			if strings.HasPrefix(base, ".") || base == "node_modules" || base == "_book" || base == "vendor" {
+			if strings.HasPrefix(base, ".") || base == "node_modules" || base == "_book" || base == "vendor" || config.IsWorkingNotesDirectory(path) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || strings.ToLower(filepath.Ext(path)) != ".md" {
+		if !d.Type().IsRegular() || strings.ToLower(filepath.Ext(path)) != ".md" || config.IsWorkingNote(path) {
 			return nil
 		}
 

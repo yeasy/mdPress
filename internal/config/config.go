@@ -81,6 +81,12 @@ type BookConfig struct {
 	// ReadmeFile locates the GitBook project overview, which book.json can rename.
 	ReadmeFile string `yaml:"-" json:"-"`
 
+	// Publication choices are local to one build. The manuscript cannot
+	// request that a reader's local reference documents be sent with it.
+	AuthorSource     string   `yaml:"-" json:"-"`
+	AttachmentMode   string   `yaml:"-" json:"-"`
+	ExcludedChapters []string `yaml:"-" json:"-"`
+
 	// setKeys holds the dotted paths the project's own config actually
 	// contained, so "the user chose this" can be told apart from "this is
 	// what DefaultConfig put here". See set_keys.go and IsSet.
@@ -488,7 +494,7 @@ func Load(path string) (*BookConfig, error) {
 	// If chapters are missing in YAML, try SUMMARY.md.
 	if len(cfg.Chapters) == 0 {
 		summaryPath := filepath.Join(cfg.baseDir, "SUMMARY.md")
-		if _, err := os.Stat(summaryPath); err == nil {
+		if IsAutomaticMarkdown(summaryPath) {
 			chapters, err := ParseSummary(summaryPath)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
@@ -552,13 +558,13 @@ func (c *BookConfig) detectAuxFiles() {
 	}
 	if c.GlossaryFile == "" {
 		glossaryPath := filepath.Join(c.baseDir, "GLOSSARY.md")
-		if _, err := os.Stat(glossaryPath); err == nil {
+		if IsAutomaticMarkdown(glossaryPath) {
 			c.GlossaryFile = glossaryPath
 		}
 	}
 	if c.LangsFile == "" {
 		langsPath := filepath.Join(c.baseDir, "LANGS.md")
-		if _, err := os.Stat(langsPath); err == nil {
+		if IsAutomaticMarkdown(langsPath) {
 			c.LangsFile = langsPath
 		}
 	}

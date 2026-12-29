@@ -12,7 +12,7 @@ function prepare() {
   const editor = path.join(root, 'desktop/macos/live-preview');
   const vendor = path.join(app, 'vendor');
   fs.mkdirSync(vendor, {recursive: true});
-  for (const name of ['editor.bundle.js', 'editor.css', 'THIRD-PARTY-NOTICES.txt']) {
+  for (const name of ['editor.bundle.js', 'look.css', 'alerts.css', 'editor.css', 'THIRD-PARTY-NOTICES.txt']) {
     fs.copyFileSync(path.join(editor, name), path.join(vendor, name));
   }
   fs.copyFileSync(path.join(root, 'internal/mermaid/assets/mermaid.min.js'), path.join(vendor, 'mermaid.min.js'));

@@ -8,6 +8,24 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.44.0] - 2026-12-29
+
+### Added
+
+- Review the byline, chapters, exclusions, linked downloads and changes since the last export on Mac. Choose files in reading order for a plain folder. Export anonymously or with a custom byline without changing the manuscript.
+- Use `mdpress build --plan --json` to inspect the resolved inputs. Repeat `--chapter` for a selection, use `--attachments references` for citations without the downloads, and check for changes before writing with `--strict --expect-digest`.
+- Download the checked single HTML file directly from the local editing preview. The cross-platform preview can reopen the last passage and review an export before saving.
+- On Mac, look up translated passages in a PDF, insert a quotation with a page reference and jump back to the original. Add a chapter after the current one and undo a batch edit after reopening the project.
+
+### Fixed
+
+- Exact chapter titles lead search results in single HTML files and websites. Search includes the end of long chapters. Back returns to the passage before a search and the closed table of contents skips hidden links during keyboard navigation.
+- The Mac sample first exports as a whole book. Switching to source and back from a book restores its chapter and reading position.
+- Initialization checks the entire sample before writing. Exports also protect originals referenced by omitted chapters or private notes.
+- Automatically assembled books skip generated answer notes. Local citations omit the original download by default. Knowledge cards point back to their source, and a project's own exports no longer duplicate its source text in local search.
+
+---
+
 ## [0.43.0] - 2026-12-29
 
 ### Added
@@ -2700,7 +2718,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/yeasy/mdpress/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/yeasy/mdpress/compare/v0.42.1...v0.43.0
 [0.42.1]: https://github.com/yeasy/mdpress/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/yeasy/mdpress/compare/v0.41.5...v0.42.0

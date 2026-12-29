@@ -115,8 +115,43 @@ struct BookCheckWorkflows {
         try require(try String(contentsOf: book.appendingPathComponent("start.md"), encoding: .utf8) == chapters["start.md"],
                     "The file is as it was")
 
+        try verifyPersistentUndo(in: root)
         try await snapshot(report)
         print("Book check workflows passed")
+    }
+
+    private static func verifyPersistentUndo(in root: URL) throws {
+        let storage = root.appendingPathComponent("History")
+        let folder = root.appendingPathComponent("Batch")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var edits: [MarkdownEdits.Edit] = []
+        for n in 1...20 {
+            let path = "\(n).md"
+            try "old".write(to: folder.appendingPathComponent(path), atomically: true, encoding: .utf8)
+            edits.append(.init(source: path, range: NSRange(location: 0, length: 3), text: "old",
+                               replacement: "new", revision: BookLinkSuggestions.digest("old")))
+        }
+        let snapshot = try FolderProjectSnapshot.scan(in: folder)
+        let outcome = MarkdownEdits.apply(edits, resolve: snapshot.fileURL)
+        try require(outcome.written.count == 20, "All batch files changed")
+        let history = LocalHistory(directory: storage, isEnabled: { true })
+        history.rememberBatch(outcome.written.map { ($0.source, $0.before, $0.after, $0.count) }, in: snapshot.root)
+        let other = folder.appendingPathComponent("12.md")
+        try "edited elsewhere".write(to: other, atomically: true, encoding: .utf8)
+        let reopened = LocalHistory(directory: storage, isEnabled: { true })
+        let batch = MarkdownEdits.lastBatch(in: snapshot, history: reopened, busy: { _ in false })
+        try require(batch.skipped == ["12.md"] && batch.available.count == 19, "Only the conflicting file stays out")
+        let restored = MarkdownEdits.undo(batch.available).restored
+        try require(restored.count == 19, "The rest of the batch survives relaunch")
+        reopened.didUndo(restored.map { ($0.source, $0.before, $0.after) }, in: snapshot.root)
+        try require(reopened.lastBatch(in: snapshot.root).map(\.source) == ["12.md"], "A partial undo keeps pending history")
+        try require(try String(contentsOf: other, encoding: .utf8) == "edited elsewhere", "Other edits survive undo")
+        // A canonically equivalent edit in another app is still a new revision.
+        try "e\u{301}".write(to: other, atomically: true, encoding: .utf8)
+        let changed = MarkdownEdits.Written(source: "12.md", url: other, before: "old", after: "é", revision: nil, count: 1)
+        try require(MarkdownEdits.undo([changed]).kept == 1, "Compare exact source bytes before writing")
+        try reopened.removeAll()
+        try require(reopened.lastBatch(in: snapshot.root).isEmpty, "Clearing history clears batch metadata")
     }
 
     @MainActor

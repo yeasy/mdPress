@@ -125,6 +125,24 @@ func TestCover(t *testing.T) {
 	}
 }
 
+func TestCoverIgnoresWorkingReadme(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"README.md":   "---\nsource: ai-answer\n---\n![Public Cover](private.png)\n",
+		"private.png": "picture",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Cover(dir, dir, "", "Public"); got != "" {
+		t.Fatalf("private picture became book cover: %q", got)
+	}
+	if got := Cover(dir, dir, "private.png", "Public"); got == "" {
+		t.Fatal("explicitly configured picture must still work")
+	}
+}
+
 func below(t *testing.T, dir, file string) string {
 	t.Helper()
 	real, err := filepath.EvalSymlinks(dir)

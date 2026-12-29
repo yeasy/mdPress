@@ -20,6 +20,7 @@ const images = new Map([
 ]);
 const skipped = new Set(['node_modules', 'vendor', '_book', '_output', '__pycache__', '__macosx', 'venv', 'dist', 'build', 'target']);
 const editable = new Set(['markdown', 'text']);
+const bookSources = new Set(['book.yaml', 'book.json', 'SUMMARY.md', '.gitbook.yaml', '.gitbook.yml', 'mkdocs.yml', 'mkdocs.yaml']);
 const maxImage = 16 * 1024 * 1024;
 const maxText = 32 * 1024 * 1024;
 const kind = file => types.get(path.extname(file).toLowerCase());
@@ -89,14 +90,33 @@ async function bytes(file, info, limit) {
   }
 }
 
+// A working note named LANGS.md or SUMMARY.md is not a book marker.
+async function answerNote(file) {
+  try {
+    const info = await checked(file, false);
+    const text = (await bytes(file, info, 1 << 20)).toString('utf8');
+    const header = /^\uFEFF?---\r?\n([\s\S]*?)^(?:---|\.\.\.)\s*$/m.exec(text);
+    return header?.index === 0 && /^(?:source:\s*["']?ai-answer|generated_by:\s*["']?mdpress-assistant)["']?\s*$/im.test(header[1]);
+  } catch { return false; }
+}
+
 async function list(root, single) {
   const files = [];
+  let book = false;
   async function add(relative) {
     const info = await checked(path.join(root, relative), false);
     files.push({ path: relative, name: path.posix.basename(relative), kind: kind(relative), size: Number(info.size) });
   }
   async function scan(folder, prefix) {
     const entries = await fs.readdir(folder, { withFileTypes: true });
+    if (!prefix) {
+      // A plain notes folder keeps its file list. A multi-language project
+      // defines its chapter order inside each language folder.
+      const source = entries.some(entry => entry.isFile() && entry.name !== 'SUMMARY.md' && bookSources.has(entry.name)) ||
+        (entries.some(entry => entry.isFile() && entry.name === 'SUMMARY.md') && !(await answerNote(path.join(root, 'SUMMARY.md'))));
+      book = source && !entries.some(entry => bookSources.has(entry.name) && entry.isSymbolicLink()) &&
+        (!entries.some(entry => entry.name === 'LANGS.md') || await answerNote(path.join(root, 'LANGS.md')));
+    }
     for (const entry of entries) {
       if (!validName(entry.name) || entry.isSymbolicLink()) continue;
       const relative = prefix + entry.name;
@@ -117,7 +137,25 @@ async function list(root, single) {
   else await scan(root, '');
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   files.sort((a, b) => order.compare(a.path, b.path));
-  return files;
+  return { files, book };
+}
+
+// Use the engine's resolved chapter order, including GitBook and MkDocs.
+// A configuration can never expand the set of documents the user opened.
+function bookChapters(root, files, { chapters, resolved }) {
+  const known = new Set(files.map(file => file.path));
+  const result = [];
+  function append(items, depth) {
+    for (const chapter of items) {
+      const source = path.resolve(resolved.base_dir, chapter.file);
+      const relative = path.relative(root, source).split(path.sep).join('/');
+      if (!known.has(relative)) return false;
+      result.push({ path: relative, name: chapter.title || path.basename(source), section: chapter.section, depth });
+      if (chapter.sections?.length && !append(chapter.sections, depth + 1)) return false;
+    }
+    return true;
+  }
+  return append(chapters, 0) ? result : [];
 }
 
 class Library {
@@ -153,12 +191,19 @@ class Library {
     const folder = single ? path.dirname(target) : target;
     const info = await checked(folder, true);
     const root = await fs.realpath(folder);
-    const files = await list(root, single);
-    const selected = single || files.find(f => /^readme\.md$/i.test(f.path))?.path ||
+    const { files, book } = await list(root, single);
+    let chapters = [];
+    if (book) {
+      try {
+        const config = await this.#run(['config', 'show', '--quiet', '--no-cache', '--format', 'json', '--', root], undefined, true, 5000);
+        chapters = bookChapters(root, files, config);
+      } catch { /* An invalid outline must not prevent opening the source files. */ }
+    }
+    const selected = single || chapters[0]?.path || files.find(f => /^readme\.md$/i.test(f.path))?.path ||
       files.find(f => f.kind === 'markdown')?.path || '';
     if (this.#closed) throw new Error('The library is closed.');
     this.#project = { root, info, single };
-    return { root, name: single || path.basename(root), single: !!single, files, selected };
+    return { root, name: single || path.basename(root), single: !!single, files, selected, chapters, book };
   }
 
   async refresh() {
@@ -316,12 +361,12 @@ class Library {
     return markdown.join('\n\n');
   }
 
-  #run(args, input, json = true) {
+  #run(args, input, json = true, timeout = 30 * 60 * 1000) {
     if (this.#closed) throw new Error('The library is closed.');
     return new Promise((resolve, reject) => {
       const child = execFile(this.#engine, args, {
         windowsHide: true, shell: false, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
-        timeout: 30 * 60 * 1000, killSignal: 'SIGKILL',
+        timeout, killSignal: 'SIGKILL',
       }, (error, stdout, stderr) => {
         this.#running.delete(child);
         if (error) return reject(new Error(stderr.trim() || 'The mdPress operation failed or was canceled.'));
@@ -367,14 +412,14 @@ class Library {
       if (!results[0]?.ok) throw new Error(results[0]?.error || 'Unable to read the document.');
       const data = await bytes(output, await checked(output, false), maxText);
       this.#check(project);
-      return { text: data.toString('utf8'), version: null };
+      return { text: data.toString('utf8'), version: null, fingerprint: version(data) };
     } finally {
       await fs.rm(temp, { recursive: true, force: true });
     }
   }
 
   // Only publish a completed result. Never hand the engine an existing target.
-  async #publish(output, directory, action) {
+  async #publish(output, directory, action, beforeCommit) {
     output = absolute(output);
     const parent = path.dirname(output);
     const info = await checked(parent, true);
@@ -387,6 +432,8 @@ class Library {
       if (this.#closed || !same(info, await checked(parent, true))) throw new Error('Export canceled.');
       await checked(staged, directory);
       await unused(output);
+      // Last chance to stop. Once started, the OS copy or rename must finish.
+      beforeCommit?.();
       if (directory) await fs.rename(staged, output);
       else await fs.copyFile(staged, output, constants.COPYFILE_EXCL);
       return { ...result, output };
@@ -414,24 +461,69 @@ class Library {
       this.#run(['import', '--json', '--desktop-safe', '--output', staged, '--', ...selected]));
   }
 
-  async build(source, format, output) {
-    const project = await this.#current(source === '');
+  async #buildArgs(project, source, format) {
     if (!['html', 'epub', 'site'].includes(format)) throw new Error('Unsupported export format.');
-    if (format !== 'site' && path.extname(output).toLowerCase() !== '.' + format) {
-      throw new Error('Choose a file ending in .' + format);
-    }
-    const args = ['build', '--no-plugins', '--desktop-safe', '--format', format];
+    const args = ['build', '--no-plugins', '--desktop-safe', '--quiet', '--format', format];
     if (source !== '') {
       const file = await this.#resolve(project, source);
       if (kind(file) !== 'markdown') throw new Error('Select a Markdown file to export.');
       await checked(file, false);
       args.push('--file=' + source);
     }
-    return this.#publish(output, format === 'site', async staged => {
+    return args;
+  }
+
+  async plan(source, format, include) {
+    const project = await this.#current(source === '');
+    const args = await this.#buildArgs(project, source, format);
+    const report = await this.#run([...args, '--plan', '--json', '--attachments=' + (include ? 'include' : 'references'),
+      '--', project.root]);
+    this.#check(project);
+    if (report.languages) throw new Error('Open a single language folder to export this book.');
+    if (!report.chapters?.length || !/^[a-f0-9]{64}$/.test(report.digest) ||
+        (source && (report.chapters.length !== 1 || report.chapters[0].file !== source))) {
+      throw new Error('Could not confirm the selected chapters. Check the book configuration.');
+    }
+    return report;
+  }
+
+  // The engine saw only a temporary path. Register the installed copy after
+  // the exclusive write succeeds, using the same version checks as kb index.
+  // Import creates editable sources, so only exported books pass through here.
+  async #export(project, format, output, write, beforeCommit) {
+    const result = await this.#publish(output, format === 'site', async staged => {
       this.#check(project);
-      await this.#run([...args, '--output', staged, '--', project.root], undefined, false);
+      await write(staged);
       return { format };
-    });
+    }, beforeCommit);
+    try {
+      const relative = path.relative(project.root, await fs.realpath(result.output));
+      if (relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..') {
+        const record = { root: project.root, output: result.output, format };
+        await this.#run(['desktop-record-export'], JSON.stringify(record), false);
+      }
+    } catch { /* An unavailable cache cannot undo a successful export. */ }
+    return result;
+  }
+
+  async savePDF(output, data, beforeCommit) {
+    const project = await this.#current();
+    if (path.extname(output).toLowerCase() !== '.pdf') throw new Error('Choose a file ending in .pdf.');
+    return this.#export(project, 'pdf', output, staged => fs.writeFile(staged, data, { flag: 'wx' }), beforeCommit);
+  }
+
+  async build(source, format, output, approval, beforeCommit) {
+    const project = await this.#current(source === '');
+    if (format !== 'site' && path.extname(output).toLowerCase() !== '.' + format) {
+      throw new Error('Choose a file ending in .' + format);
+    }
+    const args = await this.#buildArgs(project, source, format);
+    if (approval) {
+      args.push('--attachments=' + (approval.include ? 'include' : 'references'), '--expect-digest=' + approval.digest);
+      if (!approval.draft) args.push('--strict');
+    }
+    return this.#export(project, format, output, staged =>
+      this.#run([...args, '--output', staged, '--', project.root], undefined, false), beforeCommit);
   }
 
   cancel() {

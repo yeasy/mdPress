@@ -9,8 +9,8 @@ const call = async (method, ...args) => {
 };
 const api = {};
 for (const method of [
-  'init', 'choose', 'pending', 'recent', 'forget', 'refresh', 'read', 'save', 'saveAs',
-  'index', 'search', 'ask', 'import', 'publish', 'reveal', 'link', 'unsaved', 'language',
+  'init', 'choose', 'pending', 'recent', 'forget', 'position', 'refresh', 'read', 'save', 'saveAs',
+  'index', 'search', 'ask', 'import', 'plan', 'publish', 'reveal', 'openExport', 'link', 'unsaved', 'language',
   'home', 'blank', 'cancel', 'close', 'recents', 'draft', 'recover', 'forgetDraft', 'appearance', 'pasteImage',
 ]) api[method] = (...args) => call(method, ...args);
 api.drop = file => call('drop', webUtils.getPathForFile(file));

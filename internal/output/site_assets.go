@@ -147,6 +147,7 @@ func (o *onceEach) get(key string, work func() (string, error)) (string, error) 
 // an image used on several pages (or repeated on the homepage) is stored once.
 // Pages are extracted at the same time.
 type assetExtractor struct {
+	skipStatic     func(relativePath string) bool
 	staticCopies   []string
 	downloads      onceEach // resolved source to site path, for this build only
 	outputDir      string
@@ -544,6 +545,9 @@ func (a *assetExtractor) copyStaticDir(bookRoot, outputDir string) (int, error) 
 		}
 		if !d.Type().IsRegular() {
 			return nil // skip symlinks, sockets, devices
+		}
+		if a.skipStatic != nil && a.skipStatic(rel) {
+			return nil
 		}
 		files = append(files, file{path, target, rel})
 		return nil

@@ -201,8 +201,10 @@ func executeInit(ctx context.Context, dir string) error {
 
 	// Refuse to overwrite an existing book.yaml.
 	cfgPath := filepath.Join(dir, "book.yaml")
-	if utils.FileExists(cfgPath) {
+	if _, err := os.Lstat(cfgPath); err == nil {
 		return fmt.Errorf("book.yaml already exists in %s (delete it before reinitializing)", dir)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check book.yaml: %w", err)
 	}
 
 	// Scan for Markdown files.
@@ -230,12 +232,9 @@ func executeInit(ctx context.Context, dir string) error {
 			}
 		}
 
-		if err := createStarterTemplate(dir); err != nil {
+		wroteGitignore, err := createStarterTemplate(dir, generateInteractiveBookYAML(answers))
+		if err != nil {
 			return fmt.Errorf("failed to create starter template: %w", err)
-		}
-		yaml := generateInteractiveBookYAML(answers)
-		if err := utils.WriteFile(cfgPath, []byte(yaml)); err != nil {
-			return fmt.Errorf("failed to write book.yaml: %w", err)
 		}
 
 		utils.Header("Project Created")
@@ -243,7 +242,9 @@ func executeInit(ctx context.Context, dir string) error {
 		fmt.Println()
 		fmt.Println("  Created files:")
 		fmt.Println("    • book.yaml")
-		fmt.Println("    • .gitignore")
+		if wroteGitignore {
+			fmt.Println("    • .gitignore")
+		}
 		fmt.Println("    • preface.md")
 		fmt.Println("    • chapter01/README.md")
 		fmt.Printf("\n  Next steps:\n")
@@ -258,11 +259,11 @@ func executeInit(ctx context.Context, dir string) error {
 
 	// Detect special project files.
 	summaryPath := filepath.Join(dir, "SUMMARY.md")
-	hasSummary := utils.FileExists(summaryPath)
+	hasSummary := config.IsAutomaticMarkdown(summaryPath)
 	glossaryPath := filepath.Join(dir, "GLOSSARY.md")
-	hasGlossary := utils.FileExists(glossaryPath)
+	hasGlossary := config.IsAutomaticMarkdown(glossaryPath)
 	langsPath := filepath.Join(dir, "LANGS.md")
-	hasLangs := utils.FileExists(langsPath)
+	hasLangs := config.IsAutomaticMarkdown(langsPath)
 
 	coverImage := detectCoverImage(dir)
 
@@ -321,13 +322,7 @@ func executeInit(ctx context.Context, dir string) error {
 		yamlContent = generateBookYAMLWithMeta(answers, coverImage, files)
 	}
 
-	if err := utils.WriteFile(cfgPath, []byte(yamlContent)); err != nil {
-		return fmt.Errorf("failed to write book.yaml: %w", err)
-	}
-
-	// Build artifacts land next to the sources, so an existing project needs
-	// the same .gitignore the starter template has always written.
-	wroteGitignore, err := writeScaffoldGitignore(dir)
+	wroteGitignore, err := writeScaffold(dir, []scaffoldFile{{"book.yaml", yamlContent}}, nil)
 	if err != nil {
 		return err
 	}
@@ -406,14 +401,14 @@ func scanMarkdownFiles(root string) ([]discoveredFile, error) {
 		}
 		// Skip common dependency directories.
 		if d.IsDir() {
-			if scanSkipDirs[d.Name()] {
+			if scanSkipDirs[d.Name()] || config.IsWorkingNotesDirectory(path) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
 		// Only keep .md files.
-		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") || !d.Type().IsRegular() || config.IsWorkingNote(path) {
 			return nil
 		}
 
@@ -631,7 +626,7 @@ output:
 }
 
 // createStarterTemplate creates starter Markdown files in an empty directory.
-func createStarterTemplate(dir string) error {
+func createStarterTemplate(dir, yaml string) (bool, error) {
 	prefaceContent := "# Preface\n\nWrite your preface here.\n"
 
 	ch01Content := "# Chapter 1\n\n" +
@@ -640,35 +635,9 @@ func createStarterTemplate(dir string) error {
 		"## 1.2 Code Example\n\n" +
 		"```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n    fmt.Println(\"Hello, mdpress!\")\n}\n```\n"
 
-	if err := utils.WriteFile(filepath.Join(dir, "preface.md"), []byte(prefaceContent)); err != nil {
-		return fmt.Errorf("failed to create preface.md: %w", err)
-	}
-
-	ch01Dir := filepath.Join(dir, "chapter01")
-	if err := utils.EnsureDir(ch01Dir); err != nil {
-		return fmt.Errorf("failed to create chapter01/: %w", err)
-	}
-	if err := utils.WriteFile(filepath.Join(ch01Dir, "README.md"), []byte(ch01Content)); err != nil {
-		return fmt.Errorf("failed to create chapter01/README.md: %w", err)
-	}
-
-	if _, err := writeScaffoldGitignore(dir); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// writeScaffoldGitignore creates .gitignore so default build artifacts are not
-// committed, and reports whether it wrote one. An existing file is never
-// overwritten — the project may already ignore more than mdpress knows about.
-func writeScaffoldGitignore(dir string) (bool, error) {
-	gitignorePath := filepath.Join(dir, ".gitignore")
-	if utils.FileExists(gitignorePath) {
-		return false, nil
-	}
-	if err := utils.WriteFile(gitignorePath, []byte(scaffoldGitignore)); err != nil {
-		return false, fmt.Errorf("failed to create .gitignore: %w", err)
-	}
-	return true, nil
+	return writeScaffold(dir, []scaffoldFile{
+		{"preface.md", prefaceContent},
+		{"chapter01/README.md", ch01Content},
+		{"book.yaml", yaml},
+	}, nil)
 }

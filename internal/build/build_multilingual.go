@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/exportrecord"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -70,6 +71,26 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 	if err != nil {
 		return err
 	}
+	var editions []Edition
+	for _, variant := range variants {
+		shared.Run.Delivery.apply(variant.config)
+		if err := shared.Run.checkSharedSite(variant.summary.Outputs, variant.config, logger); err != nil {
+			return fmt.Errorf("language %s: %w", variant.summary.Dir, err)
+		}
+		if shared.Run.Delivery.Prepare != nil {
+			dir := filepath.Join(rootDir, variant.summary.Dir)
+			editions = append(editions, Edition{Project: dir, ConfigPath: filepath.Join(dir, DefaultConfigName),
+				Config: variant.config, Formats: formats, Outputs: variant.summary.Outputs})
+		}
+	}
+	if len(editions) > 0 {
+		if err := shared.Run.Delivery.Prepare(editions); err != nil {
+			return err
+		}
+		if shared.Run.Delivery.JSON {
+			return nil
+		}
+	}
 	landing := multilingualLandingPath(outputRoot)
 	hasLanding := !i18n.PublishesRoot(langs)
 	if shared.Run.PlanOnly || !shared.Run.Quiet {
@@ -85,6 +106,15 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, shared Resour
 	}
 	if err := renderLanguageBuilds(ctx, variants, shared, formats, outputRoot, logger, nil); err != nil {
 		return err
+	}
+	// Switchers and alternate-language links are now part of the final bytes.
+	if shared.projectDir != "" && !shared.Run.ReadingPreview {
+		for _, variant := range variants {
+			exportrecord.Remember(shared.projectDir, variant.summary.Outputs)
+		}
+		if hasLanding {
+			exportrecord.Remember(shared.projectDir, map[string]string{"html": landing})
+		}
 	}
 	if hasLanding {
 		fmt.Printf("  ✓ Generated index → %s\n", landing)
@@ -161,6 +191,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 
 		if author != "" && !langCfg.IsSet("book.author") {
 			langCfg.Book.Author = author
+			langCfg.AuthorSource = "config"
 		}
 
 		if err := overlay.ApplyLanguage(langCfg, lang.Dir, lang.PublishedAt()); err != nil {

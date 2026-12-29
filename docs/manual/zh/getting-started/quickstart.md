@@ -19,7 +19,9 @@ mdpress serve --edit --open my-book
 
 ## 导出改好的书
 
-回到终端，按 Ctrl+C 停止预览，然后运行以下命令。
+在浏览器中选 **更多 → 发布检查**，核对章节和随书文件，然后点 **下载单文件网页**。打开下载的文件，搜前言中刚改的那句话，再从目录跳到下一章。
+
+也可以在终端按 Ctrl+C 停止预览，运行以下命令。
 
 ```sh
 mdpress validate my-book --strict

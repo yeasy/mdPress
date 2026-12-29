@@ -235,6 +235,19 @@ type Captioned struct{ figures, tables []captioned }
 
 type captioned struct{ id, title string }
 
+// IDs lists a chapter's figure and table anchors in registration order.
+// Retain duplicates so the editor can omit ambiguous destinations.
+func (c Captioned) IDs() []string {
+	ids := make([]string, 0, len(c.figures)+len(c.tables))
+	for _, figure := range c.figures {
+		ids = append(ids, figure.id)
+	}
+	for _, table := range c.tables {
+		ids = append(ids, table.id)
+	}
+	return ids
+}
+
 // FindCaptioned looks for what RegisterFromHTML registers. It needs no
 // Resolver, so chapters can be searched at the same time and registered in
 // order afterwards.

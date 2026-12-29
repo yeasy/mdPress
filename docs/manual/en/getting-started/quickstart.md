@@ -19,7 +19,9 @@ To add a chapter, create a Markdown file next to `book.yaml`. In [Publish check]
 
 ## Export the revised book
 
-Return to the terminal and press Ctrl+C to stop the preview. Check the manuscript and export the book.
+In the browser, choose **More → Publish check**, review the chapters and attachments, then click **Download single HTML file**. Open the download, search for the sentence you edited and follow the contents to another chapter.
+
+To export from the terminal instead, press Ctrl+C to stop the preview and run these commands.
 
 ```sh
 mdpress validate my-book --strict

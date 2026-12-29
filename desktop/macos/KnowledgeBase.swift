@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import PDFKit
 
@@ -567,6 +568,10 @@ struct KnowledgePreflight: Equatable, Sendable {
                     skippedOverLimit += 1
                     continue
                 }
+                if KnowledgeExportRecord.matches(project: root, relative: relative, kind: kind) {
+                    skippedIgnored += 1
+                    continue
+                }
 
                 if kind == .pdf {
                     if let doc = PDFDocument(url: url) {
@@ -633,6 +638,74 @@ enum KnowledgeHash {
 
     static func sha256(of string: String) -> String {
         SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Shares the engine's disposable receipts (internal/exportrecord). A file
+/// belongs to this book only while both its destination and bytes
+/// still match the export. Files outside the source folder remain documents.
+enum KnowledgeExportRecord {
+    private static var directory: URL? {
+        SavedPreview.store()?.deletingLastPathComponent().appendingPathComponent("knowledge-index", isDirectory: true)
+    }
+
+    private static func record(in directory: URL, project: URL, relative: String) -> URL {
+        // Match Go's EvalSymlinks. Foundation abbreviates /private/var as
+        // /var, so URL.resolvingSymlinksInPath alone gives a different key.
+        let resolved = realpath(project.path, nil)
+        defer { free(resolved) }
+        let folder = resolved.map { String(cString: $0) } ?? project.path
+        let key = (folder as NSString).appendingPathComponent(relative).precomposedStringWithCanonicalMapping
+        return directory.appendingPathComponent("export-v1-" + KnowledgeHash.sha256(of: key))
+    }
+
+    static func remember(project: URL, output: URL) {
+        guard let directory, ["html", "htm", "xhtml", "pdf", "epub"].contains(output.pathExtension.lowercased())
+                || output.lastPathComponent == "robots.txt" else { return }
+        let root = project.resolvingSymlinksInPath().standardizedFileURL
+        let file = output.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard file.path.hasPrefix(prefix),
+              let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              values.isRegularFile == true, let size = values.fileSize, size <= KnowledgeIgnoreRules.maxFileBytes,
+              let digest = try? KnowledgeHash.sha256(of: file) else { return }
+        let relative = String(file.path.dropFirst(prefix.count))
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_uid == getuid(), info.st_mode & 0o077 == 0 else { return }
+        try? Data(digest.utf8).write(to: record(in: directory, project: root, relative: relative), options: .atomic)
+    }
+
+    /// After the atomic move, let the engine match only published pages
+    /// and verified downloads, just as it does for other desktop exports.
+    static func rememberSite(project: URL, index: URL, executable: URL) {
+        let root = project.resolvingSymlinksInPath().standardizedFileURL
+        let site = index.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        guard directory != nil, site.path.hasPrefix(root.path + "/"), site.lastPathComponent != "_book",
+              let data = try? JSONEncoder().encode(["root": root.path, "output": site.path, "format": "site"]) else { return }
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = executable
+        process.arguments = ["desktop-record-export"]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return }
+        try? input.fileHandleForWriting.write(contentsOf: data)
+        try? input.fileHandleForWriting.close()
+        process.waitUntilExit()
+    }
+
+    /// Check for a record first so ordinary documents incur no extra hash.
+    static func matches(project: URL, relative: String, kind: KnowledgeSourceKind, digest: String? = nil) -> Bool {
+        guard kind != .markdown && kind.isSupported, let directory else { return false }
+        let receipt = record(in: directory, project: project, relative: relative)
+        guard let values = try? receipt.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == 64,
+              let expected = try? String(contentsOf: receipt, encoding: .utf8) else { return false }
+        return (digest ?? (try? KnowledgeHash.sha256(of: project.appendingPathComponent(relative)))) == expected
     }
 }
 

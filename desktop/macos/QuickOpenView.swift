@@ -290,16 +290,17 @@ struct QuickOpenView: View {
     }
 }
 
-private struct QuickOpenField: NSViewRepresentable {
+struct QuickOpenField: NSViewRepresentable {
     @Binding var text: String
     let move: (Int) -> Void
     let submit: (Bool) -> Void
+    var placeholder = words("Search the project…", "搜索项目…")
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
         let field = SearchField(string: text)
-        field.placeholderString = words("Search the project…", "搜索项目…")
+        field.placeholderString = placeholder
         field.setAccessibilityLabel(field.placeholderString)
         field.isBezeled = false
         field.drawsBackground = false

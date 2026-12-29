@@ -72,9 +72,9 @@ struct KnowledgeIngestWorkflows {
         precondition(id3 == "abcdef012345-2" && !dup3, "Expected collision suffix -2, got \(id3)")
 
         // Verify AI answer note frontmatter detection.
-        precondition(KnowledgeTextMetadata.isAIAnswerNote("---\ntitle: \"Q\"\nsource: \"ai-answer\"\n---\n# Q\n"))
-        precondition(KnowledgeTextMetadata.isAIAnswerNote("---\ngenerated_by: mdpress-assistant\n---\n# Q\n"))
-        precondition(!KnowledgeTextMetadata.isAIAnswerNote("---\ntitle: \"Regular Note\"\n---\n# Body\n"))
+        precondition(FolderProjectSnapshot.isAIAnswerNote("---\ntitle: \"Q\"\nsource: \"ai-answer\"\n---\n# Q\n"))
+        precondition(FolderProjectSnapshot.isAIAnswerNote("---\ngenerated_by: mdpress-assistant\n---\n# Q\n"))
+        precondition(!FolderProjectSnapshot.isAIAnswerNote("---\ntitle: \"Regular Note\"\n---\n# Body\n"))
 
         // Deleting primary path falls back to secondary path.
         let removed = state.removePath("a/copy.md")
@@ -163,6 +163,14 @@ struct KnowledgeIngestWorkflows {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("kb-e2e-\(UUID().uuidString)")
         let storeDir = fm.temporaryDirectory.appendingPathComponent("kb-store-\(UUID().uuidString)")
+        let environment = ProcessInfo.processInfo.environment
+        setenv("MDPRESS_CACHE_DIR", storeDir.path, 1)
+        unsetenv("MDPRESS_DISABLE_CACHE")
+        defer {
+            for name in ["MDPRESS_CACHE_DIR", "MDPRESS_DISABLE_CACHE"] {
+                if let value = environment[name] { setenv(name, value, 1) } else { unsetenv(name) }
+            }
+        }
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer {
             try? fm.removeItem(at: root)
@@ -191,6 +199,28 @@ struct KnowledgeIngestWorkflows {
         try Data(#"{\rtf1\ansi Desktop parser uses \b shared\b0  extraction.}"#.utf8)
             .write(to: root.appendingPathComponent("task.rtf"))
 
+        let ownExport = root.appendingPathComponent("my book.html")
+        try Data("<h1>Own export</h1>".utf8).write(to: ownExport)
+        KnowledgeExportRecord.remember(project: root, output: ownExport)
+        let website = root.appendingPathComponent("My book_site")
+        try fm.createDirectory(at: website, withIntermediateDirectories: true)
+        let index = website.appendingPathComponent("index.html")
+        try Data("<h1>Generated site</h1>".utf8).write(to: index)
+        try Data(#"{"pages":[{"path":"chapter.html"}]}"#.utf8).write(to: website.appendingPathComponent("site.json"))
+        let text = "Published attachment"
+        let dir = "assets/downloads/" + String(KnowledgeHash.sha256(of: text).prefix(16))
+        try fm.createDirectory(at: website.appendingPathComponent(dir), withIntermediateDirectories: true)
+        let download = dir + "/notes.txt"
+        try Data(text.utf8).write(to: website.appendingPathComponent(download))
+        try Data("<a href=\"\(download)\">Download</a>".utf8).write(to: website.appendingPathComponent("chapter.html"))
+        KnowledgeExportRecord.rememberSite(project: root, index: index, executable: engine)
+        let canonical = root.resolvingSymlinksInPath().standardizedFileURL
+        precondition(KnowledgeExportRecord.matches(project: canonical, relative: "My book_site/chapter.html", kind: .html))
+        precondition(KnowledgeExportRecord.matches(project: canonical, relative: "My book_site/" + download, kind: .text))
+        precondition(!KnowledgeExportRecord.matches(project: canonical, relative: "My book_site/" + download, kind: .text,
+                                                    digest: KnowledgeHash.sha256(of: "Different text")))
+        precondition(!KnowledgeExportRecord.matches(project: canonical, relative: "my book.html", kind: .html,
+                                                    digest: KnowledgeHash.sha256(of: "Independent replacement")))
         let preflight = try KnowledgePreflight.scan(folder: root)
         precondition(preflight.supportedFiles == 5, "Expected 5 supported files, got \(preflight.supportedFiles)")
         precondition(preflight.skippedSensitiveOrIgnored >= 1, "Expected ignored files counted")

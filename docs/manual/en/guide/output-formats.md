@@ -86,6 +86,8 @@ format (even with `--quiet`).
 
 ## Site Options
 
+When you export selected chapters or one file as a website, an image URL such as `/drawing.svg` still points to the root of the deployed site. Use a path relative to the chapter, such as `static/drawing.svg`, to include the image in the export.
+
 The `site` output uses relative navigation links throughout, so it works on GitHub
 Pages project sites (`https://user.github.io/repo/`) and even when opened directly
 via `file://`. A `404.html` page is generated automatically.
@@ -214,11 +216,15 @@ After following a link to another chapter or section, use the browser’s Back a
 
 When you preview a trusted local book with `mdpress serve` and open its loopback address, **Reading assistant settings** also offers **ChatGPT plan**, **OpenRouter**, and **API key**. Sign in with an eligible ChatGPT account to authorize plan usage, sign in to OpenRouter to use its account balance, or enter an API key for a supported provider. Choose a model and enable it for the book. The first cloud question in a reading session lets you review the excerpts and the receiving service before sending. The preview server keeps credentials in your local user configuration, outside the generated site, encrypted with a key held in the system keychain (macOS Keychain, Windows Credential Manager, or a Secret Service such as GNOME Keyring on Linux). Where no keychain is available, such as a headless Linux machine or a container, they are stored unencrypted in a file only your user account can read. Static exports and previews shared over the network use local Ollama.
 
-Book-wide questions use the site search index, which includes up to the first 50,000 characters of each chapter. To ask about a later passage in a long chapter, select its text directly.
+Book-wide questions use the site search index, including passages at the end of long chapters. You can also ask about a selected passage.
 
 If Ollama is running but the browser blocks the connection from a hosted book, add that site's exact origin (for example `https://docs.example.org`) to `OLLAMA_ORIGINS` in Ollama's environment, then restart Ollama. The protocol and port are part of the origin. Browser permissions for local network access may also apply. [Ollama configuration](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama)
 
 ## Downloadable attachments
+
+A normal local download link delivers the complete file in formats that support attachments. To cite a page without sending the document, write `[Field report, p. 2](refs/report.pdf#page=2 "mdpress:source")`. The Mac project can return to that page. Readers get the attribution. Use `--attachments references` to keep just the labels of supported downloads, or `--attachments include` to send the cited originals too. Inline pictures and external URLs are unaffected.
+
+Review the inventory with `mdpress build --format html,site,epub --plan --json`. Publish each site to a dedicated output directory to keep old pages and downloads in shared folders out of a new edition.
 
 A chapter can link to a document with ordinary Markdown, for example `[Incident checklist](../assets/checklist.csv)`. Paths are relative to the chapter. If both the book and its `static/` directory supply the same resolved path, the published copy in `static/` takes precedence. GitBook’s `.gitbook/assets/` directory is also supported.
 

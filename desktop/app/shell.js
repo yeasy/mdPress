@@ -13,12 +13,13 @@
   const readLabel = value => tr(...value.split('|'));
   let lang, dark, project, doc, report, lastQuery, busy = false, noticeTimer, interrupted;
   let drafts = [], draftTimer, draftStored = false, countTimer;
-  let mode = 'live';
+  let mode = 'live', showChapters = false;
   const isFolder = () => project && !project.single;
   const dirty = () => doc && !doc.readonly && (doc.unsaved || doc.recovered || editor.text() !== doc.saved);
   const label = () => doc?.path.split('/').pop() || tr('Untitled', '未命名');
 
   function appearance() {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
     if (doc) editor.theme(dark);
     api.appearance(dark);
@@ -46,7 +47,7 @@
   function notify(value, reveal = false, error = false) {
     clearTimeout(noticeTimer);
     $('#message span').textContent = value;
-    button('reveal').hidden = !reveal;
+    button('openExport').hidden = button('reveal').hidden = !reveal;
     $('#message').hidden = false;
     if (!error) noticeTimer = setTimeout(() => { $('#message').hidden = true; }, reveal ? 12000 : 5200);
   }
@@ -59,11 +60,9 @@
     interrupted = false;
     $('#message').hidden = true;
     const focus = document.activeElement;
-    const timer = setTimeout(() => {
-      $('#progress span').textContent = message || tr('Opening…', '打开中…');
-      button('cancel').hidden = !cancellable;
-      $('#progress').hidden = false;
-    }, 400);
+    $('#progress span').textContent = message || tr('Opening…', '打开中…');
+    button('cancel').hidden = !cancellable;
+    const timer = setTimeout(() => { $('#progress').hidden = false; }, 400);
     $('#desk').inert = true;
     $('#welcome').inert = true;
     try { await task(); }
@@ -142,8 +141,9 @@
     $('#recents').replaceChildren(...items.map((item, index) => {
       const row = text('button', '');
       const span = text('span', '');
-      span.append(text('b', item.name), text('small', item.parent));
-      row.title = item.parent;
+      const resume = item.folder && item.file;
+      span.append(text('b', item.name), text('small', resume ? tr('Continue · ', '继续 · ') + item.file : item.parent));
+      row.title = resume ? item.parent + '\n' + item.file : item.parent;
       row.append(icon(item.folder ? 'folder' : 'file'), span);
       row.onclick = () => run(async () => {
         try { await replace(() => api.recent(index)); }
@@ -155,32 +155,58 @@
 
   function panel(id) {
     $('aside').hidden = false;
-    all('.pane').forEach(el => { el.hidden = el.id !== id; });
+    const pane = id === 'chapters' ? 'files' : id;
+    all('.pane').forEach(el => { el.hidden = el.id !== pane; });
     all('nav button').forEach(el => el.setAttribute('aria-pressed', el.dataset.action === id));
+    if (pane === 'files') {
+      showChapters = id === 'chapters';
+      $('#filter').value = '';
+      files();
+    }
     if (id === 'search' && report) $('#query').focus();
   }
 
   function files() {
+    button('chapters').hidden = !project?.chapters.length;
+    $('#chapterWarning').hidden = !project?.book || project.chapters.length > 0;
+    if (showChapters && button('chapters').hidden) {
+      showChapters = false;
+      if (!$('#files').hidden) return panel('files');
+    }
+    const placeholder = showChapters ? tr('Filter chapters', '筛选章节') : readLabel($('#filter').dataset.placeholder);
+    $('#filter').placeholder = placeholder;
+    $('#filter').setAttribute('aria-label', placeholder);
     const query = $('#filter').value.toLowerCase().trim();
     $('#root').textContent = project?.name || tr('New note', '新建笔记');
     $('#root').title = project?.root || '';
     button('refresh').hidden = !project;
     $('#filter').hidden = !isFolder();
-    const rows = (project?.files || []).filter(item => item.path.toLowerCase().includes(query)).map(item => {
+    const items = showChapters ? project.chapters : project?.files || [];
+    const rows = [];
+    for (const item of items) {
+      if (query && !item.path.toLowerCase().includes(query) && !item.name.toLowerCase().includes(query)) continue;
       const el = text('button', '');
-      const description = text('span', item.name);
-      description.className = 'fileLabel';
-      const parent = item.path.slice(0, -item.name.length);
-      if (parent) description.append(text('small', parent));
-      el.append(icon('file'), description);
+      if (showChapters) {
+        if (!query && item.section) rows.push(text('h2', item.section));
+        el.className = 'chapter';
+        el.style.setProperty('--depth', Math.min(item.depth, 5));
+        el.textContent = item.name;
+      } else {
+        const description = text('span', item.name);
+        description.className = 'fileLabel';
+        const parent = item.path.slice(0, -item.name.length);
+        if (parent) description.append(text('small', parent));
+        el.append(icon('file'), description);
+      }
       el.title = item.path;
       el.dataset.path = item.path;
       el.setAttribute('aria-current', item.path === doc?.path);
       el.onclick = () => run(() => openDocument(item.path), undefined, true);
-      return el;
-    });
+      rows.push(el);
+    }
     $('#filelist').replaceChildren(...rows);
-    if (!rows.length) $('#filelist').append(text('p', query ? tr('No matching files', '没有匹配的文件') :
+    if (!query) $('#filelist [aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    if (!rows.length) $('#filelist').append(text('p', query ? tr('No matches', '没有匹配项') :
       isFolder() ? tr('No supported files in this folder.', '文件夹里还没有支持的文档。') :
       tr('Open a folder to see your other documents here.', '打开文件夹，就能在这里切换文档。')));
   }
@@ -219,13 +245,13 @@
     $('#count').title = value.length.toLocaleString() + tr(' characters with Markdown marks', ' 个字符（含 Markdown 标记）');
   }
 
-  function load(content, path = '', version = null, readonly = false) {
+  function load(content, path = '', version = null, readonly = false, position) {
     $('#welcome').hidden = true;
     $('#desk').hidden = false;
     doc = { path, version, readonly, saved: content, unsaved: !path && content.length > 0 };
     $('#editor').hidden = false;
     $('#outline').replaceChildren();
-    editor.load({ text: content, path, readonly, mode, language: lang, dark });
+    editor.load({ text: content, path, readonly, mode, language: lang, dark, position });
     doc.saved = editor.text();
     state();
     files();
@@ -246,11 +272,12 @@
     editor.goTo(index + 1);
   }
 
-  async function openDocument(path, hit, initial = false) {
+  async function openDocument(path, hit, initial = false, position) {
     if (doc?.path === path && !initial) return locate(hit);
     if (!initial && !await canLeave()) return;
     const data = await api.read(path);
-    load(data.text, path, data.version, data.version === null);
+    load(data.text, path, data.version, data.version === null, initial && !hit ? position ?? data.position : undefined);
+    doc.fingerprint = data.fingerprint;
     locate(hit);
   }
 
@@ -271,17 +298,18 @@
     keepDraft();
   }
 
-  async function showProject(next, shouldIndex = false) {
+  async function showProject(next, shouldIndex = false, position) {
     project = next;
     clearDocument();
     $('#filter').value = '';
     $('#welcome').hidden = true;
     $('#desk').hidden = false;
-    panel(shouldIndex ? 'search' : 'files');
+    const inBook = next.chapters.some(chapter => chapter.path === next.selected);
+    panel(shouldIndex ? 'search' : inBook ? 'chapters' : 'files');
     resetIndex();
-    files();
+    if (shouldIndex) files();
     state();
-    if (next.selected && !shouldIndex) await openDocument(next.selected, null, true);
+    if (next.selected && !shouldIndex) await openDocument(next.selected, null, true, position);
     if (shouldIndex) await index();
   }
 
@@ -297,9 +325,10 @@
     if (!doc.path || doc.readonly || copy) {
       const suggested = doc.path ? label().replace(/\.[^.]*$/, '') + (doc.readonly ? '' : tr(' copy', ' 副本')) :
         value.split('\n', 1)[0].replace(/^#+\s*/, '').trim();
+      const position = editor.position();
       const next = await api.saveAs(value, suggested);
       if (!next) return false;
-      await showProject(next);
+      await showProject(next, false, position);
     } else if (dirty()) {
       const { version } = await api.save(doc.path, value, doc.version);
       doc.version = version;
@@ -311,10 +340,15 @@
   }
 
   async function canLeave() {
-    if (!dirty()) return true;
-    const answer = await api.unsaved();
-    if (answer === 'save') return save();
-    return answer === 'discard';
+    if (dirty()) {
+      const answer = await api.unsaved();
+      if (answer === 'save') {
+        if (!await save()) return false;
+      } else if (answer !== 'discard') return false;
+    }
+    // Never restore a caret from text the user discarded onto another revision.
+    if (doc?.path) await api.position(doc.path, doc.version || doc.fingerprint, dirty() ? null : editor.position());
+    return true;
   }
 
   async function index() {
@@ -368,12 +402,97 @@
       '# 阳台上的小花园\n\n一把种子，一点阳光，一本笔记。试着把这句话改成你的第一条记录。\n\n## 春播\n\n- [x] 留下几粒罗勒种子\n- [ ] 播下第一行\n- [ ] 记下发芽的日期\n\n## 新叶\n\n> 最安静的变化，常常最容易错过。\n\n选中一个词试试**加粗**，也可以切换到「源码」查看 Markdown。\n');
   }
 
+  function reviewList(parent, label, rows, expanded = false) {
+    if (!rows.length) return;
+    const details = text('details', '');
+    details.open = expanded;
+    const list = text('ul', '');
+    list.append(...rows.map(row => text('li', row)));
+    details.append(text('summary', label + ' (' + rows.length + ')'), list);
+    $(parent).append(details);
+  }
+
+  async function reviewExport(format) {
+    const book = $('#scope').value === 'book';
+    if (doc && (dirty() || (!book && !doc.path)) && !await save()) return;
+    if (!book && doc && !/\.(md|markdown)$/i.test(doc.path) && !await save(true)) return;
+    const plan = await api.plan(format, book, $('#attachments').value);
+    const { chapters, attachments, unlisted, issues } = plan;
+    const scope = book ? tr('Whole book', '整本书') : tr('Current document', '当前文档');
+    $('#reviewScope').textContent = [format.toUpperCase(), scope, plan.title].join(' · ');
+    const source = { git: 'Git', readme: 'README', config: tr('Book settings', '书稿配置'), example: tr('Sample', '示例') };
+    $('#byline').textContent = plan.author ? [tr('Author', '作者'), plan.author, source[plan.authorSource]].filter(Boolean).join(' · ') :
+      tr('No byline', '未署名');
+    $('#reviewList').scrollTop = $('#reviewIssues').scrollTop = 0;
+    $('#reviewList').replaceChildren();
+    reviewList('#reviewList', tr('Included chapters', '将导出的章节'),
+      chapters.map(c => c.title ? c.title + ' · ' + c.file : c.file), chapters.length <= 5 || !attachments.length);
+    reviewList('#reviewList', tr('Not included', '未列入的文稿'), unlisted);
+    for (const include of [true, false]) {
+      reviewList('#reviewList', include ? tr('Attached files', '随书附件') : tr('References only', '仅列出处'),
+        attachments.filter(a => a.included === include).map(a => a.file), true);
+    }
+    const errors = issues.filter(i => i.severity === 'error');
+    const missingChapter = !chapters.length || errors.some(i => i.kind === 'missing-chapter');
+    const attachmentError = errors.some(i => i.kind === 'attachment' || i.kind === 'unpackaged-site-attachment');
+    // Drafts can skip strict validation, but the build still needs the
+    // listed chapters and any files the writer chose to package.
+    const blocked = missingChapter || attachmentError;
+    const draft = !blocked && errors.length > 0;
+    $('#attachmentChoice').hidden = format === 'pdf' || (!attachments.length && !attachmentError);
+    const included = attachments.filter(a => a.included).length;
+    $('#attachmentChoice span').textContent = tr('Attached files · ', '随书附件 · ') + included;
+    $('#reviewIssues').replaceChildren();
+    if (blocked || draft) {
+      const advice = [];
+      if (missingChapter) advice.push(tr('Check the table of contents and restore the missing chapters before trying again.',
+        '请检查目录，补齐缺失的章节后重试。'));
+      if (attachmentError) advice.push($('#attachments').value === 'include' && format !== 'pdf' ?
+        tr('Fix the attachments and try again, or choose “References only”.', '请修复附件后重试，或改选“仅列出处，不附文件”。') :
+        tr('Fix the attachments and try again.', '请修复附件后重试。'));
+      if (draft) advice.push(tr('Fix these errors before sharing. You can still save a draft.', '分享前请先修正以下错误。仍可保存草稿。'));
+      const notice = text('p', advice.join(' '));
+      notice.setAttribute('role', 'alert');
+      $('#reviewIssues').append(notice);
+    }
+    const issueText = issue => [issue.file, issue.line, issue.message].filter(Boolean).join(' · ');
+    reviewList('#reviewIssues', tr('Errors', '错误'), errors.map(issueText), true);
+    reviewList('#reviewIssues', tr('Warnings', '提醒'), issues.filter(i => i.severity !== 'error').map(issueText));
+    $('#confirmExport').disabled = blocked;
+    $('#confirmExport').classList.toggle('primary', !blocked && !draft);
+    $('#confirmExport').textContent = blocked ? tr('Cannot export', '暂无法导出') :
+      draft ? tr('Export draft…', '仍然导出草稿…') : tr('Save as…', '选择保存位置…');
+    $('#reviewDialog').dataset.draft = String(draft);
+    $('#reviewDialog').dataset.format = format;
+    $('#reviewDialog').showModal();
+  }
+
   async function command(name, arg) {
     if (name === 'hide') { $('#message').hidden = true; return; }
     if (name === 'dismiss') return $('dialog[open]')?.close();
-    if (name === 'cancel') { interrupted = true; return api.cancel(); }
+    if (name === 'finishing') {
+      interrupted = false;
+      button('cancel').hidden = true;
+      $('#progress span').textContent = tr('Saving export…', '正在保存成品…');
+      return;
+    }
+    if (name === 'cancel') {
+      if (!busy || button('cancel').hidden) return;
+      interrupted = true;
+      button('cancel').hidden = true;
+      $('#progress span').textContent = tr('Stopping…', '正在停止…');
+      return api.cancel();
+    }
     if (busy) return;
-    if ($('dialog[open]') && !['importURL', 'publish'].includes(name)) {
+    if (name === 'publish' && $('#confirmExport').disabled) return;
+    if (name === 'backToFormats') {
+      $('#reviewDialog').close();
+      // Consent to include source files applies only to the reviewed scope
+      // and format. A new selection can add chapters and site downloads.
+      $('#attachments').value = 'references';
+      return $('#exportDialog').showModal();
+    }
+    if ($('dialog[open]') && !['importURL', 'review', 'publish'].includes(name)) {
       if (name === 'close') $('dialog[open]').close();
       return;
     }
@@ -394,17 +513,18 @@
       if (!$('#urlField').reportValidity()) return;
       $('#urlDialog').close();
     }
-    if (name === 'publish') $('#exportDialog').close();
+    if (name === 'review' || name === 'publish') $('dialog[open]')?.close();
     if (name === 'export') {
       if (!doc && !isFolder()) return;
       const book = $('#scope option[value="book"]');
       book.disabled = !isFolder();
       $('#scope option[value="file"]').disabled = !doc;
       $('#scope').value = doc ? 'file' : 'book';
+      $('#attachments').value = 'references';
       return $('#exportDialog').showModal();
     }
     if (!$('#desk').hidden) {
-      if (['files', 'outline', 'search'].includes(name)) return panel(name);
+      if (['chapters', 'files', 'outline', 'search'].includes(name)) return panel(name);
       if (name === 'sidebar') { $('aside').hidden = !$('aside').hidden; return; }
       if (name === 'mode' && doc) {
         mode = mode === 'live' ? 'source' : 'live';
@@ -425,6 +545,7 @@
       ask: tr('Checking source quotes…', '正在核对引文…'), query: tr('Searching…', '搜索中…'),
       import: tr('Importing…', '导入中…'), importURL: tr('Importing…', '导入中…'),
       publish: tr('Exporting…', '导出中…'), save: tr('Saving…', '保存中…'),
+      review: tr('Checking export…', '正在检查导出内容…'),
     };
     return run(async () => {
       switch (name) {
@@ -464,17 +585,17 @@
           if (result.warnings.length) notify(result.warnings.join('\n'), false, true);
           break;
         }
+        case 'review': await reviewExport(arg); break;
         case 'publish': {
-          const book = $('#scope').value === 'book';
-          if (doc && (dirty() || (!book && !doc.path)) && !await save()) break;
-          if (!book && doc && !/\.(md|markdown)$/i.test(doc.path) && !await save(true)) break;
-          const output = await api.publish(arg, book);
-          if (output) notify(tr('Exported to ', '已导出至 ') + output, true);
+          const draft = $('#reviewDialog').dataset.draft === 'true';
+          const output = await api.publish(draft);
+          if (output) notify((draft ? tr('Draft saved to ', '草稿已保存至 ') : tr('Exported to ', '已导出至 ')) + output, true);
           break;
         }
         case 'reveal': await api.reveal(); break;
+        case 'openExport': await api.openExport(); break;
       }
-    }, messages[name], ['index', 'query', 'ask', 'library', 'import', 'importURL', 'publish', 'file'].includes(name));
+    }, messages[name], ['index', 'query', 'ask', 'library', 'import', 'importURL', 'review', 'publish', 'file'].includes(name));
   }
 
   async function insertImage(token, select) {
@@ -520,11 +641,12 @@
   document.addEventListener('click', event => {
     const target = event.target.closest('button');
     if (target?.dataset.action) command(target.dataset.action);
-    if (target?.dataset.output) command('publish', target.dataset.output);
+    if (target?.dataset.output) command('review', target.dataset.output);
     if (target?.dataset.format && doc) editor.format(target.dataset.format);
   });
   $('#tools').onmousedown = event => event.preventDefault();
   $('#filter').oninput = files;
+  $('#attachments').onchange = () => command('review', $('#reviewDialog').dataset.format);
   for (const id of ['query', 'model', 'urlField']) {
     $('#' + id).onkeydown = event => {
       if (event.key === 'Enter' && !event.isComposing) command(id === 'urlField' ? 'importURL' : id === 'model' ? 'ask' : 'query');

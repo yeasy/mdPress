@@ -18,6 +18,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     func jump(to heading: MarkdownOutline.Heading) { editor?.jump(to: heading) }
     var hasAttachedEditor: Bool { editor != nil }
     var isReady: Bool { editor?.isReady == true }
+    var readyFile: String? { editor?.readyFile }
     var hasKeyboardFocus: Bool { editor?.hasKeyboardFocus == true }
 
     @discardableResult
@@ -25,6 +26,10 @@ final class LiveMarkdownEditorActions: ObservableObject {
 
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) async -> Bool {
         await editor?.replace(selection, with: suggestion) ?? false
+    }
+
+    func insertMarkdown(_ markdown: String, in file: String, block: Bool = false) async -> Bool {
+        await editor?.insertMarkdown(markdown, in: file, block: block) ?? false
     }
 
     /// Puts the text of a file saved elsewhere into the open editor, changing
@@ -131,6 +136,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var options: LiveMarkdownEditor
         private var document: String
         private var range: NSRange?
+        private var caret: Int?
         private var composing = false
         private var synchronizationRevision = 0
         private var adoptReload: (() -> Void)?
@@ -156,6 +162,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private var isCurrent: Bool { actions?.editor === self && view != nil && !failed }
         var isReady: Bool { ready && isCurrent }
+        var readyFile: String? { isReady ? options.outlineDocumentID : nil }
         var hasKeyboardFocus: Bool {
             guard let view, let responder = view.window?.firstResponder as? NSView else { return false }
             return responder.isDescendant(of: view)
@@ -312,6 +319,22 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         func selection() -> MarkdownPolishSelection? {
             guard isCurrent, !composing, let range else { return nil }
             return MarkdownPolishSelection(document: document, range: range)
+        }
+
+        func insertMarkdown(_ markdown: String, in file: String, block: Bool = false) async -> Bool {
+            guard options.outlineDocumentID == file, isReady, !composing, let view,
+                  await synchronize(), isCurrent, !composing, let caret,
+                  let text = MarkdownInsertion.text(markdown, into: document, at: caret, block: block) else { return false }
+            let result = try? await view.callAsyncJavaScript("""
+                const editor = window.mdpressEditor;
+                const snapshot = editor.snapshot();
+                if (snapshot.composing || snapshot.text !== current || snapshot.caret !== caret) return false;
+                return editor.replaceRange({location: caret, length: 0}, text,
+                                           {location: caret + text.length, length: 0});
+                """, arguments: ["current": document, "text": text, "caret": caret], in: nil, contentWorld: .page)
+            guard isCurrent, result as? Bool == true else { return false }
+            focus()
+            return true
         }
 
         func replace(_ selection: MarkdownPolishSelection, with suggestion: String) async -> Bool {
@@ -630,6 +653,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             composing = body["composing"] as? Bool ?? composing
             if wasComposing != composing { synchronizationRevision &+= 1 }
             if !composing, let caret = body["caret"] as? Int, caret >= 0, caret <= document.utf16.count {
+                self.caret = caret
                 options.onCaret(caret)
             }
             if !composing, let value = body["selection"] as? [String: Any],

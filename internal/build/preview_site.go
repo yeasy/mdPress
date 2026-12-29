@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/output"
@@ -167,7 +168,8 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages})
+	book.selectAttachments(cfg)
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages, omitStatic: book.omitStatic})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}
@@ -184,21 +186,44 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
 	render := func(ctx context.Context) ([]byte, error) {
-		parts, _, err := book.documentParts(ctx, cfg, logger, []string{"html"}, renderer.RenderParts{
-			MathCache: newMathCache(),
-			CustomCSS: customCSS,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		html, err := renderStandaloneHTML(cfg, thm, parts, book.ChapterFiles)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
-		}
-		return []byte(html), nil
+		return book.previewHTML(ctx, orchestrator, customCSS)
 	}
 	return PreviewBuild{Standalone: render, Pages: pages, EditablePages: editablePages}, nil
+}
+
+// RenderPreviewHTML builds a reader copy from the saved chapters. The site's
+// background standalone.html may still be from an earlier save and contains
+// the editor's source markers. A browser request never runs project plugins
+// or chooses a write destination.
+func RenderPreviewHTML(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]byte, error) {
+	o, err := newBuildOrchestrator(cfg, newTrustPolicy(false, TrustFlags{NoPlugins: true}), logger)
+	if err != nil {
+		return nil, err
+	}
+	defer o.cleanupPlugins()
+	book, err := assembleBook(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	book.selectAttachments(cfg)
+	return book.previewHTML(ctx, o, o.LoadCustomCSS())
+}
+
+func (b *builtBook) previewHTML(ctx context.Context, o *buildOrchestrator, css string) ([]byte, error) {
+	base := renderer.RenderParts{MathCache: newMathCache(), CustomCSS: css}
+	if o.Config.Output.Cover {
+		base.CoverHTML = cover.NewCoverGenerator(o.Config.Book, o.Theme).RenderFragment()
+	}
+	parts, _, err := b.documentParts(ctx, o.Config, o.Logger, []string{"html"}, base)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	html, err := renderStandaloneHTML(o.Config, o.Theme, parts, b.ChapterFiles)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
+	}
+	return []byte(html), nil
 }

@@ -125,9 +125,9 @@ struct FolderProjectSnapshot: Sendable {
         let items = try scanner.scan(root, relativeTo: "")
         let rootFiles = Set(items.filter { $0.kind != .folder }.map(\.name))
         let bookCandidate: BookCandidate
-        if rootFiles.contains("LANGS.md") {
+        if rootFiles.contains("LANGS.md") && isBookSource("LANGS.md", in: root) {
             bookCandidate = .multilingual
-        } else if !rootFiles.isDisjoint(with: bookSourceNames) || hasGitBookConfig(in: root) {
+        } else if rootFiles.intersection(bookSourceNames).contains(where: { isBookSource($0, in: root) }) || hasGitBookConfig(in: root) {
             bookCandidate = .book
         } else {
             bookCandidate = .none
@@ -137,7 +137,44 @@ struct FolderProjectSnapshot: Sendable {
     }
 
     static func hasBookSource(in root: URL) -> Bool {
-        bookSourceNames.contains { isRegularFile(root.appendingPathComponent($0)) } || hasGitBookConfig(in: root)
+        bookSourceNames.contains { isBookSource($0, in: root) } || hasGitBookConfig(in: root)
+    }
+
+    /// Returns true if Markdown frontmatter marks this file as an AI-generated Q&A note
+    /// (`source: ai-answer` or `generated_by: mdpress-assistant`), which stays searchable
+    /// in FTS5 but must never be compiled into source cards or cited as primary evidence.
+    static func isAIAnswerNote(_ markdown: String) -> Bool {
+        let lines = markdown.drop(while: { $0 == "\u{FEFF}" }).components(separatedBy: .newlines)
+        guard let first = lines.first,
+              first.trimmingCharacters(in: .whitespaces) == "---" else {
+            return false
+        }
+        for idx in 1..<min(lines.count, 40) {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." { break }
+            guard let colon = trimmed.firstIndex(of: ":") else { continue }
+            let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let rawValue = trimmed[trimmed.index(after: colon)...]
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                .lowercased()
+            if (key == "source" && rawValue == "ai-answer")
+                || (key == "generated_by" && rawValue == "mdpress-assistant") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// A saved answer can share a name with a GitBook navigation file.
+    static func isBookSource(_ name: String, in root: URL) -> Bool {
+        let file = root.appendingPathComponent(name)
+        guard isRegularFile(file) else { return false }
+        guard name == "LANGS.md" || name == "SUMMARY.md",
+              let handle = try? FileHandle(forReadingFrom: file) else { return true }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: 16384) else { return true }
+        return !isAIAnswerNote(String(decoding: prefix, as: UTF8.self))
     }
 
     private static func hasGitBookConfig(in root: URL) -> Bool {

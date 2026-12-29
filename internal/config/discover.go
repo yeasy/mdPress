@@ -79,9 +79,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		if cfg.SummaryFile != "" {
 			summaryPath = cfg.SummaryFile
 		}
-		if cfg.ReadmeFile != "" {
-			readmePath = cfg.ReadmeFile
-		}
+		readmePath = cfg.ReadmeFile
 	} else {
 		gitBook, err = DiscoverGitBookLayout(absDir)
 		if err != nil {
@@ -93,6 +91,9 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	}
 	summaryName := filepath.Base(summaryPath)
 	_, summaryErr := os.Stat(summaryPath)
+	if summaryErr == nil && gitBook == nil && (cfg == nil || cfg.SummaryFile == "") && !IsAutomaticMarkdown(summaryPath) {
+		summaryErr = os.ErrNotExist
+	}
 	if summaryErr != nil && gitBook != nil {
 		return nil, fmt.Errorf("failed to open GitBook navigation %s: %w", summaryName, summaryErr)
 	}
@@ -128,7 +129,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			if gitBook != nil {
 				metadataSummary = summaryPath
 			}
-			meta := extractReadmeMetadata(ctx, readmePath, metadataSummary)
+			meta := extractReadmeMetadata(ctx, readmePath, metadataSummary, cfg.ReadmeFile != "")
 			if cfg.Book.Title == "" || cfg.Book.Title == DefaultBookTitle {
 				if meta.Title != "" {
 					cfg.Book.Title = meta.Title
@@ -162,8 +163,10 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			if !cfg.IsSet("book.author") {
 				if meta.Author != "" {
 					cfg.Book.Author = meta.Author
+					cfg.AuthorSource = meta.AuthorSource
 				} else if cfg.Book.Author == "" {
 					cfg.Book.Author = gitConfigAuthor(ctx, absDir)
+					cfg.AuthorSource = "git"
 				}
 			}
 
@@ -346,10 +349,12 @@ func findMarkdownFiles(dir string) ([]string, error) {
 	others := map[string]bool{}
 	// Where the project really is, to tell a link that leads out of it.
 	realDir, realDirErr := filepath.EvalSymlinks(dir)
-	if langs, err := i18n.ParseLangsFile(filepath.Join(dir, "LANGS.md")); err == nil && i18n.HasRoot(langs) {
-		for _, lang := range langs {
-			if lang.Dir != i18n.RootDir {
-				others[filepath.Join(dir, filepath.FromSlash(lang.Dir))] = true
+	if list := filepath.Join(dir, "LANGS.md"); IsAutomaticMarkdown(list) {
+		if langs, err := i18n.ParseLangsFile(list); err == nil && i18n.HasRoot(langs) {
+			for _, lang := range langs {
+				if lang.Dir != i18n.RootDir {
+					others[filepath.Join(dir, filepath.FromSlash(lang.Dir))] = true
+				}
 			}
 		}
 	}
@@ -365,7 +370,7 @@ func findMarkdownFiles(dir string) ([]string, error) {
 			if strings.HasPrefix(base, ".") || base == "node_modules" || base == "_book" || base == "vendor" {
 				return filepath.SkipDir
 			}
-			if path != dir && (others[path] || isWorkingNotesDirectory(path)) {
+			if others[path] || IsWorkingNotesDirectory(path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -376,7 +381,7 @@ func findMarkdownFiles(dir string) ([]string, error) {
 			// WalkDir does not follow symlinks, so a dangling one still looks
 			// like a Markdown file here. Listing it as a chapter would make
 			// the build fail on a file that was never readable.
-			if info, err := os.Stat(path); err != nil || info.IsDir() {
+			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 				slog.Warn("skipping unreadable Markdown file", slog.String("path", path))
 				return nil
 			}
@@ -390,7 +395,9 @@ func findMarkdownFiles(dir string) ([]string, error) {
 					return nil
 				}
 			}
-			files = append(files, path)
+			if !IsWorkingNote(path) {
+				files = append(files, path)
+			}
 		}
 		return nil
 	})
@@ -406,9 +413,9 @@ func isWithinDir(path, dir string) bool {
 	return path+string(filepath.Separator) == dir || strings.HasPrefix(path, dir)
 }
 
-// Desktop working notes can be selected as chapters explicitly. Keep them
-// out of automatically assembled books and out of missing-chapter reports.
-func isWorkingNotesDirectory(path string) bool {
+// IsWorkingNotesDirectory recognizes the folders created by the Mac app.
+// Their notes can be selected as chapters explicitly.
+func IsWorkingNotesDirectory(path string) bool {
 	for _, name := range [...]string{".mdpress-reading-notes", ".mdpress-organized"} {
 		marker, err := os.Lstat(filepath.Join(path, name))
 		if err == nil && marker.Mode().IsRegular() {
@@ -529,10 +536,11 @@ func (e *DiscoverError) Error() string {
 
 // ReadmeMetadata holds metadata extracted from a project README.md.
 type ReadmeMetadata struct {
-	Title    string // Book title (may differ from H1 heading).
-	Version  string // e.g. "1.6.5"
-	Author   string // Detected author name or GitHub username.
-	Language string // e.g. "zh-CN", "en-US"
+	Title        string // Book title (may differ from H1 heading).
+	Version      string // e.g. "1.6.5"
+	Author       string // Detected author name or GitHub username.
+	AuthorSource string // "readme" or "git" when an author was inferred.
+	Language     string // e.g. "zh-CN", "en-US"
 }
 
 // Magic number constants for metadata extraction and detection.
@@ -566,10 +574,13 @@ var (
 // Exported so that cmd/init_cmd.go can also use it.
 // The context is used for potentially long-running operations like git commands.
 func ExtractReadmeMetadata(ctx context.Context, path string) ReadmeMetadata {
-	return extractReadmeMetadata(ctx, path, filepath.Join(filepath.Dir(path), "SUMMARY.md"))
+	return extractReadmeMetadata(ctx, path, filepath.Join(filepath.Dir(path), "SUMMARY.md"), false)
 }
 
-func extractReadmeMetadata(ctx context.Context, path, summaryPath string) ReadmeMetadata {
+func extractReadmeMetadata(ctx context.Context, path, summaryPath string, selected bool) ReadmeMetadata {
+	if path == "" || (!selected && !IsAutomaticMarkdown(path)) {
+		return ReadmeMetadata{}
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return ReadmeMetadata{}
@@ -626,6 +637,7 @@ func extractReadmeMetadata(ctx context.Context, path, summaryPath string) Readme
 		if meta.Author == "" {
 			if matches := authorPattern.FindStringSubmatch(trimmed); len(matches) >= 2 {
 				meta.Author = strings.TrimSpace(matches[1])
+				meta.AuthorSource = "readme"
 			}
 		}
 	}
@@ -651,10 +663,15 @@ func extractReadmeMetadata(ctx context.Context, path, summaryPath string) Readme
 	if meta.Author == "" {
 		if owner := gitRemoteOwner(ctx, filepath.Dir(path)); owner != "" {
 			meta.Author = owner
+			meta.AuthorSource = "git"
 		} else if githubUser != "" {
 			meta.Author = githubUser
+			meta.AuthorSource = "readme"
 		} else {
 			meta.Author = gitConfigAuthor(ctx, filepath.Dir(path))
+			if meta.Author != "" {
+				meta.AuthorSource = "git"
+			}
 		}
 	}
 
@@ -689,8 +706,10 @@ func inferBookTitle(h1Title, content, dir, summaryPath string) string {
 		"目录": true, "table of contents": true, "summary": true,
 		"在线阅读": true, "read online": true, "contents": true,
 	}
-	if summaryTitle := utils.ExtractTitleFromFile(summaryPath); summaryTitle != "" && !genericSummaryTitles[strings.ToLower(summaryTitle)] {
-		return summaryTitle
+	if IsAutomaticMarkdown(summaryPath) {
+		if summaryTitle := utils.ExtractTitleFromFile(summaryPath); summaryTitle != "" && !genericSummaryTitles[strings.ToLower(summaryTitle)] {
+			return summaryTitle
+		}
 	}
 
 	// 3. Use H1 if it's not a generic heading.

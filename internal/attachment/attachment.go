@@ -81,6 +81,12 @@ func VisitSources(content, root, sourceDir string, visit func(string, os.FileInf
 	_, _ = rewrite(content, root, sourceDir, "site", linkAction{source: visit})
 }
 
+// VisitSource checks one parsed link without rendering an unpublished chapter.
+func VisitSource(href, root, sourceDir string, visit func(string, os.FileInfo)) {
+	link := html.Token{Data: "a", Attr: []html.Attribute{{Key: "href", Val: href}}}
+	_, _ = rewriteLink(&link, root, sourceDir, "site", linkAction{source: visit})
+}
+
 // RewriteTolerant publishes the downloads it can and reports the rest. A
 // link that cannot be published keeps its words as plain text marked with the
 // reason, so one bad link never costs the page. The live preview uses this:
@@ -96,6 +102,7 @@ type linkAction struct {
 	source         func(string, os.FileInfo)
 	readingPreview bool
 	tolerant       bool
+	selection      *Selection
 }
 
 func rewrite(content, root, sourceDir, format string, action linkAction) (string, error) {
@@ -171,7 +178,15 @@ func rewrite(content, root, sourceDir, format string, action linkAction) (string
 			}
 			if changed {
 				out.WriteString(content[last:start])
-				out.WriteString(token.String())
+				if token.Data == "span" {
+					out.WriteString("<span>")
+					closeUnavailable = tt == html.StartTagToken
+					if !closeUnavailable {
+						out.WriteString("</span>")
+					}
+				} else {
+					out.WriteString(token.String())
+				}
 				last = offset
 			}
 		}
@@ -198,6 +213,9 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, action linkActio
 	}
 	ref := t.Attr[href].Val
 	u, err := url.Parse(ref)
+	if action.selection != nil {
+		return action.selection.selectLink(t, u, err, root, sourceDir, download != -1), nil
+	}
 	if err == nil && action.readingPreview && strings.EqualFold(u.Scheme, "file") {
 		return false, errors.New("file URLs cannot open outside the reading preview")
 	}
@@ -221,7 +239,7 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, action linkActio
 	}
 	lookup := u.Path
 	if strings.HasPrefix(lookup, "/") {
-		if format == "site" && !action.readingPreview {
+		if format == "site" && !action.readingPreview && action.source == nil {
 			return false, nil // The deployment supplies its root-relative routes.
 		}
 		lookup = strings.TrimPrefix(lookup, "/")

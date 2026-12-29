@@ -121,6 +121,7 @@ v0.41.5  ███████████████████████�
 v0.42.0  █████████████████████████████████████████ released (2026-12-28)
 v0.42.1  █████████████████████████████████████████ released (2026-12-28)
 v0.43.0  █████████████████████████████████████████ released (2026-12-29)
+v0.44.0  █████████████████████████████████████████ released (2026-12-29)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1635,12 +1636,18 @@ The Mac app no longer quits unexpectedly when you close a book on macOS 26, a fa
 
 The Mac app translates PDFs in place. Each paragraph, heading and table cell gives way to its translation where it stands, with bold, italic, code type, colours and table rules kept; formulas, code and figures stay as they are. The text of a book can show line numbers for proofreading, on a site, in `mdpress serve` and in the Mac app. Fixes cover selecting on the right of two facing pages, deleting list markers while editing, and following files changed in another program.
 
+## v0.44.0 — From a cited passage to a finished book
+
+Resume the same passage after editing source, check quotations against a PDF, and review authorship, chapters and downloads before export. Compare the next edition with the last one. Readers can find a chapter by title and return to their previous place.
+
 ## v1.0.0 - Stable Release
 
 **Target release**: 2027-Q1
 **Theme**: production readiness and long-term support
 
 ### Stability Goals
+
+Prioritize writing and delivery tasks. Test two chapters, a working note and a source document in all four outputs. Check every title in both web formats. The initial trial target is for at least 10 of 12 volunteer authors to finish and verify a sample unaided in five minutes. Revisit edits on day seven, and track voluntary reuse separately over 14 days. Counterbalance task order with authors' usual tools, recording completion, time and tool switches without collecting manuscript text.
 
 | Goal | Description |
 | --- | --- |

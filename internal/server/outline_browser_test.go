@@ -31,11 +31,11 @@ func TestPublishCheckOutlineBrowser(t *testing.T) {
 	var attempts atomic.Int32
 	s := NewServer("127.0.0.1", 0, "", "", discardLogger())
 	s.Editor = &SourceEditor{}
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
 		if attempts.Load() > 1 {
-			return nil, nil
+			return PublishReview{}, nil
 		}
-		return []PublishIssue{{Severity: "warning", File: "notes.md", Message: "Unlisted chapter", Kind: "unlisted-chapter", OutlineSource: "book.yaml"}}, nil
+		return PublishReview{Issues: []PublishIssue{{Severity: "warning", File: "notes.md", Message: "Unlisted chapter", Kind: "unlisted-chapter", OutlineSource: "book.yaml"}}}, nil
 	}
 	s.PublishedPage = func(file string) string {
 		if file != "notes.md" || attempts.Load() < 2 {

@@ -16,17 +16,19 @@ struct FolderWorkspaceView: View {
     /// Back, Forward and where the file sits in the book; the book's page tabs
     /// above already list the open files, so this replaces the chapter tabs.
     let pathBar: ReaderPathBar?
+    let returnToBook: (() -> Void)?
     @ObservedObject private var editorActions: MarkdownEditorActions
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @StateObject private var outlineSession = OutlineSession()
     init(folder: FolderSession, createManuscript: @escaping () -> Void, outlinePreferences: OutlinePreferences,
-         pathBar: ReaderPathBar? = nil) {
+         pathBar: ReaderPathBar? = nil, returnToBook: (() -> Void)? = nil) {
         self.folder = folder
         self.createManuscript = createManuscript
         self.outlinePreferences = outlinePreferences
         self.pathBar = pathBar
+        self.returnToBook = returnToBook
         self.editorActions = folder.sourceActions
         self.liveActions = folder.liveActions
     }
@@ -459,12 +461,14 @@ struct FolderWorkspaceView: View {
     }
 
     private var editingModeAction: String {
+        if returnToBook != nil { return words("Return to Book", "返回图书") }
         if !folder.showsMarkdownSource { return words("Show Markdown Source", "显示 Markdown 源码") }
         return folder.usesNativeMarkdownEditor ? words("Open Preview", "打开预览") : words("Open Live Editor", "打开实时编辑")
     }
 
     private func toggleEditingMode() {
-        if folder.showsMarkdownSource { folder.showMarkdownPreview() }
+        if let returnToBook { returnToBook() }
+        else if folder.showsMarkdownSource { folder.showMarkdownPreview() }
         else { folder.beginEditingMarkdown() }
     }
 
@@ -603,7 +607,7 @@ struct FolderWorkspaceView: View {
         case .pdf(let url):
             if let file = folder.selected?.relativePath {
                 FolderPDFReadingView(url: url, position: folder.filePosition?.pdf, search: folder.pdfSearch,
-                                     jump: folder.pdfJump,
+                                     jump: folder.pdfJump, projectFile: file,
                                      onPositionChange: { folder.rememberPDF($0, for: file) })
                     .id(file)
             }
@@ -708,6 +712,7 @@ struct MarkdownSourceDiffView: View {
 final class MarkdownEditorActions: ObservableObject {
     @Published private(set) var hasSelection = false
     private weak var editor: NSTextView?
+    private(set) var documentID: String?
 
     var hasKeyboardFocus: Bool {
         guard let editor else { return false }
@@ -720,14 +725,16 @@ final class MarkdownEditorActions: ObservableObject {
         return distance > 0 ? min(1, max(0, scroll.contentView.bounds.minY / distance)) : 0
     }
 
-    func attach(_ view: NSTextView) {
+    func attach(_ view: NSTextView, file: String? = nil) {
         editor = view
+        documentID = file
         updateSelection(in: view)
     }
 
     func detach(_ view: NSTextView) {
         if editor === view {
             editor = nil
+            documentID = nil
             if hasSelection { hasSelection = false }
         }
     }
@@ -749,6 +756,20 @@ final class MarkdownEditorActions: ObservableObject {
         let item = NSMenuItem()
         item.tag = action.rawValue
         editor.performTextFinderAction(item)
+    }
+
+    func insertMarkdown(_ markdown: String, in file: String, block: Bool = false) -> Bool {
+        guard let editor, documentID == file, editor.isEditable, !editor.hasMarkedText(),
+              editor.selectedRanges.count == 1, let window = editor.window else { return false }
+        let caret = NSMaxRange(editor.selectedRange())
+        guard let text = MarkdownInsertion.text(markdown, into: editor.string, at: caret, block: block) else { return false }
+        window.makeFirstResponder(editor)
+        editor.breakUndoCoalescing()
+        editor.insertText(text, replacementRange: NSRange(location: caret, length: 0))
+        editor.breakUndoCoalescing()
+        editor.undoManager?.setActionName(block ? words("Insert Quotation", "插入摘录") : words("Insert Link", "插入链接"))
+        editor.scrollRangeToVisible(editor.selectedRange())
+        return true
     }
 
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) -> Bool {
@@ -808,7 +829,7 @@ struct MarkdownSourceEditor: NSViewRepresentable {
         let outlineDocumentID = outline?.documentID
         DispatchQueue.main.async { [weak editor, weak scroll, weak actions, weak outlineActions = outline?.actions] in
             if let editor, let scroll, let window = editor.window {
-                actions?.attach(editor)
+                actions?.attach(editor, file: outlineDocumentID)
                 if let outlineDocumentID { outlineActions?.attach(editor, documentID: outlineDocumentID) }
                 if restoresFocus { window.makeFirstResponder(editor) }
                 if let initialScroll {

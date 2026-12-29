@@ -200,6 +200,7 @@ struct PagesPublishingWorkflows {
         precondition(session.openFile(session.snapshot!.item(at: "note.md")!))
         try await wait("the draft") { session.markdownDraft != nil }
         let editor = LiveMarkdownEditor(text: session.markdownDraft!.liveText, sourceMode: false, search: nil, actions: session.liveActions,
+                                        outlineDocumentID: "note.md",
                                         onChange: { session.updateLiveMarkdown($0) }, onSave: {}, onLink: { _ in },
                                         onCompositionChange: { session.setMarkdownComposition($0) },
                                         onLoadError: { preconditionFailure("Live editor failed") })
@@ -218,6 +219,22 @@ struct PagesPublishingWorkflows {
         let web = editorView(window.contentView!)!
         func run(_ script: String) async throws -> Any? { try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) }
         func shown() async -> String? { (try? await run("return mdpressEditor.snapshot().text")) as? String }
+
+        _ = try await run("return mdpressEditor.reveal({location: 7, length: 0})")
+        let wrongFile = await session.liveActions.insertMarkdown("> Quote", in: "other.md", block: true)
+        precondition(!wrongFile)
+        let citation = KnowledgeCitation(sourceID: "1", path: "papers/notes.pdf", anchor: nil, page: 2, opening: "Quote")
+        let reference = citation.localReference(label: "Notes · p. 2", from: "note.md")
+        let inserted = await session.insertExcerpt("> Quote\n>\n> — " + reference, in: "note.md", stillOpen: { true })
+        precondition(inserted)
+        try await wait("a quote at the caret") {
+            session.markdownDraft?.text == "# Note\r\n\r\n> Quote\r\n>\r\n> — \(reference)\r\n\r\nFirst.\r\n\r\nLast.\r\n"
+        }
+        try await wait("the local link points to the page, without the publication marker") {
+            (try? await run("return document.querySelector('[data-link-target]')?.dataset.linkTarget")) as? String == "papers/notes.pdf#page=2"
+        }
+        _ = try await run("return mdpressEditor.editHistory('undo')")
+        try await wait("one-step quote undo") { !session.hasActiveChanges }
 
         _ = try await run("return mdpressEditor.replaceRange({location: 13, length: 0}, ' Typed', {location: 19, length: 0})")
         try await wait("the typed words") { session.hasActiveChanges }

@@ -22,8 +22,9 @@
   dialog.setAttribute('aria-describedby', 'mdpress-publish-check-scope');
   dialog.innerHTML = '<header><h2 id="mdpress-publish-check-title"></h2><button type="button" class="publish-check-close" autofocus>×</button></header>' +
     '<p id="mdpress-publish-check-scope"></p>' +
-    '<div class="publish-check-results"><p role="status" id="mdpress-publish-check-feedback" hidden></p><p role="status" id="mdpress-publish-check-status"></p><ul id="mdpress-publish-check-issues"></ul></div>' +
-    '<footer><button type="button" class="publish-check-rerun"></button></footer>';
+    '<div class="publish-check-results"><p role="status" id="mdpress-publish-check-feedback" hidden></p><p role="status" id="mdpress-publish-check-status"></p>' +
+    '<ul id="mdpress-publish-check-issues"></ul><section class="publish-check-export" hidden></section></div>' +
+    '<footer><button type="button" class="publish-check-rerun"></button><button type="button" class="publish-check-download" hidden></button></footer>';
   document.body.append(dialog);
 
   const close = dialog.querySelector('.publish-check-close');
@@ -31,6 +32,9 @@
   const status = dialog.querySelector('#mdpress-publish-check-status');
   const list = dialog.querySelector('#mdpress-publish-check-issues');
   const feedback = dialog.querySelector('#mdpress-publish-check-feedback');
+  const plan = dialog.querySelector('.publish-check-export');
+  const download = dialog.querySelector('.publish-check-download');
+  const downloadLabel = t('Download single HTML file', '下载单文件网页');
   dialog.querySelector('h2').textContent = label;
   dialog.querySelector('#mdpress-publish-check-scope').textContent = t(
     'Checks saved source files. Check layout in the exported files.',
@@ -38,7 +42,10 @@
   );
   close.setAttribute('aria-label', t('Close publish check', '关闭发布检查'));
   close.addEventListener('click', () => dialog.close());
-  rerun.addEventListener('click', runCheck);
+  rerun.addEventListener('click', () => {
+    if (!request) feedback.hidden = true;
+    runCheck();
+  });
   // Keep the book's navigation and search shortcuts outside the modal.
   dialog.addEventListener('keydown', event => event.stopPropagation());
 
@@ -122,7 +129,7 @@
     }
   }
 
-  function showResult({issues, editMode, outlineEditable, page}) {
+  function showResult({issues, editMode, outlineEditable, page, html}) {
     const chapter = savedChapter && chapterPath(page);
     if (chapter && savedChapter.file) {
       const link = document.createElement('a');
@@ -196,6 +203,113 @@
       if (Array.isArray(issue.fixes) && issue.fixes.length) row.append(fixControls(issue.fixes));
       list.append(row);
     }
+    if (editMode && html && !errors.length) showExport(html);
+  }
+
+  function showExport(html) {
+    plan.hidden = false;
+    function add(parent, tag, text) {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+    function files(title, paths, open = false) {
+      const group = add(plan, 'details', '');
+      group.open = open;
+      add(group, 'summary', title);
+      const items = add(group, 'ul', '');
+      for (const path of paths) add(items, 'li', path);
+    }
+    const count = html.chapters.length;
+    add(plan, 'p', [html.title, html.author || t('No author', '未署名')].join(' · '));
+    const scope = html.multilingual ? t('Current language', '当前语言') : t('Whole book', '整本书');
+    files(t(`${scope} · ${count} ${count === 1 ? 'chapter' : 'chapters'}`, `${scope} · ${count} 篇文稿`), html.chapters);
+    if (html.attachments?.length) {
+      files(t(`Original files included (${html.attachments.length})`, `随书附上 ${html.attachments.length} 份原件`), html.attachments, true);
+    }
+    if (html.sources?.length) files(t('Cited without the original files', '仅列出处，不附原件'), html.sources);
+    const cli = add(plan, 'details', '');
+    add(cli, 'summary', t('Export in a terminal', '在终端导出'));
+    if (!html.revision) {
+      add(cli, 'p', html.multilingual
+        ? t('Only the current language was reviewed here. This command exports all languages from disk, including changes since this check. Review each language and its attachments first.',
+          '本次仅核对了当前语言。此命令会从磁盘导出所有语言，包含检查后的改动。请先逐一核对各语言的书稿和附件。')
+        : t('This book uses plugins or custom PlantUML settings. Run the export in a terminal.',
+          '这本书使用了插件或自定义 PlantUML 设置，请在终端导出。'));
+    }
+    if (!html.multilingual) {
+      add(cli, 'p', t('If the book or attachments change, check again and copy the new command.',
+        '书稿或附件有变化时，请重新检查并复制新命令。'));
+    }
+    add(cli, 'p', t('Run this where you started the preview.', '在启动预览的目录中运行。'));
+    const code = add(cli, 'code', html.command);
+    const copy = add(cli, 'button', t('Copy command', '复制命令'));
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(html.command);
+        copy.textContent = t('Copied', '已复制');
+      } catch (_) {
+        window.getSelection().selectAllChildren(code);
+        copy.textContent = t('Select and copy the command above', '请选中并复制上方命令');
+      }
+    });
+    add(cli, 'p', t(`Output: ${html.output}`, `保存到 ${html.output}`));
+    if (!html.revision) {
+      cli.open = true;
+      return;
+    }
+    download.hidden = false;
+    download.textContent = downloadLabel;
+    download.onclick = () => downloadBook(html);
+  }
+
+  async function downloadBook(html) {
+    if (request || fixing) return;
+    const controller = request = new AbortController();
+    download.disabled = true;
+    download.textContent = t('Preparing…', '正在生成…');
+    rerun.setAttribute('aria-disabled', 'true');
+    let message = t('Export failed. Check again or use the terminal command.', '导出失败。请重新检查，或使用终端命令。');
+    let done = false;
+    try {
+      if (window.__mdpressUnsavedEdits?.()) {
+        message = t('Save your edits and check again before downloading.', '还有未保存的改动。请先保存，再重新检查。');
+      } else {
+        const response = await fetch(new URL('/__mdpress_publish_check.download', location.origin), {
+          method: 'POST', redirect: 'error', signal: controller.signal,
+          headers: {'Content-Type': 'application/json', 'X-Mdpress-Publish-Check': '1'},
+          body: JSON.stringify({revision: html.revision})
+        });
+        if (response.status === 409) {
+          message = t('The book changed. Check again before downloading.', '书稿有变化，请重新检查后下载。');
+        } else if (response.ok && response.headers.get('Content-Type') === 'application/octet-stream') {
+          const blob = await response.blob();
+          if (request !== controller || !dialog.open) return;
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(blob);
+          link.download = html.name;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+          done = true;
+          message = t(`Open ${html.name} from your browser’s downloads to review it before sharing.`,
+            `请在浏览器的下载记录中打开 ${html.name}，核对后再分享。`);
+        } else {
+          const payload = await response.json().catch(() => null);
+          if (payload?.error) message += ' ' + payload.error;
+        }
+      }
+    } catch (_) {}
+    if (request !== controller || !dialog.open) return;
+    request = null;
+    rerun.removeAttribute('aria-disabled');
+    download.disabled = false;
+    download.textContent = downloadLabel;
+    feedback.hidden = false;
+    feedback.dataset.state = done ? 'done' : 'error';
+    feedback.textContent = message;
+    dialog.querySelector('.publish-check-results').scrollTop = 0;
   }
 
   // A fix the check proposed: one button per plausible target, or a field
@@ -286,6 +400,10 @@
   async function runCheck() {
     if (request) return;
     const controller = request = new AbortController();
+    plan.hidden = download.hidden = true;
+    download.disabled = false;
+    download.onclick = null;
+    plan.replaceChildren();
     rerun.setAttribute('aria-disabled', 'true');
     rerun.textContent = t('Check again', '重新检查');
     status.dataset.state = 'pending';

@@ -18,7 +18,7 @@ The Mac app has an ad hoc signature and is distributed without Apple notarizatio
 
 ### Read a book on macOS
 
-Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save. Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose a save location. Open the resulting HTML file in a browser. [Mac guide](../guide/desktop.md)
+Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save. Choose **File → Export Sample Book as HTML**, review the byline and four chapters, then save. Open the resulting HTML file in a browser. [Mac guide](../guide/desktop.md)
 
 ## Command-line tool
 

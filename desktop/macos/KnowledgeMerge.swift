@@ -313,7 +313,7 @@ enum KnowledgeMerge {
                               shownTopics: [KnowledgeTopicPage] = []) throws -> KnowledgeSnapshot {
         let versions = (try? index.versions()) ?? KnowledgeVersions()
         // Another language of the same text is not another source for a concept.
-        let cards = versions.keepingOne(of: artifacts.loadAllSourceCards(), sourceID: \.id)
+        let cards = versions.keepingOne(of: artifacts.loadAllSourceCards(repairLegacyLinks: true), sourceID: \.id)
         let overrides = artifacts.loadOverrides()
         let existingConcepts = artifacts.loadAllConceptPages()
         // A first pass has no topics on disk yet, but may already show some:

@@ -65,11 +65,33 @@ struct KnowledgeCompilerWorkflows {
 
         try store.saveSourceCard(card)
         let rendered = try String(contentsOf: store.sourceCardURL(for: card.id), encoding: .utf8)
-        precondition(rendered.contains("[1](../../papers/attention.pdf#page=3)"), "Expected Markdown PDF page link in card")
+        precondition(rendered.contains("[1](../../../papers/attention.pdf#page=3)"), "Expected Markdown PDF page link in card")
+        let page = KnowledgeConceptPage(slug: "attention", name: "Attention", aliases: [],
+            entries: [.init(sourceID: card.id, sourceTitle: card.title, sourcePath: card.primaryPath, statement: card.summary[0])],
+            updated: olderDate)
+        try store.saveConceptPage(page)
+        for file in [store.sourceCardURL(for: card.id), store.conceptPageURL(for: page.slug)] {
+            let content = try String(contentsOf: file, encoding: .utf8)
+            let target = cite.markdownLinkDestination()
+            precondition(content.contains("](\(target))"))
+            let resolved = URL(string: target, relativeTo: file)!.absoluteURL
+            precondition(resolved.standardizedFileURL.path == folder.appendingPathComponent(card.primaryPath).standardizedFileURL.path)
+            precondition(resolved.fragment == "page=3")
+        }
         precondition(fm.fileExists(atPath: store.rootDirectory.appendingPathComponent("README.md").path), "README.md should exist")
 
         let reloaded = store.loadSourceCard(sourceID: card.id)
         precondition(reloaded == card, "Card round-trip mismatch")
+        let legacy = rendered.replacingOccurrences(of: "](../../../", with: "](../../")
+        try legacy.write(to: store.sourceCardURL(for: card.id), atomically: true, encoding: .utf8)
+        _ = store.loadAllSourceCards(repairLegacyLinks: true)
+        let fixed = try String(contentsOf: store.sourceCardURL(for: card.id), encoding: .utf8)
+        precondition(fixed == rendered, "Unchanged legacy card did not regain working links")
+        let annotated = legacy + "\nMy own text\n"
+        try annotated.write(to: store.sourceCardURL(for: card.id), atomically: true, encoding: .utf8)
+        _ = store.loadAllSourceCards(repairLegacyLinks: true)
+        let kept = try String(contentsOf: store.sourceCardURL(for: card.id), encoding: .utf8)
+        precondition(kept == annotated, "Must not rewrite an annotated legacy card")
 
         // Simulate an iCloud conflict copy with a newer compiled timestamp.
         var newerCard = card
@@ -587,7 +609,11 @@ struct KnowledgeCompilerWorkflows {
                                                            inArtifactRelativePaths: refs)
         precondition(rewritten >= 2, "Expected both source card and concept page rewritten, got \(rewritten)")
         let updatedCardMD = try String(contentsOf: artifacts.sourceCardURL(for: s1.id), encoding: .utf8)
-        precondition(updatedCardMD.contains("../../papers/2017/attention.pdf#page=3"), "Rewritten PDF link missing in card")
+        precondition(updatedCardMD.contains("(../../../papers/2017/attention.pdf#page=3"), "Rewritten PDF link missing in card")
+
+        let movedCard = artifacts.loadSourceCard(sourceID: s1.id)
+        precondition(movedCard?.primaryPath == "papers/2017/attention.pdf")
+        precondition(movedCard?.summary.first?.citations.first?.path == "papers/2017/attention.pdf")
 
         // Graph projection produces valid tiered BookKnowledgeMap <= 150 nodes.
         let topicGraph = KnowledgeMapProjection.project(snap2, layer: .topics)

@@ -159,7 +159,7 @@ final class KnowledgeBaseController: ObservableObject {
                 addToGitIgnore: Bool = false) {
         guard let folder, let executable else { return }
         do {
-            if addToGitIgnore {
+            if addToGitIgnore, mode == .autoOrganize, preflight?.isGitRepository == true {
                 try? KnowledgeGitIgnore.ensureIgnored(in: folder)
             }
             let saved = try store.enable(
@@ -467,7 +467,8 @@ final class KnowledgeBaseController: ObservableObject {
                 question: turn.question,
                 answer: turn.answer,
                 citedSources: sources,
-                in: folder
+                in: folder,
+                localSearch: turn.isLocalSearch
             )
             coordinator?.applyChanges(ProjectTreeMonitor.Change(paths: [relative], structural: true))
             return relative

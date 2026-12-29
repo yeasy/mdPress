@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -87,7 +88,11 @@ func Cover(dir, root, configured, title string) string {
 	if name := CoverFile(dir); name != "" {
 		return coverBelow(dir, dir, name)
 	}
-	readme, err := os.ReadFile(filepath.Join(dir, "README.md")) //nolint:gosec // The book's own file.
+	readmePath := filepath.Join(dir, "README.md")
+	if !config.IsAutomaticMarkdown(readmePath) {
+		return ""
+	}
+	readme, err := os.ReadFile(readmePath) //nolint:gosec // The book's own file.
 	if err != nil {
 		return ""
 	}

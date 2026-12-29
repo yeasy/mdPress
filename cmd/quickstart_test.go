@@ -57,6 +57,33 @@ func TestQuickstartCreatesProject(t *testing.T) {
 	}
 }
 
+func TestQuickstartExportInstructions(t *testing.T) {
+	if strings.Contains((quickstartBook{}).config("Blank"), "# mdpress:sample") {
+		t.Fatal("blank manuscripts must not be treated as sample books")
+	}
+	for language, labels := range map[string][]string{
+		"en-US": {"File → Export Sample Book as HTML", "**More** → **Publish check** → **Download single HTML file**"},
+		"zh-CN": {"文件 → 导出整本样书为网页", "更多 → 发布检查 → 下载单文件网页"},
+	} {
+		book, err := newQuickstartBook("Sample", language)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := book.chapters[len(book.chapters)-1]
+		if !strings.HasPrefix(book.config("Sample"), "# mdpress book configuration\n# mdpress:sample\n") {
+			t.Errorf("%s sample is missing the desktop sample marker", language)
+		}
+		if !strings.Contains(book.chapters[0].body, "]("+last.file+")") {
+			t.Errorf("%s preface should link to the export instructions", language)
+		}
+		for _, label := range append(labels, "mdpress build --format html") {
+			if !strings.Contains(book.readme, label) || !strings.Contains(last.body, label) {
+				t.Errorf("%s quickstart should include %q in the README and last chapter", language, label)
+			}
+		}
+	}
+}
+
 func TestQuickstartChineseSample(t *testing.T) {
 	lang := quickstartCmd.Flags().Lookup("lang")
 	if lang == nil {

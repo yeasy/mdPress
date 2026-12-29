@@ -96,7 +96,6 @@ func checkDownloadSources(cfg *config.BookConfig, dir string, book *builtBook, e
 				return err
 			}
 		}
-		return nil
 	}
 
 	// A later language must be checked before the first starts writing.
@@ -116,9 +115,14 @@ func checkDownloadSources(cfg *config.BookConfig, dir string, book *builtBook, e
 		}
 	}
 	parser := NewChapterParser(cfg, nil, nil)
+	listed := make(map[string]bool)
 	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
 		if chapter.File == "" {
 			continue
+		}
+		listed[filepath.Clean(chapter.File)] = true
+		if book != nil {
+			continue // Already checked the rendered chapter above.
 		}
 		doc, err := parser.Load(cfg.ResolvePath(chapter.File), chapter.File)
 		if err != nil {
@@ -128,7 +132,62 @@ func checkDownloadSources(cfg *config.BookConfig, dir string, book *builtBook, e
 			return err
 		}
 	}
-	return nil
+	return parser.checkUnlistedSources(listed, func(href, root, dir string) error {
+		attachment.VisitSource(href, root, dir, visit)
+		return conflict
+	})
+}
+
+// Unlisted chapters and private answer notes may be the only references
+// to a file named like this export. Inspect links without rendering those
+// manuscripts, running their plugins or adding them to the publication.
+func (p *ChapterParser) checkUnlistedSources(listed map[string]bool, check func(href, root, dir string) error) error {
+	cfg := p.cfg
+	root, err := filepath.EvalSymlinks(cfg.BaseDir())
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "_book") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !config.IsChapterMarkdown(path) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil || listed[rel] {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			path, err = utils.SafeJoin(root, rel)
+			if err != nil {
+				return nil // Never inspect a link outside the project.
+			}
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !d.Type().IsRegular() {
+			return nil
+		}
+		source, _, err := readChapterSource(cfg, path)
+		if err != nil {
+			return err
+		}
+		for _, link := range p.parser.MoveReferences(source) {
+			if err := check(link.Destination, root, filepath.Dir(rel)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // A site may replace whole folders on the next build. An old index.html

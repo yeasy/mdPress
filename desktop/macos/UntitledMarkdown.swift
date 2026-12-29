@@ -56,8 +56,11 @@ final class UntitledMarkdown: ObservableObject {
     var suggestedFilename: String {
         let opening = String(contents.text.prefix(4096))
         let outline = NativeMarkdownHeadings.extract(opening, documentID: "", version: 0)
+        return Self.filename(for: outline.headings.first(where: { $0.level == 1 })?.title ?? "")
+    }
+
+    static func filename(for title: String) -> String {
         let fallback = Self.title + ".md"
-        guard let title = outline.headings.first(where: { $0.level == 1 })?.title else { return fallback }
         let separators = CharacterSet(charactersIn: #"/\:*?"<>|"#).union(.controlCharacters)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
         let parts = title.components(separatedBy: separators).map { $0.trimmingCharacters(in: trim) }

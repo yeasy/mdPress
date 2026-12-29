@@ -1,6 +1,7 @@
 package build
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,28 @@ import (
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/toc"
 )
+
+func TestWorkingNotesDoNotEnterSiteMetadataOrSearch(t *testing.T) {
+	root, out := t.TempDir(), t.TempDir()
+	t.Setenv("MDPRESS_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+	const note = "---\ngenerated_by: mdpress-assistant\n---\n"
+	writeTestFile(t, filepath.Join(root, "SUMMARY.md"), "* [Intro](intro.md)\n")
+	writeTestFile(t, filepath.Join(root, "intro.md"), "# Intro\n\nThe public term is API.\n")
+	writeTestFile(t, filepath.Join(root, "README.md"), note+"# PrivateBookTitle\nAuthor: PrivateAuthor\n")
+	writeTestFile(t, filepath.Join(root, "GLOSSARY.md"), note+"## API\n\nPrivateGlossaryDefinition\n")
+	if err := Build(t.Context(), Options{Source: root, Formats: "site", Output: out, Run: RunSettings{Quiet: true}}, discardLogger()); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"index.html", "site.json", "search-index.json"} {
+		if data := readProjectFile(t, out, file); strings.Contains(data, "PrivateBookTitle") ||
+			strings.Contains(data, "PrivateAuthor") || strings.Contains(data, "PrivateGlossaryDefinition") {
+			t.Errorf("working note leaked into %s", file)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "glossary.html")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected glossary page: %v", err)
+	}
+}
 
 func TestAuthoredGlossaryLinksRemainDistinctFromTerms(t *testing.T) {
 	cfg := writeGlossaryBook(t)

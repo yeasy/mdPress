@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/markdown"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,7 +67,7 @@ func LoadShareOutline(root *os.Root) (BookMeta, []ChapterDef, error) {
 		if len(cfg.Chapters) > 0 {
 			return book, cfg.Chapters, nil
 		}
-		return readShareSummary(root, book, ".", "SUMMARY.md", false)
+		return readShareSummary(root, book, ".", "", false)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return BookMeta{}, nil, err
@@ -79,8 +80,7 @@ func LoadShareOutline(root *os.Root) (BookMeta, []ChapterDef, error) {
 		}
 		book := BookMeta{Title: spec.Title, Author: strings.Join(spec.Author, ", "), Description: spec.Description,
 			Language: normalizeLanguage(spec.Language), Version: strings.TrimPrefix(spec.Version, "v")}
-		content, summary := shareOutlinePath(spec.Root, "."), shareOutlinePath(spec.Structure.Summary, "SUMMARY.md")
-		return readShareSummary(root, book, content, summary, false)
+		return readShareSummary(root, book, shareOutlinePath(spec.Root, "."), spec.Structure.Summary, false)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return BookMeta{}, nil, err
@@ -102,10 +102,9 @@ func LoadShareOutline(root *os.Root) (BookMeta, []ChapterDef, error) {
 		if err := yaml.Unmarshal(data, &spec); err != nil {
 			return BookMeta{}, nil, err
 		}
-		content, summary := shareOutlinePath(spec.Root, "."), shareOutlinePath(spec.Structure.Summary, "SUMMARY.md")
-		return readShareSummary(root, BookMeta{}, content, summary, true)
+		return readShareSummary(root, BookMeta{}, shareOutlinePath(spec.Root, "."), spec.Structure.Summary, true)
 	}
-	book, chapters, err := readShareSummary(root, BookMeta{}, ".", "SUMMARY.md", false)
+	book, chapters, err := readShareSummary(root, BookMeta{}, ".", "", false)
 	if !errors.Is(err, os.ErrNotExist) {
 		return book, chapters, err
 	}
@@ -130,12 +129,17 @@ func shareOutlinePath(value, fallback string) string {
 }
 
 func readShareSummary(root *os.Root, book BookMeta, content, summary string, relativeToSummary bool) (BookMeta, []ChapterDef, error) {
+	explicit := summary != ""
+	summary = shareOutlinePath(summary, "SUMMARY.md")
 	if !filepath.IsLocal(content) || !filepath.IsLocal(summary) {
 		return BookMeta{}, nil, errors.New("share navigation must stay inside the project")
 	}
 	data, err := ReadShareFile(root, filepath.Join(content, summary), maxShareOutlineBytes)
 	if err != nil {
 		return BookMeta{}, nil, err
+	}
+	if !explicit && markdown.IsAssistantNote(data) {
+		return BookMeta{}, nil, os.ErrNotExist
 	}
 	chapters, err := parseSummaryReader(bytes.NewReader(data), nil)
 	if err != nil {

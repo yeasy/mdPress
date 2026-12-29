@@ -1661,11 +1661,22 @@ private struct BookAssistantConversationRow: View {
 }
 
 private struct BookAssistantSourceRow: View {
+    @Environment(\.excerptInsertion) private var insertion
     let source: BookAssistant.Source
     let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        HStack(spacing: 4) {
+            passageButton
+            if insertion != nil, source.match.passage.sourceID != nil {
+                CitedExcerptButton(excerpt: CitedExcerpt(source.match), compact: true)
+                    .buttonStyle(.borderless).controlSize(.small)
+            }
+        }
+    }
+
+    private var passageButton: some View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text("\(source.number)")

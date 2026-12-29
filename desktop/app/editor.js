@@ -63,14 +63,17 @@
     const value = options.text ?? "";
     newline = value.match(/\r\n?|\n/)?.[0] ?? "\n";
     host.classList.toggle("is-readonly", readOnly);
-    return core().open(value, {
+    const opened = core().open(value, {
       label: options.path?.split(/[\\/]/).pop() || (chinese ? "新文稿" : "New document"),
       language: chinese ? "zh-Hans" : "en",
       readOnly, outline: true, lineNumbers: true, imageInsertion: true,
       sourceMode: options.mode === "source",
+      caret: options.position?.caret,
       appearance: options.dark ? "dark" : "light",
       linkHint: chinese ? "按住 Ctrl 或 ⌘ 点击打开链接" : "Ctrl-click or ⌘-click to open",
     });
+    if (opened && options.position) core().restoreViewport(options.position.viewport);
+    return opened;
   }
 
   function goTo(line) {
@@ -92,6 +95,7 @@
 
   const api = window.editor = {
     load, text, goTo, format,
+    position: () => ({ caret: core().snapshot()?.caret, viewport: core().captureViewport() }),
     focus: () => core().focus(),
     mode: value => core().setSourceMode(value === "source"),
     theme: dark => core().setAppearance(dark ? "dark" : "light"),

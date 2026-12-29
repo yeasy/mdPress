@@ -135,6 +135,30 @@ final class TranslationCache {
         return known
     }
 
+    /// Search saved pages without opening every page in PDFKit, filling the
+    /// in-memory cache, or requesting a translation. Unsaved edits win.
+    func pdfMatches(_ term: String, pages: Int, of book: String, as kind: TranslationKind) async -> [Int: [String: String]] {
+        let directory = folder(of: book)
+        let suffix = "-\(kind.language)-\(kind.engine.rawValue).json"
+        let pending = unsaved.reduce(into: [String: [String: String]]()) { files, url in
+            if url.deletingLastPathComponent() == directory { files[url.lastPathComponent] = chapters[url] }
+        }
+        let search = Task.detached(priority: .userInitiated) {
+            let names = Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            var matches = [Int: [String: String]]()
+            for page in 0..<pages {
+                if Task.isCancelled { break }
+                let name = Self.digest(String(page)) + suffix
+                guard let pairs = pending[name] ?? (names.contains(name) ? (try? Data(contentsOf: directory.appendingPathComponent(name)))
+                        .flatMap({ try? JSONDecoder().decode([String: String].self, from: $0) }) : nil) else { continue }
+                let hits = pairs.filter { TranslationMarks.plain($0.value).localizedCaseInsensitiveContains(term) }
+                if !hits.isEmpty { matches[page] = hits }
+            }
+            return matches
+        }
+        return await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
+    }
+
     func add(_ pairs: [String: String], to chapter: String, of book: String, as kind: TranslationKind) {
         guard !pairs.isEmpty else { return }
         let file = file(chapter, of: book, as: kind)
@@ -197,7 +221,7 @@ final class TranslationCache {
         folder(of: book).appendingPathComponent("\(Self.digest(chapter))-\(kind.language)-\(kind.engine.rawValue).json")
     }
 
-    private static func digest(_ text: String) -> String {
+    private nonisolated static func digest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 }

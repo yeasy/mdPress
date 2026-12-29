@@ -16,15 +16,15 @@ mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹�
 
 ## 写下第一句话
 
-1. **安装。** 把下面这行粘贴到「终端」，就会装好 mdPress 并打开；以后更新也用这一行。需要 macOS 13 及以上版本。
+1. 打开 [Mac 磁盘映像](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)，把 **mdPress** 拖到「应用程序」。需要 macOS 13 或更新版本。当前安装包使用临时签名，未经 Apple 公证。请阅读[首次打开说明](docs/manual/zh/getting-started/installation.md#macos-桌面版)。
+2. 在欢迎页点「试写一本书…」，为副本选择位置。改一句前言，按 ⌘S 保存。
+3. 选择「文件 → 导出整本样书为网页」，核对署名和四篇目录后保存。打开成品，搜刚改的句子，再搜「组织章节」。
 
-   ```sh
-   curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
-   ```
+也可以在终端安装或更新 Mac 版。
 
-   也可以下载[磁盘映像](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg)，打开后把 **mdPress** 拖到「应用程序」。首次打开时，macOS 会要求你[确认一次](docs/manual/zh/getting-started/installation.md#macos-桌面版)。
-2. **试写。** 选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。
-3. **分享。** 选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选好位置保存。把这个 HTML 文件发给朋友，对方用浏览器就能读。
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
 
 已有文稿？按 ⌘O 打开 Markdown 文件或整个书稿文件夹。[首次打开遇到提示](docs/manual/zh/getting-started/installation.md#macos-桌面版) · [用 Homebrew 安装](docs/manual/zh/getting-started/installation.md#homebrewmacos) · [Mac 版指南](docs/manual/zh/guide/desktop.md)
 
@@ -74,7 +74,9 @@ mdpress serve --edit --open my-book
 
 浏览器会自动打开样书。如果没有打开，访问终端里显示的网址。单击前言中的文字，改一句话。停笔片刻，改动就会自动保存到 `my-book/preface.md`。
 
-回到终端，按 Ctrl+C 停止预览。运行对应的命令，就能把整本书做成一个可以发给朋友的文件 **`my-book/my-book.html`**。
+在浏览器中选 **更多 → 发布检查**，核对章节和随书文件，然后点 **下载单文件网页**。打开下载的文件，搜前言中刚改的那句话，再从目录跳到下一章。
+
+也可以在终端按 Ctrl+C 停止预览。运行对应的命令，就能把整本书做成一个可以发给朋友的文件 **`my-book/my-book.html`**。
 
 | 系统 | 导出命令 |
 | --- | --- |

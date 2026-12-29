@@ -251,32 +251,6 @@ enum KnowledgeEngineExtractor {
 
 enum KnowledgeTextMetadata {
     /// Extracts a display title from YAML frontmatter `title:`, first `# Heading`, or filename stem.
-    /// Returns true if Markdown frontmatter marks this file as an AI-generated Q&A note
-    /// (`source: ai-answer` or `generated_by: mdpress-assistant`), which stays searchable
-    /// in FTS5 but must never be compiled into source cards or cited as primary evidence.
-    static func isAIAnswerNote(_ markdown: String) -> Bool {
-        let lines = markdown.components(separatedBy: .newlines)
-        guard let first = lines.first,
-              first.trimmingCharacters(in: .whitespaces) == "---" else {
-            return false
-        }
-        for idx in 1..<min(lines.count, 40) {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-            if trimmed == "---" || trimmed == "..." { break }
-            guard let colon = trimmed.firstIndex(of: ":") else { continue }
-            let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let rawValue = trimmed[trimmed.index(after: colon)...]
-                .trimmingCharacters(in: .whitespaces)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-                .lowercased()
-            if (key == "source" && rawValue == "ai-answer")
-                || (key == "generated_by" && rawValue == "mdpress-assistant") {
-                return true
-            }
-        }
-        return false
-    }
-
     static func title(in markdown: String, fallbackPath: String) -> String {
         let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
         var bodyStart = 0
@@ -505,6 +479,8 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 let kind = KnowledgeSourceKind(pathExtension: url.pathExtension)
                 guard kind.isSupported else { continue }
                 let pendingDL = values.ubiquitousItemDownloadingStatus == .notDownloaded
+                if !pendingDL, Int64(values.fileSize ?? 0) <= KnowledgeIgnoreRules.maxFileBytes,
+                   KnowledgeExportRecord.matches(project: root, relative: relative, kind: kind) { continue }
                 results.append(DiscoveredFile(
                     relativePath: relative,
                     kind: kind,
@@ -617,14 +593,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
 
         // Remove truly deleted paths (excluding those handled as renames).
         for oldPath in disappeared where !renamedOldPaths.contains(oldPath) {
-            if let removed = localState.removePath(oldPath) {
-                if let remainingPrimary = removed.remainingPrimaryPath {
-                    try? index.updatePath(sourceID: removed.sourceID, path: remainingPrimary)
-                } else {
-                    try? index.remove(sourceID: removed.sourceID)
-                    try? FileManager.default.removeItem(at: extractedMarkdownURL(for: removed.sourceID))
-                }
-            }
+            removePath(oldPath)
         }
 
         await extractAndIndex(remainingToExtract)
@@ -651,14 +620,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
             guard !Task.isCancelled else { return }
             let url = root.appendingPathComponent(relative)
             guard fm.fileExists(atPath: url.path) else {
-                if let removed = localState.removePath(relative) {
-                    if let remainingPrimary = removed.remainingPrimaryPath {
-                        try? index.updatePath(sourceID: removed.sourceID, path: remainingPrimary)
-                    } else {
-                        try? index.remove(sourceID: removed.sourceID)
-                        try? FileManager.default.removeItem(at: extractedMarkdownURL(for: removed.sourceID))
-                    }
-                }
+                removePath(relative)
                 continue
             }
             let kind = KnowledgeSourceKind(pathExtension: url.pathExtension)
@@ -669,6 +631,10 @@ final class KnowledgeIngestCoordinator: ObservableObject {
             let size = Int64(values?.fileSize ?? 0)
             guard size <= KnowledgeIgnoreRules.maxFileBytes else { continue }
             guard let hash = await Task.detached(priority: .utility, operation: { try? KnowledgeHash.sha256(of: url) }).value else {
+                continue
+            }
+            if KnowledgeExportRecord.matches(project: root, relative: relative, kind: kind, digest: hash) {
+                removePath(relative)
                 continue
             }
             let (sourceID, isDuplicate) = localState.resolveSourceID(forPath: relative, contentHash: hash)
@@ -684,6 +650,16 @@ final class KnowledgeIngestCoordinator: ObservableObject {
         try? localState.save(to: stateURL)
         refreshProgressCounts()
         onSourcesChanged?()
+    }
+
+    private func removePath(_ path: String) {
+        guard let removed = localState.removePath(path) else { return }
+        if let primary = removed.remainingPrimaryPath {
+            try? index.updatePath(sourceID: removed.sourceID, path: primary)
+        } else {
+            try? index.remove(sourceID: removed.sourceID)
+            try? FileManager.default.removeItem(at: extractedMarkdownURL(for: removed.sourceID))
+        }
     }
 
     private typealias Extracted = (title: String, language: String?, status: KnowledgeLocalState.Entry.Status, ocrPages: [Int])
@@ -715,7 +691,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 }
 
                 let status: KnowledgeLocalState.Entry.Status = ocrPages.isEmpty ? .ok : .partialOCR
-                let recordKind = (item.file.kind == .markdown && KnowledgeTextMetadata.isAIAnswerNote(markdown))
+                let recordKind = (item.file.kind == .markdown && FolderProjectSnapshot.isAIAnswerNote(markdown))
                     ? "ai-answer"
                     : item.file.kind.rawValue
                 let record = KnowledgeIndex.SourceRecord(

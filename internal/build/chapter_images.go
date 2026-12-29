@@ -53,7 +53,7 @@ func imageRoot(cfg *config.BookConfig) string {
 	}
 	for parent := filepath.Dir(dir); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
 		list := filepath.Join(parent, "LANGS.md")
-		if !utils.FileExists(list) {
+		if !config.IsAutomaticMarkdown(list) {
 			continue
 		}
 		languages, err := i18n.ParseLangsFile(list)

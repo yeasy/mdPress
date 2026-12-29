@@ -17,7 +17,7 @@ import (
 )
 
 var desktopPublishCmd = &cobra.Command{
-	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-sync|apply-sync|preview-move|apply-move|undo-move|rename-chapter>",
+	Use:    "desktop-publish <folder> <check|preflight|references|preview-attachments|apply-attachments|preview-add|apply-add|preview-sync|apply-sync|preview-move|apply-move|undo-move|rename-chapter>",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -90,6 +90,8 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	outlinePath := projectRelativePath(proj.Dir, proj.Dir, cfg.OutlineFile)
 	encoder := json.NewEncoder(output)
 	switch operation {
+	case "references":
+		return writeDesktopReferences(ctx, proj.Dir, cfg, input, output)
 	case "preflight":
 		return encodeDesktopExportPreflight(ctx, proj.Dir, configPath, cfg, export, output)
 	case "check":

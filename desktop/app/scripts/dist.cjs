@@ -36,7 +36,8 @@ async function checkPackage({appOutDir, packager}) {
   // points at an unpacked Electron installation.
   fs.rmSync(path.join(resources, 'default_app.asar'), {force: true});
   const archive = path.join(resources, 'app.asar');
-  for (const name of ['index.html', 'main.cjs', 'preload.cjs', 'vendor/editor.bundle.js']) {
+  for (const name of ['index.html', 'main.cjs', 'preload.cjs', 'recents.cjs', 'vendor/editor.bundle.js',
+    'vendor/look.css', 'vendor/alerts.css', 'vendor/editor.css']) {
     asar.statFile(archive, name);
   }
   for (const name of ['LICENSE', 'LICENSE-PDFIUM.txt', 'LICENSE-SQLITE.txt', 'THIRD-PARTY-NOTICES.txt']) {

@@ -68,6 +68,8 @@ test('browse folders, create notes and safely resolve relative image URLs', asyn
   await fs.writeFile(path.join(root, '_book', 'index.html'), 'generated');
   const book = await lib.open(root);
   assert.equal(book.selected, 'README.md');
+  assert.equal(book.book, false);
+  assert.deepEqual(book.chapters, []);
   assert.deepEqual(book.files.map(f => f.path).sort(), ['README.md', '内容/章节.md']);
   for (const name of ['.private.md', '内容/../../outside.md', '/absolute.md', 'C:\\bad.md', 'foo:stream.md', '../foo.md', 'a//b.md']) {
     await assert.rejects(lib.read(name));
@@ -85,6 +87,109 @@ test('browse folders, create notes and safely resolve relative image URLs', asyn
   await assert.rejects(lib.create('内容/章节.md'), { code: 'EEXIST' });
   await assert.rejects(lib.create('not-markdown.txt'));
   assert.equal((await lib.read('内容/章节.md')).text, 'Chapter');
+});
+
+test('chapters follow the exported table of contents without rearranging files', async t => {
+  const { root, lib, dir } = await fixture(t);
+  await fs.writeFile(path.join(root, '内容', '章节.md'), '# First\n\nFirstChapterMarker\n');
+  await fs.writeFile(path.join(root, 'Draft.md'), '# Draft\n\nPrivateDraftMarker\n');
+  const summary = path.join(root, 'SUMMARY.md');
+  await fs.writeFile(summary, '# Contents\n\n## 春天\n\n* [开篇](内容/章节.md)\n    * [附录](README.md)\n');
+  const project = await lib.open(root);
+  assert.equal(project.selected, '内容/章节.md');
+  assert.deepEqual(project.chapters, [
+    { name: '开篇', path: '内容/章节.md', depth: 0, section: '春天' },
+    { name: '附录', path: 'README.md', depth: 1, section: '' },
+  ]);
+  assert.ok(project.files.some(item => item.path === 'Draft.md'));
+  const result = await lib.build('', 'html', path.join(dir, 'project.html'));
+  const output = await fs.readFile(result.output, 'utf8');
+  assert.match(output, /FirstChapterMarker[\s\S]*OrchidSample/);
+  assert.doesNotMatch(output, /PrivateDraftMarker/);
+
+  await fs.writeFile(summary, '* [附录](README.md)\n* [开篇](内容/章节.md)\n');
+  assert.deepEqual((await lib.refresh()).chapters.map(row => row.path), ['README.md', '内容/章节.md']);
+  const single = await lib.open(path.join(root, 'README.md'));
+  assert.deepEqual(single.chapters, []);
+  assert.equal(single.files.length, 1);
+});
+
+test('invalid books and unsupported chapter files keep the document list available', async t => {
+  const { root, lib } = await fixture(t);
+  const config = path.join(root, 'book.yaml');
+  await fs.writeFile(config, 'book: [\n');
+  const broken = await lib.open(root);
+  assert.ok(broken.book);
+  assert.deepEqual(broken.chapters, []);
+  assert.equal(broken.selected, 'README.md');
+  await fs.writeFile(path.join(root, '.private.md'), 'Private');
+  await fs.writeFile(config, 'book:\n  title: Folder\nchapters:\n  - README.md\n  - .private.md\n');
+  assert.deepEqual((await lib.refresh()).chapters, []);
+  await fs.writeFile(config, 'book:\n  title: Folder\nchapters:\n  - 内容/章节.md\n  - README.md\n');
+  assert.equal((await lib.refresh()).selected, '内容/章节.md');
+});
+
+test('review covers the chosen scope, author and attached files and rejects stale exports', async t => {
+  const { root, dir, lib } = await fixture(t);
+  await fs.writeFile(path.join(root, 'book.yaml'), 'book:\n  title: Orchid\n  author: Lin\nchapters:\n  - README.md\n  - 内容/章节.md\n');
+  await fs.writeFile(path.join(root, 'notes.pdf'), samplePDF());
+  await fs.appendFile(path.join(root, 'README.md'), '\n[来源](notes.pdf)\n');
+  await lib.open(root);
+  const file = await lib.plan('内容/章节.md', 'html', false);
+  assert.deepEqual(file.chapters.map(item => item.file), ['内容/章节.md']);
+  assert.deepEqual(file.attachments, []);
+  const book = await lib.plan('', 'html', false);
+  assert.equal(book.author, 'Lin');
+  assert.equal(book.chapters.length, 2);
+  assert.equal(book.attachments[0].included, false);
+  const withFiles = await lib.plan('', 'html', true);
+  assert.equal(withFiles.attachments[0].included, true);
+  const output = path.join(dir, 'references.html');
+  await lib.build('', 'html', output, { digest: book.digest, include: false });
+  assert.doesNotMatch(await fs.readFile(output, 'utf8'), /data:application\/pdf/);
+  await fs.appendFile(path.join(root, 'README.md'), '\nA newer draft.\n');
+  const stale = path.join(dir, 'stale.html');
+  await assert.rejects(lib.build('', 'html', stale, { digest: withFiles.digest, include: true }), /changed since review/i);
+  await assert.rejects(fs.stat(stale), { code: 'ENOENT' });
+  await lib.open(path.join(root, 'README.md'));
+  await assert.rejects(lib.plan('', 'html', false));
+  await assert.rejects(lib.plan('内容/章节.md', 'html', false));
+});
+
+test('only unchanged exports inside the selected project are skipped on refresh', async t => {
+  const { root, lib, dir } = await fixture(t);
+  await lib.open(root);
+  const original = await lib.index();
+  const html = path.join(root, '成品.html');
+  const site = path.join(root, '读者网站');
+  const pdf = path.join(root, '成品.pdf');
+  await lib.build('README.md', 'html', html);
+  await lib.build('README.md', 'epub', path.join(root, '成品.epub'));
+  await lib.build('', 'site', site);
+  const chapter = path.join(site, '内容', '章节.html');
+  assert.match(await fs.readFile(chapter, 'utf8'), /Chapter/);
+  await lib.savePDF(pdf, Buffer.from(samplePDF()));
+  const refreshed = await lib.index();
+  assert.equal(refreshed.documents, original.documents);
+  assert.equal(refreshed.skipped, 0);
+  assert.deepEqual((await lib.search('OrchidSample')).map(item => item.artifact), ['README.md']);
+
+  // An independent document replacing a book at the same path is a source.
+  await fs.writeFile(html, '<p>IndependentArticle</p>');
+  await fs.writeFile(chapter, '<p>IndependentChapter</p>');
+  await assert.rejects(lib.build('README.md', 'html', html), { code: 'EEXIST' });
+  await assert.rejects(lib.build('README.md', 'site', site), { code: 'EEXIST' });
+  await assert.rejects(lib.savePDF(pdf, Buffer.from('other data')), { code: 'EEXIST' });
+  assert.equal(await fs.readFile(pdf, 'utf8'), samplePDF());
+  assert.equal((await lib.index()).documents, original.documents + 2);
+  assert.equal((await lib.search('IndependentArticle'))[0].artifact, '成品.html');
+  assert.equal((await lib.search('IndependentChapter'))[0].artifact, '读者网站/内容/章节.html');
+
+  const external = path.join(dir, 'Independent library');
+  await fs.mkdir(external);
+  await lib.build('README.md', 'html', path.join(external, '成品.html'));
+  await lib.open(external);
+  assert.equal((await lib.index()).documents, 1);
 });
 
 test('symlinks are ignored and cannot escape the selected folder', async t => {
@@ -167,6 +272,18 @@ test('bundled Go engine imports, extracts, indexes and exports without overwriti
   assert.ok(!(await fs.readdir(dir)).some(name => name.startsWith('.mdpress-export-')));
 });
 
+test('stopping after rendering discards staged files and directories before the final write', async t => {
+  const { root, dir, lib } = await fixture(t);
+  await lib.open(root);
+  const pdf = path.join(dir, 'canceled.pdf');
+  const site = path.join(dir, 'canceled-site');
+  const stop = () => { throw new Error('Export canceled.'); };
+  await assert.rejects(lib.savePDF(pdf, Buffer.from(samplePDF()), stop), /Export canceled/);
+  await assert.rejects(lib.build('', 'site', site, undefined, stop), /Export canceled/);
+  for (const output of [pdf, site]) await assert.rejects(fs.stat(output), { code: 'ENOENT' });
+  assert.ok(!(await fs.readdir(dir)).some(name => name.startsWith('.mdpress-export-')));
+});
+
 test('cancel stops the engine, cleans staging and leaves the active file available', async t => {
   const { root, dir, lib } = await fixture(t);
   await lib.open(root);
@@ -231,4 +348,18 @@ test('empty index surfaces the engine error, and unreadable input leaves no outp
   await fs.writeFile(file, 'invalid');
   await assert.rejects(lib.import([file], path.join(dir, 'result')), /PDF/);
   assert.ok(!(await fs.readdir(dir)).some(n => n === 'result' || n.startsWith('.mdpress-export-')));
+});
+
+test('answer notes with navigation filenames do not change the project type', async t => {
+  const { root, lib } = await fixture(t);
+  const note = '---\ngenerated_by: "mdpress-assistant"\n---\n# Note\n';
+  await fs.writeFile(path.join(root, 'SUMMARY.md'), note);
+  assert.equal((await lib.open(root)).book, false);
+  await fs.writeFile(path.join(root, 'book.yaml'), 'book:\n  title: Notes\nchapters:\n  - README.md\n');
+  await fs.writeFile(path.join(root, 'LANGS.md'), note);
+  const book = await lib.refresh();
+  assert.equal(book.book, true);
+  assert.deepEqual(book.chapters.map(row => row.path), ['README.md']);
+  await fs.writeFile(path.join(root, 'LANGS.md'), '* [中文](zh/)\n');
+  assert.equal((await lib.refresh()).book, false);
 });

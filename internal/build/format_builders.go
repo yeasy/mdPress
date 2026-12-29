@@ -38,8 +38,9 @@ const (
 
 // buildContext carries all data needed by format builders.
 type buildContext struct {
-	Config *config.BookConfig
-	Theme  *theme.Theme
+	omitStatic map[string]bool
+	Config     *config.BookConfig
+	Theme      *theme.Theme
 	// SinglePageParts is the single self-contained document the standalone
 	// HTML is rendered from, with images embedded. It is nil when html was
 	// not requested.
@@ -518,7 +519,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	shared := bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName)
 	generate := func(dir string) error {
 		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
-			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, provisional: bc.Provisional, readingFile: bc.Config.IsFilePreview(), pages: bc.pages})
+			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, provisional: bc.Provisional, readingFile: bc.Config.IsFilePreview(), pages: bc.pages, omitStatic: bc.omitStatic})
 		return err
 	}
 

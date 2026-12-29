@@ -63,7 +63,7 @@ struct MarkdownDraft: Codable, Sendable {
         savedText = decoded
     }
 
-    static func create(at url: URL, in root: URL) throws -> String {
+    static func create(at url: URL, in root: URL, contents: String = "") throws -> String {
         let target = url.standardizedFileURL
         let parent = target.deletingLastPathComponent()
         let rootPath = root.standardizedFileURL.path
@@ -71,7 +71,7 @@ struct MarkdownDraft: Codable, Sendable {
         guard target.path.hasPrefix(prefix), !target.lastPathComponent.hasPrefix("."),
               ["md", "markdown"].contains(target.pathExtension.lowercased()),
               parent.resolvingSymlinksInPath().path == parent.path else { throw Issue.invalidLocation }
-        try Data().write(to: target, options: .withoutOverwriting)
+        try Data(contents.utf8).write(to: target, options: .withoutOverwriting)
         return String(target.path.dropFirst(prefix.count))
     }
 

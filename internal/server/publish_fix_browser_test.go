@@ -32,7 +32,7 @@ func TestPublishCheckFixBrowser(t *testing.T) {
 	var applied []string
 	s := NewServer("127.0.0.1", 0, "", "", discardLogger())
 	s.Editor = &SourceEditor{}
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		var issues []PublishIssue
@@ -49,7 +49,7 @@ func TestPublishCheckFixBrowser(t *testing.T) {
 				Message: "Missing author (book.author) (recommended)",
 				Fixes:   []PublishFix{{ID: "author", File: "book.yaml", Input: "author"}}})
 		}
-		return issues, nil
+		return PublishReview{Issues: issues}, nil
 	}
 	s.ApplyPublishFix = func(_ context.Context, id, value string) error {
 		mu.Lock()

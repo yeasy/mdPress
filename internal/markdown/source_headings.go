@@ -91,13 +91,17 @@ func (p *Parser) sourceReferences(source []byte, includeLinks, includeImages boo
 			if kind == html.EndTagToken || codeDepth > 0 {
 				continue
 			}
+			var href string
+			var citation bool
 			for more {
 				key, value, next := z.TagAttr()
 				switch string(key) {
 				case "href":
 					if includeLinks && tag == "a" {
-						links = append(links, SourceLink{Destination: string(value), Line: start})
+						href = string(value)
 					}
+				case "title":
+					citation = string(value) == "mdpress:source"
 				case "src":
 					if includeImages && tag == "img" {
 						links = append(links, SourceLink{Destination: string(value), Line: start})
@@ -111,6 +115,11 @@ func (p *Parser) sourceReferences(source []byte, includeLinks, includeImages boo
 				}
 				more = next
 			}
+			// A local citation retains its text when publishing. A file
+			// move must still update the link in the author's manuscript.
+			if href != "" && (includeImages || !citation) {
+				links = append(links, SourceLink{Destination: href, Line: start})
+			}
 		}
 	}
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -119,7 +128,7 @@ func (p *Parser) sourceReferences(source []byte, includeLinks, includeImages boo
 		}
 		switch node := n.(type) {
 		case *ast.Link:
-			if includeLinks {
+			if includeLinks && (includeImages || string(node.Title) != "mdpress:source") {
 				links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
 			}
 		case *ast.Image:

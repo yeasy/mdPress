@@ -118,6 +118,7 @@ func executeValidate(ctx context.Context, targetDir string) error {
 
 // validationRun accumulates the results of one `mdpress validate` run.
 type validationRun struct {
+	delivery       *deliveryCollector
 	results        []validateResult
 	hasError       bool
 	showAllOrphans bool // Interactive checks offer an action for each file.
@@ -318,17 +319,30 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 	parser := build.NewChapterParser(cfg, nil, nil)
 	imageErrors := 0
 	imageChecked := 0
+	partialSite := v.delivery != nil && build.ContainsFormat(cfg.Output.Formats, "site") &&
+		(cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil)
 	for _, ch := range flatChapters {
 		filePath := cfg.ResolvePath(ch.File)
 		if !utils.FileExists(filePath) {
 			continue
 		}
-		images, err := parser.LocalImages(filePath)
+		var siteRoot func(string, int)
+		if partialSite {
+			siteRoot = func(src string, line int) {
+				v.warnAt(ch.File, line, "Site-root image %s is not copied in a selected export. Supply it at the website root or use a path relative to the chapter.", src)
+				result := &v.results[len(v.results)-1]
+				result.kind, result.target = "site-root-image", src
+			}
+		}
+		images, err := parser.InspectImages(filePath, siteRoot)
 		if err != nil {
 			continue
 		}
 		for _, image := range images {
 			imageChecked++
+			if image.Found && v.delivery != nil {
+				v.delivery.image(cfg.BaseDir(), ch.File, image.Resolved)
+			}
 			if !image.Found {
 				img := image.Path
 				v.failAt(ch.File, image.Line, "Image not found: %s (referenced from %s)", img, ch.File)
@@ -348,7 +362,7 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 // Mermaid problems. It returns the heading ids each chapter publishes, for the
 // link check.
 func (v *validationRun) checkChapterContent(ctx context.Context, cfg *config.BookConfig) map[string]map[string]struct{} {
-	contentIssues, contentWarnings, chapterAnchors, contentErr := inspectChapterContent(ctx, cfg)
+	contentIssues, contentWarnings, chapterAnchors, contentErr := inspectChapterContentFor(ctx, cfg, v.delivery)
 	switch {
 	case contentErr != nil:
 		v.fail("Content validation failed: %v", contentErr)
@@ -401,6 +415,9 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 // checkOrphanFiles reports Markdown files no chapter list points at.
 func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
 	orphans, orphanErr := config.UnlistedMarkdownFiles(cfg)
+	if cfg.ExcludedChapters != nil {
+		orphans, orphanErr = cfg.ExcludedChapters, nil
+	}
 	if orphanErr != nil || len(orphans) == 0 {
 		return
 	}
@@ -431,7 +448,7 @@ func (v *validationRun) detectSpecialFiles(configPath string) {
 		{"GLOSSARY.md", "glossary definition"},
 		{"LANGS.md", "multi-language configuration"},
 	} {
-		if utils.FileExists(filepath.Join(configDir, special.file)) {
+		if config.IsAutomaticMarkdown(filepath.Join(configDir, special.file)) {
 			v.pass("Detected %s (%s)", special.file, special.desc)
 		}
 	}
@@ -510,6 +527,10 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) ([]string, []stri
 // inspectChapterContent parses every chapter once and collects its published
 // heading IDs, so the link check can verify fragments without parsing it again.
 func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues []chapterValidationFinding, warnings []chapterValidationFinding, headingIDs map[string]map[string]struct{}, err error) {
+	return inspectChapterContentFor(ctx, cfg, nil)
+}
+
+func inspectChapterContentFor(ctx context.Context, cfg *config.BookConfig, delivery *deliveryCollector) (issues []chapterValidationFinding, warnings []chapterValidationFinding, headingIDs map[string]map[string]struct{}, err error) {
 	issues = inspectChapterSequence(cfg.Chapters)
 	// The same reader and parser the build uses: a chapter validate parsed
 	// differently (raw CR line endings, unexpanded {{ book.version }}, other
@@ -541,8 +562,16 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 		htmlContent = wiki.PublishedContent(file, htmlContent, func(message string) {
 			warnings = append(warnings, chapterFindingAt(file, 0, "%s: %s", file, message))
 		})
+		selection := attachment.Selection{Mode: cfg.AttachmentMode, Answer: markdown.IsAssistantNote(doc.Markdown), SelectedFiles: cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil}
+		if delivery != nil {
+			flat.Def.Title = flat.PublishedTitle(headings)
+			delivery.chapter(flat, doc.Markdown)
+			selection.Visit = delivery.download
+		}
+		htmlContent = selection.Apply(htmlContent, cfg.BaseDir(), filepath.Dir(file))
 		attachment.Check(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, func(err error) {
 			finding := chapterFindingAt(file, 0, "%s: %v", file, err)
+			finding.kind = "attachment"
 			var script *attachment.UnpackagedScript
 			if errors.As(err, &script) {
 				finding.kind, finding.target = "unpackaged-site-attachment", script.Path

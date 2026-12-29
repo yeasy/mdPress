@@ -53,6 +53,8 @@
       "!*.{test,tmp,bak}.*",
       "!{scripts,tests}/**",
       "vendor/editor.bundle.js",
+      "vendor/look.css",
+      "vendor/alerts.css",
       "vendor/editor.css",
       "vendor/mermaid.min.js"
     ],

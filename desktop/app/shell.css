@@ -1,4 +1,10 @@
 :root {
+  --paper: var(--reader-paper);
+  --ink: var(--reader-ink);
+  --muted: var(--reader-muted);
+  --line: var(--reader-line);
+  --wash: var(--reader-hover);
+  --accent: var(--reader-link);
   --accent-light: #14699b;
   --accent-dark: #8bc6eb;
   --nav: #f4f6f8;
@@ -105,6 +111,7 @@ footer.bar { height: 39px; border-top: 1px solid var(--line); font-size: 12px; c
 footer.bar button { padding: 4px; }
 nav { display: flex; margin: 14px 12px 10px; gap: 3px; }
 nav button { flex: 1; font-size: 13px; padding: 6px; color: var(--muted); }
+nav:has([data-action=chapters]:not([hidden])) button { flex: 1 1 auto; padding-inline: 3px; white-space: nowrap; }
 nav button[aria-pressed=true] { background: var(--paper); box-shadow: 0 1px 4px #142a4814; font-weight: 600; }
 .pane { padding: 0 12px 8px; display: flex; flex: 1; flex-direction: column; min-height: 0; font-size: 13px; }
 .pane > .row { padding-left: 6px; margin-bottom: 6px; }
@@ -115,6 +122,10 @@ nav button[aria-pressed=true] { background: var(--paper); box-shadow: 0 1px 4px 
 .scroll button[aria-current=true] { background: var(--tint); color: var(--accent); font-weight: 550; }
 .fileLabel small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #filelist .icon { width: 15px; color: var(--muted); }
+#chapterWarning { padding: 0 6px 10px; }
+#filelist h2 { margin: 14px 8px 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#filelist h2:first-child { margin-top: 4px; }
+#filelist .chapter { padding-inline-start: calc(8px + var(--depth) * 12px); }
 #outline button { padding-left: calc(7px + var(--indent) * 12px); }
 details { color: var(--muted); margin: 8px 0; overflow-wrap: anywhere; }
 summary { cursor: pointer; }
@@ -136,6 +147,15 @@ dialog::backdrop { background: #10162055; }
 .formats button { display: block; padding: 16px; border-color: var(--line); }
 .formats b { color: var(--accent); font-size: 17px; }
 dialog .row { margin-top: 16px; }
+#reviewDialog { width: min(460px, 80vw); overflow-wrap: anywhere; }
+#byline { color: var(--muted); margin: 5px 0 14px; }
+#reviewList, #reviewIssues { max-height: 26vh; overflow-y: auto; }
+#reviewDialog details { margin: 0 0 8px; }
+#reviewDialog summary { font-weight: 550; color: var(--ink); }
+#reviewDialog ul { margin: 5px 0; padding-inline-start: 22px; font-size: 13px; }
+#attachmentChoice { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
+#attachments { width: auto; flex: 1; }
+#reviewIssues [role=alert] { color: var(--accent); font-weight: 600; }
 #message, #progress {
   position: fixed; z-index: 6; bottom: 48px; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: 80%; display: flex; align-items: center; gap: 10px;

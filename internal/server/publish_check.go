@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 )
@@ -20,7 +21,34 @@ var outlineEditorScript string
 
 const publishCheckPath = "/__mdpress_publish_check"
 const publishFixPath = publishCheckPath + ".fix"
+const publishDownloadPath = publishCheckPath + ".download"
 const publishCheckAssets = `<link rel="stylesheet" href="/__mdpress_publish_check.css"><script defer src="/__mdpress_publish_check.js"></script>`
+
+// PublishReview describes saved files, including a download only in edit mode.
+type PublishReview struct {
+	Issues []PublishIssue `json:"issues"`
+	HTML   *HTMLDownload  `json:"html,omitempty"`
+}
+
+// HTMLDownload describes the reader's copy. Render uses the reviewed book,
+// never a path or build flags supplied by the browser.
+type HTMLDownload struct {
+	Name         string                 `json:"name"`
+	Title        string                 `json:"title"`
+	Author       string                 `json:"author"`
+	Multilingual bool                   `json:"multilingual,omitempty"`
+	Command      string                 `json:"command"`
+	Output       string                 `json:"output"`
+	Chapters     []string               `json:"chapters"`
+	Attachments  []string               `json:"attachments,omitempty"`
+	Sources      []string               `json:"sources,omitempty"`
+	Revision     string                 `json:"revision,omitempty"`
+	Render       func() ([]byte, error) `json:"-"`
+}
+
+func (html *HTMLDownload) canDownload(revision string) bool {
+	return html != nil && html.Render != nil && html.Revision == revision
+}
 
 // PublishIssue is a diagnostic from checking the saved source. Page is the
 // URL-escaped filename of its chapter in the generated preview, when available.
@@ -64,6 +92,9 @@ func (s *Server) canFixPublishIssues() bool {
 
 func (s *Server) registerPublishCheck(mux *http.ServeMux) {
 	mux.Handle(publishCheckPath, securityHeaders(http.HandlerFunc(s.servePublishCheck)))
+	if s.Editor != nil {
+		mux.Handle("POST "+publishDownloadPath, securityHeaders(http.HandlerFunc(s.servePublishCheck)))
+	}
 	if s.canEditOutline() {
 		mux.Handle(outlinePath, securityHeaders(http.HandlerFunc(s.serveOutline)))
 	}
@@ -101,7 +132,23 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "Run the publish check from the local preview page.")
 		return
 	}
-	if r.Method != http.MethodGet {
+	download := s.Editor != nil && r.URL.Path == publishDownloadPath && r.Method == http.MethodPost
+	var selection struct {
+		Revision string `json:"revision"`
+	}
+	if download {
+		if code, message := validateEditorWriteHeaders(r); code != 0 {
+			fail(code, message)
+			return
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec.DisallowUnknownFields()
+		var trailing json.RawMessage
+		if dec.Decode(&selection) != nil || dec.Decode(&trailing) != io.EOF || selection.Revision == "" {
+			fail(http.StatusBadRequest, "Check the book before downloading.")
+			return
+		}
+	} else if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		fail(http.StatusMethodNotAllowed, "Use GET.")
 		return
@@ -112,18 +159,46 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.publishCheckMu.Unlock()
 
-	issues, err := s.PublishCheck(r.Context())
+	review, err := s.PublishCheck(r.Context())
 	if err != nil {
 		fail(http.StatusInternalServerError, err.Error())
 		return
 	}
-	if issues == nil {
-		issues = []PublishIssue{}
+	if review.Issues == nil {
+		review.Issues = []PublishIssue{}
+	}
+	if s.Editor == nil {
+		review.HTML = nil
+	}
+	if download {
+		html := review.HTML
+		const stale = "The book has changed. Check again before downloading."
+		if !html.canDownload(selection.Revision) {
+			fail(http.StatusConflict, stale)
+			return
+		}
+		content, err := html.Render()
+		if err != nil {
+			fail(http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		// An editor or another process can replace a chapter or attachment
+		// while the reader copy is being assembled. Reopen the saved project
+		// and check it again before sending any bytes to the browser.
+		after, err := s.PublishCheck(r.Context())
+		if err != nil || !after.HTML.canDownload(selection.Revision) {
+			fail(http.StatusConflict, stale)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": html.Name}))
+		_, _ = w.Write(content)
+		return
 	}
 	if !s.canFixPublishIssues() {
 		// Only an editable preview writes source.
-		for i := range issues {
-			issues[i].Fixes = nil
+		for i := range review.Issues {
+			review.Issues[i].Fixes = nil
 		}
 	}
 	var page string
@@ -131,11 +206,11 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 		page = s.PublishedPage(file)
 	}
 	_ = json.NewEncoder(w).Encode(struct {
-		Page            string         `json:"page,omitempty"`
-		Issues          []PublishIssue `json:"issues"`
-		EditMode        bool           `json:"editMode,omitempty"`
-		OutlineEditable bool           `json:"outlineEditable,omitempty"`
-	}{Page: page, Issues: issues, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
+		Page string `json:"page,omitempty"`
+		PublishReview
+		EditMode        bool `json:"editMode,omitempty"`
+		OutlineEditable bool `json:"outlineEditable,omitempty"`
+	}{Page: page, PublishReview: review, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
 }
 
 // servePublishFix applies one fix the publish check proposed.

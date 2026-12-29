@@ -34,6 +34,11 @@ mdpress build [source] [flags]
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
 - 站点不会覆盖书稿：输出目录就是书稿目录、包含书稿或位于章节目录中，或者里面有不是 mdPress 生成的 Markdown 文件和图片时，构建会在写入前停止。请使用单独的目录，例如 `_book`。
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
+- `--plan --json` 列出实际署名、章节、未入选文稿、下载附件、检查结果和内容摘要。多语言项目按语言列出。实建时加 `--expect-digest=<摘要>`，可在检查后内容发生变化时中止。请沿用同一组格式和选项。
+- `--chapter intro.md --chapter usage.md` 按指定顺序收录普通目录中的文稿。仅适用于没有配置文件和显式目录的本地书稿，不能与 `--file` 混用。
+- `--author="作者名"` 覆盖本次署名，`--author=` 匿名。两者均不修改书稿配置。
+- `--attachments references` 仅保留受支持的本地下载链接的文字。`--attachments include` 附上原件，包括标注为出处的文件。省略该选项时，普通链接附上原件，出处只保留文字。
+- `--strict` 在写入前拦截内容错误和无效的小节锚点。可省略署名，未编入目录的文稿仍会列出。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件，也不运行书稿自带的 `plantuml.jar` 或本机上的 PlantUML 服务器。

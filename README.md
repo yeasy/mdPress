@@ -16,15 +16,15 @@ Find a passage in your notes. Turn PDFs, web pages, and EPUBs into chapters. Pub
 
 ## Write your first sentence
 
-1. **Install.** Paste this line into Terminal. It installs the app, or updates it, and opens it. It needs macOS 13 or later.
+1. Open the [Mac disk image](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg) and drag **mdPress** to **Applications**. Requires macOS 13 or later. The app is ad hoc signed and has not been notarized by Apple. Read the [first-launch instructions](docs/manual/en/getting-started/installation.md#macos-desktop-app).
+2. Choose **Try Writing a Book…**, pick a folder for your copy, edit one sentence in the preface and press ⌘S.
+3. Choose **File → Export Sample Book as HTML**. Review the byline and four chapters, save and open the result. Search for your sentence, then for a chapter title.
 
-   ```sh
-   curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
-   ```
+To install or update the Mac app from Terminal, run
 
-   Prefer a download? Open the [disk image](https://github.com/yeasy/mdPress/releases/latest/download/mdPress-macOS.dmg) and drag **mdPress** to **Applications**. The first time, macOS asks you to [approve it](docs/manual/en/getting-started/installation.md#macos-desktop-app).
-2. **Write.** Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save.
-3. **Share.** Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose where to save it. Send that HTML file to a friend. All they need is a browser.
+```sh
+curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh | sh
+```
 
 Have a draft already? Press ⌘O to open a Markdown file or a whole folder. [First-launch help](docs/manual/en/getting-started/installation.md#macos-desktop-app) · [Install with Homebrew](docs/manual/en/getting-started/installation.md#homebrew-macos) · [Mac guide](docs/manual/en/guide/desktop.md)
 
@@ -74,7 +74,9 @@ mdpress serve --edit --open my-book
 
 In the browser, click a sentence in the preface and rewrite it. Pause briefly and mdPress saves your changes to `my-book/preface.md`. If the browser didn't open, follow the URL printed in your terminal.
 
-Press Ctrl+C in the terminal to stop the preview. Run the command for your system, then open **`my-book/my-book.html`**. That one file is the whole book, ready to share.
+In the browser, choose **More → Publish check**, review the chapters and attachments, then click **Download single HTML file**. Open the download, search for the sentence you edited and follow the contents to another chapter.
+
+To use the command line, press Ctrl+C in the terminal to stop the preview. Run the command for your system, then open **`my-book/my-book.html`**. That one file is the whole book, ready to share.
 
 | System | Export command |
 | --- | --- |

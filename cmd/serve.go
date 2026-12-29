@@ -308,21 +308,27 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		srv.PublishedPage = func(file string) string {
 			return publishedPages.Load().(build.PreviewPages)[linkrewrite.NormalizePath(file)]
 		}
-		srv.PublishCheck = func(ctx context.Context) ([]server.PublishIssue, error) {
+		srv.PublishCheck = func(ctx context.Context) (server.PublishReview, error) {
 			current, err := loadConfig(ctx)
 			if err != nil {
-				return nil, err
+				return server.PublishReview{}, err
 			}
 			if build.NeedsLanguageFolder(current) {
-				return nil, fmt.Errorf("select a language directory with --subdir to check a multilingual book")
+				return server.PublishReview{}, fmt.Errorf("select a language directory with --subdir to check a multilingual book")
 			}
 			configPath, _ := proj.ConfigLocation()
-			issues, err := collectPublishIssues(ctx, current, configPath)
-			pages := publishedPages.Load().(build.PreviewPages)
-			for i := range issues {
-				issues[i].Page = pages[linkrewrite.NormalizePath(issues[i].File)]
+			var review server.PublishReview
+			if opts.Edit {
+				review, err = reviewHTMLDownload(ctx, current, configPath, req, logger)
+			} else {
+				review.Issues, err = collectPublishIssues(ctx, current, configPath)
 			}
-			return issues, err
+			pages := publishedPages.Load().(build.PreviewPages)
+			for i := range review.Issues {
+				issue := &review.Issues[i]
+				issue.Page = pages[linkrewrite.NormalizePath(issue.File)]
+			}
+			return review, err
 		}
 		if srv.Editor != nil {
 			srv.ApplyPublishFix = func(ctx context.Context, id, value string) error {

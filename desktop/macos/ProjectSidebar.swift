@@ -46,6 +46,7 @@ struct ProjectSidebar: View {
     private var showsFiles: Bool { files != nil && (!showContents || mode == .files) }
     /// Retitles a chapter, renaming a file or folder named after it.
     var renameChapter: ((ReadingPosition, String) -> Void)? = nil
+    var newChapterAfter: ((ReadingPosition) -> Void)? = nil
     /// New posts SUMMARY.md does not list yet, offered for adding.
     var outlineSync: OutlineSyncNotice? = nil
     /// Optional footer banner for folder knowledge base status and actions.
@@ -205,7 +206,7 @@ struct ProjectSidebar: View {
                 .padding(14)
         } else {
             BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter, keep: keepChapter,
-                             rename: renameChapter, collapse: contentsCollapse)
+                             rename: renameChapter, newChapterAfter: newChapterAfter, collapse: contentsCollapse)
         }
     }
 }
@@ -216,6 +217,7 @@ private struct BookContentsView: View {
     let open: (ReadingPosition) -> Void
     let keep: ((String) -> Void)?
     let rename: ((ReadingPosition, String) -> Void)?
+    let newChapterAfter: ((ReadingPosition) -> Void)?
     var collapse = 0
     @StateObject private var expansion = Expansion()
     @State private var renaming: String?
@@ -304,6 +306,9 @@ private struct BookContentsView: View {
                             keep(position.chapter)
                             open(position)
                         }
+                    }
+                    if let newChapterAfter {
+                        Button(words("New Chapter After This One…", "在本章后新建章节…")) { newChapterAfter(position) }
                     }
                     if rename != nil {
                         Button(words("Rename", "重命名")) { beginRenaming(chapter) }

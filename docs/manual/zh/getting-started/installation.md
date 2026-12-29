@@ -18,7 +18,7 @@ curl -fsSL https://github.com/yeasy/mdPress/releases/latest/download/install.sh 
 
 ### 在 Mac 上阅读书稿
 
-选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选择保存位置。用浏览器打开生成的 HTML 文件即可阅读。[Mac 版指南](../guide/desktop.md)
+选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。选「文件 → 导出整本样书为网页」，核对署名和四篇目录后保存。用浏览器打开生成的 HTML 文件即可阅读。[Mac 版指南](../guide/desktop.md)
 
 ## 命令行版
 

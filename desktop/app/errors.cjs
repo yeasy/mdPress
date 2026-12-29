@@ -28,6 +28,9 @@ const messages = new Map([
   ['Expected UTF-8 text.', '文件不是 UTF-8 文本，无法编辑。'],
   ['The folder changed. Reopen it.', '文件夹已被替换，请重新打开。'],
   ['Open a folder first.', '请先打开一个文件夹。'],
+  ['Choose a file ending in .pdf.', '请选择以 .pdf 结尾的文件。'],
+  ['Open a single language folder to export this book.', '请先打开一个语言版本的书稿文件夹，再导出。'],
+  ['Could not confirm the selected chapters. Check the book configuration.', '无法确认要导出的章节，请检查书稿配置。'],
   ['Select a Markdown file to export.', '请选择要导出的 Markdown 文件。'],
   ['Unable to read the document.', '无法读取这份文档。'],
   ['Import HTML, EPUB or PDF files.', '只能导入 HTML、EPUB 或 PDF 文件。'],
@@ -43,6 +46,7 @@ function explain(error, lang) {
   if (Object.hasOwn(codes, error.code ?? '')) return pick(codes[error.code]);
   const message = String(error.message || error).replace(/^Error: /, '');
   if (lang !== 'zh') return message;
+  if (message.includes('changed since review')) return '书稿或导出设置已更改。请重新检查导出范围。';
   const host = /could not find the server (\S+)\. /.exec(message)?.[1];
   if (host) return '找不到网站 ' + host + '，请检查网址和网络连接。';
   return messages.get(message) ?? message;

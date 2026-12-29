@@ -19,7 +19,14 @@ final class PDFTranslationPage: NSObject, TranslationPage {
     private var known: [String: String] = [:]
     private var taken: Set<String> = []
     private var language = "", engine = ""
-    private var isOn = false, isRedrawing = false
+    private(set) var isOn = false
+    private var isRedrawing = false
+    var searchSaved: ((String, Int) async -> [Int: [String: String]])?
+    var prepareJump: ((Int) -> Void)?
+    var rememberReused: ((Int, [String: String]) -> Void)?
+    /// Discard old quotations immediately when their text may have changed.
+    /// A newly translated page only calls for updating the list of matches.
+    var onChange: ((_ invalidated: Bool) -> Void)?
     private var (events, news) = AsyncStream.makeStream(of: [String: Any].self, bufferingPolicy: .bufferingNewest(1))
 
     init(_ pdf: PDFView) {
@@ -41,6 +48,51 @@ final class PDFTranslationPage: NSObject, TranslationPage {
 
     private func open(_ page: Int) -> [PDFPassage] { passages[page, default: []].filter { known[$0.text] == nil } }
 
+    struct Hit {
+        let page: Int
+        let area: CGRect
+        let original: String
+        let translation: String
+    }
+
+    /// Saved translations can outlive the text they were made from. Check
+    /// each candidate against today's PDF before offering a jump or a quote.
+    func matches(_ term: String) async -> [Hit] {
+        guard isOn, let document = pdf.document else { return [] }
+        let saved = await searchSaved?(term, document.pageCount) ?? [:]
+        let pages = Set(passages.keys).union(saved.keys)
+        var results = [Hit]()
+        for page in pages.sorted() {
+            guard !Task.isCancelled, isOn else { return [] }
+            let paragraphs: [PDFPassage]
+            if let loaded = passages[page] { paragraphs = loaded }
+            else { paragraphs = await reader.passages(on: page) }
+            for passage in paragraphs {
+                guard let translated = known[passage.text] ?? saved[page]?[passage.text] else { continue }
+                let text = TranslationMarks.plain(translated)
+                guard text.localizedCaseInsensitiveContains(term) else { continue }
+                results.append(Hit(page: page, area: passage.area, original: TranslationMarks.plain(passage.text), translation: text))
+            }
+        }
+        return results
+    }
+
+    /// PDFKit selects original characters. Translation is a paragraph-level
+    /// operation: never silently attribute another cell or a second paragraph.
+    func translation(for selection: PDFSelection) -> String? {
+        guard isOn, selection.pages.count == 1, let page = selection.pages.first,
+              let index = pdf.document?.index(for: page), let paragraphs = passages[index] else { return nil }
+        let lines = selection.selectionsByLine().map { $0.bounds(for: page) }
+        guard !lines.isEmpty else { return nil }
+        let candidates = paragraphs.filter { paragraph in
+            lines.allSatisfy { line in
+                paragraph.area.insetBy(dx: -2, dy: -2).contains(CGPoint(x: line.midX, y: line.midY))
+            }
+        }
+        guard candidates.count == 1, let value = known[candidates[0].text], !value.isEmpty else { return nil }
+        return TranslationMarks.plain(value)
+    }
+
     // MARK: - Messages
 
     func prepare() {}
@@ -61,25 +113,28 @@ final class PDFTranslationPage: NSObject, TranslationPage {
                 taken = []
                 asked = []
             }
-            if language != settings["language"] as? String || engine != settings["engine"] as? String { known = [:] }
+            let changed = language != settings["language"] as? String || engine != settings["engine"] as? String
+            if changed { known = [:] }
             language = settings["language"] as? String ?? ""
             engine = settings["engine"] as? String ?? ""
-            known.merge(settings["known"] as? [String: String] ?? [:]) { $1 }
             isOn = true
+            learn(settings["known"] as? [String: String] ?? [:], invalidated: changed)
             passages.keys.forEach(draw)
             look()
         case "stop()":
             isOn = false
+            onChange?(true)
             taken = []
             passages.keys.forEach(draw)
         case "forget()":
             known = [:]
+            onChange?(true)
             taken = []
             asked = []
             passages.keys.forEach(draw)
         case "learn(pairs)":
             guard let pairs = arguments["pairs"] as? [String: String] else { return nil }
-            known.merge(pairs) { $1 }
+            learn(pairs)
             taken.subtract(pairs.keys)
             for (page, passages) in passages where passages.contains(where: { pairs[$0.text] != nil }) { draw(page) }
         case "release()": taken = []
@@ -92,6 +147,12 @@ final class PDFTranslationPage: NSObject, TranslationPage {
         default: break
         }
         return nil
+    }
+
+    private func learn(_ pairs: [String: String], invalidated: Bool = false) {
+        let replaced = pairs.contains { key, value in known[key].map { $0 != value } == true }
+        known.merge(pairs) { $1 }
+        onChange?(invalidated || replaced)
     }
 
     @objc private func moved() {
@@ -108,6 +169,7 @@ final class PDFTranslationPage: NSObject, TranslationPage {
                 guard let self else { return }
                 reading.remove(page)
                 passages[page] = found
+                onChange?(false)
                 draw(page)
                 announce()
             }
@@ -143,6 +205,15 @@ final class PDFTranslationPage: NSObject, TranslationPage {
 
     private func draw(_ index: Int) {
         guard let page = pdf.document?.page(at: index) as? TranslatedPDFPage else { return }
+        // Identical passages on different pages are translated just once.
+        // Retain the second page's association too, so a later search finds
+        // both, even when the PDF reopens at the end of the document.
+        if isOn {
+            let pairs = passages[index, default: []].reduce(into: [String: String]()) { result, passage in
+                result[passage.text] = known[passage.text]
+            }
+            rememberReused?(index, pairs)
+        }
         let drawings = isOn ? passages[index, default: []].compactMap { passage in
             known[passage.text].flatMap { $0.isEmpty ? nil : passage.drawing(of: $0, in: language) }
         } : []

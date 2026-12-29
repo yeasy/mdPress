@@ -110,6 +110,9 @@ Examples:
   mdpress build --format site --output ./dist
   mdpress build --format pdf,html,epub
   mdpress build --format html,epub,site --output release/manual --plan
+  mdpress build --format html,epub --plan --json
+  mdpress build --format html --author= --attachments references --strict
+  mdpress build notes --chapter intro.md --chapter example.md --format html
   mdpress build --format all
   mdpress build --config path/to/book.yaml
   mdpress build --format site --overlay hosting.yaml
@@ -135,7 +138,11 @@ Examples:
 		if cmd.Flags().Changed("file") && buildFile == "" {
 			return fmt.Errorf("--file requires a relative Markdown path")
 		}
-		return executeBuild(cmd.Context(), inputSource)
+		delivery, err := deliveryFlags(cmd)
+		if err != nil {
+			return err
+		}
+		return executeBuildWithDelivery(cmd.Context(), inputSource, delivery)
 	},
 }
 
@@ -145,6 +152,13 @@ func init() {
 	buildCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
 	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name. With --format site alone, names the site directory (default: _book/)")
 	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
+	buildCmd.Flags().Bool("json", false, "With --plan, inspect the selected chapters, authorship, attachments and publishing issues as JSON")
+	buildCmd.Flags().String("author", "", "Override the author for this build only (use --author= for no byline)")
+	buildCmd.Flags().String("attachments", "", "Local downloads: references keeps labels only, include packages supported files including sources in answer notes")
+	buildCmd.Flags().StringArray("chapter", nil, "Choose a chapter from an auto-discovered folder. Repeat in reading order")
+	buildCmd.Flags().Bool("strict", false, "Stop before writing on content errors, broken heading links or a nonempty site directory shared with other formats")
+	buildCmd.Flags().String("expect-digest", "", "Only build the selection reviewed with --plan --json")
+	registerFixedFlagCompletion(buildCmd, "attachments", []string{"references", "include"})
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	buildCmd.Flags().StringVar(&buildOverlay, "overlay", "", "YAML file of book and output settings that win over the book's own")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
@@ -159,7 +173,7 @@ func init() {
 	buildCmd.Flags().StringVar(&buildReadingFile, "reading-file", "", "Preview one Markdown file in a local folder")
 	_ = buildCmd.Flags().MarkHidden("reading-file")
 	buildCmd.Flags().StringVar(&buildFile, "file", "", "Publish only this Markdown file and its referenced assets, relative to the source directory")
-	buildCmd.MarkFlagsMutuallyExclusive("file", "reading-preview")
+	buildCmd.MarkFlagsMutuallyExclusive("file", "reading-preview", "chapter")
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -173,6 +187,12 @@ func init() {
 
 // executeBuild runs `mdpress build` with the command's flags.
 func executeBuild(ctx context.Context, inputSource string) error {
+	return executeBuildWithDelivery(ctx, inputSource, build.Delivery{})
+}
+
+func executeBuildWithDelivery(ctx context.Context, inputSource string, delivery build.Delivery) error {
+	run := commandRunSettings()
+	run.Delivery = delivery
 	return build.Build(ctx, build.Options{
 		Source:  inputSource,
 		Branch:  buildBranch,
@@ -180,7 +200,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		Summary: buildSummary,
 		Config:  commandConfigFile(),
 		Trust:   commandTrustFlags(),
-		Run:     commandRunSettings(),
+		Run:     run,
 		Formats: buildFormat,
 		Output:  buildOutput,
 		Overlay: buildOverlay,

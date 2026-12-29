@@ -135,7 +135,7 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		cfg, err = config.PreviewFile(proj.Dir, opts.Run.ReadingFile)
 	} else if file != "" {
 		cfg, err = config.ExportFile(proj.Dir, file)
-	} else if opts.Run.ReadingPreview {
+	} else if opts.Run.ReadingPreview || opts.Run.Delivery.JSON {
 		// The desktop reader opens a book even when SUMMARY.md still lists a
 		// post that was deleted or renamed, and offers to sync the outline.
 		cfg, err = proj.LoadConfig(config.WithMissingChapters(ctx), req, logger)
@@ -143,6 +143,9 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		cfg, err = proj.LoadConfig(ctx, req, logger)
 	}
 	if err != nil {
+		return err
+	}
+	if err := opts.Run.Delivery.chooseChapters(cfg, proj, file != "" || opts.Config.Explicit || req.Summary != ""); err != nil {
 		return err
 	}
 	var overlay *config.Overlay
@@ -248,7 +251,7 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), Resources{Trust: proj.Trust, Run: opts.Run}, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), Resources{Trust: proj.Trust, Run: opts.Run, projectDir: proj.Dir}, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
 		}
 	}
 
@@ -270,5 +273,32 @@ func Build(ctx context.Context, opts Options, logger *slog.Logger) error {
 		// the working directory itself.
 		siteDir = filepath.Join(remoteOutputDir, "_book")
 	}
-	return executeBuildForConfig(ctx, cfg, Resources{Trust: proj.Trust, Run: opts.Run}, formats, outputOverride, siteDir, logger)
+	opts.Run.Delivery.apply(cfg)
+	if opts.Run.Delivery.Prepare != nil {
+		base, err := ResolveBaseOutput(cfg, outputOverride)
+		if err != nil {
+			return err
+		}
+		configPath, _ := proj.ConfigLocation()
+		if file != "" {
+			configPath = ""
+		}
+		plan := Edition{Project: proj.Dir, ConfigPath: configPath, Config: cfg, Formats: formats, Outputs: PredictedOutputPaths(base, siteDir, formats)}
+		// The desktop can review the selection before it has a destination.
+		if opts.Run.Delivery.JSON && (!trust.DesktopSafe || outputOverride != "") {
+			if err := checkOutputPaths(plan.Outputs, cfg); err != nil {
+				return err
+			}
+			if err := checkPlannedSources(plan.Outputs, cfg); err != nil {
+				return err
+			}
+		}
+		if err := opts.Run.Delivery.Prepare([]Edition{plan}); err != nil {
+			return err
+		}
+		if opts.Run.Delivery.JSON {
+			return nil
+		}
+	}
+	return executeBuildForConfig(ctx, cfg, Resources{Trust: proj.Trust, Run: opts.Run, projectDir: proj.Dir}, formats, outputOverride, siteDir, logger)
 }

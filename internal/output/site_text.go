@@ -21,9 +21,11 @@ func searchText(body string, headings []searchEntry) string {
 		byID[headings[i].Fragment] = &headings[i]
 	}
 	var text strings.Builder
-	text.Grow(min(len(body), maxSearchTextLength))
+	// Inline pictures can make the HTML much larger than the searchable text.
+	// Bound the initial allocation, but index the whole page.
+	text.Grow(min(len(body), 64<<10))
 	var section *searchEntry
-	var runes, units int
+	var units int
 	var separator byte
 	tokens := dom.NewTokenizer(strings.NewReader(utils.StripNonTextElements(body)))
 	for {
@@ -68,12 +70,8 @@ func searchText(body string, headings []searchEntry) string {
 					}
 					continue
 				}
-				if runes == maxSearchTextLength || (separator != 0 && runes == maxSearchTextLength-1) {
-					return text.String()
-				}
-				if runes > 0 && separator != 0 {
+				if units > 0 && separator != 0 {
 					text.WriteByte(separator)
-					runes++
 					units++
 				}
 				separator = 0
@@ -82,7 +80,6 @@ func searchText(body string, headings []searchEntry) string {
 				}
 				text.WriteRune(r)
 				units += utf16.RuneLen(r)
-				runes++
 				if section != nil {
 					section.End = units
 				}

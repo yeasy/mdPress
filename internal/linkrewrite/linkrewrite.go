@@ -94,9 +94,9 @@ func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mo
 	if page := targets[currentPage].PageFilename; mode == ModeSite && page != "" {
 		currentPage = page
 	}
-	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string, _ *nethtml.Tokenizer) hrefResult {
+	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string, tag *nethtml.Tokenizer) hrefResult {
 		if projectRoot != "" {
-			return rewriteProjectFileHref(href, currentFile, projectRoot)
+			return rewriteProjectFileHref(href, currentFile, projectRoot, tag)
 		}
 		return rewriteHref(href, currentPage, currentDir, targets, mode)
 	})
@@ -442,15 +442,27 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 	}
 }
 
-// rewriteProjectFileHref accepts links to existing Markdown files inside the
-// project. A relative target keeps its source spelling for the native list.
-func rewriteProjectFileHref(href, currentFile, projectRoot string) hrefResult {
+// The native reader can also open citations to PDF and text sources.
+// Other attachments keep their usual download behavior.
+func rewriteProjectFileHref(href, currentFile, projectRoot string, tag *nethtml.Tokenizer) hrefResult {
 	ref, err := url.Parse(href)
 	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.Path == "" || strings.HasPrefix(ref.Path, "/") {
 		return hrefResult{}
 	}
 	switch strings.ToLower(filepath.Ext(ref.Path)) {
 	case ".md", ".markdown":
+	case ".pdf", ".txt", ".text":
+		source := false
+		for more := true; more; {
+			key, value, next := tag.TagAttr()
+			if string(key) == "title" && string(value) == "mdpress:source" {
+				source = true
+			}
+			more = next
+		}
+		if !source {
+			return hrefResult{}
+		}
 	default:
 		return hrefResult{}
 	}

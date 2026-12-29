@@ -74,14 +74,14 @@ func loadGitBookLayout(dir, name string, size int64) (*GitBookLayout, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.summary in %s: %w", name, err)
 	}
-	if info, err := os.Stat(summary); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(summary); err != nil || !info.Mode().IsRegular() || (raw.Structure.Summary == "" && !IsAutomaticMarkdown(summary)) {
 		return nil, fmt.Errorf("%s navigation file %s is missing or unreadable", name, summary)
 	}
 	readme, err := localContentPath(root, raw.Structure.Readme, "README.md")
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.readme in %s: %w", name, err)
 	}
-	if info, err := os.Stat(readme); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(readme); err != nil || !info.Mode().IsRegular() || (raw.Structure.Readme == "" && !IsAutomaticMarkdown(readme)) {
 		if raw.Structure.Readme != "" {
 			return nil, fmt.Errorf("%s first page %s is missing or unreadable", name, readme)
 		}

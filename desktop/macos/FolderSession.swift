@@ -69,6 +69,8 @@ final class FolderSession: ObservableObject {
     let edits = MarkdownDraftEdits()
     @Published private(set) var openChapters: [FolderProjectItem] = []
     @Published private(set) var showsMarkdownSource = false
+    /// Only a source editor opened from a rendered book returns to that book.
+    private(set) var sourceBookPosition: BookSourcePosition?
     @Published private(set) var usesNativeMarkdownEditor = false
     @Published private(set) var isComposingMarkdown = false
     @Published private(set) var autosaveEnabled: Bool
@@ -256,7 +258,7 @@ final class FolderSession: ObservableObject {
     }
 
     func openLink(_ path: String, fragment: String?) {
-        guard let item = snapshot?.item(at: path), item.kind == .markdown else { return }
+        guard let item = snapshot?.item(at: path), item.kind == .markdown || item.kind == .pdf || item.kind == .text else { return }
         openFile(item, heading: fragment)
     }
 
@@ -312,6 +314,25 @@ final class FolderSession: ObservableObject {
         guard !openingFile, !isOpeningBook, let item = selected,
               item.kind == .markdown, item.relativePath == target.source else { return }
         openFile(item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
+    }
+
+    /// Use the actual editor, including its undo stack, composition guard and
+    /// saved caret. Opening a file and mounting its editor finish separately.
+    func insertExcerpt(_ markdown: String, in file: String, stillOpen: () -> Bool) async -> Bool {
+        await fileTask?.value
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !Task.isCancelled, stillOpen(), selected?.id == file, markdownDraft != nil,
+              !openingFile, !isComposingMarkdown, !diskVersionMissing, !hasDiskConflict {
+            if usesNativeMarkdownEditor, sourceActions.documentID == file {
+                return sourceActions.insertMarkdown(markdown, in: file, block: true)
+            }
+            if !usesNativeMarkdownEditor, liveActions.readyFile == file {
+                return await liveActions.insertMarkdown(markdown, in: file, block: true)
+            }
+            guard ContinuousClock.now < deadline else { break }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        return false
     }
 
     /// The folder of the open file, or the project's top level.
@@ -1201,6 +1222,7 @@ final class FolderSession: ObservableObject {
         renderedSource = nil
         editorSynchronized = false
         markdownDraft = nil
+        sourceBookPosition = nil
         showsMarkdownSource = false
         usesNativeMarkdownEditor = false
         markdownEditorIssue = nil
@@ -1219,7 +1241,8 @@ final class FolderSession: ObservableObject {
 
     @discardableResult
     func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
-                  rendered: Bool = false, sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil) -> Bool {
+                  rendered: Bool = false, sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil,
+                  fromBook: BookSourcePosition? = nil) -> Bool {
         guard !isComposingMarkdown else { return false }
         let url = snapshot?.fileURL(for: item.relativePath)
         let hasDraft = item.kind == .markdown && !rendered &&
@@ -1228,11 +1251,20 @@ final class FolderSession: ObservableObject {
             issue = words("This file is no longer available.", "此文件已不可用。")
             return false
         }
-        let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
+        // A local source link carries a one-based PDF page, not a Markdown
+        // heading. Never let a previous citation turn a different PDF.
+        if item.kind == .pdf, let heading, heading.hasPrefix("page="),
+           let page = Int(heading.dropFirst(5)), page > 0 {
+            pdfJump = FolderPDFJump(page: page - 1)
+        } else {
+            pdfJump = nil
+        }
+        let target = item.kind == .markdown ? heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) } : nil
         let search = hit.map { FolderSearchRequest(hit: $0) }
         // A hidden editor may have missed a change while another chapter was watched.
         if selected?.id == item.id, let draft = markdownDraft, !rendered, selectedRevision == currentRevision(of: item),
            draft.isDirty || !recovery.hasOwnDraft(item.id) {
+            sourceBookPosition = fromBook
             if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
             return true
@@ -1311,6 +1343,7 @@ final class FolderSession: ObservableObject {
                         case .success(let recovered):
                             let draft = recovered.draft
                             keptInlineFiles.remove(item.id)
+                            sourceBookPosition = fromBook
                             usesNativeMarkdownEditor = !draft.supportsLivePreview
                             showsMarkdownSource = usesNativeMarkdownEditor || (sourceMode ?? previous?.source ?? false)
                             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
@@ -1373,6 +1406,14 @@ final class FolderSession: ObservableObject {
     private func updateEditorDestination(search: FolderSearchRequest?, heading: String?, editTarget: ReaderEditTarget?,
                                          item: FolderProjectItem, draft: MarkdownDraft) {
         cancelHeadingLookup()
+        if let origin = sourceBookPosition {
+            searchRequest = nil
+            let source = usesNativeMarkdownEditor ? draft.text : draft.liveText
+            if let hit = origin.caret(in: source, previous: filePosition?.editorCaret) {
+                searchRequest = FolderSearchRequest(hit: hit)
+                return
+            }
+        }
         if let editTarget, let hit = editTarget.hit(in: usesNativeMarkdownEditor ? draft.text : draft.liveText) {
             searchRequest = FolderSearchRequest(hit: hit)
             return
@@ -1393,7 +1434,7 @@ final class FolderSession: ObservableObject {
                   let current = markdownDraft, current.text == draft.text else { return }
             let source = usesNativeMarkdownEditor ? current.text : current.liveText
             let hit = line.flatMap { FolderProjectIndex.hit(at: $0, in: source) }
-            if editTarget != nil {
+            if editTarget != nil || sourceBookPosition != nil {
                 searchRequest = FolderSearchRequest(hit: ReaderEditTarget.caret(at: hit?.range.location ?? 0))
             } else if let hit {
                 searchRequest = FolderSearchRequest(hit: hit)

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -110,51 +111,21 @@ func executeQuickstart(dir string) error {
 	}
 	fmt.Println()
 
-	type sampleFile struct{ name, contents string }
-	files := []sampleFile{{"book.yaml", book.config(projectName)}}
+	files := []scaffoldFile{{"book.yaml", book.config(projectName)}}
 	if !quickstartBlank {
-		files = append(files, sampleFile{"README.md", book.readme})
+		files = append(files, scaffoldFile{"README.md", book.readme})
 	}
 	for _, chapter := range book.chapters {
-		files = append(files, sampleFile{chapter.file, chapter.body})
+		files = append(files, scaffoldFile{chapter.file, chapter.body})
 	}
 	if !quickstartBlank {
-		files = append(files, sampleFile{"images/README.md", book.imageGuide})
+		files = append(files, scaffoldFile{"images/README.md", book.imageGuide})
 	}
 	if err := utils.EnsureDir(absDir); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(absDir)
-	if err != nil {
+	if _, err := writeScaffold(absDir, files, func(name string) { utils.Success("%s", name) }); err != nil {
 		return err
-	}
-	defer root.Close() //nolint:errcheck
-	// Check the entire book before writing anything. A late conflict under
-	// --force must not leave a book.yaml that points at the user's files.
-	for _, file := range files {
-		if _, err := root.Lstat(file.name); err == nil {
-			return fmt.Errorf("refusing to overwrite existing file %q", filepath.Join(dir, file.name))
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("check %s: %w", file.name, err)
-		}
-	}
-	files = append(files, sampleFile{".gitignore", scaffoldGitignore})
-	for _, file := range files {
-		if err := root.MkdirAll(filepath.Dir(file.name), 0o755); err != nil {
-			return fmt.Errorf("create directory for %s: %w", file.name, err)
-		}
-		f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if file.name == ".gitignore" && os.IsExist(err) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("create %s: %w", file.name, err)
-		}
-		_, writeErr := f.WriteString(file.contents)
-		if err := errors.Join(writeErr, f.Close()); err != nil {
-			return fmt.Errorf("write %s: %w", file.name, err)
-		}
-		utils.Success("%s", file.name)
 	}
 
 	fmt.Println()
@@ -172,11 +143,66 @@ func executeQuickstart(dir string) error {
 		fmt.Println(message("  Choose Start writing. Your text saves automatically to chapter.md.", "  点击「开始写作」，正文会自动保存到 chapter.md。"))
 	} else {
 		fmt.Println(message("  Click a sentence in the preface. Your changes save automatically to preface.md.", "  点击前言中的句子，改动会自动保存到 preface.md。"))
-		fmt.Println(message("  To add a chapter, create a Markdown file and choose Add to outline in Publish check.", "  新建 Markdown 文件后，在「发布检查」中选择「加入目录」。"))
+		fmt.Println(message("  To add a chapter, create a Markdown file and choose More → Publish check → Add to outline.", "  新建 Markdown 文件后，选「更多 → 发布检查 → 加入目录」。"))
+		fmt.Println(message("  To export the book, choose More → Publish check → Download single HTML file.", "  要导出整本书，请选「更多 → 发布检查 → 下载单文件网页」。"))
 	}
 	fmt.Println()
 
 	return nil
+}
+
+type scaffoldFile struct{ name, contents string }
+
+// writeScaffold preflights all paths and exclusively creates each file for
+// both init and quickstart. It reports whether it added a new .gitignore.
+func writeScaffold(dir string, files []scaffoldFile, created func(string)) (bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close() //nolint:errcheck
+	if config.IsWorkingNotesDirectory(dir) {
+		return false, fmt.Errorf("refusing to create a book in the working notes directory %q", dir)
+	}
+	// Check the entire book before writing anything. A late conflict under
+	// --force must not leave a book.yaml that points at the user's files.
+	for _, file := range files {
+		if parent := filepath.Dir(file.name); parent != "." {
+			info, err := root.Lstat(parent)
+			if err == nil && (!info.IsDir() || config.IsWorkingNotesDirectory(filepath.Join(dir, parent))) {
+				return false, fmt.Errorf("refusing to create a chapter under %q: expected a project directory", parent)
+			}
+			if err != nil && !os.IsNotExist(err) {
+				return false, fmt.Errorf("check %s: %w", parent, err)
+			}
+		}
+		if _, err := root.Lstat(file.name); err == nil {
+			return false, fmt.Errorf("refusing to overwrite existing file %q", filepath.Join(dir, file.name))
+		} else if !os.IsNotExist(err) {
+			return false, fmt.Errorf("check %s: %w", file.name, err)
+		}
+	}
+	files = append(files, scaffoldFile{".gitignore", scaffoldGitignore})
+	for _, file := range files {
+		if err := root.MkdirAll(filepath.Dir(file.name), 0o755); err != nil {
+			return false, fmt.Errorf("create directory for %s: %w", file.name, err)
+		}
+		f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if file.name == ".gitignore" && os.IsExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("create %s: %w", file.name, err)
+		}
+		_, writeErr := f.WriteString(file.contents)
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			return false, fmt.Errorf("write %s: %w", file.name, err)
+		}
+		if created != nil {
+			created(file.name)
+		}
+	}
+	return true, nil
 }
 
 type quickstartChapter struct {
@@ -187,6 +213,7 @@ type quickstartBook struct {
 	language, subtitle, author, description string
 	readme, imageGuide                      string
 	chapters                                []quickstartChapter
+	sample                                  bool
 }
 
 func newQuickstartBook(name, language string) (quickstartBook, error) {
@@ -195,7 +222,7 @@ func newQuickstartBook(name, language string) (quickstartBook, error) {
 		return chineseQuickstartBook(name), nil
 	case "en", "en-us":
 		return quickstartBook{
-			language: "en-US", subtitle: "Learning mdpress by example", author: "Your Name",
+			sample: true, language: "en-US", subtitle: "Learning mdpress by example", author: "Your Name",
 			description: "A working example book that walks through mdpress features, from chapters and images to themes and multi-format publishing",
 			readme:      generateQuickstartREADME(name), imageGuide: generateImagePlaceholder(),
 			chapters: []quickstartChapter{
@@ -211,12 +238,16 @@ func newQuickstartBook(name, language string) (quickstartBook, error) {
 }
 
 func (book quickstartBook) config(name string) string {
+	marker := ""
+	if book.sample {
+		marker = "# mdpress:sample\n"
+	}
 	var chapters strings.Builder
 	for _, chapter := range book.chapters {
 		fmt.Fprintf(&chapters, "  - title: %q\n    file: %q\n", chapter.title, chapter.file)
 	}
 	return fmt.Sprintf(`# mdpress book configuration
-# Docs: https://github.com/yeasy/mdpress
+%s# Docs: https://github.com/yeasy/mdpress
 
 book:
   title: %q
@@ -241,8 +272,15 @@ output:
   filename: %q
   toc: true
   cover: true
-`, name, book.subtitle, book.author, book.language, book.description, chapters.String(), name+".pdf")
+`, marker, name, book.subtitle, book.author, book.language, book.description, chapters.String(), name+".pdf")
 }
+
+const sampleExport = `- In the native Mac app, choose **File → Export Sample Book as HTML**. For your own manuscript, choose **File → Export…**, then **Whole Book** and **Single Web Page**.
+- In the local browser editor, choose **More** → **Publish check** → **Download single HTML file**.
+- In a terminal, run ` + "`mdpress build --format html`" + ` in the book folder.
+
+Open the HTML file in your browser. Search for the sentence you wrote in the preface, then use the contents to jump to another chapter.
+`
 
 // generateQuickstartREADME returns the sample project README.
 func generateQuickstartREADME(projectName string) string {
@@ -252,29 +290,29 @@ This is a sample book project created with [mdpress](https://github.com/yeasy/md
 
 ## Quick Start
 
-Start the live preview:
+Open this folder in the Mac app. To edit in your browser, run:
 
 `+"```bash"+`
 mdpress serve --edit --open
 `+"```"+`
 
-Click a sentence in the preface and start typing. When you pause, the browser saves your edits to `+"`preface.md`"+`.
+Click a sentence in the preface and start typing. When you pause, your edits are saved to `+"`preface.md`"+`.
+
+## Export the whole book
+
+`+sampleExport+`
 
 ## Add a chapter
 
 Create `+"`field-notes.md`"+` beside `+"`book.yaml`"+`. Start it with `+"`# Field Notes`"+` and add your text below the heading.
-Choose **Publish check** → **Add to outline…**, select a position, then choose **Add chapter**. To edit the outline by hand, add this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, keeping the indentation:
+In the browser editor, choose **More** → **Publish check** → **Add to outline…**, select a position, then choose **Add chapter**. To edit the outline by hand, add this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, keeping the indentation:
 
 `+"```yaml"+`
   - title: "Field Notes"
     file: field-notes.md
 `+"```"+`
 
-The chapter appears in the preview sidebar. Open **Publish check** in the browser to find unlisted chapters and broken references. After you fix and recheck the saved source, export a single HTML file from another terminal.
-
-`+"```bash"+`
-mdpress build --format html
-`+"```"+`
+Check the preview sidebar for your new chapter.
 
 ## Project Structure
 
@@ -308,6 +346,8 @@ func generateQuickstartPreface() string {
 	return `# Preface
 
 In the editable browser preview or the Mac app, click this sentence and tell your readers who this book is for. Your edits are saved automatically by default.
+
+Next, [export the whole book](chapter03/README.md) and open it in your browser.
 
 mdpress is a Markdown publishing tool that turns Markdown source files into a polished website, PDF, standalone HTML, and EPUB output.
 
@@ -460,7 +500,11 @@ mdpress build github.com/yeasy/agentic_ai_guide --branch main
 func generateQuickstartChapter03() string {
 	return `# Best Practices
 
-This chapter summarizes a few practical guidelines for mdpress projects.
+## Export the whole book
+
+Check for unlisted chapters, missing images and broken links before you share your book.
+
+` + sampleExport + `
 
 ## Project Organization
 

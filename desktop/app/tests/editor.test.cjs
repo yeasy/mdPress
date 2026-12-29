@@ -28,10 +28,12 @@ function harness() {
     open(value, options) {
       state.text = value.replace(/\r\n?/g, '\n');
       state.options = options;
-      select(0);
+      select(options.caret ?? 0);
       return true;
     },
     snapshot: () => state,
+    captureViewport: () => state.viewport,
+    restoreViewport: viewport => { state.viewport = viewport; },
     reveal(range) { select(range.location, range.length); return true; },
     format(kind) {
       const doc = {
@@ -55,6 +57,21 @@ function harness() {
   };
   return { api: window.editor, state, select, post };
 }
+
+test('reopening restores a source anchor independently of the typing position', () => {
+  const { api, state, select } = harness();
+  const text = '🌙\r\n标题\r\n\r\n段落';
+  api.load({ text });
+  state.viewport = { position: 3, offset: 27 };
+  select(8);
+  const position = api.position();
+  api.load({ text: 'Another chapter' });
+  state.viewport = null;
+  api.load({ text, position });
+  assert.equal(state.caret, 8);
+  assert.deepEqual(state.viewport, { position: 3, offset: 27 });
+  assert.equal(api.text(), text);
+});
 
 test('formatting preserves line endings, selection and Unicode offsets', () => {
   const { api, state, select } = harness();

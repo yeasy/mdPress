@@ -12,6 +12,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -193,9 +194,13 @@ func (p *ChapterParser) scanMarkdownRefs(filePath string) (markdownRefs, error) 
 // of chapter text as readChapterSource returns it.
 func (p *ChapterParser) markdownRefsIn(source []byte) markdownRefs {
 	links, anchors := p.parser.SourceReferences(source)
+	answer := markdown.IsAssistantNote(source)
 	refs := markdownRefs{AnchorIDs: anchors}
 	for _, link := range links {
 		if ref, ok := parseMarkdownLinkRef(link.Destination); ok {
+			if ref.Target != "" && answer {
+				continue
+			}
 			ref.Line = link.Line
 			refs.Links = append(refs.Links, ref)
 		}

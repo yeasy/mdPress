@@ -10,10 +10,13 @@ import (
 // collectPublishIssues checks the preview's resolved book without the validate
 // command's terminal output or report files.
 func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPath string) ([]server.PublishIssue, error) {
+	return collectPublishIssuesFor(ctx, cfg, configPath, &validationRun{showAllOrphans: true})
+}
+
+func collectPublishIssuesFor(ctx context.Context, cfg *config.BookConfig, configPath string, run *validationRun) ([]server.PublishIssue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	run := &validationRun{showAllOrphans: true}
 	if cfg.IsSingleFileExport() {
 		chapters := config.FlattenChapters(cfg.Chapters)
 		run.checkChapterFiles(cfg, chapters)

@@ -4,7 +4,7 @@ import Foundation
 enum GitHubPagesPublishing {
     static let fileName = "mdpress-pages.yml"
     static let workflowPath = ".github/workflows/" + fileName
-    static let buildVersion = "v0.15.0"
+    static let buildVersion = "v0.44.0"
 
     struct Remote: Sendable, Hashable, Identifiable {
         let name: String
@@ -346,7 +346,6 @@ enum GitHubPagesPublishing {
                     fi
                     args+=(--file "$MDPRESS_FILE")
                   else
-                    # This release predates exclusion of managed notes from discovery.
                     # Keep those folders outside the checked-out book for this build.
                     markers=$(mktemp "$RUNNER_TEMP/mdpress-markers.XXXXXX")
                     find "$project" -name .git -prune -o -type f \

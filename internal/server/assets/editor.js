@@ -2808,12 +2808,16 @@
   document.addEventListener('editor-preview-reset', () => recoverPassages());
   // sessionStorage follows a reload but is lost when the tab closes. Check
   // the live text too: the draft timer and autosave may not have run yet.
-  window.addEventListener('beforeunload', event => {
+  function hasUnsavedEdits() {
     if (current?.revision && current.value) remember(current, !!current.writing);
     const typing = current?.selection?.replacement ||
       pendingPassages.some(({field, select}) => field?.value || select?.replacement);
     const changedTitle = titleEdit && titleEdit.field.textContent !== titleEdit.from;
-    if (!drafts.size && !typing && !changedTitle && !readDraft(pendingKey)) return;
+    return !!(drafts.size || typing || changedTitle || readDraft(pendingKey));
+  }
+  window.__mdpressUnsavedEdits = hasUnsavedEdits;
+  window.addEventListener('beforeunload', event => {
+    if (!hasUnsavedEdits()) return;
     event.preventDefault();
     event.returnValue = true;
   });

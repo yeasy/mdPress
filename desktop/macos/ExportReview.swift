@@ -1,0 +1,254 @@
+import Foundation
+import SwiftUI
+
+/// The same choices go to both the read-only plan and the final build.
+struct ExportChoices: Hashable {
+    enum Byline { case project, custom, anonymous }
+    enum Attachments: String { case automatic, references, include }
+
+    var byline: Byline = .project
+    var name = ""
+    var attachments: Attachments = .automatic
+    var chapters: [String] = []
+
+    var author: String? {
+        switch byline {
+        case .project: nil
+        case .anonymous: ""
+        case .custom: name.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    var arguments: [String] {
+        var flags = chapters.map { "--chapter=" + $0 }
+        if let author { flags.append("--author=" + author) }
+        if attachments != .automatic { flags.append("--attachments=" + attachments.rawValue) }
+        return flags
+    }
+}
+
+struct ExportPlan: Decodable {
+    struct Chapter: Decodable {
+        let file, title, digest: String
+        let depth: Int
+    }
+    struct Attachment: Decodable {
+        let file, digest: String
+        let size: Int64
+        let included: Bool
+    }
+
+    let title, author, authorSource, digest: String
+    let chapters: [Chapter]
+    let attachments: [Attachment]
+    let unlisted: [String]
+    let issues: [PublishReport.Issue]
+    let pdfNeedsBrowser: Bool
+
+    /// Some errors prevent the engine from building even an unverified draft.
+    var draftBlocker: String? {
+        if chapters.isEmpty || issues.contains(where: { $0.severity == "error" && $0.kind == "missing-chapter" }) {
+            return words("Restore missing chapters or correct the outline, then check again.",
+                         "请补齐缺失的章节或修正目录，然后重新检查。")
+        }
+        if issues.contains(where: { $0.severity == "error" && ($0.kind == "attachment" || $0.kind == "unpackaged-site-attachment") }) {
+            return words("Fix the attachment links or choose References Only, then check again.",
+                         "请修复附件链接，或选择「仅列出处」，然后重新检查。")
+        }
+        return nil
+    }
+
+    /// An empty byline and deliberate exclusions are explained in the inventory.
+    var preflight: ExportPreflight {
+        ExportPreflight(issues: issues.filter {
+            $0.severity == "error" || ($0.kind != "missing-author" && $0.kind != "unlisted-chapter")
+        }, pdfNeedsBrowser: pdfNeedsBrowser)
+    }
+
+    var authorLabel: String {
+        switch authorSource {
+        case "example": words("Sample byline", "示例署名")
+        case "git": words("From Git", "来自 Git")
+        case "readme": words("From README", "来自 README")
+        case "config": words("Book settings", "书稿设置")
+        case "override": words("Export settings", "导出设置")
+        default: words("No byline", "未设置")
+        }
+    }
+
+    var included: [Attachment] { attachments.filter(\.included) }
+
+    var attachmentNotice: String {
+        let files = included
+        if files.count == 1, let file = files.first {
+            return words("Readers will receive the entire file, even for a link to one page.  \(file.file)",
+                         "即使只引用一页，读者也会收到完整原件。  \(file.file)")
+        }
+        return words("Readers will receive \(files.count) complete files, even for links to a single page.",
+                     "读者会收到 \(files.count) 份完整原件，包括只链接到某一页的文件。")
+    }
+
+    /// Keep only fingerprints and relative names, never manuscript or attachment data.
+    struct Record: Codable, Equatable {
+        struct Item: Codable, Equatable {
+            let name, digest: String
+        }
+        let byline: String
+        let chapters, attachments: [Item]
+
+        init(_ plan: ExportPlan) {
+            byline = BookLinkSuggestions.digest(plan.author)
+            chapters = plan.chapters.map { Item(name: $0.file, digest: $0.digest + BookLinkSuggestions.digest($0.title + "\n" + String($0.depth))) }
+            attachments = plan.included.map { Item(name: $0.file, digest: $0.digest) }
+        }
+
+        func changes(since old: Self) -> [String] {
+            var changes: [String] = []
+            if byline != old.byline { changes.append(words("Byline changed", "署名有变")) }
+            func compare(_ before: [Item], _ after: [Item], label: String, ordered: Bool) {
+                let prior = Dictionary(grouping: before, by: \.name)
+                let next = Dictionary(grouping: after, by: \.name)
+                if ordered, before.map(\.name).filter({ next[$0] != nil }) != after.map(\.name).filter({ prior[$0] != nil }) {
+                    changes.append(words("Chapter order changed", "章节顺序有变"))
+                }
+                for name in next.keys.sorted() where prior[name] != next[name] {
+                    let action = prior[name] == nil ? words("Added", "新增") : words("Changed", "修改")
+                    changes.append("\(action) \(label) · \(name)")
+                }
+                for name in prior.keys.sorted() where next[name] == nil {
+                    changes.append(words("Removed \(label) · \(name)", "移除\(label) · \(name)"))
+                }
+            }
+            compare(old.chapters, chapters, label: words("chapter", "章节"), ordered: true)
+            compare(old.attachments, attachments, label: words("attachment", "附件"), ordered: false)
+            return changes
+        }
+    }
+}
+
+struct ExportReview: View {
+    let plan: ExportPlan
+    let changes: [String]?
+    @Binding var choices: ExportChoices
+    @Binding var rememberByline: Bool
+    let organize: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(plan.title).font(.headline).lineLimit(2).textSelection(.enabled)
+            HStack {
+                Picker(words("Byline", "署名"), selection: $choices.byline) {
+                    Text(words("From book", "沿用书稿")).tag(ExportChoices.Byline.project)
+                    Text(words("Custom", "自定义")).tag(ExportChoices.Byline.custom)
+                    Text(words("Anonymous", "匿名")).tag(ExportChoices.Byline.anonymous)
+                }.fixedSize()
+                if choices.byline == .custom {
+                    TextField(words("Author name", "作者姓名"), text: $choices.name)
+                } else if choices.byline == .project {
+                    Text(plan.author.isEmpty ? words("Anonymous", "匿名") : plan.author)
+                        .lineLimit(2).help(plan.author).textSelection(.enabled)
+                    Text(plan.authorLabel).foregroundStyle(.secondary).font(.callout)
+                }
+            }
+            if choices.byline != .project {
+                Toggle(words("Remember this byline for this project on this Mac", "在本机记住此项目的署名设置"), isOn: $rememberByline)
+                    .font(.callout)
+            }
+            if let changes {
+                if changes.isEmpty {
+                    Text(words("Same chapters, byline and attachments as the last export.", "章节、署名和附件与上次导出一致。"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    DisclosureGroup(words("Changes since last export (\(changes.count))", "较上次导出有 \(changes.count) 处变化")) {
+                        rows(changes)
+                    }
+                }
+            }
+            DisclosureGroup(words("\(plan.chapters.count) included · \(plan.unlisted.count) excluded",
+                                  "收录 \(plan.chapters.count) 篇 · 未收录 \(plan.unlisted.count) 篇")) {
+                rows(plan.chapters.map { $0.title.isEmpty ? $0.file : "\($0.title)  ·  \($0.file)" })
+                if !plan.unlisted.isEmpty {
+                    HStack {
+                        Text(words("Not included this time", "本次不收录")).font(.headline)
+                        Spacer()
+                        if let organize {
+                            Button(words("Add to Outline…", "加入目录…"), action: organize)
+                        }
+                    }
+                    rows(plan.unlisted)
+                }
+            }
+            if !plan.attachments.isEmpty {
+                Divider()
+                Picker(words("Linked files", "链接文件"), selection: $choices.attachments) {
+                    Text(words("As written", "沿用链接")).tag(ExportChoices.Attachments.automatic)
+                    Text(words("References only", "仅列出处")).tag(ExportChoices.Attachments.references)
+                    Text(words("Include originals", "附上原件")).tag(ExportChoices.Attachments.include)
+                }.pickerStyle(.segmented)
+                if !plan.included.isEmpty {
+                    Label(plan.attachmentNotice, systemImage: "paperclip")
+                        .fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(words("Only the reference text will appear. No linked files will be attached.",
+                               "保留出处文字，成品不附链接文件。")).foregroundStyle(.secondary)
+                }
+                DisclosureGroup(words("Review files (\(plan.attachments.count))", "查看文件清单（\(plan.attachments.count)）")) {
+                    rows(plan.attachments.map { file in
+                        let state = file.included ? words("Attached", "附上原件") : words("Reference", "仅列出处")
+                        let size = ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)
+                        return "\(state) · \(file.file) · \(size)"
+                    })
+                }
+            }
+        }
+        .font(.callout)
+    }
+
+    private func rows(_ items: [String]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, text in
+                Text(verbatim: text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.vertical, 6)
+    }
+}
+
+/// File order is the order in the book. No new files are added without selection.
+struct ExportChapterPicker: View {
+    let candidates: [String]
+    @Binding var selection: [String]
+    @State private var selected: [String] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(words("Choose chapters in reading order", "按阅读顺序选择章节")).font(.headline)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(candidates, id: \.self) { path in
+                        HStack {
+                            Toggle(path, isOn: Binding(get: { selected.contains(path) }, set: { include in
+                                if include { selected.append(path) } else { selected.removeAll { $0 == path } }
+                            }))
+                            Spacer()
+                            if let index = selected.firstIndex(of: path) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }.frame(height: 270)
+            HStack {
+                Button(words("Clear", "清空")) { selected.removeAll() }
+                Spacer()
+                Button(words("Cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(words("Include \(selected.count)", "收录 \(selected.count) 篇")) {
+                    selection = selected
+                    dismiss()
+                }.keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
+            }
+        }
+        .onAppear { selected = selection.filter(candidates.contains) }
+        .padding(18).frame(width: 420)
+    }
+}

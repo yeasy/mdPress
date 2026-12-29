@@ -39,13 +39,13 @@
 .header-author-tools #mdpress-publish-check-trigger svg { width: 18px; height: 18px; }
 
 #mdpress-publish-check-trigger:hover,
-#mdpress-publish-check-dialog button:not([aria-disabled="true"]):hover {
+#mdpress-publish-check-dialog button:not([aria-disabled="true"], .publish-check-download):hover {
   border-color: var(--reader-link);
   background: var(--reader-soft);
 }
 
 #mdpress-publish-check-trigger:focus-visible,
-#mdpress-publish-check-dialog :is(button, a, input, select):focus-visible {
+#mdpress-publish-check-dialog :is(button, a, input, select, summary):focus-visible {
   outline: 2px solid var(--reader-link);
   outline-offset: 2px;
 }
@@ -143,7 +143,7 @@
 #mdpress-publish-check-issues a { color: var(--reader-link); text-decoration: underline; }
 #mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted); }
 
-#mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--reader-good); }
+#mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--reader-good); overflow-wrap: anywhere; }
 #mdpress-publish-check-issues .publish-check-add { display: flex; margin-block-start: .45rem; }
 #mdpress-publish-check-feedback[data-state="error"] { color: var(--reader-bad); }
 .publish-check-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block-start: .45rem; }
@@ -164,7 +164,21 @@
 }
 .publish-outline-form .outline-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-block-start: .4rem; }
 
-#mdpress-publish-check-dialog footer { justify-content: flex-end; }
+#mdpress-publish-check-dialog footer { justify-content: flex-end; flex-wrap: wrap; gap: .55rem; }
+#mdpress-publish-check-dialog .publish-check-download {
+  color: var(--reader-paper); background: var(--reader-link); border-color: var(--reader-link);
+}
+#mdpress-publish-check-dialog .publish-check-download:not(:disabled):hover { filter: brightness(.93); }
+#mdpress-publish-check-dialog .publish-check-download:disabled { opacity: .7; cursor: progress; }
+.publish-check-export { padding: .55rem 1.1rem; overflow-wrap: anywhere; }
+.publish-check-export summary { padding-block: .35rem; cursor: pointer; font-weight: 600; }
+.publish-check-export p, .publish-check-export ul { margin: .3rem 0 .6rem; color: var(--reader-muted); }
+.publish-check-export ul { padding-inline-start: 1.25rem; }
+.publish-check-export code {
+  display: block; padding: .6rem; margin-bottom: .55rem; border-radius: var(--corner-s);
+  color: var(--reader-ink); background: var(--reader-soft); white-space: pre-wrap;
+  font: var(--size-13)/1.55 ui-monospace, monospace; user-select: all;
+}
 #mdpress-publish-check-dialog button[aria-disabled="true"] { opacity: .55; cursor: default; }
 #mdpress-publish-check-dialog [hidden] { display: none; }
 

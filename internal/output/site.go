@@ -29,9 +29,6 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// maxSearchTextLength limits how much text is included per page in the search index.
-const maxSearchTextLength = 50000
-
 // SiteChapter stores rendered chapter data for site output.
 type SiteChapter struct {
 	Title string
@@ -170,6 +167,7 @@ type SiteGenerator struct {
 	ReadingFile bool
 	// A single-file export publishes referenced downloads without the rest of static/.
 	SkipUnreferencedStatic bool
+	SkipStatic             func(relativePath string) bool
 	// FullSidebar repeats a long menu on every page instead of loading the
 	// parts away from the page from one shared file.
 	FullSidebar bool
@@ -328,6 +326,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
+	assets.skipStatic = g.SkipStatic
 	assets.imageRoot = g.ImageRoot
 	assets.readingPreview = g.ReadingPreview
 	assets.tolerant = g.AttachmentIssue != nil
@@ -872,6 +871,7 @@ func readerSourcePath(source string) string {
 // characters of page text each, which made them 62% of the file.
 type searchEntry struct {
 	Title    string           `json:"t"`
+	Number   string           `json:"n,omitempty"` // optional prefix as printed in the contents
 	Filename string           `json:"f,omitempty"`
 	Text     string           `json:"x,omitempty"`
 	Path     string           `json:"p,omitempty"`
@@ -904,7 +904,7 @@ func countHeadings(items []SiteNavHeading) int {
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
 	pageIndex := len(entries)
-	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Path: path, Links: links,
+	entries = append(entries, searchEntry{Title: page.Title, Number: page.Number, Filename: page.Filename, Path: path, Links: links,
 		GlossaryTerm: page.Glossary})
 	var walk func([]SiteNavHeading)
 	walk = func(items []SiteNavHeading) {

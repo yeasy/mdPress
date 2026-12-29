@@ -50,7 +50,10 @@ struct FolderPDFReader: NSViewRepresentable {
         coordinator.onConnect = { [weak coordinator, weak view] in
             guard let view, let coordinator, coordinator.isAttached(to: view) else { return }
             let title = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""
-            coordinator.translation?.show(PDFTranslationPage(view), of: .init(
+            let page = PDFTranslationPage(view)
+            search.connect(to: view)
+            search.observe(page)
+            coordinator.translation?.show(page, of: .init(
                 id: url.path, title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title))
         }
         view.onLayout = { [weak coordinator, weak view] in
@@ -173,7 +176,14 @@ struct FolderPDFReader: NSViewRepresentable {
             clip = nil
             view = nil
             // SwiftUI may dismantle the old PDF while applying a new view tree.
-            if let pageView { Task { search.disconnect(from: pageView) } }
+            if let pageView {
+                Task {
+                    search.disconnect(from: pageView)
+                    // Release PDFKit's pending layout and selection work too.
+                    // Otherwise a PDF closed mid-translation can outlive its tab.
+                    pageView.document = nil
+                }
+            }
         }
     }
 

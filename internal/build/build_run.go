@@ -13,9 +13,11 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/crossref"
+	"github.com/yeasy/mdpress/internal/exportrecord"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/internal/output"
@@ -198,6 +200,14 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, shared R
 	if err := checkOutputPaths(paths, cfg); err != nil {
 		return err
 	}
+	if err := shared.Run.checkSharedSite(paths, cfg, logger); err != nil {
+		return err
+	}
+	if shared.Run.PlanOnly {
+		if err := checkPlannedSources(paths, cfg); err != nil {
+			return err
+		}
+	}
 	if shared.Run.PlanOnly || (!shared.Run.Quiet && len(paths) > 1) {
 		printOutputPaths("Planned", paths)
 	}
@@ -207,10 +217,24 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, shared R
 	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, shared)
 }
 
+func (run RunSettings) checkSharedSite(paths map[string]string, cfg *config.BookConfig, logger *slog.Logger) error {
+	if !SharedSiteWithExistingFiles(paths) {
+		return nil
+	}
+	if !run.PlanOnly && cfg.AttachmentMode == attachment.References {
+		return errors.New(SharedSiteWarning)
+	}
+	if !run.Quiet {
+		logger.Warn(SharedSiteWarning)
+	}
+	return nil
+}
+
 // RunSettings are the switches of one command that change how a build
 // reports its progress and what it publishes. The zero value builds and
 // reports normally.
 type RunSettings struct {
+	Delivery Delivery
 	// Quiet turns off progress lines and the planned output paths.
 	Quiet bool
 	// Verbose lists every chapter issue instead of summarizing them.
@@ -235,6 +259,7 @@ type Resources struct {
 	Memory           *PreviewMemory
 	pages            *output.PageMemory // Memory's part for the site being built.
 	siteRoot         string             // The entire published tree, including other languages.
+	projectDir       string             // Selected folder, including books rooted in a nested docs_dir.
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust TrustPolicy
@@ -319,6 +344,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		progress.Fail()
 		return err
 	}
+	if !shared.Run.ReadingPreview {
+		book.selectAttachments(cfg)
+	}
 	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {
 		reportBuildIssues(logger, book.Issues, shared.Run.Verbose)
@@ -384,6 +412,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		ChaptersHTML:    book.Chapters,
 		ChapterFiles:    book.ChapterFiles,
 		ChapterMarkdown: book.ChapterMarkdown,
+		omitStatic:      book.omitStatic,
 		References:      book.References,
 		CustomCSS:       customCSS,
 		SiteDir:         siteDir,
@@ -417,6 +446,14 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		}
 		hook(plugin.HookContext{Phase: plugin.PhaseAfterBuild, OutputPath: path, OutputFormat: format})
 	}
+	// The multilingual publisher rewrites these bytes before recording them.
+	if shared.projectDir != "" && shared.siteRoot == "" && !shared.Run.ReadingPreview {
+		var pages []string
+		if outputs["site"] != "" && filepath.Base(siteRoot) != "_book" {
+			pages = sitePageFilenames(book.ChapterFiles)
+		}
+		exportrecord.Remember(shared.projectDir, outputs, pages...)
+	}
 
 	progress.Done()
 	progress.Finish()
@@ -432,6 +469,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 // appendix. Local images are still file references; see
 // documentParts for the self-contained form.
 type builtBook struct {
+	omitStatic map[string]bool
 	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index. The
 	// glossary appendix has no source file, so its ChapterFiles entry is "".
 	Chapters        []renderer.ChapterHTML
@@ -895,6 +933,14 @@ func formatOutputPath(format, baseName, siteDir string) string {
 	default:
 		return ""
 	}
+}
+
+func checkPlannedSources(paths map[string]string, cfg *config.BookConfig) error {
+	var dir string
+	if site := paths["site"]; site != "" {
+		dir = filepath.Dir(site)
+	}
+	return checkDownloadSources(cfg, dir, nil, paths)
 }
 
 func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {

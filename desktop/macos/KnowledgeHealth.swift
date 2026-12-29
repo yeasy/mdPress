@@ -298,11 +298,11 @@ enum KnowledgeAnswerSaver {
         words("Answer Notes", "问答笔记")
     }
 
-    /// Writes a Q&A turn into `<folder>/<Answer Notes>/<slug>.md` with `generated_by: mdpress-assistant`
-    /// frontmatter and relative Markdown links to cited sources, returning the relative path inside `folder`.
+    /// Save the local references separately from the published attribution.
     @discardableResult
     static func save(question: String, answer: String, citedSources: [(number: Int, match: BookPassageIndex.Match)],
-                     in folder: URL, subfolderName: String = defaultFolderName, now: Date = Date()) throws -> String {
+                     in folder: URL, subfolderName: String = defaultFolderName, now: Date = Date(),
+                     localSearch: Bool = false) throws -> String {
         let dir = folder.appendingPathComponent(subfolderName, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -317,42 +317,44 @@ enum KnowledgeAnswerSaver {
             counter += 1
         }
 
-        let sourcePaths = Array(Set(citedSources.map(\.match.passage.chapter))).sorted()
+        let sourcePaths = Array(Set(citedSources.map(\.match.passage.chapter).filter(KnowledgeCitation.isRelative))).sorted()
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime]
 
         var lines = ["---"]
         lines.append("title: \"\(escapeYAML(question))\"")
-        lines.append("source: \"ai-answer\"")
+        lines.append(localSearch ? "source: \"local-search\"" : "source: \"ai-answer\"")
         lines.append("generated_by: \"mdpress-assistant\"")
         lines.append("created: \"\(iso.string(from: now))\"")
         let yamlSources = sourcePaths.map { "\"\(escapeYAML($0))\"" }.joined(separator: ", ")
         lines.append("sources: [\(yamlSources)]")
         lines.append("---")
         lines.append("")
-        lines.append("# \(question)")
+        lines.append("# \(KnowledgeCitation.plainText(question))")
         lines.append("")
-        lines.append(answer)
-        lines.append("")
+        // A local result is already a list of source passages. Render it once,
+        // escaping quoted Markdown rather than copying live image links.
+        if !localSearch || citedSources.isEmpty {
+            lines.append(answer)
+            lines.append("")
+        }
 
         if !citedSources.isEmpty {
-            lines.append("## " + words("Sources", "参考来源"))
+            let title = localSearch ? words("Local search results", "本地搜索结果") : words("Sources", "参考来源")
+            lines.append("## " + title)
             lines.append("")
             for src in citedSources {
-                let path = src.match.passage.chapter
-                let encodedPath = path.split(separator: "/").map {
-                    String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
-                }.joined(separator: "/")
-                let fragment: String
-                if let page = src.match.passage.page, page > 0 {
-                    fragment = "#page=\(page)"
-                } else if let anchor = src.match.passage.anchor, !anchor.isEmpty {
-                    fragment = "#\(anchor.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? anchor)"
-                } else {
-                    fragment = ""
+                let passage = src.match.passage
+                let citation = KnowledgeCitation(sourceID: passage.sourceID ?? "", path: passage.chapter,
+                                                 anchor: passage.anchor, page: passage.page, opening: src.match.quote)
+                var location = passage.location
+                if !KnowledgeCitation.isRelative(passage.chapter), !passage.chapter.isEmpty {
+                    location = location.replacingOccurrences(of: passage.chapter, with: (passage.chapter as NSString).lastPathComponent)
                 }
-                let snippet = src.match.quote.isEmpty ? "" : " — \(src.match.quote)"
-                lines.append("- [\(src.number)] [\(src.match.passage.location)](../\(encodedPath)\(fragment))\(snippet)")
+                let link = citation.localReference(label: location, from: "\(subfolderName)/\(candidateName)")
+                let quote = localSearch && src.match.quote.isEmpty ? String(passage.text.prefix(80)) : src.match.quote
+                let snippet = quote.isEmpty ? "" : " — \(KnowledgeCitation.plainText(quote))"
+                lines.append("- [\(src.number)] \(link)\(snippet)")
             }
             lines.append("")
         }

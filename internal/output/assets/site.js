@@ -1127,6 +1127,7 @@
     }
     return current.length === next.length && Array.prototype.every.call(current, function(item, i) {
       return item.textContent === next[i].textContent && item.dataset.file === next[i].dataset.file &&
+        item.dataset.number === next[i].dataset.number &&
         item.dataset.groupLink === next[i].dataset.groupLink && parentFile(item) === parentFile(next[i]);
     });
   }
@@ -2681,7 +2682,7 @@
         if (typeof rec.i === 'number' && data[rec.i]) {
           var page = data[rec.i];
           rec.f = (page.f || '') + '#' + (rec.h || '');
-          rec.p = page.t || '';
+          rec.p = [page.p, page.n ? page.n + ' ' + page.t : page.t].filter(Boolean).join(' › ');
           rec.x = rec.e ? (page.x || '').slice(rec.o || 0, rec.e) : (rec.t || '');
         }
         if (typeof rec.x !== 'string') rec.x = '';
@@ -2714,7 +2715,7 @@
       if (searchIndexRequest) return searchIndexRequest;
       var request = desktopIndex ? desktopIndex.postMessage(null).then(JSON.parse)
         : localPreview ? loadOfflineIndex()
-        : fetch(resolveSiteHref('search-index.json')).then(function(r) {
+        : fetch(resolveSiteHref('search-index.json'), { signal: AbortSignal.timeout?.(15000) }).then(function(r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         });
@@ -3130,19 +3131,32 @@
       if (wasReady) return renderMatches(readyIndex, false);
       // The menu's titles answer at once while the index is on its way.
       resultChosen = false;
-      renderMatches(Array.from(document.querySelectorAll('.sidebar-nav a.nav-chapter[data-file]'), function(link) {
-        return { t: link.textContent.trim(), f: link.dataset.file, x: '' };
-      }), true);
+      function renderTitles() {
+        renderMatches(Array.from(document.querySelectorAll('.sidebar-nav a.nav-chapter[data-file]'), function(link) {
+          var number = link.dataset.number || '';
+          return { t: link.textContent.slice(number.length).trim(), n: number, f: link.dataset.file, x: '' };
+        }), true);
+      }
+      renderTitles();
+      if (resultsBox.inert && sidebarNav?.querySelector('[data-lazy]')) {
+        loadSidebarContents().then(function() {
+          if (!stillCurrent() || readyIndex || sidebarNav.querySelector('[data-lazy]')) return;
+          renderTitles();
+          if (indexFailed) unavailable();
+        });
+      }
       request.then(function(index) {
         if (stillCurrent()) renderMatches(index, false);
-      }, function() {
+      }, unavailable);
+
+      function unavailable() {
         if (!stillCurrent()) return;
         if (!resultsBox.querySelector('.search-result')) {
           resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
         }
         resultsBox.inert = false;
         updateSearchStatus(__ui.searchUnavailable);
-      });
+      }
 
       function renderMatches(index, pending) {
         var qLower = query.toLowerCase();
@@ -3162,10 +3176,12 @@
         }
         // Within each match quality, prefer titles, paths, then sections.
         // Keep the first 20 per score in book order, but count every match.
-        var ranked = Array.from({ length: 16 }, function() { return []; });
+        var exact = terms.map(function(term) { return term.text; }).join(' ');
+        var ranked = Array.from({ length: 18 }, function() { return []; });
         var totalMatches = 0;
         function rank(entry, sectionQuality) {
-          var title = matchQuality(entry.t);
+          var printed = entry.n ? entry.n + ' ' + entry.t : entry.t;
+          var title = matchQuality(printed);
           // A heading's path is its chapter title. Matching on that path
           // would repeat every heading for a single chapter hit.
           var path = entry.h ? 0 : matchQuality(entry.p);
@@ -3177,7 +3193,12 @@
           var titleMatch = title === best;
           var pathMatch = path === best;
           var score = (best === 2 ? 8 : 0) + (titleMatch ? 4 : 0) + (pathMatch ? 2 : 0) + (entry.h ? 1 : 0);
-          var group = ranked[15 - score];
+          // A chapter named exactly like the query takes precedence even
+          // over a section of another chapter with the very same name.
+          if (titleMatch && [entry.t, printed].some(function(name) {
+            return name.trim().replace(/\s+/g, ' ').toLowerCase() === exact;
+          })) score = entry.h ? 16 : 17;
+          var group = ranked[17 - score];
           if (group.length < 20) group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch });
           return best;
         }
@@ -3198,7 +3219,9 @@
         var keepTitles = !pending && !wasReady && activeIdx >= 0 && (resultChosen ||
           resultsBox.contains(document.activeElement) || resultsBox.querySelector('.search-result:hover') !== null);
         updateSearchStatus(pending ? __ui.searchPending : totalMatches);
-        if (pending && !matches.length) {
+        // A branch that has not loaded yet can contain the exact title.
+        // Only an exact chapter (the highest rank) is safe to open now.
+        if (pending && (!matches.length || (!ranked[0].length && sidebarNav?.querySelector('[data-lazy]')))) {
           resultsBox.inert = true;
           resultsBox.replaceChildren();
           activeIdx = -1;
@@ -3228,7 +3251,7 @@
           if (m.pathMatch) badges.push(__ui.searchMatchPath);
           if (!m.titleMatch && !m.pathMatch) badges.push(__ui.searchMatchText);
           html += '<a class="search-result" href="' + escapeHTML(resolveSiteHref(hit.f)) + '">';
-          html += '<div class="search-result-title">' + escapeHTML(hit.t) + '</div>';
+          html += '<div class="search-result-title">' + escapeHTML(hit.n ? hit.n + ' ' + hit.t : hit.t) + '</div>';
           if (badges.length) {
             html += '<div class="search-result-meta">';
             for (var k = 0; k < badges.length; k++) {
@@ -3236,7 +3259,7 @@
             }
             html += '</div>';
           }
-          if (hit.p && hit.p !== hit.t) html += '<div class="search-result-path">' + escapeHTML(hit.p) + '</div>';
+          if (hit.p && (hit.h || hit.p !== hit.t)) html += '<div class="search-result-path">' + escapeHTML(hit.p) + '</div>';
           var text = hit.x.startsWith(hit.t + '\n') || hit.x.startsWith(hit.t + ' ') ? hit.x.slice(hit.t.length + 1) : hit.x;
           var snippet = buildSnippet(text, query, terms);
           if (snippet) html += '<div class="search-result-snippet">' + snippet + '</div>';
@@ -3267,6 +3290,10 @@
       closeSearch();
       if (headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
       var href = link.getAttribute('href');
+      // A same-page result without an anchor can still move many screens.
+      // Cross-page and fragment jumps already add a visit in followChapter.
+      var target = getClientNavigation(link);
+      if (managesHistory && target?.file === currentFile && !target.hash && !location.hash) pushVisit(location.href);
       try {
         sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
       } catch (e) {}

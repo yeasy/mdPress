@@ -571,7 +571,7 @@ func TestCountChapterDefsEmpty(t *testing.T) {
 func TestCreateStarterTemplateBasic(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	err := createStarterTemplate(tmpDir)
+	_, err := createStarterTemplate(tmpDir, "book: {}\n")
 	if err != nil {
 		t.Fatalf("createStarterTemplate() failed: %v", err)
 	}
@@ -598,7 +598,7 @@ func TestCreateStarterTemplateBasic(t *testing.T) {
 func TestCreateStarterTemplateGitignoreContent(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	if err := createStarterTemplate(tmpDir); err != nil {
+	if _, err := createStarterTemplate(tmpDir, "book: {}\n"); err != nil {
 		t.Fatalf("createStarterTemplate() failed: %v", err)
 	}
 
@@ -626,7 +626,7 @@ func TestCreateStarterTemplatePreservesGitignore(t *testing.T) {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	if err := createStarterTemplate(tmpDir); err != nil {
+	if _, err := createStarterTemplate(tmpDir, "book: {}\n"); err != nil {
 		t.Fatalf("createStarterTemplate() failed: %v", err)
 	}
 
@@ -643,7 +643,7 @@ func TestCreateStarterTemplatePreservesGitignore(t *testing.T) {
 func TestCreateStarterTemplateContent(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	err := createStarterTemplate(tmpDir)
+	_, err := createStarterTemplate(tmpDir, "book: {}\n")
 	if err != nil {
 		t.Fatalf("createStarterTemplate() failed: %v", err)
 	}
@@ -679,7 +679,7 @@ func TestCreateStarterTemplateDirectoryExists(t *testing.T) {
 		t.Fatalf("failed to create existing file: %v", err)
 	}
 
-	err := createStarterTemplate(tmpDir)
+	_, err := createStarterTemplate(tmpDir, "book: {}\n")
 	if err != nil {
 		t.Fatalf("createStarterTemplate() failed: %v", err)
 	}
@@ -1028,5 +1028,99 @@ func TestInteractiveInitWithoutTerminal(t *testing.T) {
 		if cfg.Book.Language != want {
 			t.Errorf("language %q for %q, want %q", cfg.Book.Language, text, want)
 		}
+	}
+}
+
+func TestInitPreservesExcludedDrafts(t *testing.T) {
+	const answer = "---\nsource: ai-answer\n---\n# USER ORIGINAL\n"
+	for _, tc := range []struct{ name, file, marker string }{
+		{"filtered preface", "preface.md", ""},
+		{"filtered chapter", "chapter01/README.md", ""},
+		{"managed chapter", "chapter01/README.md", "chapter01/.mdpress-reading-notes"},
+		{"managed project", "preface.md", ".mdpress-reading-notes"},
+		{"managed folder", "elsewhere.md", ".mdpress-organized"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			body := answer
+			if tc.marker != "" {
+				if err := os.WriteFile(filepath.Join(dir, tc.marker), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				body = "# My own writing\n"
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeInit(t.Context(), dir); err == nil {
+				t.Fatal("expected conflict")
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != body {
+				t.Fatalf("draft changed: %q, %v", got, err)
+			}
+			for _, other := range []string{"book.yaml", ".gitignore", "preface.md", "chapter01/README.md"} {
+				if other != tc.file {
+					if _, err := os.Lstat(filepath.Join(dir, other)); !os.IsNotExist(err) {
+						t.Errorf("unexpected partial scaffold at %s: %v", other, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInitRefusesIndirectTargets(t *testing.T) {
+	for _, name := range []string{"chapter01", "book.yaml", "preface.md"} {
+		t.Run(name, func(t *testing.T) {
+			dir, external := t.TempDir(), t.TempDir()
+			target := external
+			if name != "chapter01" {
+				target = filepath.Join(external, "missing")
+			}
+			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+				t.Skip(err)
+			}
+			if err := executeInit(t.Context(), dir); err == nil {
+				t.Fatal("expected conflict")
+			}
+			for path, want := range map[string]int{dir: 1, external: 0} {
+				if entries, err := os.ReadDir(path); err != nil || len(entries) != want {
+					t.Fatalf("unexpected files: %v, %v", entries, err)
+				}
+			}
+		})
+	}
+}
+
+func TestInitExcludesNotesWithReservedNames(t *testing.T) {
+	dir := t.TempDir()
+	answer := "---\ngenerated_by: mdpress-assistant\n---\n# Hidden question\n\nAuthor: Hidden Person\n\n{% hint style=\"info\" %}\nsecret\n{% endhint %}\n"
+	for _, name := range []string{"README.md", "SUMMARY.md", "GLOSSARY.md", "LANGS.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(answer), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.md"), []byte("# My chapter\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeMigrate(dir, false, false); err == nil {
+		t.Fatal("unexpected migration using a working note as SUMMARY.md")
+	}
+	if err := executeInit(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "book.yaml"))
+	if err != nil || bytes.Contains(b, []byte("Hidden")) || !bytes.Contains(b, []byte("main.md")) {
+		t.Fatalf("wrong chapter list or metadata: %s %v", b, err)
+	}
+	if err := migrateMarkdownFiles(dir, false, &migrateReport{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(got) != answer {
+		t.Fatalf("note changed: %q %v", got, err)
 	}
 }

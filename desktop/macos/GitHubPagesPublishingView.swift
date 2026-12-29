@@ -34,8 +34,9 @@ struct GitHubPagesPublishingView: View {
 
     private struct Review {
         let plan: Publishing.Plan
-        let issues: [PublishReport.Issue]
-        let chapters: [String]
+        let inventory: ExportPlan
+        var issues: [PublishReport.Issue] { inventory.issues }
+        var chapters: [String] { inventory.chapters.map(\.file) }
         var hasErrors: Bool { issues.contains { $0.severity == "error" } }
     }
 
@@ -193,6 +194,19 @@ struct GitHubPagesPublishingView: View {
             detail(words("Deployment", "部署方式"), review.plan.deployOnPush
                    ? words("Manual or after a push", "手动或在推送后部署")
                    : words("Manual on GitHub", "在 GitHub 上手动部署"))
+            detail(words("Local byline", "本机署名"), review.inventory.author.isEmpty ? words("Anonymous", "匿名") : review.inventory.author)
+            if review.inventory.authorSource == "git" {
+                Text(words("Set the author in your book. A remote build may use a different Git identity.",
+                           "署名取自本机 Git，远端构建可能不同。建议在书稿中写明作者。"))
+            }
+            if !review.inventory.included.isEmpty {
+                DisclosureGroup(words("Full attachments (\(review.inventory.included.count))",
+                                      "随站点发布的完整附件（\(review.inventory.included.count)）")) {
+                    ForEach(review.inventory.included, id: \.file) { attachment in
+                        Text(verbatim: attachment.file).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }
+                }
+            }
             if !review.chapters.isEmpty {
                 DisclosureGroup(words("Chapters (\(review.chapters.count))", "章节（\(review.chapters.count)）")) {
                     ForEach(Array(review.chapters.enumerated()), id: \.offset) { _, path in
@@ -371,13 +385,9 @@ struct GitHubPagesPublishingView: View {
             let plan = try await background {
                 try Publishing.prepare(repository: repository, remote: remote, branch: branch, file: file, deployOnPush: deployOnPush)
             }
-            let checks = try await ExportPreflight.check(engine: state.engine, project: project, file: file, pdf: false)
-            var chapters: [String] = []
-            if file == nil, let report = try? await state.engine.checkPublishing(project: project), let outline = report.outline {
-                chapters = outline.chapters.map { report.projectPath(for: $0.file) }
-            }
+            let inventory = try await state.engine.plan(book: project, file: file, formats: [.site], choices: ExportChoices())
             try Task.checkCancellation()
-            state.review = Review(plan: plan, issues: checks.issues, chapters: chapters)
+            state.review = Review(plan: plan, inventory: inventory)
         }
     }
 

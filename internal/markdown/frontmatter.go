@@ -52,6 +52,37 @@ func StripLeadingMetadata(source []byte) ([]byte, FrontMatter) {
 	return body, parseFrontMatter(mapping)
 }
 
+// IsAssistantNote recognizes the provenance fields written by the Mac app,
+// including notes saved before local results were distinguished from answers.
+// A folder name or a field quoted in the body is not evidence of provenance.
+func IsAssistantNote(source []byte) bool {
+	_, block, found := splitFrontMatter(bytes.TrimPrefix(source, utf8BOM))
+	if !found {
+		return false
+	}
+	mapping, ok := frontMatterMapping(block)
+	if !ok || mapping == nil {
+		return false
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		key, value := mapping.Content[i], mapping.Content[i+1]
+		if key.Kind != yaml.ScalarNode || value.Kind != yaml.ScalarNode {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key.Value)) {
+		case "source":
+			if strings.EqualFold(strings.TrimSpace(value.Value), "ai-answer") {
+				return true
+			}
+		case "generated_by":
+			if strings.EqualFold(strings.TrimSpace(value.Value), "mdpress-assistant") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // frontMatterMapping parses a candidate front matter block and returns its
 // top-level mapping, or ok=false when the block is not front matter. An empty
 // block is front matter with no fields.

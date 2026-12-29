@@ -56,11 +56,12 @@ func TestSearchIndexInlineBoundaries(t *testing.T) {
 
 func TestSearchIndexLongSection(t *testing.T) {
 	page := SiteChapter{Headings: []SiteNavHeading{{Title: "A", ID: "a"}, {Title: "B", ID: "b"}}}
-	body := `<h2 id="a">A</h2>` + strings.Repeat("🚀", maxSearchTextLength) + `<h2 id="b">B</h2>`
+	first := strings.Repeat("🚀", 50_000) + "beyond the old limit"
+	body := `<h2 id="a">A</h2>` + first + `<h2 id="b">B</h2><p>尾段</p>`
 	entries := appendSearchEntries(nil, page, body, "", nil)
-	want := "A\n" + strings.Repeat("🚀", maxSearchTextLength-2)
-	if entries[0].Text != want || jsSnippet(entries[0].Text, entries[1]) != want || entries[2].End != 0 {
-		t.Error("a long section should cover its entire indexed text and stop at the page limit")
+	if entries[0].Text != "A\n"+first+"\nB\n尾段" || jsSnippet(entries[0].Text, entries[1]) != "A\n"+first ||
+		jsSnippet(entries[0].Text, entries[2]) != "B\n尾段" {
+		t.Error("the index and both section ranges must include text beyond 50,000 characters")
 	}
 }
 

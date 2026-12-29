@@ -84,6 +84,8 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 ## 站点选项
 
+选章或单篇导出网站时，形如 `/drawing.svg` 的图片地址仍指向部署网站的根目录。要让图片随本次导出一起交付，请改用相对于章节文件的路径，例如 `static/drawing.svg`。
+
 `site` 输出全程使用相对导航链接，因此可以部署在 GitHub Pages 项目站点
 （`https://user.github.io/repo/`），甚至可以直接通过 `file://` 打开。
 构建时会自动生成 `404.html` 页面。
@@ -211,11 +213,15 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 
 用 `mdpress serve` 预览可信书稿并打开本机地址时，「阅读助手设置」还可选 **ChatGPT 套餐**、**OpenRouter** 或 **API 密钥**。用符合条件的 ChatGPT 账号登录并授权套餐额度，或用 OpenRouter 账号登录并使用该账号余额，也可填入支持的服务商 API 密钥。选好模型后为本书启用。当前阅读会话首次向云端提问时，可先核对接收方和要发送的原文片段。凭据保存在本机用户配置中（不在生成的网站里），并用存放在系统钥匙串中的密钥加密（macOS 钥匙串、Windows 凭据管理器，或 Linux 上 GNOME Keyring 等 Secret Service）。没有可用钥匙串时（例如无图形界面的 Linux 机器或容器），凭据以未加密形式保存在仅当前用户可读的文件中。静态网站和通过网络共享的预览使用本机 Ollama。
 
-全书提问使用站点搜索索引，每章最多收录前 50,000 个字符。阅读较长章节时，也可以直接选中后面的原文提问。
+全书提问使用站点搜索索引，包含长章末尾的内容。也可以直接选中要问的段落。
 
 如果 Ollama 已运行，但浏览器拦截了来自已部署站点的连接，可在 Ollama 的环境变量 `OLLAMA_ORIGINS` 中添加阅读站的确切来源，例如 `https://docs.example.org`，然后重启 Ollama。来源包含协议和端口，部分浏览器还需允许访问本地网络。[Ollama 配置说明](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama)
 
 ## 可下载附件
+
+普通下载链接会随支持附件的成品发出完整文件。只想列明出处时，写成 `[调查报告，第 2 页](refs/report.pdf#page=2 "mdpress:source")`。在 Mac 项目中可以点回原页，导出时保留出处文字。要将本次所有受支持的下载链接改为文字，使用 `--attachments references`。要连出处原件也一并提供，使用 `--attachments include`。正文图片和外部网址不受此选项影响。
+
+发布前运行 `mdpress build --format html,site,epub --plan --json` 核对清单。重发网站时请用独立输出目录，避免混入共享目录中上一版的网页或下载文件。
 
 章节可用普通 Markdown 链接引用文件，例如 `[应急核对表](../assets/checklist.csv)`。相对路径以章节所在目录为准。如果书稿目录和 `static/` 下有相同的相对路径，优先使用 `static/` 中的发布版本。也支持 GitBook 的 `.gitbook/assets/` 目录。
 

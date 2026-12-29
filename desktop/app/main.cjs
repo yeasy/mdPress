@@ -7,18 +7,19 @@ const { pathToFileURL } = require('node:url');
 const { Drafts } = require('./drafts.cjs');
 const { explain } = require('./errors.cjs');
 const { Library } = require('./library.cjs');
+const { bookmark, readHistory, rememberProject } = require('./recents.cjs');
 
 const startURL = 'mdpress://app/index.html';
 const assets = new Set([
   'index.html', 'editor.js', 'editing.css', 'shell.js', 'shell.css', 'icons.js', 'words.js',
-  'vendor/editor.bundle.js', 'vendor/editor.css', 'vendor/mermaid.min.js',
+  'vendor/editor.bundle.js', 'vendor/look.css', 'vendor/alerts.css', 'vendor/editor.css', 'vendor/mermaid.min.js',
 ]);
 const engine = path.join(app.isPackaged ? process.resourcesPath : __dirname,
   'engine', process.platform === 'win32' ? 'mdpress.exe' : 'mdpress');
 const extensions = ['md', 'markdown', 'txt', 'pdf', 'epub', 'docx', 'rtf', 'html', 'htm', 'xhtml'];
 const mac = process.platform === 'darwin';
 const preferences = { contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false };
-let win, workspace, active = '', exported, ready, closing, busy = false;
+let win, workspace, active = '', exported, approval, publication, ready, closing, busy = false;
 let library = new Library(engine);
 let lang = 'en', history = [], pendingFile, drafts;
 let view = {}; // Window bounds and appearance from the last session.
@@ -26,9 +27,9 @@ const t = (en, zh) => lang === 'zh' ? zh : en;
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
 const action = name => win?.webContents.send('action', name);
 const viewFile = () => path.join(app.getPath('userData'), 'window.json');
-const recent = () => history.map(name => ({
-  name: path.basename(name), parent: path.dirname(name),
-  folder: !extensions.includes(path.extname(name).slice(1).toLowerCase()),
+const recent = () => history.map(({ target, file }) => ({
+  name: path.basename(target), parent: path.dirname(target), file,
+  folder: !extensions.includes(path.extname(target).slice(1).toLowerCase()),
 }));
 
 protocol.registerSchemesAsPrivileged(['mdpress', 'mdpress-image'].map(scheme => ({
@@ -104,13 +105,13 @@ async function remember() {
 }
 
 async function openRecent(index) {
-  const target = history[index];
+  const target = history[index]?.target;
   try { return await open(target); }
   catch (error) {
     // Forget an entry that was moved or deleted. Keep one whose whole parent
     // is missing: its disk may only be disconnected.
     if (error.code === 'ENOENT' && await fs.stat(path.dirname(target)).catch(() => null)) {
-      history = history.filter(item => item !== target);
+      history = history.filter(item => item.target !== target);
       await remember();
     }
     throw error;
@@ -143,8 +144,9 @@ async function open(target) {
   library.close();
   library = candidate;
   active = '';
+  approval = null;
   workspace = result;
-  history = [target, ...history.filter(item => item !== target)].slice(0, 8);
+  history = rememberProject(history, target, result);
   await remember();
   return result;
 }
@@ -191,9 +193,21 @@ async function importBook(url) {
   return { project: await open(target), warnings: result.warnings || [] };
 }
 
+// Chromium's print job can outlive the engine. Keep the stop request until
+// the final file is committed, including while a PDF is being laid out.
+function checkExport() {
+  if (publication.stopped) throw new Error('Export canceled.');
+}
+
+function finishExport() {
+  checkExport();
+  publication.finishing = true;
+  action('finishing');
+}
+
 // Render only the isolated HTML created by the bundled engine. This window
 // has no preload, JavaScript, network, downloads or access to other files.
-async function printPDF(source, target) {
+async function printPDF(source, target, review) {
   const temp = await fs.mkdtemp(path.join(app.getPath('temp'), 'mdpress-print-'));
   const file = path.join(temp, 'print.html');
   const url = pathToFileURL(file).href;
@@ -203,12 +217,15 @@ async function printPDF(source, target) {
   });
   let page;
   try {
-    await library.build(source, 'html', file);
+    await library.build(source, 'html', file, review);
+    checkExport();
     page = new BrowserWindow({ show: false, webPreferences: { ...preferences, session: ses, javascript: false } });
     protect(page);
     await page.loadURL(url);
+    checkExport();
     const bytes = await page.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true });
-    await fs.writeFile(target, bytes, { flag: 'wx' });
+    checkExport();
+    await library.savePDF(target, bytes, finishExport);
   } finally {
     page?.destroy();
     ses.webRequest.onBeforeRequest(null);
@@ -216,19 +233,43 @@ async function printPDF(source, target) {
   }
 }
 
-async function publish(format, book) {
+async function plan(format, book, attachments) {
+  approval = null;
   if (!['html', 'epub', 'pdf', 'site'].includes(format) || !workspace || (book ? workspace.single : !active)) {
     throw new Error(t('Choose a manuscript first.', '请先选择书稿。'));
   }
   const source = book ? '' : active;
+  // PDF is printed from self-contained HTML with links as text. Review the
+  // same input the bundled Chromium will receive, without a system browser.
+  const include = format !== 'pdf' && attachments === 'include';
+  const report = await library.plan(source, format === 'pdf' ? 'html' : format, include);
+  const draft = report.issues.some(item => item.severity === 'error');
+  approval = { workspace, source, format, include, draft, digest: report.digest };
+  return report;
+}
+
+async function publish(draft) {
+  const review = approval;
+  approval = null;
+  if (!review || review.draft !== draft || workspace !== review.workspace || (review.source && review.source !== active)) {
+    throw new Error(t('Review the export again.', '请重新检查导出范围。'));
+  }
+  const { source, format } = review;
+  const book = source === '';
   const stem = book ? path.basename(workspace.root) : path.parse(source).name;
-  const target = await destination(t('Export', '导出'), path.join(app.getPath('documents'),
-    stem + (format === 'site' ? '-site' : '.' + format)), format === 'site' ? null : format);
-  if (!target) return null;
-  if (format === 'pdf') await printPDF(source, target);
-  else await library.build(source, format, target);
-  exported = target;
-  return target;
+  publication = { stopped: false, finishing: false };
+  try {
+    const target = await destination(draft ? t('Export draft', '导出草稿') : t('Export', '导出'), path.join(app.getPath('documents'),
+      stem + (draft ? t('-draft', '-草稿') : '') + (format === 'site' ? '-site' : '.' + format)), format === 'site' ? null : format);
+    checkExport();
+    if (!target) return null;
+    if (format === 'pdf') await printPDF(source, target, review);
+    else await library.build(source, format, target, review, finishExport);
+    exported = { target, format };
+    return target;
+  } finally {
+    publication = null;
+  }
 }
 
 const methods = {
@@ -261,10 +302,16 @@ const methods = {
   drop: file => open(file),
   recent: openRecent,
   async forget() { history = []; await remember(); return recent(); },
+  async position(file, revision, location) {
+    if (!history.length || !active || file !== active) return;
+    history[0].file = active;
+    history[0].position = bookmark(revision, location);
+    await remember();
+  },
   home() {
     library.close();
     library = new Library(engine);
-    active = ''; workspace = null;
+    active = ''; workspace = approval = null;
     return recent();
   },
   blank() { active = ''; },
@@ -274,6 +321,10 @@ const methods = {
     if (!item) throw new Error(t('File not found.', '找不到文件。'));
     const doc = await (['markdown', 'text'].includes(item.kind) ? library.read(file) : library.extract(file));
     active = file;
+    const last = history[0];
+    if (last?.file === file && last.position?.revision === (doc.version || doc.fingerprint)) {
+      doc.position = last.position;
+    }
     return doc;
   },
   save: (file, text, version) => {
@@ -302,9 +353,15 @@ const methods = {
   search: query => library.search(query),
   ask: (question, model) => library.ask(question, model),
   import: importBook,
+  plan,
   publish,
   reveal() {
-    if (exported) shell.showItemInFolder(exported);
+    if (exported) shell.showItemInFolder(exported.target);
+  },
+  async openExport() {
+    if (!exported) return;
+    const file = exported.format === 'site' ? path.join(exported.target, 'index.html') : exported.target;
+    if (!(await fs.lstat(file)).isFile() || await shell.openPath(file)) shell.showItemInFolder(exported.target);
   },
   async link(href) {
     const url = new URL(href);
@@ -323,7 +380,11 @@ const methods = {
     });
     return ['save', 'cancel', 'discard'][response];
   },
-  cancel: () => library.cancel(),
+  cancel() {
+    if (publication?.finishing) return;
+    if (publication) publication.stopped = true;
+    library.cancel();
+  },
   // The writer has saved or discarded the document by now.
   async close() { await drafts.clear().catch(() => {}); closing = true; win.close(); },
 };
@@ -391,7 +452,7 @@ else {
     lang = app.getLocale().startsWith('zh') ? 'zh' : 'en';
     try {
       const data = JSON.parse(await fs.readFile(recentFile(), 'utf8'));
-      if (Array.isArray(data)) history = data.filter(s => typeof s === 'string' && path.isAbsolute(s)).slice(0, 8);
+      history = readHistory(data);
     } catch { /* First launch. */ }
     try {
       const data = JSON.parse(await fs.readFile(viewFile(), 'utf8'));

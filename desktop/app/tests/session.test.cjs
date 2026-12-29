@@ -8,6 +8,7 @@ const path = require('node:path');
 const { Drafts } = require('../drafts.cjs');
 const { explain } = require('../errors.cjs');
 const { Library } = require('../library.cjs');
+const { bookmark, readHistory, rememberProject } = require('../recents.cjs');
 const { countWords } = require('../words.js');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -17,6 +18,29 @@ async function folder(t) {
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('recent folders resume only listed files and store positions without manuscript text', async t => {
+  const root = await folder(t);
+  const file = 'second.md';
+  const version = 'a'.repeat(64);
+  const position = bookmark(version, { caret: 100, text: 'Draft', selection: 'secret',
+    viewport: { position: 70, offset: 15, text: 'another paragraph' } });
+  const history = readHistory([path.join(root, 'old.md'), { target: root, file, position }, null, 'relative']);
+  assert.equal(history.length, 2);
+  assert.deepEqual(history[0], { target: path.join(root, 'old.md') });
+  assert.deepEqual(history[1].position, { revision: version, caret: 100, viewport: { position: 70, offset: 15 } });
+  const book = { files: [{ path: 'first.md' }, { path: file }], selected: 'first.md' };
+  const next = rememberProject(history, root, book);
+  assert.equal(book.selected, file);
+  assert.equal(next[0].target, root);
+  assert.equal(next.length, 2);
+  const missing = { files: [{ path: 'first.md' }], selected: 'first.md' };
+  assert.deepEqual(rememberProject(next, root, missing)[0], { target: root });
+  assert.equal(missing.selected, 'first.md');
+  assert.equal(bookmark(version, { caret: -1, viewport: { position: 1, offset: 0 } }), undefined);
+  assert.equal(bookmark('invalid', position), undefined);
+  assert.equal(bookmark(version, null), undefined);
+});
 
 test('a draft outlives its session and keeps the newest text', async t => {
   const dir = path.join(await folder(t), 'drafts');

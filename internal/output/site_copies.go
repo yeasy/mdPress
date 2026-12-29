@@ -34,7 +34,7 @@ func PossibleSiteSource(file string) bool {
 // actually supplied it. A newly added static file can have an export's name.
 func trackSiteCopy(file string) bool {
 	switch strings.ToLower(filepath.Ext(file)) {
-	case ".html", ".pdf", ".epub":
+	case ".html", ".htm", ".xhtml", ".pdf", ".epub", ".txt", ".docx", ".rtf":
 		return true
 	}
 	return PossibleSiteSource(file)

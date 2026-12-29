@@ -360,6 +360,8 @@ func TestDiscoverLeavesWorkingNotesOutOfImplicitPublication(t *testing.T) {
 	writeFiles(t, dir, map[string]string{
 		"README.md":                              "# Introduction\n",
 		"Reading Notes/existing.md":              "# Existing chapter\n",
+		"Reading Notes/answer.md":                "---\nsource: \"ai-answer\"\n---\n# Working answer\n",
+		"Reading Notes/local.md":                 "\ufeff---\r\ngenerated_by: mdpress-assistant\r\nsource: local-search\r\n---\r\n# Local results",
 		"Reading Notes 2/.mdpress-reading-notes": "",
 		"Reading Notes 2/saved.md":               "# Working note\n",
 		"Organized Notes/.mdpress-organized":     "",
@@ -393,15 +395,41 @@ func TestDiscoverLeavesWorkingNotesOutOfImplicitPublication(t *testing.T) {
 	}
 
 	writeFiles(t, dir, map[string]string{
-		"book.yaml": "book:\n  title: Example\nchapters:\n  - file: Reading Notes 2/saved.md\n",
+		"book.yaml": "book:\n  title: Example\nchapters:\n  - file: Reading Notes 2/saved.md\n  - file: Reading Notes/answer.md\n",
 	})
 	explicit, err := Discover(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	chapters := FlattenChapters(explicit.Chapters)
-	if len(chapters) != 1 || chapters[0].File != "Reading Notes 2/saved.md" {
+	if len(chapters) != 2 || chapters[0].File != "Reading Notes 2/saved.md" || chapters[1].File != "Reading Notes/answer.md" {
 		t.Fatalf("explicit chapter selection lost: %v", chapters)
+	}
+}
+
+func TestMkDocsWorkingNotesRequireExplicitNav(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"mkdocs.yml":                              "site_name: Example\n",
+		"docs/index.md":                           "# Welcome\n",
+		"docs/问答笔记/answer.md":                     "---\ntitle: old answer\ngenerated_by: 'mdpress-assistant'\n---\n# Answer\n",
+		"docs/问答笔记/chapter.md":                    "---\nsource: author\n---\n# My chapter\n\nsource: ai-answer\n",
+		"docs/.mdpress/knowledge/sources/card.md": "# Internal card\n",
+	})
+	cfg, err := Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch := FlattenChapters(cfg.Chapters); len(ch) != 2 || ch[0].File != "index.md" || ch[1].File != "问答笔记/chapter.md" {
+		t.Fatalf("auto-discovered %v", ch)
+	}
+	writeFiles(t, dir, map[string]string{"mkdocs.yml": "site_name: Example\nnav:\n  - Answer: 问答笔记/answer.md\n"})
+	cfg, err = Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch := FlattenChapters(cfg.Chapters); len(ch) != 1 || ch[0].File != "问答笔记/answer.md" {
+		t.Fatalf("explicitly selected %v", ch)
 	}
 }
 

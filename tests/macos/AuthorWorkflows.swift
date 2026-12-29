@@ -100,6 +100,8 @@ struct AuthorWorkflows {
         let first = try await engine.createManuscript(at: manuscript)
         precondition(first.lastPathComponent == "preface.md" && files.fileExists(atPath: first.path))
         let example = try FolderProjectSnapshot.scan(in: manuscript)
+        try await verifyFirstExport(in: manuscript)
+        try await verifyExportProtection(in: root, engine: engine)
         let chapter = "chapter02/README.md"
         let copy = ManuscriptSelection(project: example, chapter: chapter)
         precondition(copy?.folder == example.root && copy?.file == chapter)
@@ -112,10 +114,19 @@ struct AuthorWorkflows {
         precondition(Set(blankSnapshot.files.map(\.relativePath)) == ["book.yaml", "chapter.md"])
         let blankText = try String(contentsOf: blankChapter, encoding: .utf8)
         precondition(blankText.split(whereSeparator: \.isNewline).count == 1 && blankText.hasPrefix("# "))
+        let languages = blank.appendingPathComponent("LANGS.md")
+        try "* [English](en/)\n".write(to: languages, atomically: true, encoding: .utf8)
+        let multilingual = try FolderProjectSnapshot.scan(in: blank)
+        precondition(multilingual.bookCandidate == .multilingual)
+        try "---\nsource: ai-answer\n---\n# Notes".write(to: languages, atomically: true, encoding: .utf8)
+        let withNotes = try FolderProjectSnapshot.scan(in: blank)
+        precondition(withNotes.bookCandidate == .book)
         let blankPreview = try await engine.makePreview(book: blank)
+        try files.removeItem(at: languages)
         defer { try? files.removeItem(at: blankPreview.deletingLastPathComponent()) }
         precondition(files.fileExists(atPath: blankPreview.appendingPathComponent("chapter.html").path))
         precondition(QuickOpenResult.chapters(in: blankPreview).contains { $0.f == "chapter.html" && $0.s == "chapter.md" })
+        try await verifyNewBookChapter(in: blank, engine: engine)
         try "Edited manually".write(to: first, atomically: true, encoding: .utf8)
         do {
             _ = try await engine.createManuscript(at: manuscript)
@@ -139,6 +150,28 @@ struct AuthorWorkflows {
         try "# Lecture\n\n[Table](inventory.csv)".write(to: first, atomically: true, encoding: .utf8)
         try "# Other\n\nPrivate draft marker".write(to: manuscript.appendingPathComponent("private.md"),
                                                      atomically: true, encoding: .utf8)
+        let plan = try await engine.plan(book: manuscript, file: nil, formats: [.html], choices: ExportChoices())
+        precondition(plan.authorSource == "example" && plan.unlisted.contains("private.md"))
+        precondition(plan.included.map(\.file) == ["inventory.csv"])
+        var choices = ExportChoices(byline: .anonymous, attachments: .references)
+        let revised = try await engine.plan(book: manuscript, file: nil, formats: [.html], choices: choices)
+        precondition(revised.included.isEmpty && revised.author.isEmpty)
+        let changes = ExportPlan.Record(revised).changes(since: ExportPlan.Record(plan))
+        precondition(changes.count == 2 && changes.contains { $0.contains("inventory.csv") })
+        let reviewedOutput = root.appendingPathComponent("Reviewed.html")
+        let approval = DesktopExport.Approval(choices: choices, digest: revised.digest, strict: true)
+        try await engine.export(book: manuscript, format: .html, to: reviewedOutput, approval: approval)
+        let reviewed = try String(contentsOf: reviewedOutput, encoding: .utf8)
+        precondition(reviewed.contains("Table") && !reviewed.contains("data:text/csv;base64,") && !reviewed.contains("Private draft marker"))
+        choices.byline = .custom
+        choices.name = "A. Writer"
+        let changed = DesktopExport.Approval(choices: choices, digest: revised.digest, strict: true)
+        do {
+            try await engine.export(book: manuscript, format: .html, to: reviewedOutput, approval: changed)
+            preconditionFailure("An unreviewed byline was published")
+        } catch DesktopError.commandFailed {}
+        let retained = try String(contentsOf: reviewedOutput, encoding: .utf8)
+        precondition(retained == reviewed)
         let output = root.appendingPathComponent("Lecture.html")
         try await engine.export(book: manuscript, file: "preface.md", format: .html, to: output)
         let html = try String(contentsOf: output, encoding: .utf8)
@@ -759,6 +792,103 @@ struct AuthorWorkflows {
         precondition(snapshot.resolveLink("/Résumé.md", from: "folder/Example.md")?.name == "Résumé.md")
         precondition(snapshot.resolveLink("Résumé.html", from: "Other.md")?.name == "Résumé.md")
         precondition(snapshot.resolveLink("../README.md", from: "Other.md") == nil)
+    }
+
+    @MainActor
+    private static func verifyExportProtection(in root: URL, engine: DesktopExport) async throws {
+        let book = root.appendingPathComponent("Export protection", isDirectory: true)
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: false)
+        func write(_ name: String, _ text: String) throws {
+            try text.write(to: book.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try write("a.md", "# First\n")
+        try write("SUMMARY.md", "* [First](a.md)\n* [Later](missing.md)\n")
+        let missing = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices())
+        precondition(missing.chapters.count == 1 && missing.draftBlocker != nil)
+        try write("SUMMARY.md", "* [First](a.md)\n")
+        try write("a.md", "# First\n\n[Original](missing.pdf)\n")
+        let broken = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices())
+        precondition(broken.draftBlocker != nil)
+        let cited = try await engine.plan(book: book, file: nil, formats: [.html], choices: ExportChoices(attachments: .references))
+        precondition(cited.draftBlocker == nil)
+        try write("a.md", "# First\n")
+        try write("draft.md", "# Private\n\n[Original](paper.html \"mdpress:source\")\n")
+        try write("paper.html", "Original")
+        let paper = book.appendingPathComponent("paper.html")
+        let old = ReaderSourceMonitor.Revision.read(at: paper)
+        do {
+            try await engine.export(book: book, file: "a.md", format: .html, to: paper, replacing: old)
+            preconditionFailure("A staged export replaced an original")
+        } catch DesktopError.commandFailed(let log) {
+            precondition(log.contains("linked document"), log)
+        }
+        try write("paper.htm", "Alternate")
+        let alias = book.appendingPathComponent("paper.htm")
+        do {
+            try await engine.export(book: book, file: "a.md", format: .html, to: alias,
+                                    replacing: ReaderSourceMonitor.Revision.read(at: alias))
+            preconditionFailure("The engine would have checked a different filename")
+        } catch DesktopError.commandFailed(let log) { precondition(log.contains(".html")) }
+        let untouched = try String(contentsOf: alias, encoding: .utf8)
+        precondition(untouched == "Alternate")
+        let unchanged = try String(contentsOf: paper, encoding: .utf8)
+        precondition(unchanged == "Original")
+        let result = book.appendingPathComponent("new.html")
+        try write("new.html", "Rendered")
+        try write("paper.html", "Late change")
+        for previous in [nil, old] {
+            do {
+                try DesktopExport.installExport(result, at: paper, replacing: previous)
+                preconditionFailure("An unexpected file was overwritten")
+            } catch DesktopError.exportDestinationChanged {}
+            let current = try String(contentsOf: paper, encoding: .utf8)
+            precondition(current == "Late change")
+        }
+        try write("draft.md", "# Private\n")
+        try await engine.export(book: book, file: "a.md", format: .html, to: paper,
+                                replacing: ReaderSourceMonitor.Revision.read(at: paper))
+        let updated = try String(contentsOf: paper, encoding: .utf8)
+        precondition(updated.contains("First"))
+    }
+
+    @MainActor
+    private static func verifyNewBookChapter(in project: URL, engine: DesktopExport) async throws {
+        let report = try await engine.checkPublishing(project: project)
+        precondition(NewBookChapter(title: " ", after: "chapter.md", in: project, report: report) == nil)
+        let chapter = NewBookChapter(title: "第二章", after: "chapter.md", in: project, report: report)!
+        let added = try await chapter.create(in: project, engine: engine)
+        let updated = try await engine.checkPublishing(project: project)
+        precondition(added && updated.outline?.chapters.map(\.file) == ["chapter.md", chapter.path])
+        let file = project.appendingPathComponent(chapter.path)
+        let heading = try String(contentsOf: file, encoding: .utf8)
+        precondition(heading == "# 第二章\n\n")
+        let draftText = heading + "## Unsaved [A] {#custom}\n\n![系统图](arch.png){#arch}\n\n|A|B|\n|---|---|\n|1|2|\n{#numbers}\n"
+        let refs = try await engine.bookReferences(project: project, file: chapter.path, text: draftText)
+        let section = refs.search("Unsaved").first!
+        precondition(section.markdown(from: chapter.path) == #"[Unsaved \[A\]](#custom)"#)
+        let link = section.markdown(from: "folder/intro.md")
+        let destination = String(link.split(separator: "(").last!.dropLast())
+        precondition(destination.removingPercentEncoding == "../" + chapter.path + "#custom")
+        precondition(refs.search("系统图").first?.markdown(from: chapter.path) == "{{ref:arch}}")
+        precondition(refs.search("numbers").first?.markdown(from: chapter.path) == "{{ref:numbers}}")
+        let stillSaved = try String(contentsOf: file, encoding: .utf8)
+        precondition(stillSaved == heading)
+        try "Existing work".write(to: file, atomically: true, encoding: .utf8)
+        do {
+            _ = try await chapter.create(in: project, engine: engine)
+            preconditionFailure("A new chapter replaced an existing file")
+        } catch {}
+        let stillThere = try String(contentsOf: file, encoding: .utf8)
+        precondition(stillThere == "Existing work")
+        let sibling = NewBookChapter(title: "第二章", after: "chapter.md", in: project, report: updated)!
+        precondition(sibling.path != chapter.path)
+        let outline = project.appendingPathComponent("book.yaml")
+        let changed = try String(contentsOf: outline, encoding: .utf8) + "\n# Edited elsewhere\n"
+        try changed.write(to: outline, atomically: true, encoding: .utf8)
+        let conflicted = try await sibling.create(in: project, engine: engine)
+        let unchanged = try String(contentsOf: outline, encoding: .utf8)
+        let draft = try String(contentsOf: project.appendingPathComponent(sibling.path), encoding: .utf8)
+        precondition(!conflicted && unchanged == changed && draft == sibling.heading)
     }
 
     @MainActor

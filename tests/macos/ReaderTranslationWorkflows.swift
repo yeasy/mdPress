@@ -69,6 +69,7 @@ struct ReaderTranslationWorkflows {
         defaults.set("zh-Hans", forKey: TranslationLanguage.preference)
         try write(book)
         try verifyText()
+        try verifyExcerpt()
         try await verifyModel()
         try await verifyBook(book, root: root, engine: engine, defaults: defaults)
         try await verifyTwoPages(book, root: root, engine: engine, defaults: defaults)
@@ -138,6 +139,20 @@ struct ReaderTranslationWorkflows {
         }
         try require(TranslationLanguage.isAlready("这一章已经是中文，用 mdPress 编写。", in: "zh-Hans"), "Chinese is Chinese")
         try require(!TranslationLanguage.isAlready("A chapter about the word 中文 in English prose", in: "zh-Hans"), "English is not")
+    }
+
+    private static func verifyExcerpt() throws {
+        let passage = BookPassageIndex.Passage(id: 1, chapter: "papers/海鸟 1.pdf", chapterTitle: "Field notes", anchor: nil,
+                                               heading: nil, text: "wrong quote", page: 2, sourceID: "1")
+        let excerpt = CitedExcerpt(.init(passage: passage, quote: "[private](draft.pdf)"))
+        let copied = excerpt.markdown(translated: false) ?? ""
+        let inserted = excerpt.markdown(translated: false, in: "chapters/notes.md") ?? ""
+        try require(!copied.contains("papers/") && !copied.contains("wrong quote") && !copied.contains("[private]("),
+                    "A copied source does not link to a local document or embed other links")
+        try require(inserted.contains("../papers/%E6%B5%B7%E9%B8%9F%201.pdf#page=2 \"mdpress:source\""),
+                    "The project excerpt returns to the page without a download: \(inserted)")
+        try require(excerpt.markdown(translated: true) == nil, "A missing translation never becomes a labelled original")
+        try require(MarkdownInsertion.text("quote", into: "👋", at: 1, block: true) == nil, "Don't split a surrogate pair")
     }
 
     /// Marks a model loses are asked for again, then given up for the words.
@@ -629,7 +644,12 @@ struct ReaderTranslationWorkflows {
         let asked = stub.asked.count, drawn = draws()
         translation.toggle()
         try require(drawings(0) == 0, "No translation is left")
-        try await wait("the screen to follow", for: .seconds(2)) { draws() > drawn }
+        try await wait("the screen to follow", for: .seconds(2)) {
+            // The window is offscreen. Flush only existing invalidations:
+            // macOS can defer them until an obscured window becomes visible.
+            window.displayIfNeeded()
+            return draws() > drawn
+        }
         try require(picture(0) == original, "The page as it was")
         translation.toggle()
         try await wait("the translation again") { drawings(0) == 10 && drawings(1) == 2 }
@@ -643,17 +663,45 @@ struct ReaderTranslationWorkflows {
         let next = Stub(), later = ReaderTranslation(cache: TranslationCache(folder: folder), defaults: defaults)
         stand(next, in: later)
         translation.hide(view)
-        let again = mount(StandaloneReaderView(document: .pdf(file), actions: StandaloneReaderActions()), later, defaults)
+        let reopened = StandaloneReaderActions()
+        let again = mount(StandaloneReaderView(document: .pdf(file), actions: reopened), later, defaults)
         defer { unmount(again) }
         try await wait("the kept translation") {
             (pdfView(in: again.contentView!)?.document?.page(at: 2) as? TranslatedPDFPage)?.drawings.count == 2
         }
         try require(next.asked.isEmpty, "Kept translations are not asked for: \(next.asked)")
+        guard let search = reopened.pdfSearch(in: .pdf(file)) else { throw Failure("No PDF search") }
+        search.open()
+        search.setTranslation(true)
+        search.search(for: "译：The first paragraph")
+        try await wait("the same quotation on both pages") { !search.isSearching }
+        try require(search.count == 2, "Repeated paragraphs retain both page numbers: \(search.count)")
+        search.search(for: "译：Page")
+        try await wait("the saved page translations, including pages not on screen") { !search.isSearching }
+        try require(search.inTranslation && search.count == 3 && search.selection?.start == 1,
+                    "Three translated page headings: \(search.count)")
+        search.move(by: 1)
+        guard let hit = search.selection else { throw Failure("Missing translated match") }
+        let quote = hit.excerpt(title: file.lastPathComponent, file: "papers/paper.pdf")
+        try require(hit.start == 2 && quote.original == "Page 2 of the paper" && quote.translation == "译：Page 2 of the paper",
+                    "Each translation returns to the right page and original")
+        let text = quote.markdown(translated: true, in: "notes/draft.md") ?? ""
+        try require(text.contains("译：Page 2") && text.contains("paper.pdf#page=2"), "Copy from the right page")
+        search.setTranslation(false)
+        search.search(for: "Page 2 of the paper")
+        try await wait("original and translated paragraph for a PDF selection") {
+            !search.isSearching && search.selection?.translation == "译：Page 2 of the paper"
+        }
+        try require(search.count == 1 && search.selection?.start == 2 && next.asked.isEmpty,
+                    "Original find returned \(search.count) results on page \(search.selection?.start ?? -1), retried \(next.asked)")
+        search.close()
+        try require(!search.inTranslation && search.selection == nil, "No stale quote after closing search")
         var changes = 0
         let watch = later.objectWillChange.sink { changes += 1 }
         later.hide(pdfView(in: again.contentView!)!)
         try require(changes == 0, "Nothing changes while a window closes: \(changes)")
         watch.cancel()
+        try await verifyChangingTranslations(search, in: pdfView(in: again.contentView!)!)
 
         // A window that closes in the middle takes its PDF with it.
         let slow = Stub(), last = ReaderTranslation(cache: TranslationCache(folder: root.appendingPathComponent("slow")), defaults: defaults)
@@ -669,6 +717,38 @@ struct ReaderTranslationWorkflows {
         try await Task.sleep(for: .milliseconds(600))
         try require(!last.hasPage, "The closed window has no page")
         try await wait("the closed PDF to be let go") { gone == nil }
+    }
+
+    /// Replay the PDF messages for a newly translated passage, an updated
+    /// translation and Translate Again, without waiting on an external service.
+    @MainActor
+    private static func verifyChangingTranslations(_ search: FolderPDFSearch, in view: PDFView) async throws {
+        guard let first = view.document?.page(at: 0) else { throw Failure("Missing page") }
+        view.go(to: first)
+        let page = PDFTranslationPage(view)
+        search.observe(page)
+        defer { search.close(); page.send("stop()", [:]) }
+        func start(_ pairs: [String: String]) {
+            page.send("start(settings)", ["settings": ["language": "zh-Hans", "engine": "stub", "known": pairs] as [String: Any]])
+        }
+        start(["Kind": "hit B"])
+        search.open()
+        search.setTranslation(true)
+        search.search(for: "hit")
+        try await wait("a translated cell") { search.count == 1 && search.selection?.translation == "hit B" }
+        page.send("learn(pairs)", ["pairs": ["Name": "hit A"]])
+        try await wait("new earlier match, same position") { search.count == 2 && search.current == 2 }
+        try require(search.selection?.text == "Kind", "An additional result must not move the reader")
+        page.send("learn(pairs)", ["pairs": ["Kind": "hit C"]])
+        try require(search.selection == nil && search.count == 0, "Replaced text cannot still be quoted")
+        try await wait("updated quote in place") { search.current == 2 && search.selection?.translation == "hit C" }
+        page.send("forget()", [:])
+        try require(search.selection == nil && search.count == 0, "Translate Again invalidates the old selection")
+        start(["Kind": "updated", "Name": "hit D"])
+        try await wait("the revised result count") { !search.isSearching && search.count == 1 }
+        try require(search.current == 0 && search.selection == nil, "Do not jump when the old match disappeared")
+        search.move(by: 1)
+        try require(search.selection?.translation == "hit D", "Only the current translation can be copied")
     }
 
     /// How often PDFKit has drawn a page.

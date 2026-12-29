@@ -67,12 +67,34 @@ enum MarkdownEdits {
         return outcome
     }
 
+    struct Batch {
+        var available: [Written] = []
+        var skipped: [String] = []
+    }
+
+    /// Resolve the current snapshot again. Do not trust a saved path to still
+    /// point at a manuscript, or a changed file to be safe to undo.
+    static func lastBatch(in project: FolderProjectSnapshot, history: LocalHistory, busy: (String) -> Bool) -> Batch {
+        var batch = Batch()
+        for item in history.lastBatch(in: project.root) {
+            guard project.item(at: item.source)?.kind == .markdown, !busy(item.source),
+                  let url = project.fileURL(for: item.source), let current = try? MarkdownDraft(contentsOf: url).text,
+                  let before = history.previousText(for: item, file: url, current: current) else {
+                batch.skipped.append(item.source)
+                continue
+            }
+            batch.available.append(Written(source: item.source, url: url, before: before, after: current,
+                                           revision: nil, count: item.count))
+        }
+        return batch
+    }
+
     /// Restores each file still exactly as the changes left it.
     static func undo(_ written: [Written]) -> (restored: [Written], kept: Int) {
         var restored: [Written] = []
         var kept = 0
         for file in written {
-            guard var draft = try? MarkdownDraft(contentsOf: file.url), draft.text == file.after else {
+            guard var draft = try? MarkdownDraft(contentsOf: file.url), draft.text.utf8.elementsEqual(file.after.utf8) else {
                 kept += file.count
                 continue
             }

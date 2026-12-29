@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src mdpress-image: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>mdPress</title>
+  <link rel="stylesheet" href="vendor/look.css">
+  <link rel="stylesheet" href="vendor/alerts.css">
   <link rel="stylesheet" href="vendor/editor.css">
   <link rel="stylesheet" href="editing.css">
   <link rel="stylesheet" href="shell.css">
@@ -59,12 +61,14 @@
         <button data-action="new" data-icon="plus" data-hint="New note|新建笔记"></button>
       </header>
       <nav>
+        <button data-action="chapters" data-en="Chapters" data-zh="章节" hidden></button>
         <button data-action="files" data-en="Files" data-zh="文档"></button>
         <button data-action="outline" data-en="Outline" data-zh="大纲"></button>
         <button data-action="search" data-en="Library" data-zh="知识库"></button>
       </nav>
       <div id="files" class="pane">
         <div class="row"><b id="root"></b><button data-action="refresh" data-icon="refresh" data-hint="Refresh files|刷新文件"></button></div>
+        <small id="chapterWarning" hidden data-en="Couldn’t read the chapter order. Check the book configuration, then refresh." data-zh="无法读取章节顺序。请检查书稿配置后刷新。"></small>
         <input type="search" id="filter" data-placeholder="Filter files|按文件名筛选">
         <div id="filelist" class="scroll"></div>
       </div>
@@ -141,6 +145,26 @@
     </div>
     <button data-action="dismiss" data-en="Cancel" data-zh="取消"></button>
   </dialog>
+  <dialog id="reviewDialog" aria-labelledby="reviewTitle">
+    <h2 id="reviewTitle" data-en="Review export" data-zh="确认导出内容"></h2>
+    <b id="reviewScope"></b>
+    <p id="byline"></p>
+    <div id="reviewList"></div>
+    <label id="attachmentChoice">
+      <span data-en="Linked files" data-zh="关联附件"></span>
+      <select id="attachments">
+        <option value="references" data-en="References only" data-zh="仅列出处，不附文件"></option>
+        <option value="include" data-en="Include supported files" data-zh="附上支持的文件"></option>
+      </select>
+    </label>
+    <div id="reviewIssues"></div>
+    <div class="row">
+      <button data-action="backToFormats" data-en="Back" data-zh="上一步"></button>
+      <span class="spacer"></span>
+      <button data-action="dismiss" data-en="Cancel" data-zh="取消"></button>
+      <button class="primary" id="confirmExport" data-action="publish" data-en="Save as…" data-zh="选择保存位置…"></button>
+    </div>
+  </dialog>
   <dialog id="urlDialog">
     <h2 data-en="Import a web page" data-zh="导入网页"></h2>
     <input type="url" id="urlField" placeholder="https://" required>
@@ -148,7 +172,7 @@
       <button class="primary" data-action="importURL" data-en="Import" data-zh="导入"></button></div>
   </dialog>
   <div id="progress" hidden role="status"><span></span><button data-action="cancel" data-en="Stop" data-zh="停止"></button></div>
-  <div id="message" hidden role="alert"><span></span><button data-action="reveal" data-en="Show in folder" data-zh="在文件夹中显示"></button><button data-action="hide" data-icon="x" data-hint="Dismiss|关闭"></button></div>
+  <div id="message" hidden role="alert"><span></span><button data-action="openExport" data-en="Open export" data-zh="打开成品"></button><button data-action="reveal" data-en="Show in folder" data-zh="在文件夹中显示"></button><button data-action="hide" data-icon="x" data-hint="Dismiss|关闭"></button></div>
   <div id="drop" hidden data-en="Drop to open" data-zh="松开即可打开"></div>
 </body>
 </html>

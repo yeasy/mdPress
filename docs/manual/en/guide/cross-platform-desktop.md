@@ -18,6 +18,8 @@ If the app or the computer stops before you save, your text is kept on this comp
 
 ## Read documents and turn them into a manuscript
 
+The chapters view follows the published outline. The documents view lists files. Reopen a recent project to resume at the last passage. If another app changed the file, only the document is restored.
+
 Choose **Open file** to read one document or **Open folder** to switch between documents. You can edit Markdown and plain text directly. Opening a PDF, EPUB, HTML, DOCX or RTF file shows a read-only view of its extracted text and leaves the original untouched. Choose **Save as Markdown** to edit a copy.
 
 To start an editable manuscript, choose **Import documents** on the start page and select one or more PDF, EPUB or HTML files. For a web page, choose **Import a web page**, paste the address and select **Import**. Choose an unused folder name for the manuscript. When it opens, you can edit each chapter.
@@ -43,6 +45,6 @@ Save your Markdown document, choose **Export**, then select **Current document**
 | Publish a site with chapter navigation | Website. Deploy the entire output folder. |
 | Print or preserve the page layout | PDF |
 
-Select **Show in folder** when the export finishes.
+Review the scope, author, downloads and checks before export. Links to local downloads default to references only. With missing images or broken links you can still save a draft. Restore missing chapters or correct the outline first. If a download cannot be packaged, fix the link or choose references only. Open the result or reveal it in its folder.
 
 The app prints PDFs with its bundled Chromium, so you can export without installing Chrome. Printing runs with scripts and network access disabled. Check page breaks, complex styles, diagrams that depend on scripts and images linked from the web. Save important images inside the manuscript folder and use relative paths.

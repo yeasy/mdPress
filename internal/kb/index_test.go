@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/exportrecord"
 	"github.com/yeasy/mdpress/internal/pdfimport/testpdf"
 )
 
@@ -22,6 +23,38 @@ func saveSource(t *testing.T, dir, rel string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, rel), data, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIndexRecognizesOnlyRecordedOutputsWithUnchangedBytes(t *testing.T) {
+	folder := newLibrary(t)
+	read := func(_ context.Context, _ string, data []byte) (string, error) { return string(data), nil }
+	refresh := func(n int) {
+		t.Helper()
+		r, err := Index(context.Background(), folder, read)
+		if err != nil || r.Documents != n || r.Skipped != 0 {
+			t.Fatalf("expected %d sources, got %+v, %v", n, r, err)
+		}
+	}
+	for _, rel := range []string{"draft.md", "own report.html", "my-paper.epub", "book.html"} {
+		saveSource(t, folder, rel, []byte("Matched words"))
+	}
+	refresh(4)
+	// The PDF should be recognized before attempting text extraction.
+	saveSource(t, folder, "book.pdf", testpdf.Document("BT /F1 12 Tf 72 700 Td (Matched words) Tj ET"))
+	exportrecord.Remember(folder, map[string]string{
+		"html": filepath.Join(folder, "own report.html"),
+		"epub": filepath.Join(folder, "my-paper.epub"),
+		"pdf":  filepath.Join(folder, "book.pdf"),
+	})
+	refresh(2)
+	if hits, err := Search(folder, "matched", SearchOptions{}); err != nil || len(hits) != 2 {
+		t.Fatalf("manuscript and independent same-content HTML must remain: %+v, %v", hits, err)
+	}
+	saveSource(t, folder, "own report.html", []byte("Updated words"))
+	refresh(3)
+	if hits, err := Search(folder, "updated", SearchOptions{}); err != nil || len(hits) != 1 || hits[0].Artifact != "own report.html" {
+		t.Fatalf("replacement document must become searchable: %+v, %v", hits, err)
 	}
 }
 

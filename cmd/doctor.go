@@ -261,7 +261,7 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	// SUMMARY.md and LANGS.md are optional. Reporting their absence as warnings
 	// meant a freshly scaffolded project — the one shape mdpress creates
 	// itself — greeted the user with two warnings about nothing being wrong.
-	if _, err := os.Stat(summaryPath); err == nil {
+	if config.IsAutomaticMarkdown(summaryPath) {
 		report.SummaryFound = true
 		utils.Success("Detected SUMMARY.md")
 	} else if report.BookYAMLFound && doctorCfg != nil && len(doctorCfg.Chapters) > 0 {
@@ -269,7 +269,7 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	} else {
 		utils.Warning("SUMMARY.md not found")
 	}
-	if _, err := os.Stat(langsPath); err == nil {
+	if config.IsAutomaticMarkdown(langsPath) {
 		report.LangsFound = true
 		utils.Success("Detected LANGS.md")
 		if langs, _ := i18n.ParseLangsFile(langsPath); !i18n.HasRoot(langs) {

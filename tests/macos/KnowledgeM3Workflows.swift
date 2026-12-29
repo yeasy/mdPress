@@ -230,6 +230,18 @@ struct KnowledgeM3Workflows {
         let content = try String(contentsOf: folder.appendingPathComponent(relative), encoding: .utf8)
         precondition(content.contains("source: \"ai-answer\""), "Missing source: ai-answer marker in frontmatter")
         precondition(content.contains("generated_by: \"mdpress-assistant\""), "Missing AI-generated marker in frontmatter")
-        precondition(content.contains("../papers/attention.pdf#page=3"), "Missing relative PDF page link: \(content)")
+        precondition(content.contains("(../papers/attention.pdf#page=3 \"mdpress:source\")"), "Missing local-only source: \(content)")
+        let source = KnowledgeCitation(sourceID: "s", path: "papers/[1] question #1 (draft).pdf", anchor: nil, page: 3, opening: "")
+        let link = source.localReference(label: "A [paper]", from: "papers/notes/Q.md")
+        precondition(link == "[A \\[paper\\]](../%5B1%5D%20question%20%231%20%28draft%29.pdf#page=3 \"mdpress:source\")")
+        let outside = BookPassageIndex.Passage(id: 2, chapter: "/Users/private/scan.pdf", chapterTitle: "Scan",
+                                              anchor: nil, heading: nil, text: "Quote", book: nil, page: 5, sourceID: "s2")
+        let offline = try KnowledgeAnswerSaver.save(
+            question: "Offline", answer: "Result [2].",
+            citedSources: [(number: 2, match: .init(passage: outside, quote: "See ![image](picture.png)"))],
+            in: folder, subfolderName: "Notes/Questions", localSearch: true)
+        let localText = try String(contentsOf: folder.appendingPathComponent(offline), encoding: .utf8)
+        precondition(localText.contains("source: \"local-search\"") && localText.contains("Scan"))
+        precondition(!localText.contains("/Users/private") && !localText.contains("![image]("))
     }
 }

@@ -134,6 +134,19 @@ final class ReaderTranslation: ObservableObject {
         }
         self.book = book
         self.page = page
+        if let pdf = page as? PDFTranslationPage {
+            pdf.prepareJump = { [weak self] page in self?.expect(String(page)) }
+            pdf.searchSaved = { [weak self] term, pages in
+                guard let self, let kind else { return [:] }
+                return await cache.pdfMatches(term, pages: pages, of: book.id, as: kind)
+            }
+            pdf.rememberReused = { [weak self] page, pairs in
+                guard let self, let kind, !pairs.isEmpty else { return }
+                let saved = cache.known(String(page), of: book.id, as: kind)
+                let missing = pairs.filter { saved[$0.key] == nil }
+                cache.add(missing, to: String(page), of: book.id, as: kind)
+            }
+        }
         if mode != .original, isFixed { mode = .translated }
         hasPage = true
         listening?.cancel()

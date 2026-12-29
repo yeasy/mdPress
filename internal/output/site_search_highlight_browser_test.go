@@ -62,6 +62,32 @@ func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 	}
 }
 
+func TestSiteSearchChapterBeforeSectionAndFindsTail(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "附录", Filename: "appendix.html",
+		Content:  `<h2 id="help">故障排查</h2><p>常见问题。</p>`,
+		Headings: []SiteNavHeading{{Title: "故障排查", ID: "help"}}})
+	gen.AddChapter(SiteChapter{Title: "故障排查", Number: "第二章", Filename: "help.html",
+		Content: `<h2 id="setup">安装</h2>` + strings.Repeat("<p>Read the complete manual. </p>", 2100) +
+			`<p>tailMarker9218</p>`, Headings: []SiteNavHeading{{Title: "安装", ID: "setup"}}})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for _, tc := range []struct{ query, want string }{
+		{"故障排查", "help.html"}, {"第二章 故障排查", "help.html"}, {"“故障排查”", "help.html"},
+		{"tailMarker9218", "help.html#setup"},
+	} {
+		got := runSearch(t, ctx, srv.URL+"/index.html", tc.query)
+		if len(got.Hits) == 0 || !strings.HasSuffix(got.Hits[0].Href, tc.want) {
+			t.Errorf("first result for %q should point to %s, got %+v", tc.query, tc.want, got.Hits)
+		}
+	}
+}
+
 func TestSiteSearchReachesSectionBeyondHighlightLimit(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()

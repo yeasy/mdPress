@@ -13,21 +13,53 @@ struct KnowledgeCitation: Codable, Hashable, Sendable {
 
     /// Relative Markdown destination from `.mdpress/knowledge/{sources,concepts,topics}/<file>.md` to the source.
     func markdownLinkDestination() -> String {
-        let encodedPath = Self.encodePath(path)
-        if let page, page > 0 {
-            return "../../\(encodedPath)#page=\(page)"
-        }
-        if let anchor, !anchor.isEmpty {
-            let encodedAnchor = anchor.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? anchor
-            return "../../\(encodedPath)#\(encodedAnchor)"
-        }
-        return "../../\(encodedPath)"
+        "../../../" + Self.encodePath(path) + fragment
     }
 
-    private static func encodePath(_ relativePath: String) -> String {
-        relativePath.split(separator: "/").map { segment in
-            String(segment).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(segment)
-        }.joined(separator: "/")
+    private var fragment: String {
+        if let page, page > 0 { return "#page=\(page)" }
+        if let anchor, !anchor.isEmpty { return "#" + Self.encode(anchor) }
+        return ""
+    }
+
+    /// A local, navigable source. Publishing keeps the attribution but does
+    /// not package the original unless the author requests attachments.
+    func localReference(label: String, from relativeFile: String) -> String {
+        let text = Self.plainText(label)
+        guard Self.isRelative(path), Self.isRelative(relativeFile) else { return text }
+        var base = relativeFile.split(separator: "/").dropLast()
+        var destination = path.split(separator: "/")[...]
+        while let first = base.first, first == destination.first {
+            base = base.dropFirst()
+            destination = destination.dropFirst()
+        }
+        let href = String(repeating: "../", count: base.count) + Self.encodePath(destination.joined(separator: "/")) + fragment
+        return "[\(text)](\(href) \"mdpress:source\")"
+    }
+
+    static func isRelative(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("/") && !path.contains("\\") && !path.contains(":") &&
+            !path.split(separator: "/", omittingEmptySubsequences: false).contains { $0 == "." || $0 == ".." || $0.isEmpty }
+    }
+
+    /// Quotes and document titles must not turn into links or embedded files.
+    static func plainText(_ text: String) -> String {
+        var result = ""
+        for c in text {
+            if "\\[]<>*_`".contains(c) { result.append("\\") }
+            result.append(c.isNewline ? " " : c)
+        }
+        return result
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func encode(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text
+    }
+
+    fileprivate static func encodePath(_ relativePath: String) -> String {
+        relativePath.split(separator: "/").map { encode(String($0)) }.joined(separator: "/")
     }
 }
 
@@ -529,7 +561,8 @@ struct KnowledgeArtifactStore: Sendable {
         return Self.parseSourceCard(raw)
     }
 
-    private func loadMarkdownFiles<T>(in directory: URL, parse: (String) -> T?) -> [T] {
+    private func loadMarkdownFiles<T>(in directory: URL, parse: (String) -> T?,
+                                      didRead: ((URL, String, T) -> Void)? = nil) -> [T] {
         cleanupConflictCopies(in: directory)
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
@@ -537,12 +570,21 @@ struct KnowledgeArtifactStore: Sendable {
             .filter { $0.pathExtension == "md" && !Self.isConflictCopyName($0.lastPathComponent) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .compactMap { url in
-                (try? String(contentsOf: url, encoding: .utf8)).flatMap(parse)
+                guard let raw = try? String(contentsOf: url, encoding: .utf8), let value = parse(raw) else { return nil }
+                didRead?(url, raw, value)
+                return value
             }
     }
 
-    func loadAllSourceCards() -> [KnowledgeSourceCard] {
-        loadMarkdownFiles(in: sourcesDirectory, parse: Self.parseSourceCard)
+    func loadAllSourceCards(repairLegacyLinks: Bool = false) -> [KnowledgeSourceCard] {
+        loadMarkdownFiles(in: sourcesDirectory, parse: Self.parseSourceCard) { url, raw, card in
+            // A merge can reuse an unchanged, synced card indefinitely. Fix
+            // its old link depth only when the whole card is still generated.
+            guard repairLegacyLinks, raw.contains("](../../"), !raw.contains("](../../../") else { return }
+            let corrected = Self.renderSourceCard(card)
+            guard raw == corrected.replacingOccurrences(of: "](../../../", with: "](../../") else { return }
+            try? Self.writeIfChanged(corrected, to: url)
+        }
     }
 
     /// Scans existing source cards' frontmatter `paths` so a second Mac adopts existing stable `source_id`s.
@@ -689,26 +731,46 @@ struct KnowledgeArtifactStore: Sendable {
     @discardableResult
     func rewriteCitationLinks(from oldPath: String, to newPath: String, inArtifactRelativePaths artifactPaths: [String]) throws -> Int {
         guard oldPath != newPath else { return 0 }
-        let oldEncoded = oldPath.split(separator: "/")
-            .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
-            .joined(separator: "/")
-        let newEncoded = newPath.split(separator: "/")
-            .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
-            .joined(separator: "/")
-
-        let oldPrefix = "(../../\(oldEncoded)"
-        let newPrefix = "(../../\(newEncoded)"
+        let oldEncoded = KnowledgeCitation.encodePath(oldPath)
+        let newEncoded = KnowledgeCitation.encodePath(newPath)
+        let legacy = oldPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? oldEncoded
         var updatedCount = 0
 
         for rel in artifactPaths {
+            guard KnowledgeCitation.isRelative(rel), rel.hasSuffix(".md"),
+                  rel.hasPrefix("sources/") || rel.hasPrefix("concepts/") else { continue }
             let url = rootDirectory.appendingPathComponent(rel)
-            guard var text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            let replaced = text
-                .replacingOccurrences(of: oldPrefix, with: newPrefix)
-                .replacingOccurrences(of: "\"\(Self.escapeYAML(oldPath))\"", with: "\"\(Self.escapeYAML(newPath))\"")
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            var replaced = text
+            for target in ["../../../" + oldEncoded, "../../" + legacy] {
+                for end in ["#", ")"] {
+                    replaced = replaced.replacingOccurrences(of: "](\(target)\(end)", with: "](../../../\(newEncoded)\(end)")
+                }
+            }
+            if let line = replaced.range(of: #"(?m)^paths: \[.*\]$"#, options: .regularExpression) {
+                let updated = replaced[line].replacingOccurrences(of: Self.yamlString(oldPath), with: Self.yamlString(newPath))
+                replaced.replaceSubrange(line, with: updated)
+            }
+
+            // Embedded data drives subsequent reads and merges. Update only
+            // path fields, preserving hand-edited notes and unknown keys.
+            let prefix = rel.hasPrefix("sources/") ? "<!-- mdpress-card:v1 " : "<!-- mdpress-concept:v1 "
+            if let payload = Self.extractEmbeddedPayload(from: replaced, prefix: prefix),
+               let data = Data(base64Encoded: payload),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                func moving(_ value: Any, key: String) -> Any {
+                    if let dict = value as? [String: Any] {
+                        return dict.reduce(into: [String: Any]()) { $0[$1.key] = moving($1.value, key: $1.key) }
+                    }
+                    if let list = value as? [Any] { return list.map { moving($0, key: key) } }
+                    if ["path", "paths", "sourcePath"].contains(key), value as? String == oldPath { return newPath }
+                    return value
+                }
+                let updated = try JSONSerialization.data(withJSONObject: moving(object, key: ""), options: [.sortedKeys])
+                replaced = replaced.replacingOccurrences(of: prefix + payload, with: prefix + updated.base64EncodedString())
+            }
             if replaced != text {
-                text = replaced
-                try Self.writeIfChanged(text, to: url)
+                try Self.writeIfChanged(replaced, to: url)
                 updatedCount += 1
             }
         }
@@ -781,7 +843,7 @@ struct KnowledgeArtifactStore: Sendable {
        mdpress kb path . "Concept A" "Concept B" --json
        mdpress kb sources . --tag "Tag" --json
        ```
-    3. Follow relative Markdown citation links (such as `[1](../../papers/file.pdf#page=3)`) back to original files or `text/<source_id>.md` only when exact wording is required.
+    3. Follow relative Markdown citation links (such as `[1](../../../papers/file.pdf#page=3)`) back to original files or `text/<source_id>.md` only when exact wording is required.
 
     ## Grounding & Epistemic Rules
 
@@ -833,7 +895,7 @@ struct KnowledgeArtifactStore: Sendable {
 
     ## Citations
 
-    Inline links such as `[1](../../papers/attention.pdf#page=3)` or `[2](../../notes/intro.md#heading)` point directly to the supporting passage in the original file.
+    Inline links such as `[1](../../../papers/attention.pdf#page=3)` or `[2](../../../notes/intro.md#heading)` point directly to the supporting passage in the original file.
     """
 
     static func renderSourceCard(_ card: KnowledgeSourceCard) -> String {

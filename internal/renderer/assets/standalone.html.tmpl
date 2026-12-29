@@ -125,16 +125,14 @@
   <!-- Search dialog -->
   <div id="search-overlay" class="search-dialog" role="dialog" aria-modal="true" aria-label="{{.UI.Search}}">
     <div class="search-box">
-      <input
-        id="search-input"
-        type="text"
-        class="search-input"
-        placeholder="{{.UI.SearchDialogPlaceholder}}"
-        aria-label="{{.UI.Search}}"
-        autocomplete="off"
-      >
+      <div class="search-field">
+        <input id="search-input" type="text" class="search-input" placeholder="{{.UI.SearchDialogPlaceholder}}"
+          aria-label="{{.UI.Search}}" role="combobox" aria-autocomplete="list" aria-expanded="false"
+          aria-controls="search-results-list" autocomplete="off">
+        <button type="button" class="toolbar-btn" id="search-close" aria-label="{{.UI.SearchClose}}">{{.UI.SearchClose}}</button>
+      </div>
       <div class="search-count-label" id="search-count-label" aria-live="polite"></div>
-      <div class="search-results-list" id="search-results-list"></div>
+      <div class="search-results-list" id="search-results-list" role="listbox" aria-label="{{.UI.Search}}"></div>
     </div>
   </div>
 
@@ -157,6 +155,7 @@
     showLess: "{{.UI.ShowLess}}",
     resultsOne: "{{.UI.SearchResultsOne}}",
     results: "{{.UI.SearchResults}}",
+    titleMatch: "{{.UI.SearchMatchTitle}}",
     capped: "{{.UI.SearchCapped}}",
     noResults: "{{.UI.NoResults}}",
     noResultsHint: "{{.UI.NoResultsHint}}",

@@ -42,6 +42,7 @@ enum DesktopError: Error {
     case unreadableManuscript
     case multilingualManuscript
     case websiteDestinationExists
+    case exportDestinationChanged
     case saveFailed
     case commandFailed(String)
 }
@@ -64,9 +65,13 @@ struct PublishReport: Decodable {
             case "link-target": words("The Markdown link points outside this export.", "链接指向本次导出未包含的 Markdown 文稿。")
             case "link-anchor": words("The linked heading was not found.", "链接指向的小节未找到。")
             case "unpackaged-site-attachment": words("This linked script is missing from the website download files.", "网站的下载文件中缺少这个脚本。")
+            case "site-root-image": words("This image needs the website root. Use a relative path to include it in the export.", "此图片依赖网站根路径。要随选章一起导出，请改用相对路径。")
             case "missing-image": words("A referenced image is missing.", "找不到引用的图片。")
-            case "missing-chapter": words("A chapter listed in the outline is missing.", "目录中列出的章节文件不存在。")
+            case "missing-chapter":
+                words("Missing chapter in the outline", "目录中的章节文件不存在") + (target.map { " · " + $0 } ?? "")
             case "unlisted-chapter": words("This chapter is outside the outline and will be omitted.", "这篇文稿未加入目录，不会出现在成品中。")
+            case "missing-author": words("No author is set. You can publish anonymously.", "未设置作者，可匿名出版。")
+            case "attachment", "content", "shared-output": message
             case "unknown-config-key": words("The configuration contains an unrecognized setting.", "配置文件包含无法识别的设置。")
             default: words("Review a publishing issue in this project.", "请检查此项目的发布问题。")
             }
@@ -142,13 +147,14 @@ struct ExportPreflight: Decodable {
 }
 
 enum DesktopExportScope: String, Codable, CaseIterable, Identifiable {
-    case book, manuscript
+    case book, manuscript, selection
 
     var id: Self { self }
     var title: String {
         switch self {
         case .book: words("Whole Book", "整本书")
         case .manuscript: words("Current Manuscript", "当前文稿")
+        case .selection: words("Selected Files", "选文件编成书")
         }
     }
 }
@@ -157,6 +163,11 @@ struct DesktopExportRecipe: Codable {
     let scope: DesktopExportScope
     let formats: [String]
     let directory: URL
+
+    var byline: String?
+    var chapters: [String]?
+    var lastExport: ExportPlan.Record?
+    var file: String?
 
     private static let preference = "desktopExportRecipes"
 
@@ -346,6 +357,16 @@ final class DesktopExport {
         return try JSONDecoder().decode(ImportResult.self, from: output.readToEnd() ?? Data())
     }
 
+    nonisolated static func isSampleBook(_ root: URL) -> Bool {
+        let config = root.appendingPathComponent("book.yaml")
+        guard let values = try? config.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let handle = try? FileHandle(forReadingFrom: config) else { return false }
+        defer { try? handle.close() }
+        guard let prefix = try? handle.read(upToCount: 128) else { return false }
+        return String(decoding: prefix, as: UTF8.self).split(whereSeparator: \.isNewline).contains("# mdpress:sample")
+    }
+
     func makeSample(in folder: URL) async throws -> URL {
         let book = folder.appendingPathComponent("Sample Book", isDirectory: true)
         try await run(["quickstart", book.path, "--lang", words("en-US", "zh-CN")], in: folder)
@@ -482,7 +503,7 @@ final class DesktopExport {
         return try JSONDecoder().decode(ChapterRename.self, from: result)
     }
 
-    fileprivate func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil,
+    func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil,
                                        rawRequest: Data? = nil) async throws -> Data {
         let scratch = try Self.scratchFolder()
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -533,31 +554,101 @@ final class DesktopExport {
         }
     }
 
-    func export(book: URL, file: String? = nil, format: BookFormat, to destination: URL) async throws {
+    func plan(book: URL, file: String?, formats: Set<BookFormat>, choices: ExportChoices) async throws -> ExportPlan {
         if file == nil { try checkManuscript(book) }
-        var arguments = ["build", book.path, "--format", format.rawValue, "--quiet", "--no-plugins"]
-        if let file { arguments += ["--file", file] }
-        if format == .site {
-            try await exportWebsite(arguments: arguments, to: destination)
-            return
-        }
-        let files = FileManager.default
         let folder = try Self.scratchFolder()
-        defer { try? files.removeItem(at: folder) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest = folder.appendingPathComponent("manifest.json")
+        try Data().write(to: manifest)
+        let output = try FileHandle(forWritingTo: manifest)
+        defer { try? output.close() }
+        let formats = BookFormat.allCases.filter(formats.contains).map(\.rawValue).joined(separator: ",")
+        var args = ["build", book.path, "--format", formats, "--plan", "--json", "--quiet", "--no-plugins",
+                    "--output", folder.appendingPathComponent("Edition.html").path]
+        if let file { args += ["--file", file] }
+        try await withTaskCancellationHandler {
+            try await run(args + choices.arguments, in: folder, standardOutput: output)
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+        return try JSONDecoder().decode(ExportPlan.self, from: Data(contentsOf: manifest))
+    }
 
-        let artifact = folder.appendingPathComponent("Book.\(format.rawValue)")
-        try await run(arguments + ["--output", artifact.path], in: folder)
-        try Task.checkCancellation()
-        do {
-            let contents = try Data(contentsOf: artifact, options: .mappedIfSafe)
-            guard !contents.isEmpty else { throw DesktopError.saveFailed }
-            try contents.write(to: destination, options: .atomic)
-        } catch {
-            throw DesktopError.saveFailed
+    struct Approval {
+        let choices: ExportChoices
+        let digest: String
+        let strict: Bool
+
+        var arguments: [String] {
+            choices.arguments + ["--expect-digest=" + digest] + (strict ? ["--strict"] : [])
         }
     }
 
-    func export(book: URL, file: String? = nil, collection: ExportCollection) async throws {
+    func export(book: URL, file: String? = nil, format: BookFormat, to destination: URL,
+                approval: Approval? = nil, replacing previous: ReaderSourceMonitor.Revision? = nil) async throws {
+        if file == nil { try checkManuscript(book) }
+        var arguments = ["build", book.path, "--format", format.rawValue, "--quiet", "--no-plugins"]
+        if let file { arguments += ["--file", file] }
+        if let approval { arguments += approval.arguments }
+        if format == .site {
+            try await exportWebsite(arguments: arguments, to: destination)
+            await Task.detached(priority: .utility) { [executable] in
+                KnowledgeExportRecord.rememberSite(project: book, index: destination.appendingPathComponent("index.html"),
+                                                   executable: executable)
+            }.value
+            return
+        }
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                   appropriateFor: destination.deletingLastPathComponent(), create: true)
+        defer { try? files.removeItem(at: folder) }
+        // The engine writes into staging. Check the actual replacement path
+        // as well, so an omitted chapter's original is protected on Mac too.
+        if previous != nil {
+            // The CLI normalizes the suffix. A different suffix would check
+            // a sibling rather than the file the user is replacing.
+            guard destination.pathExtension == format.rawValue else {
+                throw DesktopError.commandFailed(words("To replace an existing export, choose a .\(format.rawValue) file.",
+                                                       "要替换已有成品，请选择扩展名为 .\(format.rawValue) 的文件。"))
+            }
+            try await run(arguments + ["--plan", "--output", destination.path], in: folder)
+        }
+        let artifact = folder.appendingPathComponent("Book.\(format.rawValue)")
+        try await run(arguments + ["--output", artifact.path], in: folder)
+        try Task.checkCancellation()
+        try Self.installExport(artifact, at: destination, replacing: previous)
+        await Task.detached(priority: .utility) {
+            KnowledgeExportRecord.remember(project: book, output: destination)
+        }.value
+    }
+
+    static func installExport(_ artifact: URL, at destination: URL, replacing previous: ReaderSourceMonitor.Revision?) throws {
+        guard let size = try artifact.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+            throw DesktopError.saveFailed
+        }
+        guard let previous else {
+            guard renamex_np(artifact.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                if errno == EEXIST { throw DesktopError.exportDestinationChanged }
+                throw DesktopError.saveFailed
+            }
+            return
+        }
+        var failure: NSError?
+        var outcome: DesktopError? = .saveFailed
+        NSFileCoordinator().coordinate(writingItemAt: destination, options: .forReplacing, error: &failure) { url in
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  ReaderSourceMonitor.Revision.read(at: url) == previous else {
+                outcome = .exportDestinationChanged
+                return
+            }
+            if rename(artifact.path, url.path) == 0 { outcome = nil }
+        }
+        if let failure { throw failure }
+        if let outcome { throw outcome }
+    }
+
+    func export(book: URL, file: String? = nil, collection: ExportCollection, approval: Approval? = nil) async throws {
         if file == nil { try checkManuscript(book) }
         let files = FileManager.default
         let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
@@ -568,6 +659,7 @@ final class DesktopExport {
         var args = ["build", book.path, "--format", collection.formats.map(\.rawValue).joined(separator: ","),
                     "--output", collection.entry(.html, in: artifacts).path, "--quiet", "--no-plugins"]
         if let file { args += ["--file", file] }
+        if let approval { args += approval.arguments }
         try await run(args, in: stage)
         for format in collection.formats {
             let values = try collection.entry(format, in: artifacts).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
@@ -578,6 +670,15 @@ final class DesktopExport {
             if errno == EEXIST { throw DesktopError.websiteDestinationExists }
             throw DesktopError.saveFailed
         }
+        await Task.detached(priority: .utility) { [executable] in
+            for format in collection.formats {
+                if format == .site {
+                    KnowledgeExportRecord.rememberSite(project: book, index: collection.entry(format), executable: executable)
+                } else {
+                    KnowledgeExportRecord.remember(project: book, output: collection.entry(format))
+                }
+            }
+        }.value
     }
 
     private func exportWebsite(arguments: [String], to destination: URL) async throws {
@@ -614,7 +715,7 @@ final class DesktopExport {
     private func checkManuscript(_ book: URL) throws {
         let files = FileManager.default
         guard files.isReadableFile(atPath: book.path) else { throw DesktopError.unreadableManuscript }
-        guard !files.fileExists(atPath: book.appendingPathComponent("LANGS.md").path) else {
+        guard !FolderProjectSnapshot.isBookSource("LANGS.md", in: book) else {
             throw DesktopError.multilingualManuscript
         }
     }
@@ -640,7 +741,7 @@ final class DesktopExport {
 
         var arguments = arguments
         let command = arguments.first ?? "?"
-        if DiagnosticsSettings.isDetailed, command == "build", let quiet = arguments.firstIndex(of: "--quiet") {
+        if DiagnosticsSettings.isDetailed, command == "build", !arguments.contains("--json"), let quiet = arguments.firstIndex(of: "--quiet") {
             arguments[quiet] = "--verbose"
         }
         let started = Date()

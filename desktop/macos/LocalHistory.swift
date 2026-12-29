@@ -157,6 +157,81 @@ final class LocalHistory: @unchecked Sendable {
         }
     }
 
+    /// Keep the last project-wide edit as a list of version IDs. The content
+    /// itself follows the same retention and size limits as single-file history.
+    struct BatchItem: Codable {
+        let source, before, after: String
+        let count: Int
+    }
+
+    private struct Batch: Codable {
+        let date: Date
+        let files: [BatchItem]
+    }
+
+    private func batchURL(_ root: URL) -> URL {
+        folder(for: Self.key(for: root)).appendingPathComponent("batch.json")
+    }
+
+    func rememberBatch(_ files: [(source: String, before: String, after: String, count: Int)], in root: URL) {
+        guard !files.isEmpty, isEnabled() else { return }
+        queue.sync {
+            let url = batchURL(root)
+            attempt {
+                var records: [BatchItem] = []
+                for file in files {
+                    let contents = Data(file.before.utf8)
+                    // willSave can coalesce rapid edits. Retain this exact version.
+                    try store(contents, key: Self.key(for: root.appendingPathComponent(file.source)), origin: .saved)
+                    records.append(BatchItem(source: file.source, before: Self.digest(contents),
+                                             after: Self.digest(Data(file.after.utf8)), count: file.count))
+                }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                try JSONEncoder().encode(Batch(date: now(), files: records)).write(to: url, options: .atomic)
+            }
+        }
+    }
+
+    func lastBatch(in root: URL) -> [BatchItem] {
+        guard isEnabled() else { return [] }
+        return queue.sync {
+            guard let data = try? Data(contentsOf: batchURL(root)), let batch = try? JSONDecoder().decode(Batch.self, from: data),
+                  now().timeIntervalSince(batch.date) <= Self.lifetime else { return [] }
+            return batch.files
+        }
+    }
+
+    func previousText(for item: BatchItem, file: URL, current: String) -> String? {
+        guard isEnabled(), item.after == Self.digest(Data(current.utf8)),
+              let previous = versions(of: file).first(where: { $0.digest == item.before }) else { return nil }
+        return text(of: previous)
+    }
+
+    /// A second window can have recorded another batch while the review
+    /// was open. Forget only matching revisions that this undo restored.
+    func didUndo(_ restored: [(source: String, before: String, after: String)], in root: URL) {
+        guard !restored.isEmpty else { return }
+        let restored = Dictionary(grouping: restored, by: \.source)
+        queue.sync {
+            let url = batchURL(root)
+            guard let data = try? Data(contentsOf: url), let batch = try? JSONDecoder().decode(Batch.self, from: data) else { return }
+            let pending = batch.files.filter { item in
+                restored[item.source]?.contains { file in
+                    item.before == Self.digest(Data(file.after.utf8)) && item.after == Self.digest(Data(file.before.utf8))
+                } != true
+            }
+            guard pending.count < batch.files.count else { return }
+            attempt {
+                if pending.isEmpty {
+                    try FileManager.default.removeItem(at: url)
+                } else {
+                    try JSONEncoder().encode(Batch(date: batch.date, files: pending)).write(to: url, options: .atomic)
+                }
+            }
+        }
+    }
+
     // MARK: Reading versions
 
     /// The versions of `file`, newest first.
@@ -250,7 +325,13 @@ final class LocalHistory: @unchecked Sendable {
         }
         totalBytes = total
         // Only an empty folder can be removed this way.
-        for folder in folders { rmdir(folder.path) }
+        for folder in folders {
+            let batch = folder.appendingPathComponent("batch.json")
+            if let stamp = try? batch.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, stamp < oldest {
+                try? FileManager.default.removeItem(at: batch)
+            }
+            rmdir(folder.path)
+        }
     }
 
     private func folder(for key: String) -> URL {

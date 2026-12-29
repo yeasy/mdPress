@@ -23,11 +23,12 @@ import (
 	"github.com/ncruces/go-sqlite3/driver"
 	"github.com/ncruces/go-sqlite3/ext/fts5"
 
+	"github.com/yeasy/mdpress/internal/exportrecord"
 	"github.com/yeasy/mdpress/internal/pdfimport"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-const IndexCacheDir = "knowledge-index"
+const IndexCacheDir = exportrecord.CacheDir
 
 // MarkupExtractor reuses the book importer's HTML and EPUB readers.
 type MarkupExtractor func(context.Context, string, []byte) (string, error)
@@ -152,13 +153,19 @@ func Index(ctx context.Context, folder string, markup MarkupExtractor) (*IndexRe
 	}
 	defer insert.Close()
 	report := &IndexReport{Folder: folder, Index: name}
+	exports := exportrecord.ForProject(folder)
 	err = walkSources(ctx, root, func(rel string, info fs.FileInfo) error {
+		data, readErr := readDocument(root, rel, info)
+		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		if readErr == nil && exports.Matches(rel, sum) {
+			// Leave an earlier entry in previous to be removed on commit.
+			return nil
+		}
 		old, exists := previous[rel]
 		delete(previous, rel)
-		data, readErr := readDocument(root, rel, info)
 		// A refresh must resegment unchanged sources indexed before fence
 		// tracking and boundary terms were supported.
-		digest := fmt.Sprintf("v2:%x", sha256.Sum256(data))
+		digest := "v2:" + sum
 		if readErr == nil && exists && old.digest == digest && !old.partial {
 			report.Reused++
 			_, err := tx.ExecContext(ctx, "UPDATE documents SET size=?,mtime=? WHERE path=? AND (size!=? OR mtime!=?)", info.Size(), info.ModTime().UnixNano(), rel, info.Size(), info.ModTime().UnixNano())

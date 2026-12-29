@@ -110,14 +110,21 @@ func readChapterSource(cfg *config.BookConfig, path string) (content []byte, unk
 
 // ChapterImage is a local image named by a chapter, with its line of use.
 type ChapterImage struct {
-	Path  string
-	Line  int
-	Found bool
+	Path     string
+	Line     int
+	Found    bool
+	Resolved string // Existing source for a reviewed export, never a published URL.
 }
 
 // LocalImages applies the same preprocessing, parser options and file lookup
 // as publication, without running the renderer or downloading remote assets.
 func (p *ChapterParser) LocalImages(path string) ([]ChapterImage, error) {
+	return p.InspectImages(path, nil)
+}
+
+// InspectImages also reports site-root paths when reviewing an edition
+// that won't copy static/. These are deployment URLs, never local paths.
+func (p *ChapterParser) InspectImages(path string, siteRoot func(string, int)) ([]ChapterImage, error) {
 	source, _, err := readChapterSource(p.cfg, path)
 	if err != nil {
 		return nil, err
@@ -134,6 +141,9 @@ func (p *ChapterParser) LocalImages(path string) ([]ChapterImage, error) {
 	var images []ChapterImage
 	for _, ref := range refs {
 		src := strings.TrimSpace(ref.Destination)
+		if siteRoot != nil && strings.HasPrefix(src, "/") && !strings.HasPrefix(src, "//") {
+			siteRoot(src, ref.Line)
+		}
 		if src == "" || strings.HasPrefix(src, "#") || utils.IsExternalAssetRef(src) {
 			continue
 		}
@@ -142,6 +152,9 @@ func (p *ChapterParser) LocalImages(path string) ([]ChapterImage, error) {
 		if file, err := assets.Resolve(root, book, dir, src); err == nil {
 			info, err := os.Stat(file)
 			image.Found = err == nil && info.Mode().IsRegular()
+			if image.Found {
+				image.Resolved = file
+			}
 		}
 		images = append(images, image)
 	}

@@ -350,7 +350,8 @@ func (r *StandaloneHTMLRenderer) renderSidebarChapter(b *strings.Builder, ch sta
 	b.WriteString(`<div class="toc-row">`)
 
 	if hasChildren {
-		b.WriteString(`<button class="toc-toggle" type="button" aria-label="Expand/Collapse" aria-expanded="false"></button>`)
+		label := i18n.UIFor(r.config.Book.Language).ToggleSection + " · " + ch.NumberedTitle()
+		fmt.Fprintf(b, `<button class="toc-toggle" type="button" aria-label="%s" aria-expanded="false"></button>`, template.HTMLEscapeString(label))
 	} else {
 		b.WriteString(`<span class="toc-spacer"></span>`)
 	}

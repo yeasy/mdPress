@@ -172,6 +172,11 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 		}
 		escapedFilename := template.HTMLEscapeString(filename)
 		escapedHref := template.HTMLEscapeString(href)
+		// Title search can use the menu before the full index is available.
+		number := ""
+		if ch.Number != "" {
+			number = ` data-number="` + template.HTMLEscapeString(ch.Number) + `"`
+		}
 		// The link to the page being shown says so to assistive technology;
 		// the site script moves it on client-side navigation.
 		current := ""
@@ -179,11 +184,12 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 			current = ` aria-current="page"`
 		}
 		fmt.Fprintf(b,
-			`<a class="nav-item nav-chapter nav-depth-%d" href="%s" data-file="%s" data-group-link="%t"%s>%s</a>`,
+			`<a class="nav-item nav-chapter nav-depth-%d" href="%s" data-file="%s" data-group-link="%t"%s%s>%s</a>`,
 			ch.Depth+1,
 			escapedHref,
 			escapedFilename,
 			hasChildren,
+			number,
 			current,
 			template.HTMLEscapeString(numberedTitle(ch)))
 		b.WriteString(`</div>`)

@@ -77,16 +77,32 @@
     if (currentMatch) mdpress.revealInline(currentMatch);
   });
 
-  function setSidebar(open) {
+  function setSidebar(open, focus) {
     var mobile = mobileSidebar.matches;
     if (!mobile) desktopCollapsed = !open;
     sidebarButton.setAttribute('aria-expanded', String(open));
+    if (!open && (focus || leftSidebar.contains(document.activeElement))) sidebarButton.focus({ preventScroll: true });
+    // On a phone the closed drawer still has a layout box off screen.
+    leftSidebar.inert = !open;
+    mainContent.inert = mobile && open;
     leftSidebar.classList.toggle('mobile-open', mobile && open);
     sidebarOverlay.classList.toggle('visible', mobile && open);
     leftSidebar.classList.toggle('sidebar-collapsed', !mobile && !open);
     mainContent.classList.toggle('left-expanded', !mobile && !open);
     // Settle the width now, before a scroll following the click can arrive.
     if (currentMatch) placeMatch();
+    if (open && focus) {
+      syncActive();
+      var link = leftSidebar.querySelector('.toc-link.active');
+      // The reader may have folded the branch containing the active link.
+      var folded;
+      while ((folded = link?.closest('.toc-children[hidden], .toc-children[inert]'))) {
+        link = folded.parentElement.querySelector('.toc-link');
+      }
+      link = link || leftSidebar.querySelector('.toc-link');
+      link?.focus({ preventScroll: true });
+      link?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
   }
 
   // A phone opens the contents over the page. Keep the desktop choice
@@ -116,16 +132,16 @@
   }
 
   sidebarButton.addEventListener('click', function() {
-    setSidebar(sidebarButton.getAttribute('aria-expanded') !== 'true');
+    setSidebar(sidebarButton.getAttribute('aria-expanded') !== 'true', true);
   });
 
-  sidebarOverlay.addEventListener('click', function() { setSidebar(false); });
+  sidebarOverlay.addEventListener('click', function() { setSidebar(false, true); });
 
   // Auto-close sidebar on mobile when link is clicked
   leftSidebar.addEventListener('click', function(e) {
     if (e.target.closest('a') && mobileSidebar.matches) {
       saveSidebarScroll();
-      setSidebar(false);
+      setSidebar(false, true);
     }
   });
 
@@ -158,6 +174,7 @@
   function setTocGroup(children, btn, expanded) {
     var height = children.offsetHeight;
     btn.setAttribute('aria-expanded', String(expanded));
+    children.inert = !expanded;
     children.hidden = false;
     children.style.maxHeight = height + 'px';
     var full = children.scrollHeight;
@@ -197,14 +214,17 @@
   // with offset for sticky header and highlight flash effect
   // ============================================================
   function handleAnchorClick(e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var href = this.getAttribute('href');
     if (!href || href.charAt(0) !== '#') return;
-    var targetEl = scrollToId(href.slice(1));
+    var targetEl = document.getElementById(href.slice(1));
     if (!targetEl) return;
     e.preventDefault();
-
-    // Update address bar hash without triggering default jump
-    if (history.pushState) history.pushState(null, '', href);
+    startVisit(href);
+    clearMatch();
+    targetEl.scrollIntoView({ block: 'start', behavior: scrollMotion(targetEl.getBoundingClientRect().top) });
+    // A book that fits on the screen never sends a scroll event.
+    if (mainContent.scrollHeight <= mainContent.clientHeight) syncActive(targetEl);
 
     // Add brief highlight flash after scroll completes
     setTimeout(function() {
@@ -215,10 +235,12 @@
     }, 300);
   }
 
+  var chapterLinks = new Map();
   function initSmoothNav() {
     // Sidebar TOC links.
     document.querySelectorAll('#sidebar-nav .toc-link').forEach(function(link) {
       link.addEventListener('click', handleAnchorClick);
+      if (link.classList.contains('toc-link-chapter')) chapterLinks.set(link.dataset.target, link);
     });
     // Previous/next chapter navigation buttons.
     document.querySelectorAll('.chapter-nav a[href^="#"]').forEach(function(link) {
@@ -276,10 +298,17 @@
     document.querySelectorAll('#sidebar-nav .toc-link').forEach(function(link) {
       var target = link.getAttribute('data-target');
       link.classList.toggle('active', target === activeTarget);
+      if (target === activeTarget) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
     });
 
     // Expand section groups containing active links
     var activeLink = document.querySelector('#sidebar-nav .toc-link.active');
+    if (!activeLink && chapterLinks.has(chapterId)) {
+      activeLink = chapterLinks.get(chapterId);
+      activeLink.classList.add('active');
+      activeLink.setAttribute('aria-current', 'location');
+    }
     if (activeLink) {
       var group = activeLink.closest('.toc-group');
       while (group) {
@@ -351,6 +380,73 @@
     var top = pane.getBoundingClientRect().top + pane.clientTop, height = pane.clientHeight;
     return { top: top, height: height, bottom: top + height };
   }
+
+  // The browser normally remembers window.scrollY. This book scrolls in
+  // a pane. Save each visit separately, with no search words or book text.
+  var visits = [], visitsKey = 'mdpress-standalone-places:' + location.pathname;
+  try {
+    var savedVisits = JSON.parse(sessionStorage.getItem(visitsKey));
+    if (Array.isArray(savedVisits)) visits = savedVisits;
+  } catch (e) {} // Back and Forward still work with storage blocked.
+  function currentVisit() {
+    if (Number.isInteger(history.state?.mdpressVisit)) return history.state.mdpressVisit;
+    var index = visits.length;
+    try { history.replaceState({ ...history.state, mdpressVisit: index }, ''); } catch (e) {}
+    return index;
+  }
+  var visit = currentVisit();
+
+  function savePlace() {
+    var pane = mainContent, place = { top: pane.scrollTop, height: pane.scrollHeight };
+    var box = pane.getBoundingClientRect();
+    var x = box.left + box.width / 2, y = box.top + 48;
+    var block = document.elementFromPoint(x, y)?.closest('.chapter-content > *, .chapter-title');
+    // The sample point can fall in white space between paragraphs.
+    if (!block) block = document.elementFromPoint(x, y + 28)?.closest('.chapter-content > *, .chapter-title');
+    var chapter = block?.closest('.chapter');
+    if (chapter && place.top > 0) {
+      place.chapter = Array.prototype.indexOf.call(mainContent.children, chapter);
+      place.index = block.classList.contains('chapter-title') ? -1 : Array.prototype.indexOf.call(block.parentElement.children, block);
+      place.offset = block.getBoundingClientRect().top - box.top;
+    }
+    visits[visit] = place;
+  }
+
+  function startVisit(hash) {
+    savePlace();
+    try {
+      history.pushState({ mdpressVisit: visit + 1 }, '', hash);
+      visits.length = ++visit;
+    } catch (e) {}
+  }
+
+  function restorePlace() {
+    var place = visits[visit];
+    clearMatch();
+    if (!place) return;
+    var top = place.top;
+    // A phone may have turned while this visit was off screen. Keep the
+    // same paragraph in view even if all the lines above it have changed.
+    if (place.chapter !== undefined && place.height !== mainContent.scrollHeight) {
+      var chapter = mainContent.children[place.chapter];
+      var block = place.index === -1 ? chapter?.querySelector('.chapter-title') : chapter?.querySelector('.chapter-content')?.children[place.index];
+      if (block) top = mainContent.scrollTop + block.getBoundingClientRect().top - mainContent.getBoundingClientRect().top - place.offset;
+    }
+    mainContent.scrollTo({ top: top, behavior: 'instant' });
+  }
+  history.scrollRestoration = 'manual';
+  window.addEventListener('popstate', function() {
+    savePlace();
+    visit = currentVisit();
+    restorePlace();
+  });
+  window.addEventListener('pagehide', function() {
+    savePlace();
+    try { sessionStorage.setItem(visitsKey, JSON.stringify(visits)); } catch (e) {}
+  });
+  window.addEventListener('pageshow', function(event) {
+    if (!event.persisted && visits[visit]) restorePlace();
+  });
 
   // onScroll handles reading progress bar (GPU-accelerated with transform)
   // and back-to-top button. 
@@ -672,6 +768,7 @@
   }
 
   function openSearch() {
+    if (leftSidebar.classList.contains('mobile-open')) setSidebar(false, true);
     clearMatch();
     searchOverlay.classList.add('visible');
     searchPrevFocus = document.activeElement;
@@ -680,15 +777,18 @@
   }
 
   function closeSearch() {
+    if (!searchOverlay.classList.contains('visible')) return;
     searchOverlay.classList.remove('visible');
-    searchFocusIdx = -1;
+    selectResult(-1);
     if (searchPrevFocus && typeof searchPrevFocus.focus === 'function') {
       searchPrevFocus.focus({ preventScroll: true });
     }
+    searchPrevFocus = null;
   }
 
   var btnSearch = document.getElementById('btn-search');
   btnSearch.addEventListener('click', openSearch);
+  document.getElementById('search-close').addEventListener('click', closeSearch);
 
   // Add keyboard shortcut badge to search button
   var isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -727,6 +827,7 @@
     }
     if (e.key === 'Escape') {
       if (lightbox.classList.contains('visible')) { closeLightbox(); return; }
+      if (leftSidebar.classList.contains('mobile-open')) { setSidebar(false, true); return; }
       clearMatch();
       closeSearch();
       return;
@@ -734,18 +835,29 @@
     if (currentMatch && !e.defaultPrevented && !e.target.closest?.('input, textarea, [contenteditable], [role="dialog"], #left-sidebar, #right-toc-nav') &&
         (['Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown'].includes(e.key) ||
           (e.key === ' ' && !e.target.closest?.('button, summary')))) leaveMatch();
-    if (!searchOverlay.classList.contains('visible')) return;
+    if (!searchOverlay.classList.contains('visible') || e.target !== searchInput) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); moveFocus(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveFocus(-1); }
     else if (e.key === 'Enter') { e.preventDefault(); activateFocused(); }
   });
 
   function moveFocus(delta) {
-    var items = searchResultsList.querySelectorAll('.search-result');
-    if (!items.length) return;
-    searchFocusIdx = Math.max(0, Math.min(items.length - 1, searchFocusIdx + delta));
-    items.forEach(function(item, i) { item.classList.toggle('focused', i === searchFocusIdx); });
-    items[searchFocusIdx].scrollIntoView({block: 'nearest'});
+    if (searchFrame) { cancelAnimationFrame(searchFrame); doSearch(); }
+    if (!searchResultsList.querySelector('.search-result')) return;
+    selectResult(Math.max(0, Math.min(searchResultsList.children.length - 1, searchFocusIdx + delta)));
+  }
+
+  function selectResult(index) {
+    var previous = searchResultsList.children[searchFocusIdx];
+    previous?.classList.remove('focused');
+    previous?.setAttribute('aria-selected', 'false');
+    searchFocusIdx = index;
+    var item = searchResultsList.children[index];
+    if (!item) return searchInput.removeAttribute('aria-activedescendant');
+    item.classList.add('focused');
+    item.setAttribute('aria-selected', 'true');
+    searchInput.setAttribute('aria-activedescendant', item.id);
+    item.scrollIntoView({block: 'nearest'});
   }
 
   function activateFocused() {
@@ -758,18 +870,6 @@
   // way to one farther off.
   function scrollMotion(distance) {
     return Math.abs(distance) > window.innerHeight * 1.5 || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-  }
-
-  function scrollToId(id) {
-    var el = document.getElementById(id);
-    if (!el) return null;
-    clearMatch();
-    // The chapter pane scrolls independently of the viewport. Its headings
-    // and chapters already provide their own scroll margins.
-    el.scrollIntoView({ block: 'start', behavior: scrollMotion(el.getBoundingClientRect().top) });
-    // A book that fits on the screen never sends a scroll event.
-    if (mainContent.scrollHeight <= mainContent.clientHeight) syncActive(el);
-    return el;
   }
 
   var escapeRe = mdpress.escapeRegExp;
@@ -841,6 +941,7 @@
 
   function showMatch(result) {
     closeSearch();
+    startVisit('#' + encodeURIComponent(result.targetId));
     currentMatch = result.range;
     var start = currentMatch.startContainer.parentElement;
     mdpress.reveal(start);
@@ -854,7 +955,8 @@
 
   var searchFrame;
   function scheduleSearch(event) {
-    searchFocusIdx = -1;
+    selectResult(-1);
+    searchResultsList.inert = true;
     cancelAnimationFrame(searchFrame);
     if (!event.isComposing) searchFrame = requestAnimationFrame(doSearch);
   }
@@ -863,69 +965,69 @@
 
   function doSearch() {
     searchFrame = null;
+    searchResultsList.inert = false;
     var query = searchInput.value.trim().replace(/\s+/g, ' ');
+    if (/^“.+”$|^".+"$/.test(query)) query = query.slice(1, -1).trim();
     searchResultsList.innerHTML = '';
     searchResultsList.scrollTop = 0;
+    searchInput.setAttribute('aria-expanded', String(!!query));
     if (!query) { searchCountLabel.textContent = ''; return; }
 
     var firstWord = new RegExp(escapeRe(query.split(' ', 1)[0]), 'i');
     var re = new RegExp(escapeRe(query), 'gi');
-    var results = [];
-
-    document.querySelectorAll('.chapter').forEach(function(chapter) {
-      if (results.length >= 50) return;
-      var content = chapter.querySelector('.chapter-content');
-      if (!content) return;
-
-      // Raw text can contain a newline or a <br> between the words.
-      // Check the first word cheaply, then the phrase in the normalized runs.
-      if (!firstWord.test(content.textContent)) return;
+    // Look at titles before limiting the number of passages. A title can
+    // occur dozens of times in earlier prose, or only in the contents.
+    var exact = [], sections = [], partial = [];
+    var lower = query.toLowerCase();
+    function collect(run, chapter, heading, title, list) {
+      var text = run.text, match;
       re.lastIndex = 0;
-      var runs = mdpress.textRuns(content);
-
-      // The result for a body-text match is the section it sits in: the
-      // nearest heading at or before it in document order. closest() only
-      // looks at ancestors, and a paragraph is never inside its heading, so
-      // every body match used to resolve to the top of the chapter.
-      var headings = content.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
-      var headingIdx = -1;
-      for (var i = 0; i < runs.length && results.length < 50; i++) {
-        var text = runs[i].text, node = runs[i].nodes[0].node;
-        if (!re.test(text)) continue;
-        re.lastIndex = 0;
-        var tag = node.parentElement?.tagName;
-        if (tag === 'SCRIPT' || tag === 'STYLE') continue;
-        while (headingIdx + 1 < headings.length) {
-          var nextH = headings[headingIdx + 1];
-          if (nextH.contains(node) || (nextH.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-            headingIdx++;
-          } else {
-            break;
-          }
-        }
-        var match;
-        while ((match = re.exec(text)) !== null && results.length < 50) {
-          var s = Math.max(0, match.index - 40);
-          var e = Math.min(text.length, re.lastIndex + 40);
-
-          var nearH = headingIdx >= 0 ? headings[headingIdx] : null;
-          var itemTitle  = nearH ? nearH.textContent : (chapter.querySelector('.chapter-content h1, .chapter-content h2, .chapter-content h3') || {textContent: chapter.id}).textContent;
-          var targetId   = nearH ? nearH.id : chapter.id;
-
-          // Two occurrences can share a heading and the entire excerpt.
-          // Mark only the occurrence the reader will reach by choosing it.
-          results.push({
-            title: itemTitle, targetId: targetId, heading: nearH || chapter,
-            before: (s > 0 ? '…' : '') + text.slice(s, match.index),
-            match: match[0], after: text.slice(re.lastIndex, e) + (e < text.length ? '…' : ''),
-            range: mdpress.runRange(runs[i], match.index, re.lastIndex)
-          });
-        }
-        re.lastIndex = 0;
+      while (list.length < 51 && (match = re.exec(text)) !== null) {
+        var s = title ? 0 : Math.max(0, match.index - 40);
+        var e = title ? text.length : Math.min(text.length, re.lastIndex + 40);
+        list.push({
+          chapter: chapter, heading: heading, title: heading.textContent.trim(),
+          targetId: heading.id || chapter.id, titleMatch: title,
+          before: (s > 0 ? '…' : '') + text.slice(s, match.index),
+          match: match[0], after: text.slice(re.lastIndex, e) + (e < text.length ? '…' : ''),
+          range: mdpress.runRange(run, match.index, re.lastIndex)
+        });
       }
+    }
+    mainContent.querySelectorAll('.chapter > .chapter-title, .chapter-content :is(h1,h2,h3,h4,h5,h6)[id]').forEach(function(heading) {
+      if (!firstWord.test(heading.textContent)) return;
+      var chapter = heading.closest('.chapter'), isChapter = heading.classList.contains('chapter-title');
+      var number = heading.querySelector(':scope > .heading-number');
+      var bare = (isChapter ? chapter.dataset.title : heading.textContent.slice(number?.textContent.length || 0));
+      var title = bare.trim().replace(/\s+/g, ' ').toLowerCase();
+      mdpress.textRuns(heading).forEach(function(run) {
+        var full = lower === title || lower === run.text.toLowerCase();
+        collect(run, chapter, heading, true, full ? (isChapter ? exact : sections) : partial);
+      });
     });
-
-    searchCountLabel.textContent = (results.length === 1 ? __ui.resultsOne : __ui.results.replace('%d', results.length)) + (results.length >= 50 ? __ui.capped : '');
+    var results = exact.concat(sections, partial);
+    for (var chapter of mainContent.querySelectorAll('.chapter')) {
+      if (results.length > 50) break;
+      var content = chapter.querySelector('.chapter-content');
+      if (!content || !firstWord.test(content.textContent)) continue;
+      var headings = content.querySelectorAll(':is(h1,h2,h3,h4,h5,h6)[id]');
+      var headingIdx = -1;
+      // Body text belongs to the last heading in document order. The
+      // introduction before the first heading belongs to the chapter.
+      for (var run of mdpress.textRuns(content)) {
+        if (results.length > 50) break;
+        if (!firstWord.test(run.text)) continue;
+        var node = run.nodes[0].node;
+        while (headingIdx + 1 < headings.length &&
+          (headings[headingIdx + 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) headingIdx++;
+        var near = headings[headingIdx];
+        if (near?.contains(node)) continue; // already collected above
+        collect(run, chapter, near || chapter.querySelector('.chapter-title'), false, results);
+      }
+    }
+    var capped = results.length > 50;
+    if (capped) results.length = 50;
+    searchCountLabel.textContent = (results.length === 1 ? __ui.resultsOne : __ui.results.replace('%d', results.length)) + (capped ? __ui.capped : '');
 
     if (!results.length) {
       searchResultsList.innerHTML = '<div class="search-no-results"><div class="search-no-results-title">' + escapeText(__ui.noResults) + '</div><div class="search-no-results-text">' + escapeText(__ui.noResultsHint) + '</div></div>';
@@ -935,6 +1037,9 @@
     results.forEach(function(r, i) {
       var div = document.createElement('div');
       div.className = 'search-result';
+      div.id = 'mdpress:result-' + i;
+      div.setAttribute('role', 'option');
+      div.setAttribute('aria-selected', 'false');
       div.setAttribute('data-target', r.targetId);
 
       var titleContainer = document.createElement('div');
@@ -942,11 +1047,20 @@
 
       var title = document.createElement('div');
       title.className = 'search-result-title';
-      title.textContent = r.title;
 
       var context = document.createElement('div');
       context.className = 'search-result-context';
-      context.textContent = '→ ' + r.targetId;
+      // Names are meaningful to readers. IDs are neither unique labels
+      // across editions nor a useful way to distinguish repeated headings.
+      var path = [];
+      var group = chapterLinks.get(r.chapter.id)?.closest('.toc-group');
+      if (r.heading.classList.contains('chapter-title')) group = group?.parentElement.closest('.toc-group');
+      while (group) {
+        path.unshift(group.querySelector('.toc-link-chapter').textContent);
+        group = group.parentElement.closest('.toc-group');
+      }
+      if (r.titleMatch) path.push(__ui.titleMatch);
+      context.textContent = path.join(' › ');
 
       titleContainer.appendChild(title);
       titleContainer.appendChild(context);
@@ -955,7 +1069,18 @@
       excerpt.className = 'search-result-excerpt';
       var mark = document.createElement('mark');
       mark.textContent = r.match;
-      excerpt.append(r.before, mark, r.after);
+      if (r.titleMatch) {
+        title.append(r.before, mark, r.after);
+        var next = r.heading.nextElementSibling;
+        if (next?.classList.contains('chapter-content')) next = next.firstElementChild;
+        if (next?.matches('p')) {
+          var intro = next.textContent.trim();
+          excerpt.textContent = intro.length > 90 ? intro.slice(0, 90) + '…' : intro;
+        }
+      } else {
+        title.textContent = r.title;
+        excerpt.append(r.before, mark, r.after);
+      }
 
       div.appendChild(titleContainer);
       div.appendChild(excerpt);

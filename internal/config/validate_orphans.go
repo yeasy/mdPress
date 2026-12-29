@@ -117,7 +117,7 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 			if _, skip := orphanSkipDirs[base]; skip {
 				return filepath.SkipDir
 			}
-			if isWorkingNotesDirectory(path) {
+			if IsWorkingNotesDirectory(path) {
 				return filepath.SkipDir
 			}
 			// A subdirectory with its own book.yaml is a separate project
@@ -150,7 +150,7 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 		// more often than it is a forgotten chapter. Nested ones
 		// (chapter01/README.md) are the GitBook chapter convention, so they
 		// are checked normally.
-		if strings.EqualFold(rel, "README.md") {
+		if strings.EqualFold(rel, "README.md") || IsWorkingNote(path) {
 			return nil
 		}
 		orphans = append(orphans, rel)

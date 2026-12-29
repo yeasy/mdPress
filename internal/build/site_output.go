@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/bookicon"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
@@ -113,6 +114,7 @@ func sanitizeSitePathSegment(segment string) string {
 }
 
 type siteOutputMode struct {
+	omitStatic      map[string]bool
 	sharedOutputDir bool
 	live            bool
 	readingPreview  bool
@@ -175,7 +177,12 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.ReadingFile = mode.readingFile
 	// A live preview compares the whole menu to keep the page across edits.
 	siteGen.FullSidebar = mode.live
-	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
+	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport() || cfg.ExcludedChapters != nil
+	if len(mode.omitStatic) > 0 || cfg.AttachmentMode == attachment.References {
+		siteGen.SkipStatic = func(rel string) bool {
+			return mode.omitStatic[filepath.ToSlash(rel)] || cfg.AttachmentMode == attachment.References && attachment.StaticDownload(rel)
+		}
+	}
 	if mode.live {
 		// While writing, a link to a file the site cannot publish must not
 		// take the preview down. The page marks the link, and a build or

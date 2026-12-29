@@ -1,5 +1,5 @@
-// Exercise the shipped window, preload, editor and Go binary. Only native
-// pickers are stubbed. All writes stay in a disposable library and profile.
+// Exercise the shipped window, preload, editor and Go binary. Stub the native
+// pickers and file opener. All writes stay in a disposable library and profile.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -59,9 +59,16 @@ async function smoke(root) {
   const chapter = path.join(source, 'spring.md');
   const target = path.join(root, 'draft.pdf');
   const imported = path.join(root, 'converted');
+  const book = path.join(root, 'book.html');
+  const draftBook = path.join(root, 'review-draft.html');
+  const autumn = path.join(source, 'autumn.md');
+  const notes = path.join(source, 'notes.txt');
   await fs.mkdir(source);
-  await fs.writeFile(chapter, '# Spring\n\nThe first violet opens in March.\n\n## Field notes\n\n花园里的紫罗兰。\n');
-  await fs.writeFile(path.join(source, 'notes.txt'), 'Second source: wildflowers');
+  await fs.writeFile(chapter, '# Spring\n\nThe first violet opens in March.\n\n## Field notes\n\n花园里的紫罗兰。\n\n[Field log](notes.txt)\n');
+  await fs.writeFile(notes, 'Second source: wildflowers');
+  await fs.writeFile(autumn, '# Autumn\n\n' +
+    Array.from({ length: 180 }, (_, i) => 'Field report ' + i).join('\n\n'));
+  await fs.writeFile(path.join(source, 'SUMMARY.md'), '* [Spring](spring.md)\n* [Autumn](autumn.md)\n');
   const executablePath = process.env.MDPRESS_TEST_EXECUTABLE;
   const launch = () => electron.launch({
     ...(executablePath ? { executablePath } : {}),
@@ -87,13 +94,17 @@ async function smoke(root) {
     const finished = () => page.waitForFunction(() => !document.querySelector('#desk').inert, null, { timeout: 120000 });
     await application.evaluate(({ dialog }, params) => {
       const open = [[params.source], [params.target]];
-      const save = [params.draft, params.target, params.imported];
+      const save = [params.draft, params.target, params.target, params.book, params.draftBook, params.imported];
       dialog.showOpenDialog = async () => ({ filePaths: open.shift() || [] });
       dialog.showSaveDialog = async () => ({ filePath: save.shift() });
       dialog.showMessageBox = async () => ({ response: 1 });
-    }, { draft, target, source, imported });
+    }, { draft, target, source, imported, book, draftBook });
     if (await page.locator('html').getAttribute('lang') !== 'zh') await click('language');
+    const background = () => page.locator('#reviewDialog').evaluate(el => getComputedStyle(el).backgroundColor);
+    const firstColor = await background();
     await click('theme');
+    assert.notEqual(await background(), firstColor);
+    assert.notEqual(await background(), 'rgba(0, 0, 0, 0)');
     await click('new');
     await page.locator('.cm-content:visible').click();
     await page.keyboard.insertText('# Cross-platform\n\nGarden');
@@ -108,12 +119,132 @@ async function smoke(root) {
     await click('mode');
     await click('export');
     await page.locator('[data-output=pdf]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewScope'), /当前文档/);
+    // Pause the first real Chromium print before it returns its bytes. There
+    // is no engine process to kill at this point, but Stop must still work.
+    await application.evaluate(({ app }) => {
+      app.once('browser-window-created', (_, { webContents }) => {
+        const print = webContents.printToPDF.bind(webContents);
+        webContents.printToPDF = async options => {
+          const bytes = await print(options);
+          await new Promise(resolve => { app.resumePrint = resolve; });
+          return bytes;
+        };
+      });
+    });
+    await click('publish');
+    for (let i = 0; i < 300 && !await application.evaluate(({ app }) => !!app.resumePrint); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(await application.evaluate(({ app }) => !!app.resumePrint), 'Chromium did not reach printToPDF');
+    await click('cancel');
+    assert.equal(await page.locator('[data-action=cancel]').isVisible(), false);
+    await application.evaluate(({ app }) => { app.resumePrint(); delete app.resumePrint; });
+    await finished();
+    assert.match(await page.innerText('#message'), /已停止/);
+    await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+    // Retry the same destination. A canceled export must leave no stale state.
+    await click('export');
+    await page.locator('[data-output=pdf]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    await click('publish');
     await finished();
     assert.equal((await fs.readFile(target)).subarray(0, 5).toString(), '%PDF-');
     await click('hide');
     await click('folder');
     await finished();
     assert.match(await page.title(), /spring.md/);
+    assert.deepEqual(await page.locator('#filelist .chapter').allTextContents(), ['Spring', 'Autumn']);
+    await click('files');
+    assert.equal(await page.locator('#filelist button').count(), 4);
+    await click('theme');
+    await click('chapters');
+    await page.locator('#filelist [data-path="autumn.md"]').click();
+    await finished();
+    await page.evaluate(() => window.editor.goTo(243));
+    const reading = () => page.waitForFunction(() => {
+      const area = document.querySelector('#editor').getBoundingClientRect();
+      const line = [...document.querySelectorAll('.cm-line')].find(el => el.textContent === 'Field report 120');
+      return line && line.getBoundingClientRect().top >= area.top && line.getBoundingClientRect().bottom <= area.bottom;
+    });
+    await reading();
+    const caret = await page.evaluate(() => window.editor.position().caret);
+    await click('home');
+    await page.locator('#recents button').first().click();
+    await finished();
+    await reading();
+    assert.equal(await page.evaluate(() => window.editor.position().caret), caret);
+    assert.equal(await page.locator('#filelist [aria-current=true]').innerText(), 'Autumn');
+    await page.locator('#filelist [data-path="spring.md"]').click();
+    await finished();
+    await click('export');
+    assert.equal(await page.locator('#scope').inputValue(), 'file');
+    await page.locator('[data-output=html]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    await page.selectOption('#attachments', 'include');
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewList'), /随书附件[\s\S]*notes\.txt/);
+    await click('backToFormats');
+    await page.selectOption('#scope', 'book');
+    await page.locator('[data-output=site]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.equal(await page.locator('#attachments').inputValue(), 'references');
+    assert.match(await page.innerText('#reviewList'), /仅列出处[\s\S]*notes\.txt/);
+    await click('backToFormats');
+    await page.locator('[data-output=html]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewScope'), /整本书/);
+    assert.match(await page.innerText('#reviewList'), /spring\.md[\s\S]*autumn\.md/);
+    assert.equal(await page.locator('#attachments').inputValue(), 'references');
+    await page.selectOption('#attachments', 'include');
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewList'), /随书附件[\s\S]*notes\.txt/);
+    await page.selectOption('#attachments', 'references');
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.match(await page.innerText('#reviewList'), /仅列出处[\s\S]*notes\.txt/);
+    await click('publish');
+    await finished();
+    const exported = await fs.readFile(book, 'utf8');
+    assert.match(exported, /violet[\s\S]*Field report 120/);
+    assert.doesNotMatch(exported, /data:text\/plain;base64,/);
+    await application.evaluate(({ shell }) => {
+      shell.openPath = async file => { shell.lastOpened = file; return ''; };
+    });
+    await click('openExport');
+    await finished();
+    assert.equal(await application.evaluate(({ shell }) => shell.lastOpened), book);
+    // The builder needs every listed chapter, even for a draft.
+    await fs.rename(autumn, path.join(root, 'autumn.md'));
+    await click('export');
+    await page.selectOption('#scope', 'book');
+    await page.locator('[data-output=html]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    const confirm = page.locator('#confirmExport');
+    assert.ok(await confirm.isDisabled());
+    assert.match(await page.innerText('#reviewIssues'), /补齐缺失的章节后重试[\s\S]*autumn\.md/);
+    assert.doesNotMatch(await page.innerText('#reviewDialog'), /保存草稿|导出草稿/);
+    await click('backToFormats');
+    await fs.rename(path.join(root, 'autumn.md'), autumn);
+    // A missing attachment blocks inclusion, but references are still usable.
+    await fs.rename(notes, path.join(root, 'notes.txt'));
+    await page.locator('[data-output=html]').click();
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.ok(await confirm.isEnabled());
+    await page.selectOption('#attachments', 'include');
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.ok(await confirm.isDisabled());
+    assert.match(await page.innerText('#reviewIssues'), /仅列出处[\s\S]*notes\.txt/);
+    // A broken anchor still permits an explicitly requested draft.
+    await fs.appendFile(autumn, '\n\n[Unfinished section](#unfinished-section)\n');
+    await page.selectOption('#attachments', 'references');
+    await page.locator('#reviewDialog[open]').waitFor();
+    assert.ok(await confirm.isEnabled());
+    assert.match(await confirm.innerText(), /仍然导出草稿/);
+    await click('publish');
+    await finished();
+    assert.match(await fs.readFile(draftBook, 'utf8'), /Unfinished section/);
+    await fs.rename(path.join(root, 'notes.txt'), notes);
     await click('outline');
     await page.locator('#outline button').last().click();
     await click('search');

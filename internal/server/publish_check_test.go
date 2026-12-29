@@ -22,9 +22,9 @@ func localPublishRequest(ctx context.Context, method, path string) *http.Request
 func TestPublishCheckRoutes(t *testing.T) {
 	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
 	calls := 0
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
 		calls++
-		return nil, nil
+		return PublishReview{}, nil
 	}
 	mux := http.NewServeMux()
 	s.registerPublishCheck(mux)
@@ -74,8 +74,8 @@ func TestPublishCheckRoutes(t *testing.T) {
 		t.Fatalf("called publish check %d times, want 1", calls)
 	}
 
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
-		return nil, errors.New("could not load book.yaml")
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
+		return PublishReview{}, errors.New("could not load book.yaml")
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, localPublishRequest(t.Context(), http.MethodGet, publishCheckPath))
@@ -104,10 +104,10 @@ func TestPublishCheckRejectsConcurrentRequests(t *testing.T) {
 	started := make(chan struct{}, 2)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s.PublishCheck = func(ctx context.Context) ([]PublishIssue, error) {
+	s.PublishCheck = func(ctx context.Context) (PublishReview, error) {
 		started <- struct{}{}
 		<-ctx.Done()
-		return nil, ctx.Err()
+		return PublishReview{}, ctx.Err()
 	}
 	done := make(chan struct{})
 	go func() {
@@ -153,7 +153,7 @@ func TestPublishCheckOnlyInjectedIntoLocalPreviewPages(t *testing.T) {
 	if hasAssets("/", "127.0.0.1:9123") {
 		t.Fatal("disabled preview contains publish check assets")
 	}
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) { return nil, nil }
+	s.PublishCheck = func(context.Context) (PublishReview, error) { return PublishReview{}, nil }
 	if !hasAssets("/", "127.0.0.1:9123") {
 		t.Fatal("local preview is missing publish check assets")
 	}
@@ -167,8 +167,8 @@ func TestPublishCheckOnlyInjectedIntoLocalPreviewPages(t *testing.T) {
 
 func TestPublishFixRoute(t *testing.T) {
 	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
-	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
-		return []PublishIssue{{Severity: "warning", Message: "m", Fixes: []PublishFix{{ID: "f1", File: "a.md", Line: 1, From: "x", To: "y"}}}}, nil
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
+		return PublishReview{Issues: []PublishIssue{{Severity: "warning", Message: "m", Fixes: []PublishFix{{ID: "f1", File: "a.md", Line: 1, From: "x", To: "y"}}}}}, nil
 	}
 	var applied []string
 	s.ApplyPublishFix = func(_ context.Context, id, value string) error {
@@ -246,5 +246,80 @@ func TestPublishFixRoute(t *testing.T) {
 	}
 	if got := strings.Join(applied, " "); got != "f1= stale= value=x" {
 		t.Fatalf("applied %q", got)
+	}
+}
+
+func TestPublishDownloadRequiresCurrentLocalReview(t *testing.T) {
+	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
+	renders := 0
+	revision := "latest"
+	changeWhileRendering := false
+	s.PublishCheck = func(context.Context) (PublishReview, error) {
+		return PublishReview{HTML: &HTMLDownload{
+			Name: "Book.html", Revision: revision, Command: "mdpress build --format html",
+			Render: func() ([]byte, error) {
+				renders++
+				if changeWhileRendering {
+					revision = "different"
+				}
+				return []byte("<html>chapter</html>"), nil
+			},
+		}}, nil
+	}
+	mux := http.NewServeMux()
+	s.registerPublishCheck(mux)
+	post := func(body string, change func(*http.Request)) *httptest.ResponseRecorder {
+		r := localPublishRequest(t.Context(), http.MethodPost, publishDownloadPath)
+		r.Body = io.NopCloser(strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+r.Host)
+		r.Header.Set("Content-Type", "application/json")
+		if change != nil {
+			change(r)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	check := func() string {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, localPublishRequest(t.Context(), http.MethodGet, publishCheckPath))
+		return w.Body.String()
+	}
+	const current = `{"revision":"latest"}`
+	if strings.Contains(check(), "mdpress build") || post(current, nil).Code != http.StatusNotFound {
+		t.Fatal("a read-only preview offered a download")
+	}
+	s.Editor = &SourceEditor{}
+	mux = http.NewServeMux()
+	s.registerPublishCheck(mux)
+	if !strings.Contains(check(), "mdpress build") {
+		t.Fatal("the active project's build command was missing")
+	}
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Del("Origin") },
+		func(r *http.Request) { r.Header.Del("X-Mdpress-Publish-Check") },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		func(r *http.Request) { r.Header.Set("Forwarded", "for=192.0.2.1") },
+		func(r *http.Request) { r.RemoteAddr = "192.0.2.1:9123" },
+	} {
+		if w := post(current, change); w.Code != http.StatusForbidden {
+			t.Fatalf("expected local edit checks to apply, got %d: %s", w.Code, w.Body.String())
+		}
+	}
+	if w := post(`{"revision":"latest","output":"other.html"}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected destination accepted: %d", w.Code)
+	}
+	if w := post(`{"revision":"earlier"}`, nil); w.Code != http.StatusConflict {
+		t.Fatalf("stale plan returned %d", w.Code)
+	}
+	w := post(current, nil)
+	if renders != 1 || w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), "Book.html") ||
+		w.Header().Get("Cache-Control") != "no-store" || w.Body.String() != "<html>chapter</html>" {
+		t.Fatalf("renders: %d, response %d: %v %s", renders, w.Code, w.Header(), w.Body.String())
+	}
+	changeWhileRendering = true
+	w = post(current, nil)
+	if renders != 2 || w.Code != http.StatusConflict || w.Header().Get("Content-Disposition") != "" || strings.Contains(w.Body.String(), "<html>") {
+		t.Fatalf("sent an unreviewed copy: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 }

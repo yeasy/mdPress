@@ -14,6 +14,8 @@ After opening a result, press `n` for the next match or `N` for the previous one
 
 ## Search online or offline
 
+Websites and single HTML files put an exact chapter title first. Check the outline path to tell identical titles apart. After opening a result, use the browser's Back button to return to the previous passage. A single HTML file retains your position when the tab reloads.
+
 | What you are reading | How search works |
 | --- | --- |
 | Multi-page website (`site`) | The browser loads a search index when you first open Search. On a hosted site it reads `search-index.json`. When opened from disk, it loads `search-index.js`. Keep the exported folder together. |
