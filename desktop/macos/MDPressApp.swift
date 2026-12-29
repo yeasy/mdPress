@@ -6089,6 +6089,7 @@ private struct ReaderCommands: Commands {
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderPageLayout.twoPagesPreference) private var twoPages = false
+    @AppStorage(ReaderPageLayout.lineNumbersPreference) private var numbersLines = false
     @AppStorage("readerZoom") private var readerZoom = ReadingZoom.normal
     @AppStorage("markdownEditorZoom") private var editorZoom = ReadingZoom.normal
     @AppStorage("markdownReadableWidth") private var limitsLineLength = true
@@ -6358,7 +6359,7 @@ private struct ReaderCommands: Commands {
 
             Menu(words("Editor", "编辑器")) {
                 Toggle(words("Readable Line Width", "舒适行宽"), isOn: $limitsLineLength)
-                Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
+                Toggle(words("Show Line Numbers in Source", "显示源码行号"), isOn: $showsLineNumbers)
                 Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
             }
 
@@ -6412,6 +6413,7 @@ private struct ReaderCommands: Commands {
             Divider()
 
             Toggle(words("Two Pages", "双页阅读"), isOn: $twoPages)
+            Toggle(words("Line Numbers in Text", "正文行号"), isOn: $numbersLines)
 
             Picker(words("Appearance", "外观"), selection: $appearance) {
                 ForEach(ReaderAppearance.allCases, id: \.self) { mode in

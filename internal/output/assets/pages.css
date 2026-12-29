@@ -240,3 +240,22 @@
 .pages-hint svg { width: 17px; height: 17px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .pages-hint { transition: none; translate: 0 -50%; } }
 @media print { .page-frame, .pages-hint { display: none; } }
+
+/* ===== Line numbers (line_numbers.js) ===== */
+.line-numbers { display: none; }
+@media screen {
+  html[data-line-numbers] .main-body { position: relative; }
+  html[data-line-numbers] .line-numbers { display: block; position: absolute; inset: 0 auto auto 0; pointer-events: none; -webkit-user-select: none; user-select: none; }
+  /* As wide as the pages and the margin before them. */
+  .line-numbers.is-paged { clip-path: inset(0 0 0 -44px); }
+  .line-numbers span {
+    position: absolute; translate: calc(-100% - 14px) -50%;
+    color: var(--reader-muted); font-size: var(--size-12); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  /* The link of a heading stands before its number. */
+  html[data-line-numbers] .content :is(h1, h2, h3, h4)[id] a.header-anchor { left: calc(-1.05em - 40px); }
+}
+@media screen and (max-width: 768px) {
+  html[data-line-numbers] .content { padding-left: 38px; }
+  .line-numbers span { translate: calc(-100% - 8px) -50%; }
+}

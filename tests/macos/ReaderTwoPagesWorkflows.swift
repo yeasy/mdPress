@@ -222,6 +222,12 @@ struct ReaderTwoPagesWorkflows {
 
         defaults.set(false, forKey: ReaderPageLayout.twoPagesPreference)
         try await wait("the scrolling page") { await !paged(view) }
+        defaults.set(true, forKey: ReaderPageLayout.lineNumbersPreference)
+        defer { defaults.removeObject(forKey: ReaderPageLayout.lineNumbersPreference) }
+        let numbered = "const all = [...document.querySelectorAll('.line-numbers span')]; return all.length > 9 && all.every(el => el.getBoundingClientRect().left >= 0);"
+        try await wait("line numbers") { (try? await javascript(view, numbered)) as? Bool == true }
+        defaults.set(false, forKey: ReaderPageLayout.lineNumbersPreference)
+        try await wait("no line numbers") { (try? await javascript(view, numbered)) as? Bool == false }
         try await hintOnce(actions, reader: window, view)
         print("Reader two pages workflows passed")
     }

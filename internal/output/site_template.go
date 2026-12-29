@@ -61,6 +61,11 @@ var pagesJS string
 //go:embed assets/pages.css
 var pagesCSS string
 
+// lineNumbersJS numbers the lines of the text in the margin.
+//
+//go:embed assets/min/line_numbers.js
+var lineNumbersJS string
+
 //go:embed assets/min/reader.js
 var readerShellJS string
 
@@ -95,7 +100,7 @@ var (
 // sources in assets.
 var siteShareScriptJS = webassets.CommonJS() + "\n" + siteScriptFile
 
-var siteScriptJS = webassets.CommonJS() + "\n" + pagesJS + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" +
+var siteScriptJS = webassets.CommonJS() + "\n" + pagesJS + "\n" + lineNumbersJS + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" +
 	strings.Replace(readerShellJS, "{{READER_ASK_FILE}}", readerAskFile, 1) + "\n" + readerNotesJS + "\n" + readerPreviewJS
 
 // readerAskFile is the question tool, which most readers never open. It is a

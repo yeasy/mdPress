@@ -22,6 +22,7 @@ const readerScript = `(() => {
 		theme: name => press('.theme-toggle', 'data-theme="' + name + '"'),
 		spacing: name => press('.spacing-toggle', 'data-spacing="' + name + '"'),
 		size: step => press('.text-size', 'data-text-step="' + step + '"'),
+		lines: () => document.getElementById('mdpress-line-numbers').click(),
 		pages: () => document.getElementById('mdpress-pages').click(),
 		widen: by => {
 			const from = document.querySelector('.sidebar').getBoundingClientRect().width;
@@ -38,7 +39,7 @@ const readerScript = `(() => {
 			if ((root.getAttribute('data-text-size') || '100') + '%' !== document.querySelector('.text-size-now').textContent) faults.push('not in its size');
 			return [theme, spacing, document.querySelector('.text-size-now').textContent,
 				Math.round(document.querySelector('.sidebar').getBoundingClientRect().width),
-				root.classList.contains('two-pages') ? 'two pages' : 'one page', ...faults].join(', ');
+				root.classList.contains('two-pages') ? 'two pages' : 'one page', ...(document.querySelector('.line-numbers span') ? ['numbered'] : []), ...faults].join(', ');
 		},
 		// The passage at the top of the window, and how much of it has gone by.
 		place: () => {
@@ -128,8 +129,11 @@ func TestSiteSharesChoicesBetweenLocalPorts(t *testing.T) {
 	want("two pages", three, `await reader.back(); reader.pages()`, "warm, relaxed, 110%, 360, two pages")
 	want("two pages in an open book", two, `await reader.back()`, "warm, relaxed, 110%, 360, two pages")
 
+	want("line numbers", three, `reader.lines()`, "warm, relaxed, 110%, 360, two pages, numbered")
+	want("line numbers in an open book", two, `await reader.back()`, "warm, relaxed, 110%, 360, two pages, numbered")
+
 	// The usual state is a choice as well.
-	want("back to the usual", three, `reader.pages(); reader.theme('system'); reader.spacing('standard'); reader.size(0); reader.narrow()`, usual)
+	want("back to the usual", three, `reader.lines(); reader.pages(); reader.theme('system'); reader.spacing('standard'); reader.size(0); reader.narrow()`, usual)
 	want("the usual in an open book", two, `await reader.back()`, usual)
 	if err := chromedp.Do(one, chromedp.Reload(), evalInto(readerScript, new(string))); err != nil {
 		t.Fatal(err)

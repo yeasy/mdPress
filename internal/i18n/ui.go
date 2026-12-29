@@ -34,6 +34,7 @@ type UI struct {
 	Copied        string
 	TwoPages      string // shows two facing pages
 	TwoPagesHint  string // says once that two pages have room
+	LineNumbers   string // numbers the lines of the text in the margin
 	TextSize      string // names the choice of text size
 	TextSmaller   string
 	TextLarger    string
@@ -136,6 +137,7 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copied!",
 		TwoPages:                "Two pages",
 		TwoPagesHint:            "Room for two pages – try it",
+		LineNumbers:             "Line numbers",
 		TextSize:                "Text size",
 		TextSmaller:             "Smaller text",
 		TextLarger:              "Larger text",
@@ -223,6 +225,7 @@ var uiStrings = map[string]UI{
 		Copied:                  "已复制！",
 		TwoPages:                "双页阅读",
 		TwoPagesHint:            "窗口够宽，试试双页阅读",
+		LineNumbers:             "正文行号",
 		TextSize:                "字号",
 		TextSmaller:             "缩小文字",
 		TextLarger:              "放大文字",
@@ -310,6 +313,7 @@ var uiStrings = map[string]UI{
 		Copied:                  "コピー済み！",
 		TwoPages:                "見開き表示",
 		TwoPagesHint:            "見開き表示で読めます",
+		LineNumbers:             "行番号",
 		TextSize:                "文字サイズ",
 		TextSmaller:             "文字を小さく",
 		TextLarger:              "文字を大きく",
@@ -397,6 +401,7 @@ var uiStrings = map[string]UI{
 		Copied:                  "복사됨!",
 		TwoPages:                "두 쪽 보기",
 		TwoPagesHint:            "두 쪽 보기로 읽어 보세요",
+		LineNumbers:             "줄 번호",
 		TextSize:                "글자 크기",
 		TextSmaller:             "글자 작게",
 		TextLarger:              "글자 크게",
@@ -484,6 +489,7 @@ var uiStrings = map[string]UI{
 		Copied:                  "Copié !",
 		TwoPages:                "Deux pages",
 		TwoPagesHint:            "Essayez la lecture sur deux pages",
+		LineNumbers:             "Numéros de ligne",
 		TextSize:                "Taille du texte",
 		TextSmaller:             "Texte plus petit",
 		TextLarger:              "Texte plus grand",

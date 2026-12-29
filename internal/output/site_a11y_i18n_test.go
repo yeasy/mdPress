@@ -31,7 +31,7 @@ func TestSiteA11yLabelsAreLocalizedAndRoled(t *testing.T) {
 	}
 	// The menu holds how the page looks, a line, then what to do with it.
 	at := 0
-	for _, item := range []string{`id="mdpress-more-menu"`, `class="theme-toggle"`, `class="spacing-toggle"`, `id="mdpress-pages"`, `<hr>`, `id="mdpress-print"`} {
+	for _, item := range []string{`id="mdpress-more-menu"`, `class="theme-toggle"`, `class="spacing-toggle"`, `id="mdpress-pages"`, `id="mdpress-line-numbers"`, `<hr>`, `id="mdpress-print"`} {
 		next := strings.Index(page[at:], item)
 		if next < 0 {
 			t.Fatalf("%s is missing from the menu, or out of its place", item)

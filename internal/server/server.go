@@ -733,7 +733,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 // readingChoices are the cookies in which the pages of a book keep how a
 // reader likes to read. Cookies are shared by all ports, and so by all books
 // previewed on this computer. See keepChoice in site.js.
-var readingChoices = []string{"mdpress-theme", "mdpress-spacing", "mdpress-text-size", "mdpress-pages", "mdpress-sidebar-width"}
+var readingChoices = []string{"mdpress-theme", "mdpress-spacing", "mdpress-text-size", "mdpress-pages", "mdpress-line-numbers", "mdpress-sidebar-width"}
 
 var readingChoiceValue = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 

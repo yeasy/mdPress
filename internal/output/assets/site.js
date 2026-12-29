@@ -3741,7 +3741,7 @@
       clearTimeout(waiting);
       if (document.hidden) return;
       var type = changes(['mdpress-text-size', 'mdpress-spacing', 'mdpress-sidebar-width']);
-      var rest = changes(['mdpress-theme', 'mdpress-pages']);
+      var rest = changes(['mdpress-theme', 'mdpress-pages', 'mdpress-line-numbers']);
       if (!type.length && !rest.length) return;
       if (busy()) { waiting = setTimeout(take, 1000); return; }
       if (type.length) changeType(function() { type.forEach(run); });
@@ -3759,6 +3759,30 @@
       clearTimeout(waiting);
       waiting = setTimeout(take, 250);
     });
+  })();
+
+  /* ===== Line numbers (line_numbers.js) ===== */
+  if (mdpress.lineNumbers && !readingShare) (function() {
+    var key = 'mdpress-line-numbers', button = document.getElementById(key), wanted = false;
+    // The desktop app keeps the choice itself.
+    try { wanted = !readingPreview && localStorage.getItem(key) === 'on'; } catch (e) {}
+    function choose(on) {
+      if (button) button.setAttribute('aria-pressed', String(on));
+      if (on !== mdpress.lineNumbers.on) changeType(function() { mdpress.lineNumbers.set(on); });
+    }
+    if (button) button.addEventListener('click', function() {
+      var on = !mdpress.lineNumbers.on;
+      choose(on);
+      keepChoice(key, on ? 'on' : null, on ? 'on' : 'off');
+    });
+    window.__setLineNumbers = choose;
+    takeChoice[key] = function(value) {
+      return /^(on|off)$/.test(value) && (value === 'on') !== mdpress.lineNumbers.on && function() { choose(value === 'on'); };
+    };
+    if (wanted) {
+      button.setAttribute('aria-pressed', 'true');
+      mdpress.lineNumbers.set(true);
+    }
   })();
 
   /* ===== Two facing pages (pages.js) ===== */

@@ -162,6 +162,12 @@ This works on sites, in `mdpress serve` and in the Mac app, also while you edit 
 
 Open **More** (⋯) in the header and choose compact, standard or relaxed under **Line spacing**. Standard is the book's own spacing, from its theme or `style.line_height`. Compact is about 0.9 times that and relaxed about 1.15 times, and the space between paragraphs and list items changes with it. You stay at the words you were reading, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once). Single-file HTML, PDF and EPUB do not have it; the Mac app has line spacing in its settings.
 
+### Line numbers
+
+Line numbers beside the text help you point at a place while proofreading or discussing a book. Open **More** (⋯) in the header and choose **Line numbers**; choose it again to hide them. They are off by default, and the browser remembers the choice. Books you preview on your own computer [share it](live-preview.md#several-books-at-once). In the Mac app, use **View → Line Numbers in Text** or **Settings → Reading**.
+
+Headings, paragraphs, lists and quotes are numbered line by line as you see them, from 1 in each section. Code blocks, tables, pictures, captions and formulas on lines of their own have no numbers. When the window, the text size or the number of pages changes, the text breaks anew and the numbers change with it, so two people comparing numbers need the same display settings. For numbers that do not depend on the display, use those of the [Markdown source](live-preview.md) in the editable preview. Copied text, search and print leave the numbers out. Single-file HTML, PDF and EPUB do not have this option.
+
 ### Touch screens and increased contrast
 
 On phones and tablets, the buttons in the header, the bookmark and the menu items answer a finger within about 44 by 44 points. The icons keep their size. On a very narrow screen the header's buttons are a little smaller.
