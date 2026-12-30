@@ -15,6 +15,8 @@ struct FolderWorkspaceView: View {
     let outlinePreferences: OutlinePreferences
     /// Back, Forward and where the file sits in the book; the book's page tabs
     /// above already list the open files, so this replaces the chapter tabs.
+    /// Focus reading puts the bar over the document away.
+    let showsBar: Bool
     let pathBar: ReaderPathBar?
     let returnToBook: (() -> Void)?
     @ObservedObject private var editorActions: MarkdownEditorActions
@@ -23,10 +25,11 @@ struct FolderWorkspaceView: View {
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @StateObject private var outlineSession = OutlineSession()
     init(folder: FolderSession, createManuscript: @escaping () -> Void, outlinePreferences: OutlinePreferences,
-         pathBar: ReaderPathBar? = nil, returnToBook: (() -> Void)? = nil) {
+         showsBar: Bool = true, pathBar: ReaderPathBar? = nil, returnToBook: (() -> Void)? = nil) {
         self.folder = folder
         self.createManuscript = createManuscript
         self.outlinePreferences = outlinePreferences
+        self.showsBar = showsBar
         self.pathBar = pathBar
         self.returnToBook = returnToBook
         self.editorActions = folder.sourceActions
@@ -74,7 +77,7 @@ struct FolderWorkspaceView: View {
 
     private func workspaceContent(outlineVisibility: Binding<Bool>, gutter: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if pathBar != nil || !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
+            if showsBar, pathBar != nil || !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
                 documentBar(outlineVisibility: outlineVisibility)
                 Divider()
             }

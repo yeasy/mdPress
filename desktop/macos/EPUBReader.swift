@@ -48,6 +48,7 @@ final class EPUBReaderActions: ObservableObject {
 struct EPUBReader: View {
     let book: EPUBBook
     @ObservedObject var actions: EPUBReaderActions
+    var showsPosition = true
     @StateObject private var findState = FindState()
 
     private final class FindState: ObservableObject {
@@ -85,8 +86,10 @@ struct EPUBReader: View {
                             .background(Color(nsColor: .textBackgroundColor))
                         }
                     }
-                Divider()
-                readingPosition
+                if showsPosition {
+                    Divider()
+                    readingPosition
+                }
             }
         }
         .background(Color(nsColor: .textBackgroundColor))

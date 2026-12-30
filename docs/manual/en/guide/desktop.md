@@ -29,6 +29,15 @@ On a wide window, choose **Open Side by Side on Right** from the book menu, or r
 
 In **Settings → General → Startup**, choose whether to reopen the last document, open a blank tab, or ask on startup. After mdPress installs an update and restarts, it reopens the document you were working on at its saved position. Opening a file from Finder still opens that file.
 
+### Focus reading
+
+Choose **View → Focus Reading** (⌥⌘F). The tabs, the path bar, the status bar and the sidebar step aside, and the window goes full screen with the text alone. The words you are reading stay in place. On a wide screen, add **Two Pages**: the pages take the freed height too. It works the same while you edit Markdown or read a PDF or an EPUB.
+
+- Move the pointer to the top of the screen for the menu bar and the toolbar; they go when it leaves. Press ⌃⌘S to have the sidebar for a while.
+- Press Esc or ⌥⌘F again, or click **Leave Focus Reading** in the toolbar, to return. Leaving the full screen with the green button does the same. With text selected or search results marked, Esc clears those first. In the editor's Vim mode Esc belongs to the editor, so press ⌥⌘F to leave.
+- A window that was in full screen before stays there afterwards. Its toolbar does not come with the pointer then; use the menus and shortcuts.
+- The tabs of a window enter and leave together. Notes, bookmarks or the assistant stay beside the text if they were open.
+
 ## Edit and save a chapter
 
 Click the text in an editable book or Markdown file to edit it in place. The text stays where it was, with the typography and line breaks of the page. Click right beside a Markdown mark, such as on the first letter of a bold word, or move the caret there with the arrow keys, to show the mark. In a book, the links mdPress adds to figures, tables, and glossary terms, footnote numbers, and code highlighting also stay as they are. The fences of a code block stay hidden: move the caret above its first line to change the language. Press ⌘Return or click another paragraph to finish the current edit. In a callout or a quote, Return starts a new paragraph that stays inside it, and Backspace at the start of a paragraph joins it to the one above. With automatic saving on, clicking a page margin saves and closes the inline editor; clicking the blank area after a line of the paragraph you are editing puts the caret at the end of that line. Select text and start typing to replace it in place. Click a Mermaid diagram to edit its code in place: the diagram is drawn again below the code as you type, and if Mermaid cannot read the code, the last drawing stays with the reason below it. In the Markdown editor, a Mermaid block shows its diagram until you click it. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.

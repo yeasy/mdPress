@@ -472,8 +472,8 @@ enum ReaderBookSwitcher {
     /// stretches every tab across it; the row is the window's bottom title
     /// bar accessory, which collapses when hidden and stays collapsed as
     /// tabs come and go. mdPress adds no accessory of its own there.
-    static func applyTabBarPreference(to windows: [NSWindow]) {
-        let hidden = !showsTabBar
+    static func applyTabBarPreference(to windows: [NSWindow], hiding: Bool = false) {
+        let hidden = hiding || !showsTabBar
         for window in windows {
             for accessory in window.titlebarAccessoryViewControllers
             where accessory.layoutAttribute == .bottom && accessory.isHidden != hidden {

@@ -205,7 +205,7 @@ Press `f`, or open **More** (⋯) in the header and choose **Focus reading**. Th
 - Turning chapters, searching and taking notes work as usual. The toolbar stays while the notes are open.
 - After a reload the page is still in focus reading, but the browser has left the full screen. In a site opened straight from disk, each new page does the same. Closing the tab ends it.
 
-An iPhone does not let a web page fill the screen: there only the toolbar and the contents go. You can read and write this way in a preview you can edit; on a touch screen a tap on the text edits it, so tap the margin or go to the top of the page for the toolbar. Single-file HTML, shared books and the Mac app do not have this option.
+An iPhone does not let a web page fill the screen: there only the toolbar and the contents go. You can read and write this way in a preview you can edit; on a touch screen a tap on the text edits it, so tap the margin or go to the top of the page for the toolbar. Single-file HTML and shared books do not have this option. The Mac app has [its own](desktop.md#focus-reading).
 
 ### Reading tools
 

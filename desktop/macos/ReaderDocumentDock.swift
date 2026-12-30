@@ -29,6 +29,8 @@ final class ReaderDocumentDock: NSSplitView, NSSplitViewDelegate {
 
     let documentView: NSView
     var onDock: ((ReaderDocumentDock) -> Void)?
+    /// Takes an Escape the document had no use for. False leaves it to the window.
+    var onEscape: () -> Bool = { false }
     private(set) var borrowedDock: ReaderDocumentDock?
     private weak var borrowingDock: ReaderDocumentDock?
     private let slot = NSView()
@@ -58,6 +60,17 @@ final class ReaderDocumentDock: NSSplitView, NSSplitViewDelegate {
         guard let window, window !== reportedWindow else { return }
         reportedWindow = window
         onDock?(self)
+    }
+
+    // Web pages pass the key on, and text views the command.
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 53, modifiers.isEmpty, onEscape() { return }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !onEscape() { nextResponder?.doCommand(by: #selector(cancelOperation(_:))) }
     }
 
     func split(with other: ReaderDocumentDock) -> Bool {

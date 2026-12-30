@@ -37,7 +37,7 @@ enum MarkdownFormat: String, CaseIterable, Identifiable {
 }
 
 enum ReaderShortcut: String, CaseIterable, Identifiable {
-    case newFile, open, newTab, quickOpen, find, print, save, markdownMode, previousChapter, nextChapter
+    case newFile, open, newTab, quickOpen, find, print, save, markdownMode, focusReading, previousChapter, nextChapter
 
     var id: Self { self }
 
@@ -46,7 +46,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         case .open, .quickOpen: "o"
         case .newFile: "n"
         case .newTab: "t"
-        case .find: "f"
+        case .find, .focusReading: "f"
         case .print: "p"
         case .save: "s"
         case .markdownMode: "e"
@@ -68,7 +68,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
     var modifiers: SwiftUI.EventModifiers {
         switch self {
         case .quickOpen: [.command, .shift]
-        case .previousChapter, .nextChapter: [.command, .option]
+        case .focusReading, .previousChapter, .nextChapter: [.command, .option]
         default: .command
         }
     }
@@ -77,6 +77,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         switch self {
         case .previousChapter: "⌥⌘←"
         case .nextChapter: "⌥⌘→"
+        case .focusReading: "⌥⌘F"
         default: (self == .quickOpen ? "⇧⌘" : "⌘") + String(character ?? " ").uppercased()
         }
     }
@@ -91,6 +92,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         case .print: words("Print", "打印")
         case .save: words("Save", "保存")
         case .markdownMode: words("Switch Markdown Mode", "切换 Markdown 模式")
+        case .focusReading: words("Focus Reading", "专注阅读")
         case .previousChapter: words("Previous Chapter", "上一章")
         case .nextChapter: words("Next Chapter", "下一章")
         }

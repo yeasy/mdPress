@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - Focus reading on a site and in `mdpress serve`: press `f` or choose **More → Focus reading**, and the sidebar, the page outline and the toolbar step aside for the text, in full screen where the browser allows it. The words you are reading stay in place, and two facing pages gain the height of the header. The toolbar returns for a pointer at the top, a tap on the text or the Tab key; Escape leaves.
+- Focus reading in the Mac app: **View → Focus Reading** (⌥⌘F) puts away the tabs, the path bar, the status bar and the sidebar and goes full screen, for books, Markdown, PDF and EPUB. The toolbar comes with the menu bar at the top of the screen, and Esc brings everything back.
 
 ### Fixed
 

@@ -103,5 +103,6 @@ extension NSToolbarItem.Identifier {
     static let assistant = Self("mdPress.reader.assistant")
     static let relations = Self("mdPress.reader.relations")
     static let exitSplit = Self("mdPress.reader.exitSplit")
+    static let leaveFocus = Self("mdPress.reader.leaveFocus")
     static let books = Self("mdPress.reader.books")
 }

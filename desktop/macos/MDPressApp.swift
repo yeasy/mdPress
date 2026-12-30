@@ -436,6 +436,10 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsFileDocument = false
     @Published private(set) var projectSidebarMode: ProjectSidebarMode = .contents
     @Published private(set) var projectSidebarVisible = false
+    @Published private(set) var focusReading = ReaderFocusReading.off
+    /// What focus reading put away and brings back.
+    private var sidebarReturns = false
+    private var epubContentsReturn = false
     @Published private(set) var isLoadingBookContents = false
     private(set) var bookContents: BookContents?
     /// Posts on disk that SUMMARY.md does not list yet, as a proposed edit.
@@ -777,6 +781,7 @@ private final class Workspace: ObservableObject {
         return readingChapter
     }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
+    var canFocusReading: Bool { focusReading != .off || preview != nil || manuscript != nil || standalone != nil || epub != nil || untitledMarkdown != nil }
     var showsMarkdownSource: Bool {
         if let untitledMarkdown { return untitledMarkdown.showsSource }
         return projectView == .files && folder?.showsMarkdownSource == true
@@ -1407,6 +1412,7 @@ private final class Workspace: ObservableObject {
             if case .html(let site) = document { self.activeHTMLSource = site.sourceFile(for: site.entry) }
             self.epubActions.prepareContents(for: book, position: epubPosition)
             self.epub = book
+            self.putEPUBContentsAway()
         }
     }
 
@@ -2459,7 +2465,7 @@ private final class Workspace: ObservableObject {
         if bookmarkFeedback?.stays == true { dismissBookmarkFeedback() }
     }
 
-    private func showBookmarkFeedback(_ message: String, isError: Bool = false, stays: Bool = false,
+    private func showBookmarkFeedback(_ message: String, isError: Bool = false, stays: Bool = false, seconds: Double? = nil,
                                       action: (title: String, perform: () -> Void)? = nil) {
         dismissBookmarkFeedback()
         bookmarkFeedback = BookmarkFeedback(message: message, isError: isError, action: action, stays: stays)
@@ -2470,9 +2476,9 @@ private final class Workspace: ObservableObject {
         }
         guard !isError, !stays else { return }
         // A message with something to do stays long enough to do it.
-        let seconds: UInt64 = action == nil ? 2_500_000_000 : 8_000_000_000
+        let seconds = seconds ?? (action == nil ? 2.5 : 8)
         bookmarkFeedbackTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: seconds)
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.bookmarkFeedback = nil
         }
@@ -2973,7 +2979,8 @@ private final class Workspace: ObservableObject {
                 if preview != nil { closePreview() }
             }
             if let file {
-                self.revealProjectSidebar()
+                self.projectSidebarMode = .files
+                self.showSidebarOfOpenedBook()
                 if let item = snapshot.item(at: file) {
                     folder.openFile(item, editing: editing, rendered: tab?.rendered == true,
                                     sourceMode: sourceMode ?? tab?.sourceMode)
@@ -2982,7 +2989,7 @@ private final class Workspace: ObservableObject {
                 }
             } else if snapshot.bookCandidate == .book {
                 guard preview == nil else { return }
-                self.projectSidebarVisible = true
+                self.showSidebarOfOpenedBook()
                 folder.isOpeningBook = true
                 Task { [weak self, weak folder] in
                     if await opening?.value == true { return }
@@ -3086,7 +3093,7 @@ private final class Workspace: ObservableObject {
     private func show(_ saved: SavedPreview, _ built: BuiltPreview, in folder: FolderSession) {
         let revision = previewRevision
         let root = folder.root
-        projectSidebarVisible = true
+        showSidebarOfOpenedBook()
         install(built, in: folder)
         uncheckedPreview = saved.site
         Task { [weak self, weak folder] in
@@ -3123,6 +3130,48 @@ private final class Workspace: ObservableObject {
         if let file = readme ?? files.first(where: { [.markdown, .pdf, .text, .table].contains($0.kind) }) {
             folder.openFile(file)
         }
+    }
+
+    func setFocusReading(_ state: ReaderFocusReading) {
+        guard state != focusReading else { return }
+        let wasOff = focusReading == .off
+        focusReading = state
+        if wasOff {
+            sidebarReturns = projectSidebarVisible
+            projectSidebarVisible = false
+            putEPUBContentsAway()
+        } else if state == .off {
+            if sidebarReturns { projectSidebarVisible = true }
+            if epubContentsReturn, epub != nil, !epubActions.contentsVisible { epubActions.toggleContents() }
+            sidebarReturns = false
+            epubContentsReturn = false
+        }
+    }
+
+    /// A book opens with its sidebar, or has it after focus reading.
+    private func showSidebarOfOpenedBook() {
+        if focusReading == .off { projectSidebarVisible = true }
+        else { sidebarReturns = true }
+    }
+
+    private func putEPUBContentsAway() {
+        guard focusReading != .off, epub != nil, epubActions.contentsVisible else { return }
+        epubContentsReturn = true
+        epubActions.toggleContents()
+    }
+
+    /// Said once: how to reach the toolbar, and that two pages have room.
+    func showFocusReadingHint() async {
+        let defaults = UserDefaults.standard
+        guard focusReading != .off, !defaults.bool(forKey: ReaderFocusReading.hintPreference) else { return }
+        var action: (title: String, perform: () -> Void)?
+        if canUseReader, !defaults.bool(forKey: ReaderPageLayout.twoPagesPreference), await readerActions.invitesTwoPages() {
+            action = (words("Two Pages", "双页阅读"), { defaults.set(true, forKey: ReaderPageLayout.twoPagesPreference) })
+        }
+        guard focusReading != .off else { return }
+        defaults.set(true, forKey: ReaderFocusReading.hintPreference)
+        showBookmarkFeedback(words("Move the pointer to the top for the toolbar. Press Esc to leave.",
+                                   "指针移到屏幕顶部可显示工具栏，按 Esc 退出"), seconds: 8, action: action)
     }
 
     func toggleProjectSidebar() {
@@ -3763,7 +3812,7 @@ private final class Workspace: ObservableObject {
         self.manuscript = manuscript
         bookContents = contents
         preview = rendered
-        projectSidebarVisible = true
+        showSidebarOfOpenedBook()
         prepareKnowledgeMap(in: rendered)
         installed = true
     }
@@ -3799,6 +3848,8 @@ private final class Workspace: ObservableObject {
         suggestedChecks = []
         showsFileDocument = false
         projectSidebarVisible = false
+        sidebarReturns = false
+        epubContentsReturn = false
         projectSidebarMode = .contents
         bookContents = nil
         outlineSyncTask?.cancel()
@@ -4187,6 +4238,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var splitFocusMonitor: Any?
     private var splitTransitions: Set<UUID> = []
     private var pendingSplitClosures: Set<UUID> = []
+    fileprivate private(set) var isChangingFocusReading = false
+    private var windowsChangingFullScreen: Set<ObjectIdentifier> = []
     let inactiveWorkspace = Workspace()
 
     var currentWorkspace: Workspace? {
@@ -4214,6 +4267,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+        watchFullScreen()
         tabMenu = ReaderTabContextMenu(
             openDraft: { [weak self] window in self?.newTab(from: window, opensDraft: true) ?? false },
             makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] }
@@ -4263,14 +4317,112 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private func syncTabVisibility() {
         // Books switch from the sidebar or toolbar menu unless the native
         // tab row was asked for.
-        ReaderBookSwitcher.applyTabBarPreference(to: scenes.values.compactMap(\.window))
         for scene in scenes.values {
             guard let workspace = scene.workspace, let window = scene.window else { continue }
+            // A book opened beside one in focus reading is read the same way.
+            if workspace.focusReading == .off, let tabs = window.tabbedWindows,
+               let other = scenes.values.first(where: { other in
+                   other.workspace.map { $0.focusReading != .off } == true && tabs.contains { $0 === other.window }
+               })?.workspace {
+                workspace.setFocusReading(other.focusReading)
+            }
+            ReaderBookSwitcher.applyTabBarPreference(to: [window], hiding: workspace.focusReading != .off)
             let count = max(1, window.tabbedWindows?.count ?? 1)
             if workspace.windowTabCount != count { workspace.windowTabCount = count }
             let visible = ReaderBookSwitcher.showsTabBar(in: window)
             if workspace.showsWindowTabs != visible { workspace.showsWindowTabs = visible }
         }
+    }
+
+    // MARK: Focus reading
+
+    /// The checks call this too: they have no running app.
+    func watchFullScreen() {
+        let center = NotificationCenter.default
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            center.addObserver(self, selector: #selector(fullScreenWillChange), name: name, object: nil)
+        }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            center.addObserver(self, selector: #selector(fullScreenDidChange), name: name, object: nil)
+        }
+    }
+
+    @objc private func fullScreenWillChange(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, let scene = scenes.values.first(where: { $0.window === window }) else { return }
+        windowsChangingFullScreen.insert(ObjectIdentifier(window))
+        // The green button and ⌃⌘F end focus reading along with the full screen.
+        if notification.name == NSWindow.willExitFullScreenNotification, scene.workspace?.focusReading != .off {
+            Task { await setFocusReading(false, in: window) }
+        }
+    }
+
+    @objc private func fullScreenDidChange(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        windowsChangingFullScreen.remove(ObjectIdentifier(window))
+    }
+
+    func toggleFocusReading(in workspace: Workspace) {
+        let owner = splitOwner(containing: workspace.id) ?? workspace
+        guard owner.canFocusReading, let window = scenes[owner.id]?.window else { return }
+        Task { await setFocusReading(owner.focusReading == .off, in: window) }
+    }
+
+    /// Changes the whole window: all its tabs share the screen, and a book
+    /// read beside another belongs to one of them.
+    private func setFocusReading(_ on: Bool, in window: NSWindow) async {
+        guard !isChangingFocusReading, let owner = scenes.values.first(where: { $0.window === window })?.workspace,
+              on != (owner.focusReading != .off) else { return }
+        isChangingFocusReading = true
+        defer { isChangingFocusReading = false }
+        let id = ObjectIdentifier(window)
+        let docks = [owner.documentDock, owner.split.right?.documentDock].compactMap { $0 }
+        var places: [(dock: ReaderDocumentDock, position: ReaderSplitPosition)] = []
+        for dock in docks { places.append((dock, await ReaderSplitPosition.capture(in: dock.documentView))) }
+
+        let isFull = window.styleMask.contains(.fullScreen)
+        let changesScreen = !windowsChangingFullScreen.contains(id) && (on ? !isFull : isFull && owner.focusReading == .inFullScreen)
+        let tabs = window.tabbedWindows ?? [window]
+        for scene in scenes.values where tabs.contains(where: { $0 === scene.window }) {
+            scene.workspace?.setFocusReading(!on ? .off : isFull ? .alreadyInFullScreen : .inFullScreen)
+        }
+        syncTabVisibility()
+        // The bars go first, and the window learns to hide its toolbar.
+        try? await Task.sleep(for: .milliseconds(30))
+        if changesScreen {
+            windowsChangingFullScreen.insert(id)
+            window.toggleFullScreen(nil)
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while windowsChangingFullScreen.contains(id), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        windowsChangingFullScreen.remove(id)
+        syncTabVisibility()
+        // The keyboard was in the sidebar, which is gone.
+        if window.firstResponder === window, let dock = docks.first,
+           let reader = ReaderSplitPosition.readerViews(in: dock.documentView).first {
+            window.makeFirstResponder(reader)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for place in places {
+                group.addTask { @MainActor in _ = await place.position.restore(in: place.dock.documentView) }
+            }
+        }
+        if on { await (owner.split.activeRight ?? owner).showFocusReadingHint() }
+    }
+
+    /// Escape that nothing else wanted ends focus reading. In Vim it is typed
+    /// all the time.
+    func leaveFocusReading(from owner: Workspace) -> Bool {
+        guard owner.focusReading != .off else { return false }
+        let active = owner.split.activeRight ?? owner
+        if active.markdownActions != nil, UserDefaults.standard.bool(forKey: MarkdownDraft.vimModePreference) { return false }
+        let window = scenes[owner.id]?.window
+        Task {
+            guard await !ReaderFocusReading.pageTookEscape(in: window), owner.focusReading != .off else { return }
+            toggleFocusReading(in: owner)
+        }
+        return true
     }
 
     /// The books open in tabs other than this one, each once, that the
@@ -4841,24 +4993,29 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
 private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
     let needsCloseCheck: Bool
+    let hidesToolbarInFullScreen: Bool
     let confirmClose: () async -> Bool
 
     func makeNSView(context: Context) -> Anchor {
         let anchor = Anchor()
-        anchor.needsCloseCheck = needsCloseCheck
-        anchor.interceptor.confirmClose = confirmClose
+        update(anchor)
         return anchor
     }
 
     func updateNSView(_ anchor: Anchor, context: Context) {
-        anchor.needsCloseCheck = needsCloseCheck
-        anchor.interceptor.confirmClose = confirmClose
+        update(anchor)
         anchor.attachToWindow()
+    }
+
+    private func update(_ anchor: Anchor) {
+        anchor.needsDelegate = needsCloseCheck || hidesToolbarInFullScreen
+        anchor.interceptor.confirmClose = confirmClose
+        anchor.interceptor.hidesToolbarInFullScreen = hidesToolbarInFullScreen
     }
 
     final class Anchor: NSView {
         let interceptor = CloseInterceptor()
-        var needsCloseCheck = false
+        var needsDelegate = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -4867,7 +5024,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
 
         func attachToWindow() {
             guard let window else { return }
-            if !needsCloseCheck {
+            if !needsDelegate {
                 if window.delegate === interceptor { window.delegate = interceptor.upstream }
                 return
             }
@@ -4880,6 +5037,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
     final class CloseInterceptor: NSObject, NSWindowDelegate {
         weak var upstream: NSWindowDelegate?
         var confirmClose: () async -> Bool = { true }
+        var hidesToolbarInFullScreen = false
         private var isConfirming = false
         private var confirmedClose = false
 
@@ -4896,6 +5054,13 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
                 isConfirming = false
             }
             return false
+        }
+
+        /// The toolbar comes with the menu bar, for a pointer at the top.
+        func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = [])
+            -> NSApplication.PresentationOptions {
+            let options = upstream?.window?(window, willUseFullScreenPresentationOptions: proposed) ?? proposed
+            return hidesToolbarInFullScreen ? options.union(.autoHideToolbar) : options
         }
 
         override func responds(to selector: Selector!) -> Bool {
@@ -4941,6 +5106,8 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canToggleSidebar: Bool
     let hasBookView: Bool
     let sidebarVisible: Bool
+    let canFocusReading: Bool
+    let isFocusReading: Bool
     let showsKnowledgeMap: Bool
     let canShowProjectBook: Bool
     let canToggleMarkdownMode: Bool
@@ -4966,6 +5133,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     var shortcutHints: [ReaderShortcut] {
         [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
          canPrint ? .print : nil, canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil,
+         canFocusReading ? .focusReading : nil,
          canTurnChapters ? .previousChapter : nil, canTurnChapters ? .nextChapter : nil].compactMap { $0 }
     }
 
@@ -5014,10 +5182,14 @@ private struct ReaderWorkspaceWindow: View {
                                                              height: $outlineHeight)
         ReaderWindowLayout(workspace: split.activeRight ?? owner,
                            exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },
+                           leaveFocus: { [weak owner, weak lifecycle] in owner.map { lifecycle?.toggleFocusReading(in: $0) } },
                            shortcutHints: shortcutHints, windowIdentity: windowIdentity,
                            document: ReaderDocumentHost(content: WorkspaceView(workspace: owner, outline: outline)
                             .environment(\.colorScheme, scheme)
-                            .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
+                            .tint(tint), onDock: { [weak owner, weak lifecycle] dock in
+                                owner?.documentDock = dock
+                                dock.onEscape = { owner.map { lifecycle?.leaveFocusReading(from: $0) == true } == true }
+                            }))
         .overlay(alignment: .bottomTrailing) { DesktopUpdateBanner(updates: updates) }
         .overlay { ReaderFileDropOverlay(state: owner.fileDrop, hasDocument: !(split.activeRight ?? owner).isEmpty) }
         .onDrop(of: [.fileURL], delegate: ReaderFileDropDelegate(state: owner.fileDrop) { urls, replacing in
@@ -5026,6 +5198,7 @@ private struct ReaderWorkspaceWindow: View {
         .frame(minWidth: 680, minHeight: 480)
         .background(WorkspaceWindowCloseGuard(needsCloseCheck: owner.documentIdentity != nil ||
                                               owner.isApplyingProjectChanges || owner.hasActiveMarkdownEditor || split.right != nil,
+                                              hidesToolbarInFullScreen: owner.focusReading != .off,
                                               confirmClose: { await lifecycle.prepareWindowClose(for: owner) })
             .allowsHitTesting(false))
         .preferredColorScheme(appearance.colorScheme)
@@ -5036,6 +5209,7 @@ private struct ReaderWorkspaceWindow: View {
 private struct ReaderWindowLayout<Document: View>: View {
     @ObservedObject var workspace: Workspace
     let exitSplit: (() -> Void)?
+    let leaveFocus: () -> Void
     let shortcutHints: ReaderShortcutHints
     let windowIdentity: ObjectIdentifier?
     let document: Document
@@ -5153,6 +5327,8 @@ private struct ReaderWindowLayout<Document: View>: View {
             canToggleSidebar: workspace.canToggleSidebar,
             hasBookView: workspace.hasBookView,
             sidebarVisible: workspace.sidebarVisible,
+            canFocusReading: workspace.canFocusReading,
+            isFocusReading: workspace.focusReading != .off,
             showsKnowledgeMap: workspace.showsKnowledgeMap,
             canShowProjectBook: workspace.canShowProjectBook,
             canToggleMarkdownMode: workspace.canToggleMarkdownMode,
@@ -5208,6 +5384,16 @@ private struct ReaderWindowLayout<Document: View>: View {
             buttons.append(.init(id: .exitSplit, title: words("Exit Split View", "退出并排"),
                                  symbol: "rectangle.split.2x1", action: exitSplit))
         }
+        switch workspace.focusReading {
+        case .off: break
+        case .inFullScreen:
+            buttons.append(.init(id: .leaveFocus, title: words("Leave Focus Reading", "退出专注阅读"),
+                                 symbol: "arrow.down.right.and.arrow.up.left",
+                                 help: words("Leave Focus Reading (Esc)", "退出专注阅读（Esc）"), action: leaveFocus))
+        case .alreadyInFullScreen:
+            // macOS asks only on the way to full screen whether to hide it.
+            return ReaderToolbar(controls: [], showsTitle: false)
+        }
         // Without the native tab row or a project sidebar, the toolbar is
         // where the other open books are.
         if workspace.windowTabCount > 1, !workspace.showsWindowTabs, !workspace.projectSidebarVisible {
@@ -5235,7 +5421,7 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
+            if workspace.focusReading == .off, workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
                                  newFile: workspace.newDraftTab,
                                  closeLast: closeLastPage, graph: graphTab)
@@ -5253,7 +5439,9 @@ private struct WorkspaceView: View {
                         workspace.recordPageHistory(page)
                     }
                 }
-            if let draft = workspace.untitledMarkdown {
+            if workspace.focusReading != .off {
+                // The text has the height of the status bar.
+            } else if let draft = workspace.untitledMarkdown {
                 UntitledStatusBar(draft: draft, canSave: workspace.canSaveCurrentMarkdown,
                                   save: workspace.saveCurrentMarkdown)
             } else if let folder = workspace.folder, let source = workspace.currentPage?.source,
@@ -5616,10 +5804,10 @@ private struct WorkspaceView: View {
             }
             .id(revision)
         } else if let book = workspace.epub {
-            EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
+            EPUBReader(book: book, actions: workspace.epubActions, showsPosition: workspace.focusReading == .off).id(workspace.standaloneRevision)
         } else if workspace.showsFileDocument, let folder = workspace.folder {
             FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
-                                outlinePreferences: outline, pathBar: pathBar,
+                                outlinePreferences: outline, showsBar: workspace.focusReading == .off, pathBar: pathBar,
                                 returnToBook: workspace.returnToBookAction)
                 .id(folder.root)
         } else if let preview = workspace.preview {
@@ -6704,6 +6892,10 @@ private struct ReaderCommands: Commands {
 
             Divider()
 
+            Toggle(ReaderShortcut.focusReading.title, isOn: Binding(
+                get: { menuState?.isFocusReading == true }, set: { _ in lifecycle.toggleFocusReading(in: workspace) }))
+                .keyboardShortcut(ReaderShortcut.focusReading.key, modifiers: ReaderShortcut.focusReading.modifiers)
+                .disabled(menuState?.canFocusReading != true)
             Toggle(words("Two Pages", "双页阅读"), isOn: $twoPages)
             Toggle(words("Line Numbers in Text", "正文行号"), isOn: $numbersLines)
 
@@ -6793,6 +6985,260 @@ struct MDPressApp: App {
 }
 
 #if MDPRESS_WORKFLOW_TESTS
+/// A window that says it fills the screen without taking the reader's.
+private final class FocusTestWindow: NSWindow {
+    private(set) var fillsScreen = false
+    private(set) var options: NSApplication.PresentationOptions = []
+    private(set) var changes = 0
+
+    override var styleMask: NSWindow.StyleMask {
+        get { fillsScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
+        set { super.styleMask = newValue }
+    }
+
+    override func toggleFullScreen(_ sender: Any?) {
+        changes += 1
+        let center = NotificationCenter.default, fills = !fillsScreen
+        center.post(name: fills ? NSWindow.willEnterFullScreenNotification : NSWindow.willExitFullScreenNotification, object: self)
+        if fills { options = delegate?.window?(self, willUseFullScreenPresentationOptions: [.fullScreen, .autoHideMenuBar]) ?? [] }
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            fillsScreen = fills
+            setContentSize(fills ? NSSize(width: 1500, height: 950) : NSSize(width: 1100, height: 720))
+            center.post(name: fills ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification, object: self)
+        }
+    }
+}
+
+/// Focus reading in a window with everything around the text: what it puts
+/// away, the place it keeps, and every way out.
+@MainActor
+func verifyFocusReading(in scratch: URL) async throws {
+    try await Workspace.verifyFocusReading(in: scratch)
+}
+
+extension Workspace {
+    static func verifyFocusReading(in scratch: URL) async throws {
+        let book = scratch.appendingPathComponent("Book", isDirectory: true).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+        try "# One\n\nStart.".write(to: book.appendingPathComponent("one.md"), atomically: true, encoding: .utf8)
+        try ("# Two\n\n" + (1...80).map { "Paragraph \($0) goes on for long enough to take another line when the window is narrower than it was before, and shows whether the place is kept.\n\n" }.joined())
+            .write(to: book.appendingPathComponent("two.md"), atomically: true, encoding: .utf8)
+        try "* [One](one.md)\n* [Two](two.md)\n".write(to: book.appendingPathComponent("SUMMARY.md"), atomically: true, encoding: .utf8)
+
+        // Only a computer of its own gives its screen to a check.
+        let hasOwnScreen = ProcessInfo.processInfo.environment["CI"] != nil
+        let lifecycle = ApplicationDelegate()
+        lifecycle.watchFullScreen()
+        let updates = DesktopUpdates(bundle: .main)
+        func require(_ condition: Bool, _ message: String) throws {
+            if !condition { throw NSError(domain: "mdPress.FocusReading: \(message)", code: 1) }
+        }
+        func wait(_ label: String, until condition: () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while !(await condition()) {
+                try require(ContinuousClock.now < deadline, "timed out waiting for \(label)")
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        func open(in window: NSWindow) async throws -> (Workspace, WKWebView) {
+            window.isReleasedWhenClosed = false
+            let workspace = Workspace()
+            workspace.didCheckLaunch = true
+            lifecycle.register(window, workspace: workspace, launch: ReaderWindowLaunch(parentWindowNumber: nil), updates: updates) { _ in }
+            window.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+                owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+                shortcutHints: ReaderShortcutHints(), windowIdentity: nil))
+            window.setContentSize(NSSize(width: 1100, height: 720))
+            window.orderBack(nil)
+            workspace.openManuscript(book, restoring: ProjectTab(
+                root: book, file: nil, state: FolderResumeState(), position: ReadingPosition(chapter: "two.html", chapterTitle: "Two"),
+                sourceMode: false, rendered: false), asDuplicate: true)
+            try await wait("the book") {
+                workspace.canUseReader && workspace.projectSidebarVisible && workspace.folder?.snapshot != nil
+                    && workspace.readerActions.webView.map { !$0.isLoading && $0.alphaValue > 0 } == true
+            }
+            return (workspace, workspace.readerActions.webView!)
+        }
+        func press(_ window: NSWindow) {
+            window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                              charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        }
+        func run(_ script: String, _ page: WKWebView) async -> Any? {
+            try? await page.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+        }
+        /// Where the paragraph that was first in view begins now.
+        func top(_ page: WKWebView) async throws -> Double {
+            let top = await run("""
+                window.watched ??= [...document.querySelectorAll('#main-content p')].find(p => p.getBoundingClientRect().top > 20);
+                return watched.getBoundingClientRect().top;
+                """, page) as? Double
+            guard let top else { throw DesktopError.unreadableManuscript }
+            return top
+        }
+        func settle(_ workspace: Workspace, _ on: Bool) async throws {
+            try await wait(on ? "focus reading" : "the usual window") {
+                (workspace.focusReading != .off) == on && !lifecycle.isChangingFocusReading
+            }
+        }
+
+        let window = FocusTestWindow(contentRect: NSRect(x: -6000, y: -4000, width: 1100, height: 720),
+                                     styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        defer { window.contentView = nil; window.close() }
+        let (workspace, page) = try await open(in: window)
+        func bars() -> CGFloat { window.contentLayoutRect.height - page.frame.height }
+        try await wait("the bars") { bars() > 60 }
+        _ = await run("window.scrollTo(0, 1500)", page)
+        try await Task.sleep(for: .milliseconds(200))
+        let before = try await top(page)
+        UserDefaults.standard.removeObject(forKey: ReaderFocusReading.hintPreference)
+
+        // In: the text has the window, and the words at the top stay.
+        lifecycle.toggleFocusReading(in: workspace)
+        try await settle(workspace, true)
+        try require(window.changes == 1 && window.fillsScreen, "It fills the screen")
+        try require(window.options.contains([.fullScreen, .autoHideToolbar]), "The toolbar comes with the menu bar")
+        try require(!workspace.projectSidebarVisible && !workspace.sidebarVisible, "The sidebar is put away")
+        try require(abs(bars()) < 1, "No bar is left above or below the text: \(bars())")
+        try require(page.convert(page.bounds, to: nil).width == window.frame.width, "The text has the width of the window")
+        try require(window.toolbar?.items.contains { $0.itemIdentifier == .leaveFocus } == true, "The toolbar offers a way out")
+        var now = try await top(page)
+        try require(abs(now - before) < 30, "The place is kept: \(before) \(now)")
+        try require(workspace.bookmarkFeedback != nil, "The first time says how to leave")
+
+        print("Place: \(before) before, \(now) in focus reading")
+
+        // Escape is for what the reader opened first.
+        window.makeFirstResponder(page)
+        _ = await run("getSelection().selectAllChildren([...document.querySelectorAll('#main-content p')].find(p => p.getBoundingClientRect().top > 40))", page)
+        try await wait("the selection") { workspace.hasReaderTextSelection }
+        press(window)
+        try await wait("the selection to go") { await run("return getSelection().isCollapsed", page) as? Bool == true }
+        try await Task.sleep(for: .milliseconds(300))
+        try require(workspace.focusReading == .inFullScreen, "Escape only clears the selection")
+
+        // The sidebar can be had, and Escape brings everything back.
+        workspace.toggleSidebar()
+        try await wait("the sidebar") { workspace.projectSidebarVisible && page.frame.width < window.frame.width - 100 }
+        workspace.toggleSidebar()
+        press(window)
+        try await settle(workspace, false)
+        try require(window.changes == 2 && !window.fillsScreen, "Escape leaves the full screen too")
+        try await wait("the bars again") { bars() > 60 && workspace.projectSidebarVisible }
+        now = try await top(page)
+        try require(abs(now - before) < 30, "The place is kept on the way back: \(before) \(now)")
+
+        print("Place: \(now) afterwards")
+
+        // The green button ends both.
+        workspace.dismissBookmarkFeedback()
+        lifecycle.toggleFocusReading(in: workspace)
+        try await settle(workspace, true)
+        try require(workspace.bookmarkFeedback == nil, "The hint is given once")
+        window.toggleFullScreen(nil)
+        try await settle(workspace, false)
+        try require(!window.fillsScreen && window.changes == 4 && workspace.projectSidebarVisible, "Leaving the full screen ends focus reading")
+
+        // A window that filled the screen before still does afterwards.
+        window.toggleFullScreen(nil)
+        try await wait("the full screen") { window.fillsScreen }
+        lifecycle.toggleFocusReading(in: workspace)
+        try await settle(workspace, true)
+        try require(workspace.focusReading == .alreadyInFullScreen && window.changes == 5, "The full screen stays as it is")
+        try await wait("the toolbar to go") { window.toolbar == nil }
+        window.makeFirstResponder(page)
+        press(window)
+        try await settle(workspace, false)
+        try require(window.fillsScreen && window.changes == 5, "Only focus reading ends")
+        try await wait("the toolbar") { window.toolbar != nil }
+        window.toggleFullScreen(nil)
+        try await wait("the usual window") { !window.fillsScreen }
+
+        // A tab opened meanwhile is read the same way, also as Markdown source.
+        lifecycle.toggleFocusReading(in: workspace)
+        try await settle(workspace, true)
+        let tab = FocusTestWindow(contentRect: window.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        tab.isReleasedWhenClosed = false
+        tab.alphaValue = 0
+        tab.ignoresMouseEvents = true
+        defer { tab.contentView = nil; tab.close() }
+        window.addTabbedWindow(tab, ordered: .above)
+        let draft = Workspace()
+        lifecycle.register(tab, workspace: draft, launch: ReaderWindowLaunch(parentWindowNumber: nil, opensDraft: true), updates: updates) { _ in }
+        tab.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+            owner: draft, split: draft.split, updates: updates, lifecycle: lifecycle,
+            shortcutHints: ReaderShortcutHints(), windowIdentity: nil))
+        try require(draft.focusReading == .inFullScreen, "A new tab joins focus reading")
+        try await wait("the editor") { tab.firstResponder is NSTextView }
+        let editor = (tab.firstResponder as! NSTextView).enclosingScrollView!
+        try await wait("the editor without its status bar") { abs(tab.contentLayoutRect.height - editor.frame.height) < 1 }
+        press(tab)
+        try await settle(workspace, false)
+        try require(draft.focusReading == .off && workspace.projectSidebarVisible, "Escape in the editor ends it for every tab")
+        draft.clearWorkspace()
+        workspace.clearWorkspace()
+
+        // An EPUB and a PDF have bars of their own.
+        for format in ["epub", "pdf"] {
+            let file = scratch.appendingPathComponent("Book." + format)
+            if format == "epub" {
+                let build = Process()
+                build.executableURL = engineURL
+                build.arguments = ["build", book.path, "--format", "epub", "--output", file.path]
+                build.standardOutput = FileHandle.nullDevice
+                build.standardError = FileHandle.nullDevice
+                try build.run()
+                build.waitUntilExit()
+            } else {
+                var box = CGRect(x: 0, y: 0, width: 400, height: 600)
+                let paper = CGContext(file as CFURL, mediaBox: &box, nil)!
+                for _ in 0..<3 { paper.beginPDFPage(nil); paper.endPDFPage() }
+                paper.closePDF()
+            }
+            workspace.openInCurrentTab(ReaderSelection(file)!)
+            var reader: NSView?
+            try await wait("the \(format)") {
+                reader = window.contentView.flatMap { ReaderSplitPosition.readerViews(in: $0).first }
+                return (workspace.epub != nil || workspace.standalone != nil) && (reader as? WKWebView)?.isLoading != true && reader != nil
+            }
+            lifecycle.toggleFocusReading(in: workspace)
+            try await settle(workspace, true)
+            try await wait("the \(format) alone") {
+                reader.map { abs(window.contentLayoutRect.height - $0.frame.height) < 1 && $0.frame.width == window.frame.width } == true
+            }
+            window.makeFirstResponder(reader)
+            press(window)
+            try await settle(workspace, false)
+            try require(format != "epub" || workspace.epubActions.contentsVisible, "The contents of the EPUB are back")
+            workspace.clearWorkspace()
+        }
+
+        guard hasOwnScreen else { return }
+        NSApp.setActivationPolicy(.regular)
+        let real = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1100, height: 720),
+                            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        real.collectionBehavior.insert(.fullScreenPrimary)
+        defer { real.contentView = nil; real.close() }
+        let (reading, text) = try await open(in: real)
+        NSApp.activate(ignoringOtherApps: true)
+        real.makeKeyAndOrderFront(nil)
+        lifecycle.toggleFocusReading(in: reading)
+        try await settle(reading, true)
+        let screen = real.screen?.frame.size ?? .zero, area = text.convert(text.bounds, to: nil).size
+        print("Full screen: \(real.styleMask.contains(.fullScreen)), screen \(screen), text \(area)")
+        try require(real.styleMask.contains(.fullScreen), "macOS gives the window its full screen")
+        try require(area.width == screen.width && screen.height - area.height < 45, "The text fills the screen")
+        real.makeFirstResponder(text)
+        press(real)
+        try await settle(reading, false)
+        try require(!real.styleMask.contains(.fullScreen) && reading.projectSidebarVisible, "Escape brings the window back")
+        reading.clearWorkspace()
+    }
+}
+
 @MainActor
 func verifyFirstExport(in root: URL) async throws {
     try await Workspace.verifyFirstExport(in: root)

@@ -115,7 +115,7 @@ struct ReaderSplitPosition {
         }
     }
 
-    private static func readerViews(in view: NSView) -> [NSView] {
+    static func readerViews(in view: NSView) -> [NSView] {
         guard !view.isHidden, view.alphaValue > 0 else { return [] }
         if view is WKWebView || view is PDFView || view is NSTextView { return [view] }
         return view.subviews.flatMap { readerViews(in: $0) }

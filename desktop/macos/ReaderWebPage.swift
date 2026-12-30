@@ -36,6 +36,7 @@ final class ReaderWebPage {
             source: "document.documentElement.setAttribute('data-native-sidebar', '')",
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: ReaderPositionBridge.world
         ))
+        controller.addUserScript(ReaderFocusReading.escapeScript)
         controller.addUserScript(ReaderPositionBridge.script)
         controller.addUserScript(ReaderInlineEditBridge.script)
         if hasNotes { controller.addUserScript(ReaderNoteBridge.script) }
