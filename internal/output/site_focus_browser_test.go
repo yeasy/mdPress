@@ -90,7 +90,7 @@ func TestSiteFocusReading(t *testing.T) {
 		run(`document.activeElement.blur()`), pointer(700, 520), chromedp.MouseClickXY(20, 520), pointer(700, 540), hidden)
 	do(browser, "next chapter", browsertest.Keys(kb.ArrowRight), poll(`location.pathname.endsWith('/two.html') && document.querySelector('#main-content h1').textContent.includes('实践')`), hidden,
 		run(`must(document.fullscreenElement === root, 'turning to the next chapter left the full screen')`))
-	do(browser, "leave", run(`scrollTo(0, 700); pick()`), browsertest.Keys(kb.Escape), poll(`!on() && !document.fullscreenElement && edge() > 30`),
+	do(browser, "leave", run(`scrollTo(0, 700)`), poll(`scrollY === 700`), run(`pick()`), browsertest.Keys(kb.Escape), poll(`!on() && !document.fullscreenElement && edge() > 30`),
 		run(`must(moved() < 2, 'leaving moved the words'); must(!document.querySelector('.sidebar').inert, 'the contents cannot be used')`))
 	// Loaded anew, the page stays as it was, but only the reader can fill the screen.
 	do(browser, "reload", browsertest.Keys("f"), hidden, chromedp.Reload(), loaded, helpers, hidden,
