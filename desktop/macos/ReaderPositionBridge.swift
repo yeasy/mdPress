@@ -511,6 +511,23 @@ enum ReaderPositionBridge {
                 event.stopImmediatePropagation();
             }
 
+            function textsIn(block) {
+                const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+                    acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
+                        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+                });
+                const texts = [];
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node);
+                return texts;
+            }
+
+            // Opens the paragraphs from a block to the last of the span as one passage.
+            window.__mdpressEditJoined = (block, span) => {
+                const node = textsIn(block).at(-1);
+                const request = node && enterSection(block) && editAt(block, node, node.length);
+                return !!request && !!window.__mdpressInlineChoose?.(block, node, request.edit, node.length, request.position, null, span);
+            };
+
             // Moves editing on from a passage to the block before or after
             // it, the caret at its end or start, or for Up and Down as near
             // as its lines allow to where the caret was across the page.
@@ -526,12 +543,7 @@ enum ReaderPositionBridge {
                     !!(from.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) === forward);
                 if (!forward) blocks.reverse();
                 for (const block of blocks) {
-                    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
-                            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-                    });
-                    const texts = [];
-                    for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node);
+                    const texts = textsIn(block);
                     if (!texts.length) continue;
                     let node = forward ? texts[0] : texts.at(-1);
                     let offset = forward ? 0 : node.length;

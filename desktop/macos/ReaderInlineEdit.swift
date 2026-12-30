@@ -75,6 +75,9 @@ final class ReaderInlineEditSession {
         let suffix: String
         var draft: MarkdownDraft
         var markdown: String
+        // The passage and the changes of its chapter as it opened.
+        let opened: String
+        let patches: [String: Patch]
     }
 
     let root: URL
@@ -131,20 +134,24 @@ final class ReaderInlineEditSession {
 
         let prior = baseline.patches[request.marker]
         var start = request.range.location
+        var length = request.range.length
         for (marker, patch) in baseline.patches where marker != request.marker {
             if NSMaxRange(patch.range) <= request.range.location {
                 start += patch.length - patch.range.length
+            } else if NSUnionRange(patch.range, request.range) == request.range {
+                // Paragraphs edited one by one can be joined, or edited together.
+                length += patch.length - patch.range.length
             } else if NSIntersectionRange(patch.range, request.range).length > 0 {
                 throw Issue.unavailable
             }
         }
-        let length = prior?.length ?? request.range.length
+        if let prior { length = prior.length }
         guard start >= 0, let range = Range(NSRange(location: start, length: length), in: text) else {
             throw Issue.unavailable
         }
         let markdown = String(text[range])
         active = Active(request: request, prefix: String(text[..<range.lowerBound]), suffix: String(text[range.upperBound...]),
-                        draft: draft, markdown: markdown)
+                        draft: draft, markdown: markdown, opened: markdown, patches: baseline.patches)
         return markdown
     }
 
@@ -209,7 +216,12 @@ final class ReaderInlineEditSession {
         let revision = Self.digest(edit.draft.liveText)
         var chapter = chapters[edit.request.source] ?? Chapter(original: edit.request.revision, revision: revision)
         chapter.revision = revision
-        chapter.patches[edit.request.marker] = Patch(range: edit.request.range, length: edit.markdown.utf16.count)
+        chapter.patches = edit.patches
+        // Undone, a join leaves the paragraphs to be edited one by one again.
+        if edit.markdown != edit.opened {
+            chapter.patches = chapter.patches.filter { NSUnionRange($0.value.range, edit.request.range) != edit.request.range }
+            chapter.patches[edit.request.marker] = Patch(range: edit.request.range, length: edit.markdown.utf16.count)
+        }
         chapters[edit.request.source] = chapter
         active = edit
         clearDiskConflict()

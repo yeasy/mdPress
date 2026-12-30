@@ -269,6 +269,77 @@ enum ReaderInlineEditBridge {
                 return true;
             }
 
+            const proseParagraph = block => block?.matches("p[data-mdpress-inline]") && !block.closest("blockquote, li, .alert");
+            const place = marker => {
+                const [revision, from, length] = marker.split(":");
+                return { revision, from: Number(from), to: Number(from) + Number(length) };
+            };
+
+            // Backspace at the start of a paragraph joins it to the one before
+            // it, and Delete at its end the one after: both open as one
+            // passage, and the blank lines between them go.
+            function joinAdjacent(field, forward) {
+                if (!field.atEdge?.(forward ? "ArrowRight" : "Backspace")) return false;
+                const here = forward ? field.last : field.block;
+                if (!proseParagraph(here)) return false;
+                // Paragraphs emptied or joined a moment ago are still on the page, hidden.
+                const passed = [];
+                const step = block => forward ? block.nextElementSibling : block.previousElementSibling;
+                let other = step(here);
+                for (; other?.classList.contains("mdpress-inline-hidden"); other = step(other)) passed.push(other);
+                const pictured = other && Array.from(other.querySelectorAll("img, svg, math")).some(picture =>
+                    !picture.closest(".mdpress-inline-edit, .katex") || picture.closest(".katex-display"));
+                if (!proseParagraph(other) || pictured || !other.textContent.trim()) {
+                    return !field.value().trim() && !!window.__mdpressEditAdjacent?.(here, forward);
+                }
+                const own = place(field.marker), next = place(other.dataset.mdpressInline);
+                const [before, after] = forward ? [own, next] : [next, own];
+                if (own.revision !== next.revision || !(after.from > before.to) || after.to - before.from > 32768) return false;
+                const within = (inner, outer) => inner.from >= outer.from && inner.to <= outer.to;
+                const between = { from: before.to, to: after.from };
+                const emptied = passed.filter(block => block.dataset.mdpressInline).map(block => place(block.dataset.mdpressInline))
+                    .filter((block, _, all) => within(block, between) && !all.some(other => other !== block && within(block, other)));
+                const gap = emptied.reduce((left, { from, to }) => left - (to - from), after.from - before.to);
+                const first = forward ? field.block : other;
+                const span = { marker: `${own.revision}:${before.from}:${after.to - before.from}`,
+                               last: forward ? other : field.last, join: { forward, gap, text: field.value().length, field } };
+                nextChoice = { token: field.token, open: () => window.__mdpressEditJoined?.(first, span) };
+                // What is typed before the two are open goes after the seam.
+                field.held = "";
+                if (!field.switching) {
+                    field.switching = true;
+                    post({ inlineEvent: { token: field.token, action: "switch", typing: true } });
+                }
+                return true;
+            }
+
+            function holdText(event) {
+                if (editor?.held === undefined || !editor.wrapper.contains(event.target)) return;
+                // A composition cannot be canceled; the editor does not close during one.
+                if (event.inputType === "insertCompositionText") return;
+                if (event.type === "keydown") {
+                    if (event.key === "Backspace") editor.held = editor.held.slice(0, -1);
+                    else if (event.key === "Enter") editor.held += "\n";
+                    else return;
+                } else editor.held += event.data ?? "";
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+            document.addEventListener("keydown", holdText, true);
+            document.addEventListener("beforeinput", holdText, true);
+
+            function joinOpened({ view, insertText }, { forward, gap, text, field }) {
+                const value = view.state.doc.toString();
+                const from = forward ? text : value.length - text - gap;
+                const blank = value.slice(from, from + gap);
+                // Anything else between them, such as a comment, stays.
+                const joined = !blank.trim() && blank.split("\n").length > 2;
+                view.dispatch({ changes: joined ? { from, to: from + gap } : [],
+                                selection: { anchor: joined || forward ? from : from + gap },
+                                scrollIntoView: true, userEvent: "delete.join" });
+                if (field.held) insertText(field.held);
+            }
+
             const arrows = { ArrowLeft: false, ArrowUp: false, ArrowRight: true, ArrowDown: true };
 
             window.__mdpressConfigureInline = value => { settings = value; };
@@ -325,7 +396,7 @@ enum ReaderInlineEditBridge {
                 if (settings.sampleMessage) return showNotice(settings.sampleMessage);
                 if (!block || !block.contains(node) || (span && !span.last.isConnected)) return true;
                 post({ inlineRequest: { token, source: edit.source, marker: span?.marker ?? block.dataset.mdpressInline,
-                                        typing: !!replace },
+                                        typing: !!replace || !!span?.join },
                        inlineFallback: edit }, position);
                 return true;
             };
@@ -339,7 +410,12 @@ enum ReaderInlineEditBridge {
                 if (nextChoice?.token !== token) return;
                 const next = nextChoice;
                 nextChoice = undefined;
-                if (editor?.token === token) editor.switching = false;
+                if (editor?.token === token) {
+                    editor.switching = false;
+                    const { held } = editor;
+                    delete editor.held;
+                    if (held) editor.insertText?.(held);
+                }
                 if (closed && !editor) next.open();
             };
 
@@ -394,7 +470,11 @@ enum ReaderInlineEditBridge {
                 tools.setAttribute("aria-label", settings.label);
                 const status = document.createElement("span");
                 status.setAttribute("role", "status");
-                const field = { token, block, rendered, wrapper, tools, status, original: value, composing: false, needsReview: false };
+                const field = { token, block, rendered, wrapper, tools, status, original: value, composing: false, needsReview: false,
+                                marker: span?.marker ?? block.dataset.mdpressInline, last: span?.last ?? block };
+                // Emptied a moment ago, the block shows again while it is edited.
+                field.gone = block.classList.contains("mdpress-inline-hidden");
+                block.classList.remove("mdpress-inline-hidden");
                 field.fallback = control(settings.open, () => send("transfer", field));
                 field.fallback.hidden = true;
                 field.done = control("", () => send("done", field));
@@ -431,6 +511,10 @@ enum ReaderInlineEditBridge {
                     else if (event.key === "Tab" && !event.shiftKey && !tools.hidden && (!table || field.needsReview)) {
                         (field.needsReview ? field.reload : field.done).focus({ preventScroll: true });
                     }
+                    else if ((event.key === "Backspace" || event.key === "Delete") && !event.shiftKey && !event.altKey &&
+                             !event.metaKey && !event.ctrlKey) {
+                        if (table || field.needsReview || !joinAdjacent(field, event.key === "Delete")) return false;
+                    }
                     // An arrow key past the start or end of the passage moves
                     // on to the block before or after it, as in an editor.
                     else if (!(event.key in arrows) || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
@@ -438,7 +522,7 @@ enum ReaderInlineEditBridge {
                     else {
                         const edge = field.atEdge?.(event.key);
                         const forward = arrows[event.key];
-                        if (!edge || !window.__mdpressEditAdjacent?.(forward ? field.covered.at(-1) ?? block : block,
+                        if (!edge || !window.__mdpressEditAdjacent?.(forward ? field.last : block,
                                                                      forward, edge.x)) return false;
                     }
                     event.preventDefault();
@@ -465,6 +549,7 @@ enum ReaderInlineEditBridge {
                     field.atEdge = live.atEdge;
                     field.destroy = live.destroy;
                     field.owns = live.owns;
+                    field.insertText = live.insertText;
                 } else {
                     const text = document.createElement("textarea");
                     text.className = prose ? "mdpress-inline-text" : "mdpress-inline-text mdpress-inline-raw";
@@ -487,12 +572,13 @@ enum ReaderInlineEditBridge {
                     field.atEdge = key => {
                         const { selectionStart: start, selectionEnd: end, value } = text;
                         if (start !== end) return null;
-                        const edge = key === "ArrowLeft" ? start === 0 : key === "ArrowRight" ? start === value.length
+                        const edge = key === "ArrowLeft" || key === "Backspace" ? start === 0 : key === "ArrowRight" ? start === value.length
                             : key === "ArrowUp" ? !value.slice(0, start).includes("\n") : !value.slice(start).includes("\n");
                         return edge ? {} : null;
                     };
                 }
-                field.covered = span ? spanned(block, span.last) : [];
+                // What an edit before this one hid stays hidden after it.
+                field.covered = span ? spanned(block, span.last).filter(element => !element.classList.contains("mdpress-inline-hidden")) : [];
                 for (const element of field.covered) element.classList.add("mdpress-inline-hidden");
                 if (table) {
                     field.wrapper = wrapper = table.element;
@@ -539,6 +625,7 @@ enum ReaderInlineEditBridge {
                 }, true); // The caret of a table is in one of its cells.
                 if (live) live.focus();
                 else text.focus({ preventScroll: true });
+                if (span?.join && live?.view) joinOpened(live, span.join);
                 return true;
             };
 
@@ -571,6 +658,8 @@ enum ReaderInlineEditBridge {
                 // rendered again; the old rendering would flash the old text.
                 if (saved && field.settle && field.value() !== field.original && field.value().trim()) {
                     field.settle();
+                    // The block now shows all of what was edited as one.
+                    field.block.dataset.mdpressInline = field.marker;
                 } else if (saved && field.block.matches("table") && field.value() !== field.original && field.value().trim()) {
                     // A saved table keeps its source on screen, at the same
                     // height, until the page is rendered again: hiding it would
@@ -581,6 +670,7 @@ enum ReaderInlineEditBridge {
                     // a bullet or quote with nothing in it.
                     field.destroy?.();
                     field.wrapper.replaceWith(field.rendered);
+                    field.block.dataset.mdpressInline = field.marker;
                     let gone = field.block;
                     while (gone.parentElement?.matches("li, blockquote") && gone.parentElement.children.length === 1) {
                         gone = gone.parentElement;
@@ -590,7 +680,7 @@ enum ReaderInlineEditBridge {
                     field.destroy?.();
                     field.wrapper.replaceWith(field.rendered);
                     dropLook(field.block);
-                    field.block.classList.remove("mdpress-inline-hidden");
+                    field.block.classList.toggle("mdpress-inline-hidden", field.gone);
                     for (const element of field.covered) element.classList.remove("mdpress-inline-hidden");
                 }
                 if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });

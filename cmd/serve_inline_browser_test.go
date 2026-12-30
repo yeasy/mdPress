@@ -1443,6 +1443,48 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, strings.Replace(original, middleText, middleText+"\n\nA new one.\n\nAnd another\\\nline.", 1))
 	})
 
+	t.Run("Backspace joins what Return parted, and a paragraph that starts bold", func(t *testing.T) {
+		const bold = "**Term**. Its meaning."
+		text := strings.Replace(original, middleText, middleText+"\n\n"+bold, 1)
+		writeTestFile(t, source, text)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		const middle, term = passage + " + p", passage + " + p + p"
+		point, err := locateText(ctx, middle, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, middle+" .cm-content")),
+			browsertest.Keys(kb.End), browsertest.Keys(kb.ArrowLeft), browsertest.Keys(kb.Enter), browsertest.Keys(kb.Backspace), browsertest.Keys("X"),
+		); err != nil {
+			t.Fatalf("part a paragraph and join it: %v", err)
+		}
+		end := len(middleText) - 1
+		text = strings.Replace(text, middleText, middleText[:end]+"X"+middleText[end:], 1)
+		waitForSource(t, ctx, text)
+		first, err := chromedp.Run(ctx, chromedp.Evaluate[textPoint](fmt.Sprintf(`(() => {
+			const box = document.querySelector(%q).getBoundingClientRect();
+			return {x: box.left + 1, y: (box.top + box.bottom) / 2};
+		})()`, term+" strong")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(first.X, first.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, term+" .cm-content")),
+			browsertest.Keys(kb.Backspace),
+		); err != nil {
+			t.Fatalf("join a paragraph that starts bold: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(text, "\n\n"+bold, bold, 1))
+	})
+
 	t.Run("Return starts the next list item", func(t *testing.T) {
 		list := strings.Replace(original, before, "1. First item\n2. Second item", 1)
 		writeTestFile(t, source, list)

@@ -57,7 +57,7 @@ Click a cell to edit a table where it stands. The table keeps its look and its c
 - **Ctrl+Z** (**⌘Z** on macOS) goes back through the whole table, not only the current cell.
 - Choose **Edit Markdown source** in either menu to edit the table's Markdown, and **Back to table** to return.
 
-While editing a paragraph, press Return to start a new one (mdPress adds the blank line Markdown needs) and Shift+Return to break the line inside it. In a list item, Return starts the next item with its marker or number, and Return on an empty item ends the list.
+While editing a paragraph, press Return to start a new one (mdPress adds the blank line Markdown needs) and Shift+Return to break the line inside it. Backspace at the start of a paragraph joins it to the end of the one before, and Delete at its end brings up the one after. In a list item, Return starts the next item with its marker or number, and Return on an empty item ends the list.
 
 Where the preview can be edited, a bare arrow key only moves the caret and never turns the page. To go to the previous or next chapter, press ⌃⌥← / ⌃⌥→ on Mac, or Ctrl+Alt+← / Ctrl+Alt+→ on Windows or Linux. Press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux), to see the shortcuts the page offers. A published site still changes chapters with ← / →. With [two facing pages](output-formats.md#two-facing-pages), ← / → turn the pages everywhere, and you edit in the pages. Only the Markdown source of a whole chapter takes one column, until you return to the preview.
 

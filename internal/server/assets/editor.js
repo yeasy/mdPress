@@ -2167,7 +2167,7 @@
   function stepPassage(s, key) {
     const back = key === 'ArrowLeft' || key === 'ArrowUp' || key === 'Backspace';
     if (key === 'Backspace' || key === 'Delete') {
-      if (!proseParagraph(s.block) || !s.passage.atEdge(back ? 'ArrowLeft' : 'ArrowRight')) return false;
+      if (!proseParagraph(s.block) || !s.passage.atEdge(back ? key : 'ArrowRight')) return false;
       if (emptyParagraph(s)) {
         changeParagraph(s, {kind:'remove'}, emptyDestination(s, back));
         return true;

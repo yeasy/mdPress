@@ -1056,6 +1056,8 @@ struct LocalBookReader: NSViewRepresentable {
         private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, typing: Bool, in view: WKWebView) {
             guard let inlineEdits, inlineEdits.token == nil else { return }
             let keys = typing ? view as? FileDropWebView : nil
+            // A click elsewhere opened this instead of what the keys were held for.
+            if !typing { (view as? FileDropWebView)?.dropKeys() }
             do {
                 let value = try inlineEdits.begin(request)
                 loadEditor(in: view)
@@ -1105,11 +1107,18 @@ struct LocalBookReader: NSViewRepresentable {
             }
             if action == "switch" {
                 guard let view = actions?.webView else { return }
+                // What is typed while two paragraphs are being joined goes after the seam.
+                let keys = data["typing"] as? Bool == true ? view as? FileDropWebView : nil
+                keys?.dropKeys()
+                keys?.holdKeys()
                 Task {
                     let closed = await finishInlineEditing()
+                    if !closed { await keys?.replayKeys() }
                     view.callAsyncJavaScript("window.__mdpressInlineSwitched?.(token, closed)",
                                              arguments: ["token": token, "closed": closed], in: nil,
-                                             in: ReaderPositionBridge.world, completionHandler: nil)
+                                             in: ReaderPositionBridge.world) { [weak self] _ in
+                        if closed, self?.inlineEdits?.token == nil { keys?.dropKeys() }
+                    }
                 }
                 return
             }

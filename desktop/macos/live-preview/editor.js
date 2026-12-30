@@ -995,6 +995,21 @@ function breakParagraph(view) {
   return true;
 }
 
+// Backspace at the start of a paragraph takes back all that Return put before
+// it, so that the paragraph goes on where the one above it ends.
+function joinParagraph(view) {
+  const { doc, selection: { main } } = view.state;
+  const line = doc.lineAt(main.head);
+  if (!main.empty || main.head !== line.from || line.number < 3 || doc.line(line.number - 1).text.trim()) return false;
+  const from = doc.sliceString(0, line.from).trimEnd().length;
+  // Not onto a comment, a link's address or code.
+  let above = syntaxTree(view.state).resolveInner(from, -1);
+  while (above && above.name !== "Paragraph") above = above.parent;
+  if (!above) return false;
+  view.dispatch({ changes: { from, to: line.from }, selection: { anchor: from }, scrollIntoView: true, userEvent: "delete.backward" });
+  return true;
+}
+
 // Shift-Return breaks the line inside the paragraph, with the hard break
 // that stays visible in the source and survives rendering.
 function breakLine(view) {
@@ -1080,7 +1095,7 @@ const paragraphKeys = [
     run: view => (quoted(view) ? quoteKeys[0].run : breakParagraph)(view),
     shift: view => (quoted(view) ? quoteKeys[0].shift : breakLine)(view),
   },
-  { key: "Backspace", run: view => quoted(view) && quoteKeys[1].run(view) },
+  { key: "Backspace", run: view => (quoted(view) ? quoteKeys[1].run : joinParagraph)(view) },
 ];
 
 // kind is "cell" for the text of one table cell, and "source" for Markdown to
@@ -1101,6 +1116,7 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
   const editable = new Compartment();
   let openingHit;
   let marksOpen = false;
+  let asOpened = false;
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
@@ -1156,6 +1172,7 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
           },
         }),
         EditorView.updateListener.of(update => {
+          if (update.docChanged || update.selectionSet) asOpened = false;
           if (update.docChanged) {
             openingHit = null;
             if (!kind) markFences(parent, update.state.doc.toString());
@@ -1191,6 +1208,7 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
       }
     } else view.dispatch({ effects });
   }
+  asOpened = true;
   const pointer = new AbortController();
   view.contentDOM.addEventListener("keydown", keepCandidateKey, { capture: true, signal: pointer.signal });
   watchPointerRelease(() => {
@@ -1238,6 +1256,8 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
       if (!range.empty && !selecting) return null;
       const end = view.state.doc.length;
       if (key === "ArrowLeft") return range.head === 0 ? {} : null;
+      // A click before the first word is at the start, whatever marks it opened.
+      if (key === "Backspace") return range.head === 0 || asOpened && /^[*_~=`[]+$/.test(view.state.sliceDoc(0, range.head)) ? {} : null;
       if (key === "ArrowRight") return range.head === end ? {} : null;
       const here = view.coordsAtPos(range.head);
       const edge = view.coordsAtPos(key === "ArrowUp" ? 0 : end);

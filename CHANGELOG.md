@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- In the Mac app, Backspace at the start of a paragraph joins it to the end of the one before, and Delete at its end brings up the one after. Until now only `mdpress serve --edit` did this. Undo parts them again.
+- One Backspace takes back a paragraph break made with Return, in the Mac app and in `mdpress serve --edit`. It used to leave a line break behind.
+- Backspace right after a click before a paragraph's first word joins the paragraph even when the word is bold, code or a link. It used to delete one of the marks.
 - On Windows, a preview rebuild no longer fails with “Access is denied” when the browser is still loading a page of the previous build. It waits briefly for the file to be closed.
 
 ---
