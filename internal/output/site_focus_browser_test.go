@@ -128,8 +128,16 @@ func TestSiteFocusReadingByTouch(t *testing.T) {
 			if err != nil {
 				return chromedp.Void{}, err
 			}
-			_, err = cdp.Call(ctx, target, input.SynthesizeTapGesture, input.SynthesizeTapGestureParams{X: box[0], Y: box[1]})
-			return chromedp.Void{}, err
+			// Chrome without a screen gives no click for a synthesized tap gesture on Linux.
+			for _, touch := range []input.DispatchTouchEventParams{
+				{Type: input.DispatchTouchEventTypeTouchStart, TouchPoints: []*input.TouchPoint{{X: box[0], Y: box[1]}}},
+				{Type: input.DispatchTouchEventTypeTouchEnd, TouchPoints: []*input.TouchPoint{}},
+			} {
+				if _, err := cdp.Call(ctx, target, input.DispatchTouchEvent, touch); err != nil {
+					return chromedp.Void{}, err
+				}
+			}
+			return chromedp.Void{}, nil
 		}
 	}
 	poll := func(expression string) chromedp.Action[chromedp.Void] {

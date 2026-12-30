@@ -31,6 +31,8 @@ func TestServeFocusReadingWhileEditingBrowser(t *testing.T) {
 	mode := `document.documentElement.classList.contains('focus-reading')`
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(address),
 		poll(`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && !!window.__mdpressCreatePassageEditor`),
+		// In a real full screen the first Escape is the browser's own.
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.requestFullscreen = undefined`),
 		browsertest.Keys("f"), poll(mode),
 		chromedp.Click(`#main-content p`), poll(`!!document.activeElement.closest('.mdpress-inline-edit')`),
 		browsertest.Keys("f"), poll(`document.querySelector('.mdpress-inline-edit').textContent.includes('f')`), poll(mode),
