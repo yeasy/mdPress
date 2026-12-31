@@ -37,6 +37,9 @@
   /* Every height is a whole number of lines, so facing pages line up. */
   html.two-pages #mdpress-leaves > .content > * { max-width: 100%; line-height: var(--page-line); margin-block: 0 var(--page-pad, 0px); }
   html.two-pages #mdpress-leaves > .content > :is(pre, .code-wrapper, table, .table-scroll, div[data-mdpress-inline]) { width: 100%; min-width: 0; }
+  /* While editing, a box stands around a drawing. The space of what is in it
+     would count only once the text goes past it, and push that text on. */
+  html.two-pages #mdpress-leaves > .content > div[data-mdpress-inline] > :is(.mermaid, .mermaid-diagram, .plantuml-diagram, .katex-display) { margin-block: 0; }
   html.two-pages #mdpress-leaves > .content > :not(p, ul, ol, dl, :first-child) { margin-top: var(--page-line); }
   /* A picture has that line above it, too, in place of its own space. */
   html.two-pages #mdpress-leaves > .content > :where(p:has(> img:only-child, > a:only-child > img:only-child)):not(:first-child) { margin-top: var(--page-line); }

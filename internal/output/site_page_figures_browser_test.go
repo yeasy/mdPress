@@ -189,6 +189,40 @@ func TestTextGoesOnPastAFigure(t *testing.T) {
 	}
 }
 
+// The preview puts a box around every drawing that can be edited. The pages are
+// the same with it: it once made a drawing taller when the text went past it,
+// and the next section, already sent to a new page, left most of one empty.
+func TestBoxAroundADrawingMovesNothing(t *testing.T) {
+	pages := func(before, after string) string {
+		var b strings.Builder
+		b.WriteString(`<h1 id="one">章</h1>`)
+		for i := range 14 {
+			b.WriteString(strings.Repeat("<p>"+strings.Repeat("一行文字。", 20)+"</p>", i*3%8+1))
+			fmt.Fprintf(&b, `<p>关系如图%d 所示。</p>%s<div class="mermaid-diagram"><svg viewBox="0 0 600 470" width="600" height="470"><rect width="600" height="470"/></svg></div>%s<p class="caption">图%d 关系</p>`, i+1, before, after, i+1)
+			b.WriteString(strings.Repeat("<p>"+strings.Repeat("后面的文字。", 16)+"</p>", 5))
+		}
+		return openPages(t, b.String())(`(() => {
+			const leaves = document.getElementById('mdpress-leaves'), box = leaves.getBoundingClientRect();
+			if (!leaves.querySelector('.page-afloat .mermaid-diagram, .mermaid-diagram.page-afloat')) return 'the text went past no drawing';
+			return [...leaves.querySelectorAll('#main-content > :is(h1, p), .mermaid-diagram')].map(el => [...el.getClientRects()]
+				.map(at => [at.left - box.left + leaves.scrollLeft, at.top - box.top, at.height].map(Math.round)).join(' / ')).join('\n');
+		})()`)
+	}
+	built, preview := pages("", ""), pages(`<div data-mdpress-inline="ab:1:2">`, "</div>")
+	if !strings.Contains(built, "\n") {
+		t.Fatal(built)
+	}
+	was, is := strings.Split(built, "\n"), strings.Split(preview, "\n")
+	for i := range min(len(was), len(is)) {
+		if was[i] != is[i] {
+			t.Fatalf("block %d of %d stands at %s, in a box at %s", i, len(was), was[i], is[i])
+		}
+	}
+	if len(was) != len(is) {
+		t.Errorf("%d blocks, in boxes %d: %s", len(was), len(is), preview)
+	}
+}
+
 // One swipe turns the pages once, whatever its momentum does.
 func TestOneSwipeTurnsOnce(t *testing.T) {
 	see := openPages(t, `<h1 id="one">章</h1>`+strings.Repeat("<p>"+strings.Repeat("一行文字。", 30)+"</p>", 120))

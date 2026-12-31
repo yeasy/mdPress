@@ -539,7 +539,8 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 	rooms := 0
 	for _, diagram := range []struct{ name, svg string }{
 		{"small", "all[0]"}, {"tall", "all[1]"}, {"captioned", "all.find(svg => svg.closest('.page-afloat'))"}, {"long", "all.at(-1)"},
-		// The text that went past it filled the page before, in another spacing.
+		// The text that went past it filled the page before. That takes a
+		// drawing that grew after the pages were divided, in the right place.
 		{"overleaf", "await overleaf(all)"},
 	} {
 		name := diagram.name
@@ -550,8 +551,10 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 				const style = document.head.appendChild(document.createElement('style')), leaves = document.querySelector('#mdpress-leaves');
 				const step = (leaves.clientWidth + parseFloat(getComputedStyle(leaves).columnGap)) / 2;
 				const page = box => Math.floor((box.left - leaves.getBoundingClientRect().left + leaves.scrollLeft) / step);
-				for (let spacing = 0; spacing <= 2; spacing += .1) {
-					style.textContent = '#mdpress-leaves p { letter-spacing: ' + spacing + 'px; }';
+				for (let at = 0; at < 48; at++) {
+					style.textContent = '#main-content > h1 + p { padding-bottom: calc(' + at %% 12 + ' * var(--page-line)); }' +
+						'#mdpress-leaves p { letter-spacing: ' + Math.floor(at / 12) / 2 + 'px; }' +
+						'.page-afloat > .mermaid-diagram { margin-block: 20px !important; }';
 					document.dispatchEvent(new Event('mdpress-typography'));
 					await new Promise(done => setTimeout(done, 120));
 					const found = all.find(svg => {

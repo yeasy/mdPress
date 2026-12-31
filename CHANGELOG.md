@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- In `mdpress serve --edit`, two facing pages no longer leave most of a page empty before the next section after a diagram that the text went past. The pages are now divided as on the built site.
+
 ---
 
 ## [0.46.0] - 2026-12-31

@@ -124,8 +124,11 @@
   }
   // Any block but text can have a caption, below it or above.
   function isFigure(el) { return !!el && !el.matches(running + ', h1, hr'); }
+  // While editing, a box stands around a drawing.
+  var drawings = '.mermaid, .mermaid-diagram, .plantuml-diagram';
+  drawings += ', figure, div[data-mdpress-inline]:has(> :is(' + drawings + '))';
   function isDrawing(el) {
-    return el.matches('.mermaid, .mermaid-diagram, .plantuml-diagram, figure') || el.matches('p') && !!el.querySelector('img, svg');
+    return el.matches(drawings) || el.matches('p') && !!el.querySelector('img, svg');
   }
   // The space a block takes: a whole number of lines. A little of it stays free
   // below what is no text, and below a title, which closely set lines leave less.
