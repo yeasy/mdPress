@@ -83,7 +83,10 @@ func TestServeOutsideChangeFades(t *testing.T) {
 				!/Between|after|three/.test(document.querySelector('#main-content').textContent) &&
 				document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`),
 			chromedp.Poll[chromedp.Void](columnFitsFont, chromedp.WithPollingTimeout(8*time.Second)),
-			chromedp.Sleep(500*time.Millisecond), chromedp.Evaluate[chromedp.Void](fadeWatch))
+			chromedp.Sleep(500*time.Millisecond),
+			// The change back to the first text fades as well.
+			chromedp.Poll[chromedp.Void](`!`+fading, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Evaluate[chromedp.Void](fadeWatch))
 		if err := chromedp.Do(ctx, actions...); err != nil {
 			t.Fatal(err)
 		}
