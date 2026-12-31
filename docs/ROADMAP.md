@@ -127,6 +127,7 @@ v0.44.2  ███████████████████████�
 v0.45.0  █████████████████████████████████████████ released (2026-12-29)
 v0.45.1  █████████████████████████████████████████ released (2026-12-29)
 v0.45.2  █████████████████████████████████████████ released (2026-12-29)
+v0.46.0  █████████████████████████████████████████ released (2026-12-31)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1664,6 +1665,10 @@ Compare title styles at the same numbering depth. Recognize sequence gaps in Chi
 ## v0.45.2 — Site recovery on Windows
 
 On Windows, a site build that fails while its files are being published puts the previous files back.
+
+## v0.46.0 — Focus reading
+
+Sites, the local preview and the Mac app can put everything but the text away and fill the screen. The words you are reading stay in place. Backspace at the start of a paragraph joins it to the one before in the Mac app too.
 
 ## v1.0.0 - Stable Release
 

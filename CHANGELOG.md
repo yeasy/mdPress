@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.46.0] - 2026-12-31
+
 ### Added
 
 - Focus reading on a site and in `mdpress serve`: press `f` or choose **More → Focus reading**, and the sidebar, the page outline and the toolbar step aside for the text, in full screen where the browser allows it. The words you are reading stay in place, and two facing pages gain the height of the header. The toolbar returns for a pointer at the top, a tap on the text or the Tab key; Escape leaves.
@@ -2784,7 +2788,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.45.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.0...HEAD
+[0.46.0]: https://github.com/yeasy/mdpress/compare/v0.45.2...v0.46.0
 [0.45.2]: https://github.com/yeasy/mdpress/compare/v0.45.1...v0.45.2
 [0.45.1]: https://github.com/yeasy/mdpress/compare/v0.45.0...v0.45.1
 [0.45.0]: https://github.com/yeasy/mdpress/compare/v0.44.2...v0.45.0
