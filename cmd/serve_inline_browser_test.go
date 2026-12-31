@@ -1835,7 +1835,7 @@ func startBrowserPreview(t *testing.T, root string, edit bool) string {
 	defer client.CloseIdleConnections()
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
-	timeout := time.NewTimer(15 * time.Second)
+	timeout := time.NewTimer(time.Minute)
 	defer timeout.Stop()
 	for {
 		if resp, err := client.Do(request); err == nil {

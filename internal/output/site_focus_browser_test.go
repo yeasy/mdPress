@@ -58,6 +58,12 @@ func TestSiteFocusReading(t *testing.T) {
 			window.was = now;
 			return same;
 		};
+		window.scroll = top => scrollTo({top, behavior: 'instant'});
+		window.calm = () => { // Lines set anew above change how far the page is scrolled, not what is seen.
+			const now = scrollY + '/' + root.scrollHeight;
+			if (window.place !== now) { window.place = now; window.since = performance.now(); }
+			return scrollY > 0 && performance.now() - since > 200;
+		};
 		window.pick = () => { window.words = [...document.querySelectorAll('#main-content p')].find(p => p.getBoundingClientRect().top > 80); window.from = words.getBoundingClientRect().top; };
 		window.moved = () => Math.abs(words.getBoundingClientRect().top - from);
 		window.must = (ok, what) => { if (!ok) throw Error(what); };`)
@@ -68,8 +74,8 @@ func TestSiteFocusReading(t *testing.T) {
 	}
 
 	do(browser, "open", chromedp.EmulateViewport(1440, 900), chromedp.Navigate(srv.URL+"/index.html"), loaded, helpers,
-		run(`must(edge() > 30 && getComputedStyle(document.getElementById('mdpress-focus-leave')).display === 'none', 'the page opens in focus reading'); scrollTo(0, 900)`),
-		poll(`scrollY === 900`), run(`pick()`))
+		run(`must(edge() > 30 && getComputedStyle(document.getElementById('mdpress-focus-leave')).display === 'none', 'the page opens in focus reading'); scroll(900)`),
+		poll(`calm()`), run(`pick()`))
 	do(browser, "enter", browsertest.Keys("f"), hidden, poll(`document.fullscreenElement === root`),
 		run(`must(moved() < 2, 'the words moved by ' + moved());
 			must(getComputedStyle(document.querySelector('.sidebar')).visibility === 'hidden' && document.querySelector('.sidebar').inert, 'the contents are still there');
@@ -90,7 +96,7 @@ func TestSiteFocusReading(t *testing.T) {
 		run(`document.activeElement.blur()`), pointer(700, 520), chromedp.MouseClickXY(20, 520), pointer(700, 540), hidden)
 	do(browser, "next chapter", browsertest.Keys(kb.ArrowRight), poll(`location.pathname.endsWith('/two.html') && document.querySelector('#main-content h1').textContent.includes('实践')`), hidden,
 		run(`must(document.fullscreenElement === root, 'turning to the next chapter left the full screen')`))
-	do(browser, "leave", run(`scrollTo(0, 700)`), poll(`scrollY === 700`), run(`pick()`), browsertest.Keys(kb.Escape), poll(`!on() && !document.fullscreenElement && edge() > 30`),
+	do(browser, "leave", run(`scroll(700)`), poll(`calm()`), run(`pick()`), browsertest.Keys(kb.Escape), poll(`!on() && !document.fullscreenElement && edge() > 30`),
 		run(`must(moved() < 2, 'leaving moved the words'); must(!document.querySelector('.sidebar').inert, 'the contents cannot be used')`))
 	// Loaded anew, the page stays as it was, but only the reader can fill the screen.
 	do(browser, "reload", browsertest.Keys("f"), hidden, chromedp.Reload(), loaded, helpers, hidden,
