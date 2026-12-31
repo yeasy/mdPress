@@ -4388,12 +4388,12 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         syncTabVisibility()
         // The bars go first, and the window learns to hide its toolbar.
         try? await Task.sleep(for: .milliseconds(30))
-        if changesScreen {
-            windowsChangingFullScreen.insert(id)
-            window.toggleFullScreen(nil)
-        }
-        let deadline = ContinuousClock.now + .seconds(3)
-        while windowsChangingFullScreen.contains(id), ContinuousClock.now < deadline {
+        if changesScreen { window.toggleFullScreen(nil) }
+        // macOS ignores a request to go back while it moves the window, which
+        // takes a slow computer seconds. It may also refuse to begin.
+        let start = ContinuousClock.now
+        while windowsChangingFullScreen.contains(id) ? ContinuousClock.now < start + .seconds(20)
+                : changesScreen && window.styleMask.contains(.fullScreen) == isFull && ContinuousClock.now < start + .seconds(3) {
             try? await Task.sleep(for: .milliseconds(30))
         }
         windowsChangingFullScreen.remove(id)
@@ -6990,6 +6990,8 @@ private final class FocusTestWindow: NSWindow {
     private(set) var fillsScreen = false
     private(set) var options: NSApplication.PresentationOptions = []
     private(set) var changes = 0
+    var pace = Duration.milliseconds(80)
+    private var isChanging = false
 
     override var styleMask: NSWindow.StyleMask {
         get { fillsScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
@@ -6997,12 +6999,16 @@ private final class FocusTestWindow: NSWindow {
     }
 
     override func toggleFullScreen(_ sender: Any?) {
+        // macOS does not listen while it moves a window.
+        guard !isChanging else { return }
+        isChanging = true
         changes += 1
         let center = NotificationCenter.default, fills = !fillsScreen
         center.post(name: fills ? NSWindow.willEnterFullScreenNotification : NSWindow.willExitFullScreenNotification, object: self)
         if fills { options = delegate?.window?(self, willUseFullScreenPresentationOptions: [.fullScreen, .autoHideMenuBar]) ?? [] }
         Task {
-            try? await Task.sleep(for: .milliseconds(80))
+            try? await Task.sleep(for: pace)
+            isChanging = false
             fillsScreen = fills
             setContentSize(fills ? NSSize(width: 1500, height: 950) : NSSize(width: 1100, height: 720))
             center.post(name: fills ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification, object: self)
@@ -7035,7 +7041,7 @@ extension Workspace {
             if !condition { throw NSError(domain: "mdPress.FocusReading: \(message)", code: 1) }
         }
         func wait(_ label: String, until condition: () async -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(15)
+            let deadline = ContinuousClock.now + .seconds(30)
             while !(await condition()) {
                 try require(ContinuousClock.now < deadline, "timed out waiting for \(label)")
                 try await Task.sleep(for: .milliseconds(20))
@@ -7133,6 +7139,16 @@ extension Workspace {
 
         print("Place: \(now) afterwards")
 
+        // Escape works after a change that took a slow computer seconds.
+        window.pace = .milliseconds(3300)
+        lifecycle.toggleFocusReading(in: workspace)
+        try await settle(workspace, true)
+        window.pace = .milliseconds(80)
+        window.makeFirstResponder(page)
+        press(window)
+        try await settle(workspace, false)
+        try require(!window.fillsScreen && window.changes == 4, "Escape leaves a full screen that was slow to come")
+
         // The green button ends both.
         workspace.dismissBookmarkFeedback()
         lifecycle.toggleFocusReading(in: workspace)
@@ -7140,19 +7156,19 @@ extension Workspace {
         try require(workspace.bookmarkFeedback == nil, "The hint is given once")
         window.toggleFullScreen(nil)
         try await settle(workspace, false)
-        try require(!window.fillsScreen && window.changes == 4 && workspace.projectSidebarVisible, "Leaving the full screen ends focus reading")
+        try require(!window.fillsScreen && window.changes == 6 && workspace.projectSidebarVisible, "Leaving the full screen ends focus reading")
 
         // A window that filled the screen before still does afterwards.
         window.toggleFullScreen(nil)
         try await wait("the full screen") { window.fillsScreen }
         lifecycle.toggleFocusReading(in: workspace)
         try await settle(workspace, true)
-        try require(workspace.focusReading == .alreadyInFullScreen && window.changes == 5, "The full screen stays as it is")
+        try require(workspace.focusReading == .alreadyInFullScreen && window.changes == 7, "The full screen stays as it is")
         try await wait("the toolbar to go") { window.toolbar == nil }
         window.makeFirstResponder(page)
         press(window)
         try await settle(workspace, false)
-        try require(window.fillsScreen && window.changes == 5, "Only focus reading ends")
+        try require(window.fillsScreen && window.changes == 7, "Only focus reading ends")
         try await wait("the toolbar") { window.toolbar != nil }
         window.toggleFullScreen(nil)
         try await wait("the usual window") { !window.fillsScreen }
@@ -7234,7 +7250,8 @@ extension Workspace {
         real.makeFirstResponder(text)
         press(real)
         try await settle(reading, false)
-        try require(!real.styleMask.contains(.fullScreen) && reading.projectSidebarVisible, "Escape brings the window back")
+        try require(!real.styleMask.contains(.fullScreen) && reading.projectSidebarVisible,
+                    "Escape brings the window back: full screen \(real.styleMask.contains(.fullScreen)), sidebar \(reading.projectSidebarVisible)")
         reading.clearWorkspace()
     }
 }
