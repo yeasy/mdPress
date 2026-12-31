@@ -620,6 +620,10 @@ struct ReaderTwoPagesWorkflows {
     /// Clicks a character near the start or the end of the passage, and returns where.
     @MainActor
     private static func click(_ passage: String, atEnd: Bool, in window: NSWindow, _ view: WKWebView) async throws -> [Double] {
+        // The pages are laid out again after an edit closes.
+        try await wait("the passage to click: \(passage)") {
+            (try? await javascript(view, places + "return passages().some(p => p.textContent.startsWith('\(passage)'));")) as? Bool == true
+        }
         let point = try await javascript(view, places + """
             window.lettersBefore = letters(article);
             const all = letters(passages().find(p => p.textContent.startsWith("\(passage)")));
