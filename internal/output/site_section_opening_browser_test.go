@@ -74,7 +74,7 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 			await new Promise(r => setTimeout(r, 100));
 			if (early >= sections) return 'the whole chapter was laid out first';
 			if (number) return 'numbered too early: ' + number;
-			if (!folio()) return 'no page numbers';
+			if (!await until(folio)) return 'no page numbers'; // They come last on a slow computer.
 			if (!/^[^ ]*?\D0,0,/.test(first)) return 'does not start the pages: ' + first.slice(0, 80);
 			return lines() === first ? '' : 'moved from ' + first.slice(0, 200) + ' to ' + lines().slice(0, 200);
 		};

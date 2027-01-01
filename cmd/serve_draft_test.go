@@ -66,6 +66,7 @@ func TestBookServedAloneHasItsShelf(t *testing.T) {
 	}
 }
 
+// getPage waits for a book that is still being opened, as a browser does.
 func getPage(t *testing.T, address string) string {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
@@ -80,6 +81,10 @@ func getPage(t *testing.T, address string) string {
 	text, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(text), " data-waiting>") {
+		time.Sleep(25 * time.Millisecond)
+		return getPage(t, address)
 	}
 	return string(text)
 }
