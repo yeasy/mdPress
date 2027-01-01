@@ -99,23 +99,32 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 		return chromedp.Steps(chromedp.Poll[chromedp.Void](whole(files), chromedp.WithPollingTimeout(8*time.Second)), wait)
 	}
 
-	// Opened in the middle of the chapter.
+	// Opened in the middle of the chapter, a section begins its pages. The one
+	// before it ends where it ends.
 	got := see("open", chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one/a.html"),
 		run(`localStorage.setItem('mdpress-pages', '2')`), chromedp.Reload(), browsertest.ReloadUntil(whole(4)), wait)
 	if want := "one/index.html one/a.html* one/deep/b.html one/c.html"; got.Sections != want {
 		t.Errorf("sections %q, want %q", got.Sections, want)
 	}
-	if len(got.Leaps) > 0 || len(got.Alone) > 0 {
+	if strings.Join(got.Leaps, "") != "甲一" && strings.Join(got.Leaps, "") != "#甲一" || len(got.Alone) > 0 {
 		t.Errorf("space is left before %q, titles alone: %q", got.Leaps, got.Alone)
 	}
-	if got.Path != "/one/a.html" || got.Active != "甲一" || !strings.HasPrefix(got.Folio, "1 - 2 / ") || got.Outline != "甲一的小标题" {
+	if got.Path != "/one/a.html" || got.Active != "甲一" || !strings.HasPrefix(got.Folio, "3 - 4 / ") || got.Outline != "甲一的小标题" {
 		t.Errorf("opened at %+v", got)
 	}
 
 	// Turning on: the section changes when the one before has gone, and Back
 	// returns to where the reader was in it.
+	const shownLines = `(() => {
+		const edge = document.getElementById('mdpress-leaves').getBoundingClientRect();
+		return [...document.querySelectorAll('#mdpress-leaves > .content > :is(h1, h2, p)')].flatMap(el => [...el.getClientRects()]
+			.filter(box => box.left > edge.left - 5 && box.right < edge.right + 5)
+			.map(box => el.textContent.slice(0, 8) + [box.left, box.top, box.height].map(Math.round))).join(' ');
+	})()`
 	var paths []string
+	var last, back string // the lines of the last pages of the chapter
 	for range 16 {
+		see("lines", evalInto(shownLines, &last))
 		got = see("turn", press("ArrowRight"))
 		if len(paths) == 0 || paths[len(paths)-1] != got.Path {
 			paths = append(paths, got.Path)
@@ -131,13 +140,12 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 		t.Errorf("the next chapter opens at %+v", got)
 	}
 	got = see("back over the start", press("ArrowLeft"), joined(4))
-	last := got.Folio
 	if got.Path != "/one/c.html" || got.Active != "甲三" {
 		t.Errorf("back over the start of a chapter: %+v", got)
 	}
-	got = see("Back", press("ArrowLeft"), run(`history.back()`), wait, run(`history.back()`), wait, joined(4))
-	if got.Path != "/one/c.html" || got.Folio != last {
-		t.Errorf("Back leads to %s at %s, not to where the reader was, %s", got.Path, got.Folio, last)
+	got = see("Back", press("ArrowLeft"), run(`history.back()`), wait, run(`history.back()`), wait, joined(4), evalInto(shownLines, &back))
+	if got.Path != "/one/c.html" || back != last {
+		t.Errorf("Back leads to %s at %s, not to where the reader was, %s", got.Path, back, last)
 	}
 
 	// The menu and a link lead to a section in place, and an address that two
@@ -189,19 +197,21 @@ func TestSectionsFollowOnTwoPages(t *testing.T) {
 		t.Errorf("in one column %q, then %+v", alone, got)
 	}
 
-	// Where the other sections take long, the one asked for is shown first, and
-	// turning past its end goes on through the chapter.
+	// Where the other sections take long, the one asked for is shown first. They
+	// follow it once they arrive, and no line that is there moves.
 	slow.Store(int64(1500 * time.Millisecond))
 	got = see("slow", chromedp.Navigate(srv.URL+"/two/index.html"), chromedp.Poll[chromedp.Void](`document.documentElement.classList.contains('two-pages')`), chromedp.Sleep(900*time.Millisecond))
 	if got.Sections != "two/index.html*" {
 		t.Errorf("sections before they arrived: %q", got.Sections)
 	}
-	got = see("slow, later", chromedp.Sleep(1300*time.Millisecond))
-	if got.Sections != "two/index.html*" {
-		t.Errorf("the text changed under the reader: %q", got.Sections)
+	const lines = `[...document.querySelectorAll('#main-content > :is(h1, h2, p)')].map(el => [...el.getClientRects()].map(box => [box.left, box.top, box.height].map(Math.round))).join(' ')`
+	var before, after string
+	got = see("slow, later", evalInto(lines, &before), joined(2), evalInto(lines, &after))
+	if got.Sections != "two/index.html* two/a.html" || before != after || len(got.Leaps) > 0 {
+		t.Errorf("%q arrived, space before %q; the text was at %s and is at %s", got.Sections, got.Leaps, before, after)
 	}
 	slow.Store(0)
-	got = see("slow, turned", press("ArrowRight"), joined(2))
+	got = see("slow, turned", press("ArrowRight"))
 	if !strings.HasPrefix(got.Path, "/two/") {
 		t.Errorf("turned to %+v", got)
 	}

@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Two facing pages turn and open without hitches in a long chapter. Every section now has its pages laid out by itself, where the whole chapter used to be laid out again for each section that came in. Turning back past the start of a section, or into the previous chapter, takes a fraction of the time it did.
+
+### Fixed
+
+- With two facing pages, reloading, Back and Forward lead to the pages that were open. They could show other pages, or another section of the chapter.
+- On a slow connection, turning to a section that is still on its way happens as soon as it arrives. One that cannot be loaded no longer stops the rest of its chapter from coming in.
+- With two facing pages, turning past the end of a chapter leads to the next one again after you chose another section of the same chapter in the contents.
+- Chapters open without a full reload, and two facing pages show the whole chapter, on hosts that leave `.html` out of addresses, such as Cloudflare Pages.
+
 ---
 
 ## [0.47.0] - 2027-01-01

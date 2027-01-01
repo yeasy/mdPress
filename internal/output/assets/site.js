@@ -226,7 +226,7 @@
   var scrollStoreKey = siteStorageKey('mdpress-site-scroll');
   var positions = [];
   var jumps = [], searchHistory;
-  var openers = [];             // the section that started the pages of a visit, by file
+  var starts = [];              // where the sections on the open pages of a visit began (startOfPages)
   var visit = history.state?.mdpressVisit;
 
   /* Search results and the index URL come from data files, so only page-like
@@ -293,7 +293,8 @@
   var initialMarkup = mainContent ? mainContent.innerHTML : '';
   if (swapsPages && mainContent) {
     pageCache.set(pageKey(location), {
-      title: document.title, metadata: readMetadata(document), contentHTML: initialMarkup, length: mainContent.textContent.length,
+      file: fileOf(mainContent),
+      title: document.title, metadata: readMetadata(document), contentHTML: initialMarkup,
       breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
       languages: languageTargets(document, location.href),
       url: new URL(location.href)
@@ -335,10 +336,9 @@
     fetchPagePayload(targetURL).then(function(payload) {
       setTimeout(function() { preparePage(payload); });
       if (!pages.active) return;
-      // The text that follows it on the same two pages.
-      return loadOpening(payload).then(function(opening) {
-        opening.payloads.forEach(function(next) { setTimeout(function() { preparePage(next); }); });
-      });
+      // The section after it can begin on the same two pages.
+      var next = nextFile(payload);
+      return next && fetchPagePayload(addressOf(next)).then(function(after) { setTimeout(function() { preparePage(after); }); });
     }).catch(function() {});
   }
 
@@ -400,8 +400,9 @@
   }
 
   function setNavigating(isNavigating) {
-    if (!mainContent) return;
-    mainContent.classList.toggle('is-navigating', isNavigating);
+    // Another section can be #main-content by the time it ends.
+    var shown = leaves || mainContent;
+    if (shown) shown.classList.toggle('is-navigating', isNavigating);
   }
 
   // A chapter about to be replaced takes no clicks. As a style, that would have
@@ -446,8 +447,8 @@
     try {
       var saved = JSON.parse(sessionStorage.getItem(scrollStoreKey));
       if (Array.isArray(saved)) positions = saved;
-      saved = JSON.parse(sessionStorage.getItem(scrollStoreKey + ':openers'));
-      if (Array.isArray(saved)) openers = saved;
+      saved = JSON.parse(sessionStorage.getItem(scrollStoreKey + ':starts'));
+      if (Array.isArray(saved)) starts = saved;
     } catch (e) {}
     if (visit == null) {
       visit = positions.length;
@@ -455,10 +456,10 @@
     }
     window.addEventListener('pagehide', function() {
       positions[visit] = readingTop();
-      openers[visit] = openerFile();
+      starts[visit] = startOfPages();
       try {
         sessionStorage.setItem(scrollStoreKey, JSON.stringify(positions));
-        sessionStorage.setItem(scrollStoreKey + ':openers', JSON.stringify(openers));
+        sessionStorage.setItem(scrollStoreKey + ':starts', JSON.stringify(starts));
       } catch (e) {}
     });
     window.addEventListener('pageshow', function(event) {
@@ -483,9 +484,27 @@
     var target = top === undefined && pages.visibleDestination;
     jumps[visit] = target && (target.id || searchHistory?.save(target));
     positions[visit] = top === undefined ? readingTop() : top;
-    openers[visit] = openerFile();
+    starts[visit] = top === undefined ? startOfPages() : lastStart;
   }
-  function openerFile() { return pages.opener ? fileOf(pages.opener) : null; }
+  // Where the sections on the open pages begin, so that coming back shows the
+  // same pages without the rest of the chapter. Pages of another size have
+  // other lines on them.
+  function startOfPages() {
+    var all = pages.starts || [];
+    return all.length ? { size: pages.size, all: all.map(function(it) { return { file: fileOf(it.section), page: it.page, below: it.below }; }) } : null;
+  }
+  function savedStart() {
+    var start = managesHistory && starts[history.state?.mdpressVisit];
+    return start && start.all && start.size === pages.size ? start : null;
+  }
+  // For pages.changed(), of the sections that are there. The others begin
+  // where they did when they come in.
+  var resumed = null;
+  function startsOf(start) {
+    resumed = start;
+    return start && start.all.map(function(it) { return { section: sectionOf(it.file), page: it.page, below: it.below }; })
+      .filter(function(it) { return it.section; });
+  }
   function pushVisit(href, top) {
     if (!managesHistory) {
       history.pushState(null, '', href);
@@ -493,7 +512,7 @@
     }
     rememberVisit(top);
     // Pushing a new link after Back discards the browser's forward entries.
-    positions.length = jumps.length = openers.length = visit + 1;
+    positions.length = jumps.length = starts.length = visit + 1;
     history.pushState({mdpressVisit: ++visit}, '', href);
   }
   window.__mdpressPushHash = function(hash) {
@@ -1209,9 +1228,9 @@
     var breadcrumbHTML = breadcrumbNav ? breadcrumbNav.innerHTML : '';
     return {
       title: doc.title || document.title,
+      file: chapter ? chapter.dataset.readerChapter : file,
       metadata: readMetadata(doc),
       contentHTML: content.innerHTML,
-      length: content.textContent.length,
       breadcrumbHTML: breadcrumbHTML,
       languages: languageTargets(doc, fallbackURL),
       menu: menu,
@@ -1241,6 +1260,8 @@
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return response.text().then(function(html) {
         var responseURL = new URL(response.url || targetURL.href, window.location.href);
+        // Some hosts leave out the ending of an address.
+        if (responseURL.origin + responseURL.pathname + '.html' === targetURL.origin + targetURL.pathname) responseURL = new URL(targetURL);
         var payload = parseFetchedPage(html, responseURL, rebuilding);
         if (!payload) throw new Error('Full page required');
         if (!rebuilding && pageRequests.get(cacheKey) === request && !signal?.aborted) {
@@ -1355,9 +1376,9 @@
   }
 
   // fromStart says that the new page is shown from its first line.
-  // around holds other sections of its chapter, by file, and opener names the
-  // one that starts the pages it is read on.
-  function replacePageContent(payload, patch, fromStart, around, opener) {
+  // start is where the pages began (startOfPages), and payloads has the
+  // sections from there to this one.
+  function replacePageContent(payload, patch, fromStart, start, payloads) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null, prepared = null;
     if (patch && pages.keep) pages.keep();
@@ -1380,12 +1401,9 @@
     if (!patch) mdpress.forgetPhrases();
     mdpress.wrapPhrases(mainContent, fromStart && !pages.active, !!prepared);
     measureFirstScreens();
-    if (around) {
-      insertSections(around);
-    } else if (patch && beside.size) keepIdsApart();
-    opener = opener && sectionOf(opener);
-    if (!patch) completing = !!(opener || around && around.opening) && !isWhole();
-    pages.changed(!patch, opener);
+    if (patch) keepIdsApart();
+    (payloads || []).forEach(function(other) { addSection(other); });
+    pages.changed(!patch, patch ? null : startsOf(start), patch ? [mainContent] : undefined);
     return held;
   }
 
@@ -1414,13 +1432,16 @@
   // #main-content, and the address, the menus and the outline are about that
   // one. No text moves when another takes its place.
   var beside = new Map();     // the other sections: element -> { payload, built }
-  var readyChapter = null;    // sections that arrived too late to be put in unasked
-  var chapterRequest = 0, turnedAt = 0;
+  var turnedAt = 0;
 
   // The pages of the chapter a section belongs to, in reading order.
+  var fileLists = new WeakMap();
   function chapterFiles(section) {
-    try { return JSON.parse(section.querySelector('[data-reader-sections]').dataset.readerSections); }
-    catch (e) { return []; }
+    var list = section.querySelector('[data-reader-sections]'), known = list && fileLists.get(list);
+    if (known) return known;
+    try { known = JSON.parse(list.dataset.readerSections); } catch (e) { return []; }
+    fileLists.set(list, known);
+    return known;
   }
   function fileOf(section) { return section.querySelector('[data-reader-chapter]')?.dataset.readerChapter; }
   function addressOf(file) { return new URL(file.split('/').map(encodeURIComponent).join('/'), siteRoot); }
@@ -1428,38 +1449,33 @@
 
   function sectionOf(file) { return sectionList().find(function(section) { return fileOf(section) === file; }); }
 
-  // Fetches the other sections: a map from file to payload, or null. have
-  // names those that are there.
-  function loadChapter(files, have) {
-    if (!swapsPages || !leaves || files.length < 2) return Promise.resolve(null);
-    var others = files.filter(function(file) { return !have.includes(file); });
-    return Promise.all(others.map(function(file) { return fetchPagePayload(addressOf(file)); })).then(function(payloads) {
-      return { files: files, payloads: new Map(others.map(function(file, i) { return [file, payloads[i]]; })) };
-    }).catch(function() { return null; });
+  // The address of a section can lead to another page by now, as after a
+  // redirect to the home page. That is not the section.
+  function payloadOf(file) {
+    var payload = pageCache.get(pageKey(addressOf(file)));
+    return payload && payload.file === file ? payload : null;
   }
-  function parseChapter(payload) {
+  function fetchSection(file) {
+    return fetchPagePayload(addressOf(file)).then(function(payload) {
+      if (payload.file !== file) throw new Error('Another page is at ' + file);
+      return payload;
+    });
+  }
+  // Those of the sections that come in time, from the last one back to the
+  // first that did not.
+  function fetchBefore(files, time) {
+    return Promise.race([Promise.all(files.map(function(file) { return fetchSection(file).catch(function() {}); })),
+      new Promise(function(done) { setTimeout(done, files.length ? time : 0); })]).then(function() {
+      var there = files.map(payloadOf);
+      return there.slice(there.lastIndexOf(null) + 1);
+    });
+  }
+  // The section after the one a payload has, if that is known.
+  function nextFile(payload) {
     var holder = document.createElement('template');
     holder.innerHTML = payload.contentHTML;
-    return { files: chapterFiles(holder.content), file: fileOf(holder.content) };
-  }
-
-  // A section and as much of what follows it as fills two pages, which is all
-  // that shows when it is opened. Laying out a whole chapter takes many times
-  // as long.
-  function loadOpening(payload) {
-    var chapter = parseChapter(payload), at = chapter.files.indexOf(chapter.file);
-    var room = (/^(zh|ja|ko)/i.test(document.documentElement.lang) ? 3500 : 7000) - payload.length;
-    var opening = { files: [chapter.file], payloads: new Map(), opening: true };
-    return (function more() {
-      var file = at < 0 || room <= 0 ? null : chapter.files[at + opening.files.length];
-      if (!file) return Promise.resolve(opening);
-      return fetchPagePayload(addressOf(file)).then(function(next) {
-        room -= next.length;
-        opening.files.push(file);
-        opening.payloads.set(file, next);
-        return more();
-      });
-    })().catch(function() { return opening; });
+    var files = chapterFiles(holder.content);
+    return files[files.indexOf(fileOf(holder.content)) + 1];
   }
 
   // Ids are unique to a page of the site, not to a chapter. The section being
@@ -1496,62 +1512,59 @@
   }
   function folderOf(file) { return file.slice(0, file.lastIndexOf('/') + 1); }
 
-  // Every section is changed before any is measured, and all are measured at
-  // once and in one column: a layout of a long chapter in pages takes long.
-  function dressSections(sections, prepared) {
-    sections.forEach(function(section) {
-      if (window.__addCopyButtons) window.__addCopyButtons(section, true);
-      if (window.__wrapTables) window.__wrapTables(section, true);
-      if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
-    });
-    leaves.classList.add('page-measure');
-    mdpress.wrapPhrases(sections, false, prepared);
-    if (window.__measureBlocks) window.__measureBlocks(leaves, function(el) { return sections.includes(el.closest('.content')); });
-    leaves.classList.remove('page-measure');
+  function dressSection(section, prepared) {
+    if (window.__addCopyButtons) window.__addCopyButtons(section, true);
+    if (window.__wrapTables) window.__wrapTables(section, true);
+    if (window.__addHeaderAnchors) window.__addHeaderAnchors(section);
+    section.classList.add('page-measure');
+    mdpress.wrapPhrases(section, false, prepared);
+    if (window.__measureBlocks) window.__measureBlocks(section);
+    section.classList.remove('page-measure');
   }
 
-  function buildSection(file, payload, settle) {
+  function buildSection(payload) {
     var section = document.createElement('div'), holder = document.createElement('template');
     section.className = 'content';
     if (readingPreview) section.tabIndex = -1;
     var prepared = takePrepared(payload);
     if (prepared) holder.content.append(prepared);
     else holder.innerHTML = payload.contentHTML;
-    if (settle) settleAddresses(holder.content, addressOf(file));
+    var file = fileOf(holder.content), here = folderOf(getFileFromPathname(location.pathname));
+    if (chapterFiles(holder.content).some(function(other) { return folderOf(other) !== here; })) settleAddresses(holder.content, addressOf(file));
     // In a template nothing loads yet.
     holder.content.append(section);
     while (holder.content.firstChild !== section) section.append(holder.content.firstChild);
     return section;
   }
 
-  // Puts other sections around the one being read, each in its place among
-  // those that are there. The caller lays out.
-  function insertSections(chapter) {
-    var files = chapterFiles(mainContent), folders = new Set(files.map(folderOf)), added = [], last = null;
-    if (folders.size > 1) settleAddresses(mainContent, addressOf(fileOf(mainContent)), true);
-    files.forEach(function(file) {
-      var section = sectionOf(file), payload = chapter.payloads.get(file);
-      if (!section && !payload) return;
-      if (!section) {
-        section = chapter.built && chapter.built.get(file) ||
-          buildSection(file, payload, folders.size > 1 || folderOf(file) !== folderOf(getFileFromPathname(location.pathname)));
-        if (last) last.after(section); else leaves.prepend(section);
-        beside.set(section, { payload: payload, built: { nodes: Array.from(section.childNodes), markup: payload.contentHTML } });
-        added.push(section);
-      }
-      last = section;
-    });
+  // Puts a section in its place among those that are there. The caller has it
+  // divided into pages.
+  function addSection(payload, section) {
+    section = section || buildSection(payload);
+    var files = chapterFiles(mainContent), at = files.indexOf(fileOf(section));
+    if (new Set(files.map(folderOf)).size > 1) settleAddresses(mainContent, addressOf(fileOf(mainContent)), true);
+    var after = sectionList().find(function(other) { return files.indexOf(fileOf(other)) > at; });
+    leaves.insertBefore(section, after || null);
+    beside.set(section, { payload: payload, built: { nodes: Array.from(section.childNodes), markup: payload.contentHTML } });
     keepIdsApart();
-    if (added.length) dressSections(added, true);
+    dressSection(section, true);
     ensureMermaid();
+    return section;
+  }
+  function takeSection(payload) {
+    settleIn(addSection(payload));
     document.dispatchEvent(new Event('mdpress-chapter'));
+  }
+  function settleIn(section) {
+    var start = resumed && resumed.size === pages.size && resumed.all.find(function(it) { return it.file === fileOf(section); });
+    pages.take(section, start);
   }
 
   function dropSections() {
-    chapterRequest++;
-    readyChapter = null;
-    completing = fetching = false;
-    owed = null;
+    growth++;
+    growing = false;
+    tries = 0;
+    owed = resumed = null;
     if (!beside.size) return;
     beside.forEach(function(state, section) { section.remove(); });
     beside.clear();
@@ -1559,106 +1572,108 @@
     document.dispatchEvent(new Event('mdpress-chapter'));
   }
 
-  // Completes the chapter in two pages. What arrives at once is put in at
-  // once. Later the reader has begun, and the text would jump: it then waits
-  // until they turn past the section's end.
-  function isWhole() { return chapterFiles(mainContent).every(sectionOf); }
-  function completeChapter(patience) {
-    // finishChapter goes on by itself.
-    if (!pages.active || !mainContent || completing || isWhole()) return Promise.resolve(false);
-    var request = ++chapterRequest, asked = Date.now();
-    readyChapter = null;
-    fetching = true;
-    return fetchRest(request).then(function(chapter) {
-      if (request === chapterRequest) fetching = false;
-      if (!chapter) return false;
-      readyChapter = chapter;
-      return Date.now() - asked < patience && turnedAt < asked && joinChapter();
-    });
+  // The section opened is shown at once, and the others of its chapter are
+  // put around it after that, one at a time: first those that follow it, then
+  // the chapter from its beginning.
+  var growth = 0, growing = false, tries = 0, unavailable = new Set(), owed = null;
+  function gapBefore(section) {
+    var files = chapterFiles(section), at = files.indexOf(fileOf(section));
+    return at > 0 && (!section.previousElementSibling || fileOf(section.previousElementSibling) !== files[at - 1]);
   }
-  function fetchRest(request) {
-    return loadChapter(chapterFiles(mainContent), sectionList().map(fileOf)).then(function(chapter) {
-      return request === chapterRequest ? chapter : null;
-    });
+  function gapAfter(section) {
+    var files = chapterFiles(section), at = files.indexOf(fileOf(section));
+    return at >= 0 && at < files.length - 1 && (!section.nextElementSibling || fileOf(section.nextElementSibling) !== files[at + 1]);
   }
-  function joinChapter() {
-    if (!readyChapter || pendingNavigation || !pages.active || isWhole() || editedNow()) return false;
-    var chapter = readyChapter;
-    readyChapter = null;
-    completing = false;
-    pages.joining();
-    insertSections(chapter);
-    pages.changed(false, openers[visit] && !pages.opener && sectionOf(openers[visit]));
-    return true;
+  function fileAfter(section) { return gapAfter(section) ? chapterFiles(section)[chapterFiles(section).indexOf(fileOf(section)) + 1] : null; }
+  function missingFile() {
+    var there = sectionList(), next = fileAfter(there[there.length - 1]);
+    var wanted = function(file) { return !unavailable.has(file) && !sectionOf(file); };
+    return next && wanted(next) ? next : chapterFiles(mainContent).find(wanted);
+  }
+  function editedNow() { return !!leaves && !!leaves.querySelector('.mdpress-inline-edit, [contenteditable="true"]'); }
+
+  // What is already here fills the free space after a short section.
+  function fillPages() {
+    while (pages.active && swapsPages && pages.short) {
+      var there = sectionList(), next = fileAfter(there[there.length - 1]), payload = next && payloadOf(next);
+      if (!payload) return;
+      takeSection(payload);
+    }
   }
 
-  // The rest of a chapter whose opening is shown comes in while the reader
-  // pauses. The pages they are on stay as they are. What can be done before is
-  // done a little at a time, so that no click or key has to wait for it.
-  var completing = false, fetching = false, lastInput = 0, lastMove = 0, owed = null;
-  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function(type) {
-    window.addEventListener(type, function() { lastInput = performance.now(); }, { capture: true, passive: true });
-  });
-  window.addEventListener('pointermove', function() { lastMove = performance.now(); }, { capture: true, passive: true });
-  // A turn past the sections that are there is made once the others are, unless
-  // the reader has done something else since.
-  function awaitTurn(way) {
-    if (!completing || pendingNavigation || editedNow()) return false;
-    owed = { way: way, section: mainContent, top: pages.top };
-    return true;
+  // A page that is hidden draws no frames.
+  function oncePainted(act) {
+    var late = setTimeout(act, 200);
+    requestAnimationFrame(function() { clearTimeout(late); setTimeout(act); });
   }
-  function takeTurn() {
-    var turn = owed;
-    owed = null;
-    return turn && turn.section === mainContent && turn.top === pages.top && !editedNow() ? turn.way : 0;
+  function growChapter() {
+    if (growing) { pages.number(); return; }
+    unavailable.clear();
+    if (!pages.active || !swapsPages || !mainContent || !missingFile()) { pages.number(); return; }
+    var turn = ++growth, stopped = function() { return turn !== growth; };
+    growing = true;
+    pages.number();
+    var pause = function(time) { return new Promise(function(done) { setTimeout(done, time || 0); }); };
+    chapterFiles(mainContent).forEach(function(file) { if (!sectionOf(file)) fetchSection(file).catch(function() {}); });
+    (async function() {
+      for (var file = missingFile(); file; file = missingFile()) {
+        var payload = await fetchSection(file).catch(function() {});
+        if (stopped()) return;
+        // The others come in without it. It is asked for again later.
+        if (!payload) { unavailable.add(file); continue; }
+        var section = buildSection(payload);
+        section.lang = payload.metadata.language || document.documentElement.lang;
+        for (var more = mdpress.prepareAllPhrases(section, section.lang); more();) await pause();
+        section.removeAttribute('lang');
+        // An open edit keeps its surroundings, and a page that is on its way
+        // may take the place of this chapter.
+        while (!stopped() && (pendingNavigation || editedNow())) await pause(200);
+        if (stopped()) return;
+        if (!pages.active) break;
+        if (sectionOf(file)) continue;
+        // In steps, so that a click or key never waits for all of them.
+        addSection(payload, section);
+        await pause();
+        if (section.isConnected && pages.active) settleIn(section);
+        await pause();
+        if (section.isConnected) document.dispatchEvent(new Event('mdpress-chapter'));
+        await pause();
+        if (stopped()) return;
+      }
+    })().catch(function(err) { console.warn('[mdpress] The chapter is incomplete', err); }).then(function() {
+      if (stopped()) return;
+      growing = false;
+      pages.number();
+      // A bad connection may be back soon.
+      if (unavailable.size && ++tries < 4) setTimeout(function() { if (!stopped()) growChapter(); }, tries * 5000);
+    });
   }
+
+  // The reader turns past a section whose neighbor may not be there. Answers
+  // whether it is now, or null while it is on its way.
+  function bringSection(way, edge) {
+    if (!(way < 0 ? gapBefore(edge) : gapAfter(edge))) return !!(way < 0 ? edge.previousElementSibling : edge.nextElementSibling);
+    var files = chapterFiles(edge), file = files[files.indexOf(fileOf(edge)) + way];
+    if (!file || !swapsPages || pendingNavigation || editedNow()) return false;
+    var payload = payloadOf(file);
+    if (payload) { takeSection(payload); return true; }
+    var turn = owed = { way: way, section: mainContent, top: pages.top };
+    fetchSection(file).catch(function() {}).then(function(payload) {
+      if (owed !== turn) return;
+      owed = null;
+      if (turn.section !== mainContent || turn.top !== pages.top) return;
+      if (payload) pages.turn(way);
+      // What cannot be put in may still open by itself, if there is a server.
+      else fetch(addressOf(file), { method: 'HEAD', redirect: 'manual' }).then(function() {
+        if (turn.section === mainContent && turn.top === pages.top) window.location.href = addressOf(file).href;
+      }).catch(function() {});
+    });
+    return null;
+  }
+  // The turn is not made if the reader does something else meanwhile.
   ['pointerdown', 'keydown'].forEach(function(type) {
     window.addEventListener(type, function() { owed = null; }, true);
   });
-  function editedNow() { return !!leaves && !!leaves.querySelector('.mdpress-inline-edit, [contenteditable="true"]'); }
-  function finishChapter() {
-    if (!pages.active || isWhole()) { completing = false; return; }
-    var request = ++chapterRequest, begun = performance.now();
-    completing = true;
-    pages.number();
-    fetchRest(request).then(function(chapter) {
-      if (!chapter) {
-        if (request !== chapterRequest) return;
-        completing = false;
-        pages.number();
-        var turn = takeTurn();
-        if (turn) pages.turnJoined(turn);
-        return;
-      }
-      readyChapter = chapter;
-      var files = Array.from(chapter.payloads.keys()), own = chapterFiles(mainContent);
-      var settle = new Set(own.map(folderOf)).size > 1, here = folderOf(getFileFromPathname(location.pathname));
-      var built = new Map(), mark = null;
-      (function next() {
-        if (readyChapter !== chapter) return;
-        if (!mark && files.length) {
-          var file = files.shift(), payload = chapter.payloads.get(file);
-          var section = buildSection(file, payload, settle || folderOf(file) !== here);
-          section.lang = payload.metadata.language || document.documentElement.lang;
-          built.set(file, section);
-          mark = mdpress.prepareAllPhrases(section, section.lang);
-        } else if (mark) {
-          if (!mark()) mark = null;
-        } else {
-          var now = performance.now(), quiet = now - Math.max(begun, lastInput, now - begun < 3000 ? lastMove : 0);
-          if (quiet < 400 && !owed) { setTimeout(next, 400 - quiet); return; }
-          built.forEach(function(section) { section.removeAttribute('lang'); });
-          chapter.built = built;
-          // An open edit or a page that is being fetched keeps it waiting.
-          var way = takeTurn();
-          if (!joinChapter()) setTimeout(next, 400);
-          else if (way) pages.turnJoined(way);
-          return;
-        }
-        setTimeout(next);
-      })();
-    });
-  }
 
   // Makes another section the one being read.
   function enterSection(section) {
@@ -1690,7 +1705,8 @@
   }
 
   // A section stays the one being read while any of it is on the spread.
-  var lastTop = 0;
+  var lastTop = 0, lastStart = null; // before the turn that led to another
+  function noteTop() { lastTop = readingTop(); lastStart = startOfPages(); }
   function followTurn() {
     if (readingTop() !== lastTop) turnedAt = Date.now();
     var editing = mainContent && mainContent.querySelector('.mdpress-inline-edit, [contenteditable="true"]');
@@ -1699,9 +1715,10 @@
       var shown = all.filter(function(section) { return pages.shows(section); });
       if (shown.length) moveTo(all.indexOf(shown[0]) > own ? shown[0] : shown[shown.length - 1], false, lastTop);
     }
-    lastTop = readingTop();
+    noteTop();
     warmChapters();
   }
+  window.addEventListener('online', function() { if (unavailable.size) growChapter(); });
   // What is pointed at or gets the focus is what the reader is in.
   function followPointer(e) {
     if (!pages.active || !beside.size || !(e.target instanceof Element)) return;
@@ -1709,53 +1726,42 @@
     if (!section || section === mainContent) return;
     if (mdpress.sections.leaving && mdpress.sections.leaving(section, e) === false) return;
     moveTo(section, true);
-    lastTop = readingTop();
+    noteTop();
   }
   window.addEventListener('pointerdown', followPointer, true);
   window.addEventListener('focusin', followPointer, true);
 
-  // The next chapter is fetched on the last pages of this one, all of it.
+  // The next chapter is fetched on the last pages of this one.
   function warmChapters() {
     if (!pages.active || !swapsPages) return;
     [1, -1].forEach(function(way) {
-      var link = pages.nearEnd(way) && pages.link(way), url = link && getInternalPageURL(link.href);
-      if (!url) return;
-      fetchPagePayload(new URL(url)).then(function(payload) {
-        var next = parseChapter(payload);
-        return loadChapter(next.files, [next.file]);
-      }).catch(function() {});
+      var link = pages.nearEnd(way) && pages.link(way);
+      if (link) warmPageCache(link.href);
     });
   }
 
   // A rebuilt book: each section takes in what changed in it.
   function refreshSections() {
-    var waited = completing;
-    if (!beside.size && !waited) {
-      // What waits to be put in is of the book as it was.
-      if (readyChapter || fetching) completeChapter(fetching ? 1200 : 0);
-      return;
-    }
-    var files = chapterFiles(mainContent), own = fileOf(mainContent), request = ++chapterRequest;
-    var shown = sectionList().map(fileOf);
     if (!pages.active) { dropSections(); return; }
-    readyChapter = null;
-    loadChapter(files, [own]).then(function(chapter) {
-      if (request !== chapterRequest) return;
-      if (pendingNavigation || fileOf(mainContent) !== own) { if (waited) finishChapter(); return; }
-      completing = false;
-      if (!chapter || JSON.stringify(shown) !== JSON.stringify(files) || !window.__mdpressPatchContent) {
-        var turn = takeTurn();
+    var files = chapterFiles(mainContent), own = fileOf(mainContent), turn = ++growth;
+    growing = false;
+    var shown = sectionList().map(fileOf), others = shown.filter(function(file) { return file !== own; });
+    Promise.all(others.map(fetchSection)).catch(function() { return null; }).then(function(payloads) {
+      if (turn !== growth) return;
+      if (pendingNavigation || fileOf(mainContent) !== own) { growChapter(); return; }
+      var changed = [];
+      if (!payloads || !window.__mdpressPatchContent || shown.join() !== files.filter(function(file) { return shown.includes(file); }).join()) {
+        // Sections were moved, or are gone.
         pages.keep();
-        pages.joining();
         dropSections();
-        if (chapter) insertSections(chapter);
-        pages.changed(false);
-        if (turn) pages.turnJoined(turn);
+        (payloads || []).forEach(function(payload, i) { if (files.includes(others[i])) addSection(payload); });
+        pages.changed(false, null, []);
+        document.dispatchEvent(new Event('mdpress-chapter'));
+        growChapter();
         return;
       }
-      var changed = [];
       beside.forEach(function(state, section) {
-        var payload = chapter.payloads.get(fileOf(section));
+        var payload = payloads[others.indexOf(fileOf(section))];
         // A passage opened since is saved first, which rebuilds the book again.
         if (section.querySelector('.mdpress-inline-edit [contenteditable="true"]')) return;
         if (payload.contentHTML === state.payload.contentHTML && !section.querySelector('[data-mdpress-touched], .mdpress-inline-edit')) { state.payload = payload; return; }
@@ -1767,12 +1773,14 @@
         if (new Set(files.map(folderOf)).size > 1) settleAddresses(section, addressOf(fileOf(section)));
         changed.push(section);
       });
-      if (!changed.length) return;
-      dressSections(changed);
-      keepIdsApart();
-      ensureMermaid();
-      document.dispatchEvent(new Event('mdpress-chapter'));
-      pages.changed(false);
+      if (changed.length) {
+        changed.forEach(function(section) { dressSection(section); });
+        keepIdsApart();
+        ensureMermaid();
+        document.dispatchEvent(new Event('mdpress-chapter'));
+        pages.changed(false, null, changed);
+      }
+      growChapter();
     });
   }
 
@@ -1792,7 +1800,7 @@
       var section = this.of(node);
       if (section === mainContent) return true;
       if (!section || !moveTo(section, true)) return false;
-      lastTop = readingTop();
+      noteTop();
       return true;
     },
     // Follows a turn that an open edit held back.
@@ -1828,6 +1836,12 @@
   }
 
   // agreed is what the app would answer if it were asked.
+  // The sections of a chapter from the one its open pages began with.
+  function filesFrom(start, files, at) {
+    var from = start ? files.indexOf(start.all[0].file) : -1;
+    return from < 0 ? [] : files.slice(from, at);
+  }
+
   function navigateClientSide(target, fromHistory = false, askedByApp = false, agreed = false) {
     if (!mainContent) {
       window.location.href = target.url.toString();
@@ -1839,7 +1853,7 @@
     setNavigating(true);
     beginRouteProgress();
 
-    var payload, around = null, opener = null, opening = false;
+    var payload, start = null, before = [];
     var joined = function() {
       return pages.active && Array.from(beside.keys()).find(function(section) { return fileOf(section) === target.file; });
     };
@@ -1848,22 +1862,20 @@
     navigation.finished = fetchPagePayload(target.url, navigation.signal)
       .then(function(page) {
         payload = page;
-        if (!pages.active || joined()) return;
-        // Turned to from the chapter after it, a chapter is shown at its end.
-        // That, and a place in it, is where its pages were last divided.
-        opener = fromHistory ? openers[history.state?.mdpressVisit] : pages.turningBack ? null : target.file;
-        var chapter = parseChapter(page);
-        opening = opener === target.file || chapter.files[0] === target.file && !opener && !pages.turningBack;
-        // The first one starts a page as it is.
-        if (chapter.files.indexOf(opener) < 1) opener = null;
-        // One that is slow to arrive is completed later.
-        return Promise.race([opening ? loadOpening(page) : loadChapter(chapter.files, [chapter.file]),
-          new Promise(function(done) { setTimeout(done, 600); })]);
+        if (!pages.active) return;
+        // A section begins the pages it is opened on. Back and Forward lead to
+        // the pages that were open, which the one before it may begin.
+        start = fromHistory && savedStart();
+        if (joined()) return;
+        var holder = document.createElement('template');
+        holder.innerHTML = page.contentHTML;
+        var files = chapterFiles(holder.content), at = files.indexOf(target.file), next = files[at + 1];
+        // Its neighbor on the same two pages is most often here in no time.
+        return Promise.all([fetchBefore(filesFrom(start, files, at), 600),
+          next && !payloadOf(next) && Promise.race([fetchSection(next).catch(function() {}), new Promise(function(done) { setTimeout(done, 50); })])])
+          .then(function(all) { before = all[0]; });
       })
-      .then(function(chapter) {
-        around = chapter;
-        return !navigation.signal.aborted && (agreed || leaveFor(target.url, askedByApp));
-      })
+      .then(function() { return !navigation.signal.aborted && (agreed || leaveFor(target.url, askedByApp)); })
       .then(function(leaves) {
         if (navigation.signal.aborted) return false;
         if (!leaves) {
@@ -1877,14 +1889,15 @@
         else pushVisit(publishedAddress(payload, target.url).href);
         // Resolve relative image and breadcrumb URLs against the new page.
         var section = joined();
-        if (section) enterSection(section);
+        if (section) {
+          enterSection(section);
+          if (start) pages.changed(false, startsOf(start), []);
+        }
         // A search hit without a fragment can still be at the bottom of
         // a chapter. Delayed line wrapping can move it out of view.
-        else replacePageContent(payload, null, !fromHistory && !target.hash && !target.searchResult && leaves !== 'place', around, opener);
+        else replacePageContent(payload, null, !fromHistory && !target.hash && !target.searchResult && leaves !== 'place', start, before);
         finalizeNavigation(target.url);
-        if (section) return true;
-        if (completing) setTimeout(finishChapter);
-        else if (!around) setTimeout(function() { completeChapter(0); });
+        if (!section) fillPages();
         return true;
       })
       .catch(function(err) {
@@ -1897,6 +1910,7 @@
         pendingNavigation = null;
         setNavigating(false);
         endRouteProgress();
+        oncePainted(growChapter);
       });
     return navigation.finished;
   }
@@ -2178,6 +2192,8 @@
     if (target.file === currentFile) {
       cancelNavigation();
       visit = history.state.mdpressVisit;
+      var start = hasSavedScroll() && savedStart();
+      if (start) pages.changed(false, startsOf(start), []);
       restoreVisit(target.hash);
       scheduleNavigationUpdate();
     } else {
@@ -4138,19 +4154,19 @@
     takeChoice[key] = function(value) {
       return (value === '2') !== wanted && function() { choose(!wanted); };
     };
-    // The first page is shown with its chapter, unless that takes long.
+    // The first pages are shown once the reader's place on them is found.
     pages.hold(wanted);
     pages.start({
       wanted: wanted, ui: __ui,
       // Offered only where two pages have room.
       fits: function(fits) { if (button) button.hidden = !fits; },
-      join: joinChapter,
-      partial: function() { return completing; },
-      awaits: awaitTurn,
-      lacksStart: function() { var first = chapterFiles(mainContent)[0]; return !!first && !sectionOf(first); }
+      bring: bringSection,
+      gapBefore: function(section) { return swapsPages && gapBefore(section); },
+      gapAfter: function(section) { return swapsPages && gapAfter(section); },
+      partial: function() { return swapsPages && sectionList().some(function(section) { return gapBefore(section) || gapAfter(section); }); }
     });
     // Entering two pages brings in the rest of the chapter.
-    document.addEventListener('mdpress-pages', function() { completeChapter(1200); });
+    document.addEventListener('mdpress-pages', function() { fillPages(); growChapter(); });
     // The first time the window has room for two pages, the header says so,
     // once ever. It takes free space in the header: no text is covered, and
     // none moves. Left alone, it goes away by itself.
@@ -4216,9 +4232,19 @@
       if (languagePlace) pages.show(languagePlace);
       else if (location.hash && !hasSavedScroll()) scrollToHashTarget(location.hash);
     }
+    // A page loaded again shows the pages that were open.
+    var start = hasSavedScroll() && savedStart(), files = chapterFiles(mainContent);
+    fetchBefore(swapsPages ? filesFrom(start, files, files.indexOf(fileOf(mainContent))) : [], 600).then(function(payloads) {
+      if (pages.active && start && !editedNow()) {
+        payloads.forEach(function(payload) { addSection(payload); });
+        pages.changed(false, startsOf(start), payloads.length ? undefined : [mainContent]);
+        if (payloads.length) document.dispatchEvent(new Event('mdpress-chapter'));
+        if (turnedAt === 0) goTo(positions[visit]);
+      }
+      fillPages();
+      pages.hold(false);
+      oncePainted(growChapter);
+    });
     goToPlace();
     turnedAt = 0;
-    var opened = completeChapter(1200);
-    opened.then(function(joined) { if (joined && hasSavedScroll()) goTo(positions[visit]); });
-    Promise.race([opened, new Promise(function(done) { setTimeout(done, 700); })]).then(function() { pages.hold(false); });
   })();

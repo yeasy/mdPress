@@ -128,7 +128,7 @@ func TestServeRebuildKeepsOpenPages(t *testing.T) {
 		}
 	}
 	// One more change, and the reader turns back.
-	write("one/README.md", intro+"最后的改动。\n\n"+strings.Repeat("又加一段话。\n\n", 9))
+	write("one/a.md", "# 甲一\n\n最后的改动。\n\n"+strings.Repeat("又加一段话。\n\n", 9)+text.String())
 	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.getElementById('mdpress-leaves').textContent.includes('最后的改动。')`, chromedp.WithPollingTimeout(8*time.Second)),
 		chromedp.Sleep(150*time.Millisecond)); err != nil {
 		t.Fatal(err)

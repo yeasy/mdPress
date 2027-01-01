@@ -74,7 +74,7 @@ func TestTwoFacingPages(t *testing.T) {
 	})()`
 	const folio = `[...document.querySelectorAll('.page-folio')].map(el => el.textContent).filter(Boolean).join(' - ')`
 	const first = `(() => {
-		const content = document.getElementById('main-content').getBoundingClientRect();
+		const content = document.getElementById('mdpress-leaves').getBoundingClientRect();
 		return [...document.querySelectorAll('#main-content > p')].find(p => { const box = p.getClientRects()[0]; return box.left > content.left - 5 && box.left < content.right; })?.textContent.slice(0, 7) || '';
 	})()`
 	const paged = `document.documentElement.classList.contains('two-pages')`
@@ -110,7 +110,7 @@ func TestTwoFacingPages(t *testing.T) {
 		poll(paged),
 		evalInto(faults, &broken), evalInto(folio, &opened),
 		press("ArrowRight"), press(" "),
-		poll(`Math.abs(document.getElementById('main-content').scrollLeft / 2 % 1) < 1 && mdpress.pages.top > 0`),
+		poll(`document.getElementById('mdpress-leaves').scrollLeft > 0 && mdpress.pages.top > 0`),
 		chromedp.Sleep(400*time.Millisecond),
 		evalInto(folio, &turned), evalInto(first, &before),
 		// A narrow window scrolls. Wide again, the same words are shown.
@@ -151,7 +151,7 @@ func TestTwoFacingPages(t *testing.T) {
 			(p => p.at(-2) === p.at(-1))((`+folio+`).split(/ - | \/ /)))`, &back),
 		// A section's address opens its page, and the choice is kept.
 		chromedp.Navigate("about:blank"), chromedp.Navigate(srv.URL+"/two.html#s45"), arrive(paged),
-		evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('main-content').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &sectionShown),
+		evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('mdpress-leaves').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &sectionShown),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestTwoFacingPages(t *testing.T) {
 			document.getElementById('main-content').insertAdjacentHTML('beforeend', '<section class="mdpress-chapter-source"><textarea></textarea></section>')`),
 		poll(`!`+paged), evalInto(`String(!document.querySelector('.page-whole, .page-start, [style*="--page-"]:not(html)'))`, &editing),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.mdpress-chapter-source').remove()`),
-		poll(paged), evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('main-content').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &resumed),
+		poll(paged), evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('mdpress-leaves').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &resumed),
 		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
 			_, err := cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Media: "print"})
 			return err

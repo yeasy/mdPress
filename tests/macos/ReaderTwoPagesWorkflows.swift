@@ -325,15 +325,25 @@ struct ReaderTwoPagesWorkflows {
         window.setContentSize(NSSize(width: 1400, height: 800))
         try await joined(view)
         try await require(starts["third.html"] ?? "", view, "Wide again")
-        do {
+        // The section begins its pages in a new reader, so the passage can be on
+        // either of them. Opened again from there, nothing moves any more.
+        var reopened = third
+        for turn in 0..<2 {
             let again = ReaderActions()
-            let second = mount(LocalBookReader(directory: site, actions: again, position: third, notes: []))
+            let second = mount(LocalBookReader(directory: site, actions: again, position: reopened, notes: []))
             defer { unmount(second) }
             let view = try await loadedView(again)
             try await joined(view)
-            try await require(starts["third.html"] ?? "", view, "A new reader")
+            let shown = try await javascript(view, """
+                const page = document.getElementById("mdpress-leaves").getBoundingClientRect();
+                return [...document.querySelectorAll("#main-content > p")].some(p => p.textContent.startsWith('\(starts["third.html"] ?? "-")') &&
+                    [...p.getClientRects()].some(box => box.left > page.left - 5 && box.left < page.right));
+                """) as? Bool
+            try require(shown == true, "A new reader shows \(starts["third.html"] ?? "")")
             guard let place = await again.captureBookmarkPosition() else { throw Failure("No place in a new reader") }
-            try require(place.chapter == "third.html" && place.passage == third.passage, "The place in a new reader: \(place)")
+            try require(place.chapter == "third.html" && (turn == 0 || place.isSameLocation(as: reopened)),
+                        "The place in a new reader: \(place), not \(reopened)")
+            reopened = place
         }
 
         // Two sections on facing pages: each edit goes to the file clicked in.

@@ -120,7 +120,7 @@ func TestServeEditStaysInTwoPages(t *testing.T) {
 			at, err := chromedp.Run(ctx, chromedp.Evaluate[click](fmt.Sprintf(`(() => {
 				const block = blocks[%d], own = places().filter(place => block.contains(place.block) || place.block === block);
 				const pick = %q === 'start' ? Math.min(6, own.length - 1) : Math.max(0, own.length - 4);
-				const probe = own[pick], step = article.clientWidth + parseFloat(getComputedStyle(article).columnGap);
+				const probe = own[pick], step = article.clientWidth + parseFloat(getComputedStyle(document.getElementById('main-content')).columnGap);
 				const turn = Math.floor((probe.x - article.getBoundingClientRect().left) / step);
 				if (turn) mdpress.pages.top = mdpress.pages.top + turn * 2 * article.clientHeight + 2;
 				note();
@@ -463,7 +463,7 @@ func TestServeOnePageGrowsIntoTwo(t *testing.T) {
 		pollSavedMarkdown("index.html", "接着写下去的文字，接着", false, 8*time.Second), browsertest.Keys(kb.Escape),
 		chromedp.Poll[chromedp.Void](passageClosed+` && !`+alone+` && document.querySelectorAll('.page-folio')[1].textContent.startsWith('2 / ')`,
 			chromedp.WithPollingTimeout(8*time.Second))); err != nil {
-		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify([document.documentElement.className, article.scrollLeft, caret(), article.textContent.length, getComputedStyle(article).height, getComputedStyle(article).columnWidth])`))
+		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify([document.documentElement.className, article.scrollLeft, caret(), article.textContent.length, getComputedStyle(article).height])`))
 		t.Fatalf("a second page for longer text: %v %s", err, state)
 	}
 }

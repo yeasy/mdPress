@@ -287,8 +287,8 @@ func TestPagesAreDividedOnce(t *testing.T) {
 		let divided = 0, full = 0;
 		// One line is level with the page numbers. This many reach into the page.
 		document.querySelector('.page-foot').innerHTML = '页脚<br>'.repeat(6);
-		new MutationObserver(changes => { divided += changes.filter(change => /page-odd|page-measure/.test(change.oldValue)).length; })
-			.observe(leaves, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
+		new MutationObserver(changes => { divided += changes.filter(change => change.target.matches('.content') && /page-measure/.test(change.oldValue)).length; })
+			.observe(leaves, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
 		for (let i = 0; i < 45; i++) {
 			const p = document.createElement('p');
 			p.textContent = '一行文字。';

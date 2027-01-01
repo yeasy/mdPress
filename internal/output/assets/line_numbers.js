@@ -42,8 +42,7 @@
     leaves.querySelectorAll(':scope > .content').forEach(function(section) {
       if (!section.getClientRects().length) return;
       // Each section counts from 1, so those far from the pages shown can wait.
-      var span = section.getBoundingClientRect();
-      if (paged && (span.left > origin.right + origin.width || span.right < origin.left - origin.width)) return;
+      if (paged && !mdpress.pages.near(section)) return;
       // Where the text of the section begins, past which lists are set in.
       var first = Array.from(section.children).find(function(el) { return el.matches('h1, h2, h3, h4, p, ul, ol, blockquote, div') && el.offsetWidth; });
       var edge = first ? first.getBoundingClientRect().left - origin.left : 0;

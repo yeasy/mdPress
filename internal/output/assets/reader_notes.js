@@ -341,7 +341,7 @@
       const column = Array.from(block.getClientRects()).find(r => last.left >= r.left - 1 && last.left < r.right) || bounds;
       const edge = pages ? column.right : bounds.right - parseFloat(style.paddingRight);
       const page = leaves.parentElement.getBoundingClientRect().right;
-      const limit = !pages ? bounds.right : edge < bounds.right - 2 ? edge + parseFloat(style.columnGap) : page;
+      const limit = !pages ? bounds.right : edge < bounds.right - 2 ? edge + parseFloat(getComputedStyle(article).columnGap) : page;
       tools.classList.add('beside');
       const beside = matchMedia('(hover: hover)').matches && edge + tools.offsetWidth + 8 <= Math.min(limit, innerWidth);
       tools.classList.toggle('beside', beside);

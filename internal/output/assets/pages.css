@@ -3,7 +3,8 @@
    pages.js sets the sizes: a page is --page-column wide and --page-tall high,
    a whole number of lines of --page-line. #mdpress-leaves holds the chapter:
    #main-content is the section being read, and in two pages the other sections
-   of the chapter stand before and after it. */
+   of the chapter stand before and after it. Each is a box of columns of its
+   own, which begins on page --page-at, --page-below the one before it. */
 #mdpress-leaves { display: contents; }
 #mdpress-leaves > .content:not([id=main-content]), #mdpress-leaves .page-room { display: none; }
 @media screen {
@@ -17,7 +18,7 @@
   html.two-pages .main-body { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; }
   html.two-pages .main-body:not(:has(> #reader-panel:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
   html.two-pages :is(.main-body > .page-toc, .reader-page-outline) { display: none; }
-  html.two-pages #mdpress-leaves > .content:not(:last-child) > :is(.page-nav, .page-foot),
+  html.two-pages #mdpress-leaves > .content:not(:last-child) > :is(.page-nav, .page-foot), html.two-pages.page-open #mdpress-leaves > .content > :is(.page-nav, .page-foot),
   html.two-pages:not(.page-next) #mdpress-leaves > .content > .page-nav, html.page-full #mdpress-leaves > .content > .page-foot { display: none; }
 
   /* Where the pages begin. Everything that stands on them follows from it at
@@ -28,15 +29,28 @@
     display: block; position: relative; box-sizing: content-box;
     width: calc(2 * var(--page-column) + var(--page-gap)); max-width: none; height: var(--page-tall);
     margin: var(--page-top) 0 0 var(--page-left); padding: 0 0 40px;
-    columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
     overflow: hidden; touch-action: pan-y pinch-zoom;
   }
-  html.two-pages #mdpress-leaves > .content { display: flow-root; width: auto; max-width: none; margin: 0; padding: 0; }
+  html.two-pages #mdpress-leaves > .content {
+    display: block; position: absolute; top: 0; left: var(--page-at, 0); box-sizing: border-box;
+    width: calc(2 * var(--page-column) + var(--page-gap)); max-width: none; height: var(--page-tall); margin: 0; padding: 0;
+    columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
+  }
+  /* One that has not been divided yet is there, but not in sight. */
+  html.two-pages #mdpress-leaves > .content:not(.page-set) { visibility: hidden; left: 0; }
+  /* The end of the section before shows above this one, and can be selected. */
+  html.two-pages #mdpress-leaves > .page-below:not(.page-measure)::before { content: ""; display: block; height: var(--page-below); }
+  html.two-pages #mdpress-leaves > .page-below:not(:has(.mdpress-diagram-edit)) {
+    --fold: calc(var(--page-column) + var(--page-gap) / 2);
+    clip-path: polygon(var(--fold) -100vh, 1000000px -100vh, 1000000px 200vh, -100vw 200vh, -100vw var(--page-below), var(--fold) var(--page-below));
+  }
   /* A chapter that fits on one page has no empty page beside it. */
-  html.one-page #mdpress-leaves#mdpress-leaves { width: var(--page-column); columns: var(--page-column) 1; }
+  html.one-page #mdpress-leaves#mdpress-leaves { width: var(--page-column); }
+  html.one-page #mdpress-leaves > .content { width: var(--page-column); columns: var(--page-column) 1; }
   html.one-page .page-gutter { display: none; }
-  html.two-pages #mdpress-leaves#mdpress-leaves.page-measure { width: var(--page-column); height: auto; columns: auto; }
-  html.two-pages #mdpress-leaves.page-odd::after { content: ""; display: block; break-before: column; height: 1px; }
+  html.two-pages #mdpress-leaves > .content.page-measure { width: var(--page-column); height: auto; columns: auto; }
+  /* The last spread has two pages, though the second may be empty. */
+  html.two-pages:not(.one-page) #mdpress-leaves::after { content: ""; position: absolute; top: 0; left: calc(var(--page-far) - var(--page-gap)); width: 1px; height: 1px; }
 
   /* Every height is a whole number of lines, so facing pages line up. */
   html.two-pages #mdpress-leaves > .content > * { max-width: 100%; line-height: var(--page-line); margin-block: 0 var(--page-pad, 0px); }
@@ -50,7 +64,6 @@
   html.two-pages #mdpress-leaves > .content > p > img:only-child, html.two-pages #mdpress-leaves > .content > p > a:only-child > img { margin-block: 0; }
   html.two-pages #mdpress-leaves > .content > :is(h1, h2, h3, h4, h5, h6) + :is(*, h2, h3, h4, h5, h6) { margin-top: 0; }
   html.two-pages #mdpress-leaves > .content > .page-start { break-before: column; margin-top: 0; }
-  html.two-pages #mdpress-leaves > .content.page-start { break-before: column; }
   /* A chapter opens a little way down its first page, and a section as far
      below the one before, or at the top of a page. Its title is larger than
      a line of the page; the space below brings the text back to the lines. */
@@ -60,18 +73,17 @@
   html.two-pages #mdpress-leaves > .content > .page-near { position: relative; top: calc(var(--page-line) * -.2); }
   html.two-pages #mdpress-leaves > .content > p.caption.page-near { top: calc(var(--page-line) * -.35); }
   html.two-pages #mdpress-leaves > .content > p.caption.page-near.page-above { top: calc(var(--page-line) * .35); }
-  html.two-pages #mdpress-leaves > .content + .content > :is(h1, .reader-bookmark-slot) { margin-top: calc(2 * var(--page-line)); }
-  html.two-pages #mdpress-leaves > .content + .content.page-start > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
-  html.two-pages #mdpress-leaves.page-within > .content:first-child > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
+  html.two-pages #mdpress-leaves > .content.page-below > :is(h1, .reader-bookmark-slot) { margin-top: calc(2 * var(--page-line)); }
+  html.two-pages #mdpress-leaves > .content.page-start > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
   /* The bookmark floats beside the title, and must not reach the first line. */
   html.two-pages #mdpress-leaves > .content > .reader-bookmark-slot { margin-bottom: 0; }
   html.two-pages #mdpress-leaves :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }
 
   /* A figure the text goes past is drawn where a block keeps its place. */
-  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-afloat.page-afloat {
+  html.two-pages #mdpress-leaves > .content:not(.page-measure) > .page-afloat.page-afloat {
     position: absolute; top: var(--page-y); left: var(--page-x); box-sizing: border-box; width: var(--page-column); margin: 0;
   }
-  html.two-pages #mdpress-leaves:not(.page-measure) > .content > .page-room { display: block; }
+  html.two-pages #mdpress-leaves > .content:not(.page-measure) > .page-room { display: block; }
 
   html.two-pages #mdpress-leaves .page-later { display: none !important; }
 
@@ -84,7 +96,7 @@
   /* The footer is level with the page numbers, below the last page with text,
      and takes no room from it. One of more lines grows upwards. */
   html.two-pages #mdpress-leaves > .content > .page-foot.page-foot {
-    position: absolute; top: auto; bottom: 4px; left: var(--page-end, 0px); box-sizing: border-box;
+    position: absolute; top: auto; bottom: -36px; left: var(--page-end, 0px); box-sizing: border-box;
     width: var(--page-column); margin: 0; padding-inline: 4em; font-size: var(--size-12); line-height: 1.5;
   }
   html.two-pages #mdpress-leaves .page-foot > * { font-size: inherit; }
@@ -128,7 +140,7 @@
   /* Safari would cut a row's lines in two at the end of a page. */
   html.two-pages #mdpress-leaves tr.page-row, html.two-pages #mdpress-leaves tr.page-row > :is(td, th) { background: none; }
   /* Not while it is measured: another height would have the pages divided again and again. */
-  html.two-pages #mdpress-leaves:not(.page-measure) tr.page-row > :is(td, th) { padding-top: calc(8px + var(--page-row)); }
+  html.two-pages #mdpress-leaves > .content:not(.page-measure) tr.page-row > :is(td, th) { padding-top: calc(8px + var(--page-row)); }
   html.two-pages #mdpress-leaves :is(img, figure img) {
     max-height: var(--page-shrink, calc(var(--page-tall) * .75)) !important; width: var(--page-wide, auto) !important; max-width: 100%; object-fit: contain;
   }

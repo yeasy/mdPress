@@ -38,10 +38,16 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	var slow atomic.Int64 // How long a request by the page takes.
+	var gone atomic.Bool  // Whether a section leads to the home page when it is fetched.
 	files := http.FileServer(http.Dir(dir))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
 		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
 			time.Sleep(time.Duration(slow.Load()))
+			if gone.Load() && r.URL.Path == "/two/b.html" {
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
+			}
 		}
 		files.ServeHTTP(w, r)
 	}))
@@ -53,9 +59,9 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 		window.reading = () => mdpress.sections.file(document.getElementById('main-content'));
 		window.until = async done => { for (let i = 0; i < 400 && !done(); i++) await new Promise(r => setTimeout(r, 15)); return done(); };
 		window.whole = n => () => mdpress.sections.all.length === n;
-		window.lines = () => {
+		window.lines = (section = '.page-set') => {
 			const edge = document.getElementById('mdpress-leaves').getBoundingClientRect();
-			return [...document.querySelectorAll('#mdpress-leaves > .content > :is(h1, h2, p)')].flatMap(el => [...el.getClientRects()]
+			return [...document.querySelectorAll('#mdpress-leaves > .page-set' + section + ' > :is(h1, h2, p)')].flatMap(el => [...el.getClientRects()]
 				.filter(box => box.left > edge.left - 5 && box.right < edge.right + 5)
 				.map(box => el.textContent.slice(0, 8) + [box.left - edge.left, box.top - edge.top, box.height].map(Math.round))).join(' ');
 		};
@@ -73,11 +79,15 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 			return lines() === first ? '' : 'moved from ' + first.slice(0, 200) + ' to ' + lines().slice(0, 200);
 		};
 		true`
-	var ready bool
+	var there bool
+	ready := func(sections int) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === %d`, sections), chromedp.WithPollingTimeout(8*time.Second))
+	}
+	awaited := func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1500, 900), chromedp.Navigate(srv.URL+"/one/a.html"),
 		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-pages', '2')`), chromedp.Navigate(srv.URL+"/one/index.html"),
-		chromedp.Poll[chromedp.Void](`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === 2`, chromedp.WithPollingTimeout(8*time.Second)),
-		evalInto(helpers, &ready)); err != nil {
+		ready(2),
+		evalInto(helpers, &there)); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct{ name, script string }{
@@ -89,6 +99,15 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
 			// It started the pages. How much of the one before fits is up to the font.
 			return await until(() => lines().includes('乙三第')) ? '' : lines().slice(0, 200);
+		})()`},
+		{"on to the next chapter after a click within one", `(async () => {
+			document.querySelector('.nav-chapter[data-file="one/index.html"]').click();
+			await until(() => reading() === 'one/index.html' && whole(2)());
+			document.querySelector('.nav-chapter[data-file="one/a.html"]').click();
+			await until(() => reading() === 'one/a.html');
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+			return await until(() => reading() === 'two/index.html' && whole(5)()) ? '' : 'stays at ' + reading();
 		})()`},
 		// Back and Forward lead to the pages as they were.
 		{"Back and Forward", `(async () => {
@@ -133,7 +152,7 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 		})()`},
 	} {
 		var got string
-		if err := chromedp.Do(ctx, evalInto(step.script, &got, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) })); err != nil {
+		if err := chromedp.Do(ctx, evalInto(step.script, &got, awaited)); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		if got != "" {
@@ -141,11 +160,51 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 		}
 	}
 
+	// A page loaded again shows the same pages, wherever in the chapter they
+	// are, and never moves as the rest of it comes in. Neither does a section
+	// that gets the focus, as from a press of the mouse in Safari.
+	for _, opened := range []string{"two/c.html", "two/end.html"} {
+		var ok bool
+		if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/one/index.html"), ready(2), evalInto(helpers, &ok),
+			evalInto(`(async () => { const failed = await open_('`+opened+`', 5); return !failed; })()`, &ok, awaited)); err != nil || !ok {
+			t.Fatalf("%s is opened: %v, %v", opened, ok, err)
+		}
+		for turn, key := range []string{"", "ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight", "ArrowRight"} {
+			var before, early, own, after, ownAfter string
+			// The section before the one being read can come in late.
+			late := opened == "two/end.html" && turn == 3
+			if late {
+				slow.Store(int64(900 * time.Millisecond))
+			}
+			if err := chromedp.Do(ctx,
+				evalInto(`(async () => {
+					if ('`+key+`') document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '`+key+`', bubbles: true, cancelable: true }));
+					const before = lines();
+					document.getElementById('main-content').focus({ preventScroll: true });
+					await new Promise(r => setTimeout(r, 50));
+					return lines() === before ? before : 'the focus moved ' + before + ' to ' + lines();
+				})()`, &before, awaited),
+				chromedp.Reload(), evalInto(helpers, &ok),
+				evalInto(`until(() => !document.documentElement.hasAttribute('data-pages-wait')).then(() => lines())`, &early, awaited), evalInto(`lines('#main-content')`, &own),
+				ready(5), chromedp.Sleep(150*time.Millisecond), evalInto(`lines()`, &after), evalInto(`lines('#main-content')`, &ownAfter),
+			); err != nil {
+				t.Fatal(err)
+			}
+			// A heading loses its link while another section has its address, and
+			// what follows the section being read can come in below it.
+			before, early, after = strings.ReplaceAll(before, "#", ""), strings.ReplaceAll(early, "#", ""), strings.ReplaceAll(after, "#", "")
+			slow.Store(0)
+			if before != after || early == "" || !late && !strings.HasPrefix(after, early) || own != ownAfter {
+				t.Errorf("%s, turn %d, loaded again:\n%q, at first\n%q and then\n%q", opened, turn, before, early, after)
+			}
+		}
+	}
+
 	// Where the rest takes long, a turn back waits for it, and leads to the
 	// pages before the section, not to the end of the chapter.
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/one/index.html"),
-		chromedp.Poll[chromedp.Void](`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === 2`, chromedp.WithPollingTimeout(8*time.Second)),
-		evalInto(helpers, &ready)); err != nil {
+		ready(2),
+		evalInto(helpers, &there)); err != nil {
 		t.Fatal(err)
 	}
 	slow.Store(int64(300 * time.Millisecond))
@@ -185,16 +244,47 @@ func TestSectionOpensBeforeItsChapter(t *testing.T) {
 				if (whole(5)()) throw Error('nothing was pending');
 			};
 			`+step.script+`
-		})()`, &got, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) })); err != nil {
+		})()`, &got, awaited)); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		if got != "" {
 			t.Errorf("%s: %s", step.name, got)
 		}
 		if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/one/index.html"),
-			chromedp.Poll[chromedp.Void](`document.documentElement.classList.contains('two-pages') && mdpress.sections.all.length === 2`, chromedp.WithPollingTimeout(8*time.Second)),
-			evalInto(helpers, &ready)); err != nil {
+			ready(2),
+			evalInto(helpers, &there)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A section that cannot be put in does not keep the others out, nor stop
+	// the reader at the end of the one before it: it opens by itself.
+	slow.Store(0)
+	gone.Store(true)
+	var came string
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/one/index.html"), ready(2), evalInto(helpers, &there),
+		evalInto(`(async () => {
+			document.querySelector('.nav-chapter[data-file="two/a.html"]').click();
+			await until(whole(4));
+			await new Promise(r => setTimeout(r, 300));
+			window.stayed = true;
+			return mdpress.sections.all.map(mdpress.sections.file).join(' ') + folio();
+		})()`, &came, awaited),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const turn = setInterval(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })), 150);
+			setTimeout(() => clearInterval(turn), 5000);
+		})()`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Another document takes the place of this one, so no script can wait for it.
+	opened := ""
+	for deadline := time.Now().Add(8 * time.Second); opened != "/two/b.html" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		_ = chromedp.Do(ctx, evalInto(`window.stayed ? 'stayed' : location.pathname`, &opened))
+	}
+	if opened != "/two/b.html" {
+		t.Errorf("turning to a section that cannot be put in leads to %q", opened)
+	}
+	if came != "two/index.html two/a.html two/c.html two/end.html" {
+		t.Errorf("without one of its sections the chapter has %q", came)
 	}
 }

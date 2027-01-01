@@ -756,7 +756,9 @@
   mdpress.forgetPhrases = forgetPhrases;
   mdpress.phraseLines = phraseLines;
   // For a caller that has changed the width, or what a line holds.
-  mdpress.setPhraseLines = function() { layoutBlocks(Array.from(layouts.keys())); };
+  mdpress.setPhraseLines = function(root) {
+    layoutBlocks(Array.from(layouts.keys()).filter(function(block) { return !root || root.contains(block); }));
+  };
   mdpress.textRuns = textRuns;
   mdpress.runRange = runRange;
 })();
