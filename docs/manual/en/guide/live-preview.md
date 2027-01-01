@@ -31,6 +31,26 @@ When previewing a GitHub repository, `--branch` selects the branch:
 mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 ```
 
+## A folder of books
+
+Point `serve` at a folder whose subfolders are books, and it opens as a library:
+
+```bash
+mdpress serve ~/books
+```
+
+The first page is the shelf, with the cover and title of every book. A book without a cover gets a cloth-bound one with its title. Books in a subfolder, such as `~/books/languages/go`, stand under that folder's name. Click a book to read it; the link above its title in the sidebar leads back.
+
+- mdPress recognizes a library when a folder is not a book itself and at least two of its subfolders are. A book has a `book.yaml`, a `SUMMARY.md` or another project file that mdPress reads. Other folders and loose files are left out.
+- A book is built when you first open it, which takes from under a second to a few seconds. From then on it follows its files like any preview. New books appear when you return to the shelf.
+- The shelf remembers in your browser how far you have read and takes you back to that chapter. Use the same address and port, since browsers keep this for each of them.
+- Search looks at titles and folder names. All words have to match, in any order. Press `/` to search, the arrow keys to move between books and Enter to open one.
+- Nothing is written into the books. Their sites go to the cache and are removed when the server stops. With `--output`, each book gets a folder of its own there.
+- `--edit`, `--open`, `--host` and `--allowed-host` apply to all books. A multilingual book whose languages can only be edited one at a time opens for reading.
+- If one book cannot be built, its page says why and the others go on working.
+
+`--as library` opens a folder as a library when mdPress takes it for something else, such as a folder of code projects with a few manuals among them. `--as book` merges everything below the folder into one book, as `serve` did before. A folder named with `--config` or `--summary` is one book.
+
 ## Several books at once
 
 Each `mdpress serve` has a port of its own, and all of them share how you like to read: the theme, text size, line spacing, two pages, line numbers and the width of the sidebar. Set them in one book, and the next one you open has them too. A book that is already open takes them over when you come back to its tab or window, and stays at the words you were reading. While you are editing, it waits until you are done.

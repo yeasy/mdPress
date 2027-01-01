@@ -26,6 +26,7 @@ mdpress build [source] [flags]
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
 | `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
 | `-o, --output <path>` | `output.filename` / `_book/` for site | Output file path, output directory, or filename base. |
+| `--as <kind>` | `auto` | How to build a folder: `book`, `library` or `auto`, which finds out. See [A folder of books](#a-folder-of-books). |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--file <path>` | — | Publish one Markdown file. The path is relative to the local source directory, which can also contain shared assets. |
 | `--plan` | off | List the output paths without rendering or writing files. |
@@ -55,6 +56,16 @@ In a repository with several documentation sets, point the command at the one yo
 mdpress build ./docs --format html
 mdpress build ./my-book --file chapters/notes.md --format html
 ```
+
+### A folder of books
+
+When the subfolders of a folder are books (see [serve](serve.md#a-folder-of-books)), `build` builds each of them in its own folder with its own settings, as if you had named them one by one:
+
+```bash
+mdpress build ~/books --format site
+```
+
+A book that fails does not stop the others. The command lists the failures at the end and exits with an error. `--output` and `--summary` are refused, since they describe a single book. `--as book` merges the folder into one book instead, as `build` did before, and accepts them.
 
 ### `--format`
 

@@ -26,6 +26,7 @@ mdpress build [source] [flags]
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
 | `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `-o, --output <path>` | `output.filename` / site 为 `_book/` | 输出文件路径、输出目录或文件名基名。 |
+| `--as <kind>` | `auto` | 文件夹按什么构建：`book`（一本书）、`library`（书库）或 `auto`（自动判断）。见[一个文件夹里有多本书](#a-folder-of-books)。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--file <path>` | 无 | 只发布指定的 Markdown 文件。路径相对于本地书稿目录，该目录也可包含共用的图片等资源。 |
 | `--plan` | 关闭 | 显示输出路径，随后退出，不生成文件。 |
@@ -55,6 +56,16 @@ mdpress build [source] [flags]
 mdpress build ./docs --format html
 mdpress build ./my-book --file chapters/notes.md --format html
 ```
+
+### 一个文件夹里有多本书 {#a-folder-of-books}
+
+文件夹的各个子文件夹都是书时（判断方法见 [serve](serve_zh.md#a-folder-of-books)），`build` 会逐本构建，每本书用自己的设置，成品放在自己的目录里，和逐一指定效果相同：
+
+```bash
+mdpress build ~/books --format site
+```
+
+某本书失败不影响其他书。命令最后列出失败的书，并以错误状态退出。`--output` 和 `--summary` 只适用于一本书，这时不能使用。`--as book` 会像以前那样把整个文件夹合并成一本书，此时可以使用这两个参数。
 
 ### `--format` 的行为
 

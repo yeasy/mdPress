@@ -88,6 +88,8 @@ flowchart TD
 
 `build` 和 `serve` 接受书稿目录或 GitHub 仓库地址，省略时使用当前目录。只发布本地的一篇文稿，可运行 `mdpress build notes.md --format html`。如果这篇文稿引用了项目其他目录里的图片，可运行 `mdpress build ./my-book --file chapters/notes.md --format html`。
 
+如果文件夹里的各个子文件夹都是书，它就是一个书库：`serve` 用书架列出这些书，`build` 逐本构建，成品放在各自的目录里。见[一个文件夹里有多本书](commands/serve_zh.md#a-folder-of-books)。
+
 构建或预览整本书时，优先使用 `--config` 指定的配置。相对路径先在当前工作目录查找，再到所选的书稿目录查找。指定的文件不存在时，命令会报错。
 
 未指定配置文件时，mdPress 依次检查 `book.yaml`、GitBook 的配置和目录（`book.json` 或 `.gitbook.yaml`）、根目录的 `SUMMARY.md`，再检查 MkDocs 的导航（`mkdocs.yml` 或 `mkdocs.yaml`）。没有识别到项目配置或目录时，才扫描 Markdown 文件。

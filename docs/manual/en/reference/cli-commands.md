@@ -31,6 +31,7 @@ Key flags:
 - `--file` selects a manuscript within a local source directory, for example `mdpress build ./my-book --file chapters/notes.md --format html`. The directory can include shared assets. Single-file builds do not accept `--config` or `--summary`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
+- `--as` tells whether a folder is one `book` or a `library` of books. By default mdPress finds out. In a [folder of books](../guide/live-preview.md#a-folder-of-books), each book is built in its own folder, and `--output` and `--summary` are refused.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
 - A site is never written over the book: the build stops before writing anything if the output folder is, contains or lies among the folders of the manuscript, or if it holds Markdown files or pictures that mdPress did not put there. Use a folder of its own, such as `_book`.
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
@@ -64,6 +65,7 @@ Key flags:
 - `--port` selects a port. By default, mdPress tries `9000` and then the next available port.
 - `-o, --output` sets the preview output directory (default `_book/`).
 - `--open` opens the browser. Add `--edit` to edit a local book in the browser. Click its text to edit in place or choose **Markdown source** to edit the whole chapter. Editing requires a loopback address and cannot be combined with `--allowed-host`. Press Ctrl+C to stop the server.
+- `--as` tells whether a folder is one `book` or a `library` of books. By default mdPress finds out. A [folder of books](../guide/live-preview.md#a-folder-of-books) opens as a shelf.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.

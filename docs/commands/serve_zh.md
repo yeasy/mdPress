@@ -16,7 +16,7 @@ mdpress serve [source] [flags]
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `[source]` | 否 | 本地书稿目录或 GitHub 仓库地址。省略时使用当前目录。 |
+| `[source]` | 否 | 本地书稿目录、存放多本书的文件夹或 GitHub 仓库地址。省略时使用当前目录。 |
 
 ## 命令参数
 
@@ -28,6 +28,7 @@ mdpress serve [source] [flags]
 | `--open` | 关闭 | 启动后在浏览器中打开预览。 |
 | `--edit` | 关闭 | 在浏览器中原地编辑正文或编辑整章 Markdown 源码。仅适用于本地书稿和回环地址，不能与 `--allowed-host` 同用。 |
 | `--allowed-host <name>` | 无 | 预览服务器额外接受的主机名，例如你自己控制的隧道或反向代理（可重复）。`localhost`、回环地址和 `--host` 地址总是允许。 |
+| `--as <kind>` | `auto` | 文件夹按什么打开：`book`（一本书）、`library`（书库）或 `auto`（自动判断）。见[一个文件夹里有多本书](#a-folder-of-books)。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
 | `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
@@ -46,6 +47,26 @@ mdpress serve [source] [flags]
 在本地书稿目录运行 `mdpress serve --edit`，打开终端显示的地址。点击正文即可原地编辑。要修改整章，可以点击右上角的 **Markdown 源码** 图标。加上 `--open` 可自动打开浏览器。编辑多语言书时，先用 `--subdir` 选择一种语言，例如 `mdpress serve --subdir zh --edit --open`。回到终端按 Ctrl+C 可停止预览。
 
 如果另一处同时改了章名、删掉了你正在编辑的段落或调整了段落顺序，预览可能无法保存。请在关闭标签页前复制草稿，重新打开最新章节，核对位置后再粘贴。
+
+### 一个文件夹里有多本书 {#a-folder-of-books}
+
+指定的文件夹里每个子文件夹各是一本书时，`serve` 会把它作为书库打开：
+
+```bash
+mdpress serve ~/books
+```
+
+首页是书架，列出每本书的封面和书名。没有封面的书会配上一张印着书名的布面封面。放在下一层文件夹里的书，例如 `~/books/languages/go`，会归在该文件夹的名字下面。点开一本就能阅读，侧栏书名上方的“书架”可以返回。
+
+- 文件夹本身不是书，而且至少有两个子文件夹是书时，mdPress 会认出它是书库。含有 `book.yaml`、`SUMMARY.md` 或其他 mdPress 能读取的项目文件的文件夹算一本书，其余文件夹和零散文件不显示。
+- 每本书在第一次打开时才构建，需要不到一秒到几秒。此后和普通预览一样，随文件变化自动更新。新加的书在回到书架时出现。
+- 读到哪里由浏览器记住，书架会带你回到那一章。浏览器按地址和端口分别保存，请使用相同的地址和端口。
+- 搜索查找书名和文件夹名，输入的每个词都要匹配，顺序不限。按 `/` 开始搜索，用方向键在书之间移动，按回车打开。
+- 不会向书稿目录写入任何文件。各书的站点放在缓存里，服务停止时删除。指定 `--output` 时，每本书在其中各占一个文件夹。
+- `--edit`、`--open`、`--host` 和 `--allowed-host` 对所有书都有效。只能逐个语言编辑的多语言书，在书架上只供阅读。
+- 某本书构建失败时，它的页面会说明原因，其他书不受影响。
+
+mdPress 没有把文件夹认作书库时，例如一堆代码项目中夹着几份手册，可以加 `--as library`。`--as book` 会像以前那样，把整个文件夹合并成一本书。用 `--config` 或 `--summary` 指定的始终是一本书。
 
 ### 自动发现范围
 
@@ -108,6 +129,8 @@ mdpress serve --port 9000
 mdpress serve --port 3000
 mdpress serve --output ./preview
 mdpress serve /path/to/book
+mdpress serve ~/books
+mdpress serve ~/projects --as library
 mdpress serve https://github.com/yeasy/agentic_ai_guide
 ```
 

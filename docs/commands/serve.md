@@ -16,7 +16,7 @@ mdpress serve [source] [flags]
 
 | Argument | Required | Description |
 | --- | --- | --- |
-| `[source]` | No | A local book directory or GitHub repository URL. Defaults to the current directory. |
+| `[source]` | No | A local book directory, a folder of books or a GitHub repository URL. Defaults to the current directory. |
 
 ## Flags
 
@@ -28,6 +28,7 @@ mdpress serve [source] [flags]
 | `--open` | off | Open the preview in your browser. |
 | `--edit` | off | Edit Markdown in the browser, either inline or in whole-chapter source mode. Requires a local book and a loopback address. Incompatible with `--allowed-host`. |
 | `--allowed-host <name>` | none | Extra host name the preview answers to, such as a tunnel or reverse proxy you control (repeatable). `localhost`, loopback addresses and the `--host` address are always allowed. |
+| `--as <kind>` | `auto` | How to open a folder: `book`, `library` or `auto`, which finds out. See [A folder of books](#a-folder-of-books). |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
 | `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
@@ -46,6 +47,26 @@ mdpress serve [source] [flags]
 Run `mdpress serve --edit` in a local book directory and open the printed address. Click rendered text to edit it in place. To edit the whole chapter, choose the **Markdown source** icon in the upper-right corner. Add `--open` to open the browser automatically. For a multilingual book, select one edition with `--subdir`, for example `mdpress serve --subdir en --edit --open`. Press Ctrl+C in the terminal to stop the server.
 
 If someone else changes the chapter title, removes a passage or rearranges the chapter, the preview may be unable to save your changes. Copy the draft before closing the tab. Open the updated chapter and check where your changes belong before pasting them.
+
+### A folder of books
+
+Point `serve` at a folder whose subfolders are books, and it opens as a library:
+
+```bash
+mdpress serve ~/books
+```
+
+The first page is the shelf, with the cover and title of every book. A book without a cover gets a cloth-bound one with its title. Books in a subfolder, such as `~/books/languages/go`, stand under that folder's name. Click a book to read it; the link above its title in the sidebar leads back.
+
+- mdPress recognizes a library when a folder is not a book itself and at least two of its subfolders are. A book has a `book.yaml`, a `SUMMARY.md` or another project file that mdPress reads. Other folders and loose files are left out.
+- A book is built when you first open it, which takes from under a second to a few seconds. From then on it follows its files like any preview. New books appear when you return to the shelf.
+- The shelf remembers in your browser how far you have read and takes you back to that chapter. Use the same address and port, since browsers keep this for each of them.
+- Search looks at titles and folder names. All words have to match, in any order. Press `/` to search, the arrow keys to move between books and Enter to open one.
+- Nothing is written into the books. Their sites go to the cache and are removed when the server stops. With `--output`, each book gets a folder of its own there.
+- `--edit`, `--open`, `--host` and `--allowed-host` apply to all books. A multilingual book whose languages can only be edited one at a time opens for reading.
+- If one book cannot be built, its page says why and the others go on working.
+
+`--as library` opens a folder as a library when mdPress takes it for something else, such as a folder of code projects with a few manuals among them. `--as book` merges everything below the folder into one book, as `serve` did before. A folder named with `--config` or `--summary` is one book.
 
 ### Auto-Discovery Scope
 
@@ -108,6 +129,8 @@ mdpress serve --port 9000
 mdpress serve --port 3000
 mdpress serve --output ./preview
 mdpress serve /path/to/book
+mdpress serve ~/books
+mdpress serve ~/projects --as library
 mdpress serve https://github.com/yeasy/agentic_ai_guide
 ```
 

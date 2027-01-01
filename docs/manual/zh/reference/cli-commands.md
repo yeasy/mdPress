@@ -31,6 +31,7 @@ mdpress build [source] [flags]
 - `--file` 可指定本地书稿目录中的一篇文稿，例如 `mdpress build ./my-book --file chapters/notes.md --format html`。书稿目录可包含共用的图片等资源。单篇导出不接受 `--config` 或 `--summary`。
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
+- `--as` 指明文件夹是一本书（`book`）还是书库（`library`），默认自动判断。[一个文件夹里有多本书](../guide/live-preview.md#a-folder-of-books)时，逐本构建到各自的目录，不能使用 `--output` 和 `--summary`。
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
 - 站点不会覆盖书稿：输出目录就是书稿目录、包含书稿或位于章节目录中，或者里面有不是 mdPress 生成的 Markdown 文件和图片时，构建会在写入前停止。请使用单独的目录，例如 `_book`。
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
@@ -64,6 +65,7 @@ mdpress serve [source] [flags]
 - `--port` 指定端口。省略时从 `9000` 开始寻找可用端口。
 - `-o, --output` 设置预览输出目录（默认 `_book/`）。
 - `--open` 自动打开浏览器。加上 `--edit` 后可以在浏览器中编辑本地书稿。点击正文即可原地编辑，也可用 **Markdown 源码** 图标编辑整章。编辑时须监听回环地址，不能同时指定 `--allowed-host`。按 Ctrl+C 停止预览。
+- `--as` 指明文件夹是一本书（`book`）还是书库（`library`），默认自动判断。[一个文件夹里有多本书](../guide/live-preview.md#a-folder-of-books)时，首页是书架。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。

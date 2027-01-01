@@ -88,6 +88,8 @@ Notes:
 
 `build` and `serve` accept a book directory or a GitHub repository URL. Both use the current directory when you omit the source. To publish a single local file, run `mdpress build notes.md --format html`. For a chapter that uses assets from elsewhere in the project, run `mdpress build ./my-book --file chapters/notes.md --format html`.
 
+A folder whose subfolders are books is a library: `serve` shows its books on a shelf, and `build` builds each one in its own folder. See [A folder of books](commands/serve.md#a-folder-of-books).
+
 For a whole book, an explicit `--config` takes precedence. mdPress looks for a relative path in the current directory first, then in the selected source directory. A missing explicit config is an error.
 
 With no explicit config, mdPress checks `book.yaml`, GitBook metadata and navigation (`book.json` or `.gitbook.yaml`), a root `SUMMARY.md`, and then MkDocs navigation (`mkdocs.yml` or `mkdocs.yaml`). Without a recognized project or outline, it scans the directory for Markdown files.
