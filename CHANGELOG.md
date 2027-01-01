@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- With two facing pages in `mdpress serve --edit`, closing the Markdown source of a section leads back to the pages you opened it from. It could lead on to the next section, also when nothing was changed.
+- Two facing pages stay with the paragraph you are reading when it becomes much shorter in a rebuilt book. They could go on to the text after it.
+
 ---
 
 ## [0.46.1] - 2027-01-01

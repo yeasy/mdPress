@@ -550,9 +550,13 @@
     });
   }
   // A figure that the text goes past begins where that text does.
-  function startBox(blocks, at) {
+  function startOfText(blocks, at) {
     while (at < blocks.length && !flows(blocks[at])) at++;
-    return blocks[at] ? firstBox(blocks[at]) : null;
+    return blocks[at] || null;
+  }
+  function startBox(blocks, at) {
+    var el = startOfText(blocks, at);
+    return el ? firstBox(el) : null;
   }
   // The block in the rebuilt text. One that was changed itself is found by the
   // first after it that was not.
@@ -691,8 +695,9 @@
     }
     var held = from || pin, target = null, jump = currentDestination();
     if (held) {
-      var blocks = everyBlock(), at = blocks.indexOf(held.block), start = at < 0 ? null : startBox(blocks, at);
-      if (start) held.spread = Math.floor((pageAt(start) + held.back) / 2);
+      var blocks = everyBlock(), at = blocks.indexOf(held.block), start = at < 0 ? null : startOfText(blocks, at);
+      // One that became shorter may no longer reach the open pages.
+      if (start) held.spread = Math.floor(Math.min(pageAt(firstBox(start)) + held.back, pageAt(lastBox(start))) / 2);
       if (from && (start || from.first)) target = from.first ? 0 : from.spread;
     }
     var stays = target !== null;
@@ -1245,7 +1250,8 @@
   function onFocus(e) {
     if (!active || !content.contains(e.target)) return;
     if (e.target.closest(editing)) { later(); return; }
-    if (e.target === left) return;
+    // The pages make way for the source of a chapter, and come back as they were.
+    if (e.target === left || e.target.closest(source)) return;
     // A passage that is partly on these pages is in view.
     var shown = Array.from(e.target.getClientRects()).some(function(box) { return Math.floor(pageAt(box) / 2) === spread; });
     if (!shown) go(spreadAt(e.target));

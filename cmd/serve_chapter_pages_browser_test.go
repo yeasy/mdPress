@@ -342,6 +342,14 @@ func TestServeSourceOfOneSection(t *testing.T) {
 	waitFor(t, ctx, "open the passage", editingIn("b.html", "Beta-second"))
 	eval[chromedp.Void](t, ctx, `document.querySelector('.mdpress-source-toggle').click()`)
 	waitFor(t, ctx, "show the source", `document.querySelector('.mdpress-chapter-source-input')?.value.startsWith('# Beta') && !sectionOf('a.html')?.getClientRects().length`)
+	// Closed as it was opened, it leads back to the same pages.
+	eval[chromedp.Void](t, ctx, `document.querySelector('.mdpress-source-toggle').click()`)
+	waitFor(t, ctx, "return to the pages", `document.documentElement.classList.contains('two-pages')`)
+	if at := eval[[2]float64](t, ctx, `spot('Beta-second')`); at[0] < 0 || at[0] > 1440 {
+		t.Errorf("the section is no longer on these pages: %v", at)
+	}
+	eval[chromedp.Void](t, ctx, `document.querySelector('.mdpress-source-toggle').click()`)
+	waitFor(t, ctx, "show the source again", `document.querySelector('.mdpress-chapter-source-input')?.value.startsWith('# Beta') && !sectionOf('a.html')?.getClientRects().length`)
 	if err := chromedp.Do(ctx, chromedp.SetValue(`textarea.mdpress-chapter-source-input`, "# Beta\n\nZQZ words.\n"),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('textarea.mdpress-chapter-source-input').dispatchEvent(new Event('input', {bubbles: true}))`),
 		pollSavedMarkdown("ch/b.html", "# Beta\n\nZQZ words.\n", true, 8*time.Second)); err != nil {
@@ -354,6 +362,48 @@ func TestServeSourceOfOneSection(t *testing.T) {
 	}
 	clickWord(t, ctx, "Alpha-second")
 	waitFor(t, ctx, "edit another section", editingIn("a.html", "Alpha-second"))
+}
+
+// The pages can come back before the book is rebuilt, still with the text from
+// before the edit. However far on the reader is in it, what was edited is in
+// view once the rebuilt text arrives.
+func TestServeCloseSourceBeforeRebuild(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "SUMMARY.md"), "# Summary\n\n* [Chapter](README.md)\n  * [Beta](b.md)\n  * [Gamma](c.md)\n")
+	long := strings.Repeat("Words of a paragraph that goes on for pages. ", 200) + "\n"
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Chapter\n\nChapter-first words.\n")
+	writeTestFile(t, filepath.Join(root, "b.md"), "# Beta\n\nBeta-first words.\n\n"+long)
+	writeTestFile(t, filepath.Join(root, "c.md"), "# Gamma\n\nGamma-first words.\n\n"+long)
+	url := startBrowserPreview(t, root, true)
+	if err := chromedp.Do(ctx, openTwoPages(t, url+"/b.html"),
+		browsertest.ReloadUntil(twoPagesReady+` && mdpress.sections.all.length === 3`),
+		chromedp.Sleep(200*time.Millisecond), chromedp.Evaluate[chromedp.Void](chapterSetup)); err != nil {
+		t.Fatal(err)
+	}
+	clickWord(t, ctx, "Beta-first")
+	waitFor(t, ctx, "open the passage", editingIn("b.html", "Beta-first"))
+	eval[chromedp.Void](t, ctx, `document.querySelector('.mdpress-source-toggle').click()`)
+	waitFor(t, ctx, "show the source", `document.querySelector('.mdpress-chapter-source-input')?.value.startsWith('# Beta')`)
+	eval[chromedp.Void](t, ctx, `(() => {
+		const send = window.fetch, rebuilt = new Promise(resolve => { window.letIn = resolve; });
+		window.fetch = async (url, options) => { if (new URL(url.url ?? url, location.href).pathname.endsWith('.html')) await rebuilt; return send(url, options); };
+	})()`)
+	if err := chromedp.Do(ctx, chromedp.SetValue(`textarea.mdpress-chapter-source-input`, "# Beta\n\nZQZ words.\n"),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('textarea.mdpress-chapter-source-input').dispatchEvent(new Event('input', {bubbles: true}))`),
+		pollSavedMarkdown("b.html", "# Beta\n\nZQZ words.\n", true, 8*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	eval[chromedp.Void](t, ctx, `document.querySelector('.mdpress-source-toggle').click()`)
+	waitFor(t, ctx, "show the pages with the former text", `document.documentElement.classList.contains('two-pages') && !sectionOf('b.html').textContent.includes('ZQZ')`)
+	eval[chromedp.Void](t, ctx, `for (let i = 0; i < 2; i++) mdpress.pages.turn(1)`)
+	eval[chromedp.Void](t, ctx, `window.letIn()`)
+	waitFor(t, ctx, "take in the rebuilt text", `sectionOf('b.html').textContent.includes('ZQZ')`)
+	if at := eval[[2]float64](t, ctx, `spot('ZQZ')`); at[0] < 0 || at[0] > 1440 || !strings.HasSuffix(eval[string](t, ctx, `reading()`), "b.html") {
+		t.Errorf("the edited section is not on these pages: %v", at)
+	}
 }
 
 // A title, and a passage left by the menu, are saved to the section they are
