@@ -131,6 +131,7 @@ v0.46.0  ███████████████████████�
 v0.46.1  █████████████████████████████████████████ released (2027-01-01)
 v0.46.2  █████████████████████████████████████████ released (2027-01-01)
 v0.47.0  █████████████████████████████████████████ released (2027-01-01)
+v0.47.1  █████████████████████████████████████████ released (2027-01-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1684,6 +1685,10 @@ Closing the Markdown source of a section leads back to the two pages it was open
 ## v0.47.0 — A shelf for a folder of books
 
 mdPress tells a folder of books from a single book and shows it as a shelf of covers, in `mdpress serve` and the Mac app, with your place in every book.
+
+## v0.47.1 — Facing pages without hitches
+
+Every section has its pages laid out by itself, so opening a section and turning back stay quick however long the chapter is. Reloading, Back and Forward show the same lines again.
 
 ## v1.0.0 - Stable Release
 

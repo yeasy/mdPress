@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.47.1] - 2027-01-01
+
 ### Changed
 
 - Two facing pages turn and open without hitches in a long chapter. Every section now has its pages laid out by itself, where the whole chapter used to be laid out again for each section that came in. Turning back past the start of a section, or into the previous chapter, takes a fraction of the time it did.
@@ -2843,7 +2847,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.47.1...HEAD
+[0.47.1]: https://github.com/yeasy/mdpress/compare/v0.47.0...v0.47.1
 [0.47.0]: https://github.com/yeasy/mdpress/compare/v0.46.2...v0.47.0
 [0.46.2]: https://github.com/yeasy/mdpress/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/yeasy/mdpress/compare/v0.46.0...v0.46.1
