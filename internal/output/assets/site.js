@@ -1335,6 +1335,7 @@
   function replacePageContent(payload, patch, fromStart, around) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
+    if (patch && pages.keep) pages.keep();
     if (!patch) dropSections();
     else restoreIds(mainContent);
     if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
@@ -1600,6 +1601,7 @@
         // A passage opened since is saved first, which rebuilds the book again.
         if (section.querySelector('.mdpress-inline-edit [contenteditable="true"]')) return;
         if (payload.contentHTML === state.payload.contentHTML && !section.querySelector('[data-mdpress-touched], .mdpress-inline-edit')) { state.payload = payload; return; }
+        if (!changed.length && pages.keep) pages.keep();
         restoreIds(section);
         window.__mdpressPatchContent(section, state.built, payload.contentHTML, '');
         state.payload = payload;

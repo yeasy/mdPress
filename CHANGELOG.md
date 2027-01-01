@@ -6,8 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Two facing pages turn with a swipe sideways, and no longer when you scroll up or down. A hand that brushed the trackpad or the mouse could turn the page you were reading. The arrow keys, Space, Page Up / Page Down and the outer margins turn the pages as before.
+
 ### Fixed
 
+- Two facing pages stay where they are when the book changes while you read it in `mdpress serve` or the Mac app. Text added or removed further up used to divide the chapter anew under your eyes, and could take you to the pages before. The new text still appears at once; the pages before yours are divided anew when you turn back to them.
 - In `mdpress serve --edit`, two facing pages no longer leave most of a page empty before the next section after a diagram that the text went past. The pages are now divided as on the built site.
 
 ---

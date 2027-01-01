@@ -24,6 +24,7 @@
   var held = false;                         // whether the first page waits for the rest of its chapter
   var opened = null;                        // the passage being edited that is kept whole, and its page
   var diagram = null, stood = new Map();    // the block whose diagram is being edited, and the pages of all drawings
+  var pin = null, kept = null;              // where the open pages begin in a rebuilt book, and that before it was
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
   var source = '.mdpress-chapter-source';   // the whole chapter as Markdown
@@ -70,11 +71,12 @@
 
   // ---- Dividing the chapter into pages ----
 
+  var aside = '.page-nav, .page-foot, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden]';
   function blocksOf(section) {
     // Measured in one long column, every figure is in its own place.
     var elsewhere = content.classList.contains('page-measure') ? '.page-room' : '.page-afloat';
     return Array.from(section ? section.children : content.querySelectorAll(':scope > .content > *')).filter(function(el) {
-      return !el.matches('.page-nav, .page-foot, .mdpress-selection-backdrop, .reader-bookmark-slot, script, style, template, [hidden], ' + elsewhere) && el.getClientRects().length;
+      return !el.matches(aside + ', ' + elsewhere) && el.getClientRects().length;
     });
   }
   // Whether a block is the title of a section that follows another.
@@ -253,7 +255,7 @@
     var space = lastBox(blocks[last]).bottom - firstBox(blocks[first]).top;
     for (var i = last + 1; i < blocks.length && i < last + 9; i++) {
       var next = blocks[i], height = sum(next);
-      if (!height || next.parentNode !== el.parentNode) break;
+      if (!height || pin && next === pin.starter || next.parentNode !== el.parentNode) break;
       // Where much would stay empty the text of one more subsection goes on.
       if (!passed && /^H[3-6]$/.test(next.tagName) && spare > tall * (facing ? .2 : .35) && left >= height + line * 3) {
         left -= height + line;
@@ -444,6 +446,11 @@
         if (safari && parts.length > 1 && blocks[i].matches('table, .table-scroll, div') && moveRows(blocks[i])) { next = i; break; }
         var box = firstBox(blocks[i]);
         if (pageAt(box) <= pageAt(before)) continue;
+        if (pin && blocks[i] === pin.starter) {
+          if (safari && before.bottom - origin > tall - line * .5) repad(blocks[i - 1], 0);
+          evenOut(lastBox(blocks[i - 1]));
+          continue;
+        }
         // The caption of a divided table takes the last row along.
         if (blocks[i].matches('p.caption') && blocks[i - 1].classList.contains('page-split')) {
           var rows = blocks[i - 1].querySelectorAll('tr'), row = rows[rows.length - 1];
@@ -515,6 +522,98 @@
       if (!el.className) el.removeAttribute('class');
     });
   }
+
+  // ---- A book rebuilt while it is read ----
+
+  // Text that is added or removed further up divides all pages after it anew,
+  // and would take the open ones from under the reader's eyes. They stay as
+  // they are, and so does what follows: the text before them ends short of
+  // them, on a page that is not in view. Turning back to it divides the
+  // chapter as the site has it.
+  function flows(el) { return !el.matches('.page-afloat'); }
+  // Where the open pages begin: a block, how far down its page it starts, and
+  // how many pages before the open ones that is.
+  function whereOpen() {
+    var blocks = everyBlock(), from = spread * 2, origin = content.getBoundingClientRect().top;
+    var at = blocks.findIndex(function(el) { return flows(el) && pageAt(lastBox(el)) >= from; });
+    if (at < 0) return null;
+    // A figure from further up can be drawn on the open pages.
+    afloat.forEach(function(it) {
+      if (it.group.length && pageAt(firstBox(it.room)) >= from) at = Math.min(at, blocks.indexOf(it.group[0]));
+    });
+    var box = blocks[at] && startBox(blocks, at);
+    return box && { blocks: blocks, at: at, page: pageAt(box) % 2, top: box.top - origin, back: from - pageAt(box), first: spread === 0 };
+  }
+  function everyBlock() {
+    return Array.from(content.querySelectorAll(':scope > .content > *')).filter(function(el) {
+      return !el.matches(aside + ', .page-room') && el.getClientRects().length;
+    });
+  }
+  // A figure that the text goes past begins where that text does.
+  function startBox(blocks, at) {
+    while (at < blocks.length && !flows(blocks[at])) at++;
+    return blocks[at] ? firstBox(blocks[at]) : null;
+  }
+  // The block in the rebuilt text. One that was changed itself is found by the
+  // first after it that was not.
+  function sameBlock(from, blocks) {
+    for (var i = from.at; i < from.blocks.length; i++) {
+      var at = blocks.indexOf(from.blocks[i]);
+      if (at >= 0) return blocks[Math.max(0, at - (i - from.at))];
+    }
+    return null;
+  }
+  // Whether the open pages begin where they did.
+  function inPlace(from) {
+    var blocks = everyBlock(), at = blocks.indexOf(from.block), box = at < 0 ? null : startBox(blocks, at);
+    return !!box && pageAt(box) % 2 === from.page && Math.abs(box.top - content.getBoundingClientRect().top - from.top) < line * .5;
+  }
+  function emptyRoom(before, like) {
+    var room = document.createElement(like && like.tagName === 'P' ? 'p' : 'div');
+    room.className = 'page-room page-start';
+    room.setAttribute('aria-hidden', 'true');
+    // Between two sections it goes to the end of the first.
+    if (before.parentNode === content) before.previousElementSibling.append(room); else before.before(room);
+    afloat.push({ room: room, group: [] });
+    return room;
+  }
+  // Has the pinned block start a page, or stand as far down it as it did.
+  function setPin(blocks) {
+    var at = blocks.indexOf(pin.block), starter = pageStarter(pin.block);
+    if (at < 1) { pin = null; return; }
+    pin.empty = null;
+    pin.starter = pin.block;
+    if (pin.top < line * .5) { starter.classList.add('page-start'); return; }
+    var room = pin.starter = emptyRoom(pin.block, pin.block.previousElementSibling);
+    room.style.height = pin.top.toFixed(2) + 'px';
+    var off = firstBox(pin.block).top - lastBox(room).bottom;
+    if (off > 0 && off < pin.top) room.style.height = (pin.top - off).toFixed(2) + 'px';
+    blocks.splice(at, 0, room);
+  }
+  // A left page stays a left page: where needed one before it is empty.
+  function evenOut(before) {
+    var needs = (pageAt(before) + 1) % 2 !== pin.page;
+    if (needs === !!pin.empty) return;
+    if (needs) {
+      pin.empty = emptyRoom(pageStarter(pin.starter));
+      // Safari gives a page to what has a height only.
+      pin.empty.style.height = line + 'px';
+      return;
+    }
+    var empty = pin.empty;
+    pin.empty = null;
+    empty.remove();
+    afloat = afloat.filter(function(it) { return it.room !== empty; });
+  }
+  // Divides the chapter as it is on the site, before a page is shown that the
+  // open ones were kept apart from.
+  function unpin() {
+    var top = pin.spot && find(pin.spot);
+    pin = null;
+    layout(true);
+    return top;
+  }
+
   // Headings and captions are drawn a little nearer to what they belong to,
   // unless they start a page: that would show at the foot of the one before.
   function bringNear(blocks) {
@@ -557,8 +656,11 @@
     var space = fits ? room() : null;
     if (hooks.fits) hooks.fits(wanted ? !!space && space.fits || resting : room().fits);
     if (!fits || !space.fits) { leave(); return; }
-    var entering = !active;
-    var anew = afresh;
+    var entering = !active, resized = space.column !== column || space.tall !== tall || space.line !== line;
+    var anew = afresh, from = kept;
+    kept = null;
+    if (from) pin = from;
+    if (entering || resized || anew) pin = from = null;
     afresh = false;
     if (entering) {
       if (!followed) remember();
@@ -577,6 +679,35 @@
       .forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = place;
     opened = diagram = null;
+    var again = pin;
+    pin = null;
+    divide();
+    if (from) from.block = sameBlock(from, everyBlock());
+    // The pages of the site, if they leave the open ones where they are.
+    // The first ones stay the first anyway.
+    if (again && !again.first && again.block && again.block.isConnected && !inPlace(again)) {
+      pin = again;
+      divide();
+    }
+    var held = from || pin, target = null, jump = currentDestination();
+    if (held) {
+      var blocks = everyBlock(), at = blocks.indexOf(held.block), start = at < 0 ? null : startBox(blocks, at);
+      if (start) held.spread = Math.floor((pageAt(start) + held.back) / 2);
+      if (from && (start || from.first)) target = from.first ? 0 : from.spread;
+    }
+    var stays = target !== null;
+    if (!stays) {
+      if (jump) mdpress.revealInline(jump);
+      var words = jump || spot && find(spot);
+      target = words ? spreadAt(words) : anew ? startOf(section()) : Math.min(spread, count - 1);
+    }
+    show(target);
+    if (jump || stays) remember();
+    if (pin && from) pin.spot = place;
+    if (entering) document.dispatchEvent(new Event('mdpress-pages'));
+  }
+
+  function divide() {
     content.classList.add('page-measure');
     content.classList.remove('page-odd');
     dropAfloat();
@@ -586,6 +717,7 @@
     sizePictures();
     var all = blocksOf(), blocks = all.slice(), heights = settleHeights(blocks);
     content.classList.remove('page-measure');
+    if (pin) setPin(blocks);
     settleBreaks(blocks);
     bringNear(blocks);
     placeAfloat();
@@ -604,12 +736,6 @@
     stood.clear();
     all.forEach(function(el) { if (el.querySelector('svg')) stood.set(el, pageAt(firstBox(el))); });
     watch(all);
-    var jump = currentDestination();
-    if (jump) mdpress.revealInline(jump);
-    var target = jump || spot && find(spot);
-    show(target ? spreadAt(target) : anew ? startOf(section()) : Math.min(spread, count - 1));
-    if (jump) remember();
-    if (entering) document.dispatchEvent(new Event('mdpress-pages'));
   }
 
   // The last page with text of the chapter on it.
@@ -639,6 +765,7 @@
     root.removeAttribute('data-pages-wait');
     if (!active) { keepDestination(); return; }
     active = false;
+    pin = kept = null;
     var spot = place && find(place), from = spread - startOf(section());
     // One column shows the section being read alone.
     if (spot && !section().contains(spot.startContainer || spot)) spot = null;
@@ -984,6 +1111,13 @@
   var enterAtEnd = 0;
   function turn(way) {
     if (!active) return false;
+    if (way < 0 && pin && spread === pin.spread) {
+      // The text before the open pages now shares a page with them. What was
+      // hardly begun there is no way back.
+      var top = unpin(), page = top ? pageAt(firstBox(top)) : spread * 2;
+      go(Math.max(0, Math.floor(page / 2) - (page % 2 ? 0 : 1)));
+      return true;
+    }
     if (spread + way >= 0 && spread + way < count) {
       go(spread + way);
       return true;
@@ -997,6 +1131,10 @@
     return true;
   }
   function go(to, target) {
+    if (pin && to < pin.spread) {
+      unpin();
+      if (target) to = spreadAt(target);
+    }
     destination = target || null;
     landing = null;
     show(to);
@@ -1011,12 +1149,14 @@
 
   // ---- What moves the pages ----
 
-  // One swipe or one notch of a wheel turns the pages once, however long its
-  // momentum goes on. The next one is told by a pause, by the other direction,
-  // or by a pull that grows again after the last one had died down. A single
-  // stronger event tells nothing: the browser puts several into one when it is
-  // busy. Neither does a gap between two that waited for the page.
-  var pulled = 0, spent = 0, spentAt = 0, made = 0, seen = 0, most = 0, least = 0, growing = 0, steady = 0, size = 0;
+  // Only a swipe sideways turns the pages, as a finger does: a hand resting on
+  // a trackpad or a mouse scrolls up or down a little without meaning to.
+  // One swipe turns them once, however long its momentum goes on. The next one
+  // is told by a pause, by the other direction, or by a pull that grows again
+  // after the last one had died down. A single stronger event tells nothing:
+  // the browser puts several into one when it is busy. Neither does a gap
+  // between two that waited for the page.
+  var pulled = 0, spent = 0, made = 0, seen = 0, most = 0, least = 0, growing = 0;
   function onWheel(e) {
     if ((!active && !destination) || e.ctrlKey || e.metaKey) return;
     if (scrollsItself(e.target, e.deltaX, e.deltaY)) {
@@ -1025,31 +1165,28 @@
     }
     if (!active) { if (e.deltaY) release(); return; }
     e.preventDefault();
-    var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    var delta = e.deltaX;
     if (e.deltaMode) delta *= 40;
-    if (!delta) return;
-    var now = performance.now(), gap = Math.min(now - seen, e.timeStamp - made), last = size;
+    var now = performance.now(), gap = Math.min(now - seen, e.timeStamp - made), size = Math.abs(delta);
     seen = now;
     made = e.timeStamp;
-    size = Math.abs(delta);
     if (gap > 140) pulled = spent = 0;
+    // The momentum of a swipe can drift up or down before it ends.
+    if (size <= Math.abs(e.deltaY) * (e.deltaMode ? 40 : 1)) { pulled = 0; return; }
     if (spent) {
       // The weakest since the strongest: a swipe also grows while it begins.
       var peak = most, low = least;
       if (size > most && !growing) most = least = size;
       else least = Math.min(least, size);
       growing = delta * spent < 0 || low < peak * .5 && size > low * 2 + 4 ? growing + 1 : 0;
-      // The notches of a wheel come further apart than the steps of a swipe.
-      steady = gap > 30 && size >= last ? steady + 1 : 0;
-      if (growing < 3 && !(steady > 2 && now - spentAt > 320)) return;
+      if (growing < 3) return;
       pulled = spent = 0;
     }
     pulled += delta;
     if (Math.abs(pulled) < 36) return;
     spent = pulled > 0 ? 1 : -1;
-    spentAt = now;
     most = least = size;
-    growing = steady = 0;
+    growing = 0;
     turn(spent);
   }
   function scrollsItself(el, x, y) {
@@ -1295,8 +1432,13 @@
     },
     // The way out of the chapter.
     link: link,
+    // The text is about to change around the reader, who stays on these pages.
+    keep: function() {
+      if (active) kept = whereOpen();
+    },
     // The chapter has other text now.
     changed: function(fresh) {
+      if (!kept) pin = null;
       if (fresh) { afresh = true; place = null; destination = null; }
       resting = !!content.querySelector(source);
       layout(true);

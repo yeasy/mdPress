@@ -223,7 +223,8 @@ func TestBoxAroundADrawingMovesNothing(t *testing.T) {
 	}
 }
 
-// One swipe turns the pages once, whatever its momentum does.
+// One swipe sideways turns the pages once, whatever its momentum does, and
+// scrolling up or down never does.
 func TestOneSwipeTurnsOnce(t *testing.T) {
 	see := openPages(t, `<h1 id="one">章</h1>`+strings.Repeat("<p>"+strings.Repeat("一行文字。", 30)+"</p>", 120))
 	const swipes = `
@@ -231,9 +232,9 @@ func TestOneSwipeTurnsOnce(t *testing.T) {
 		document.addEventListener('mdpress-page-turn', () => turns++);
 		const real = performance.now.bind(performance);
 		performance.now = () => clock;
-		const send = (deltaX, after = 8, waited = 0) => {
+		const send = (deltaX, after = 8, waited = 0, deltaY = 0) => {
 			clock += after;
-			const event = new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true });
+			const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true });
 			Object.defineProperty(event, 'timeStamp', { value: clock - waited });
 			document.querySelector('#main-content p').dispatchEvent(event);
 		};
@@ -253,7 +254,12 @@ func TestOneSwipeTurnsOnce(t *testing.T) {
 		// The page was busy: what came in the meantime is late, and some of it is put together.
 		{"a swipe the page was busy in", `steps(60).forEach((step, i) => i === 30 ? send(step, 230, 222) : i === 31 ? send(step * 9, 1, 0) : send(step))`, "1"},
 		{"three swipes, each in the momentum of the last", `for (let i = 0; i < 3; i++) steps(60, .93).slice(0, 45).forEach(step => send(step))`, "3"},
+		{"scrolling between two swipes", `steps(60).forEach(step => send(step)); send(0, 500, 0, 60); steps(60).forEach(step => send(step))`, "2"},
+		{"an even pull the page is slow to follow", `for (let i = 0; i < 20; i++) send(40, 40)`, "1"},
 		{"back at once", `steps(60).slice(0, 30).forEach(step => send(step)); steps(60).forEach(step => send(-step))`, "2"},
+		{"scrolling down", `steps(140).forEach(step => send(0, 8, 0, step)); for (let i = 0; i < 3; i++) send(0, 200, 0, 100)`, "0"},
+		{"scrolling down with a hand that drifts", `steps(60).forEach((step, i) => i % 5 ? send(step * .4, 8, 0, step) : send(12, 8, 0, 4))`, "0"},
+		{"a swipe that ends downwards", `steps(60).forEach((step, i) => send(step, 8, 0, i > 30 && i % 20 < 19 ? step * 2 : 0))`, "1"},
 		{"three notches", `for (let i = 0; i < 3; i++) send(100, 200)`, "3"},
 	} {
 		if got := see(`(() => { ` + swipes + ` try { return String(count(() => { ` + tt.act + ` })); } finally { performance.now = real; } })()`); got != tt.want {
