@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.46.2] - 2027-01-01
+
 ### Fixed
 
 - With two facing pages in `mdpress serve --edit`, closing the Markdown source of a section leads back to the pages you opened it from. It could lead on to the next section, also when nothing was changed.
@@ -2807,7 +2811,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.2...HEAD
+[0.46.2]: https://github.com/yeasy/mdpress/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/yeasy/mdpress/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/yeasy/mdpress/compare/v0.45.2...v0.46.0
 [0.45.2]: https://github.com/yeasy/mdpress/compare/v0.45.1...v0.45.2

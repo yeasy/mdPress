@@ -129,6 +129,7 @@ v0.45.1  ███████████████████████�
 v0.45.2  █████████████████████████████████████████ released (2026-12-29)
 v0.46.0  █████████████████████████████████████████ released (2026-12-31)
 v0.46.1  █████████████████████████████████████████ released (2027-01-01)
+v0.46.2  █████████████████████████████████████████ released (2027-01-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1674,6 +1675,10 @@ Sites, the local preview and the Mac app can put everything but the text away an
 ## v0.46.1 — Steady facing pages
 
 Two facing pages stay where they are while the book changes, and turn with a swipe sideways only. A Mermaid diagram keeps its place while its code is open over the facing page.
+
+## v0.46.2 — Back to the same pages
+
+Closing the Markdown source of a section leads back to the two pages it was opened from.
 
 ## v1.0.0 - Stable Release
 
