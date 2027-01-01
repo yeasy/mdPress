@@ -87,6 +87,7 @@ type SourceEditor struct {
 	pages   map[string]string
 	targets map[string]linkrewrite.Target
 	onSave  func(string)
+	base    string            // see Server.BasePath
 	saves   map[string]string // source path to last revision already scheduled for preview
 	// Retitle changes the title a chapter shows, given its source relative
 	// to the book folder, the title the page showed and the new title.
@@ -221,6 +222,9 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 		mux.HandleFunc(editorPath+".title", e.serveTitle)
 	}
 	for _, asset := range editorFiles() {
+		if asset.suffix == ".js" {
+			asset.body = underBase(asset.body, e.base)
+		}
 		mux.HandleFunc("GET "+editorPath+asset.suffix, func(w http.ResponseWriter, r *http.Request) {
 			if !editorLocalRequest(r) {
 				http.NotFound(w, r)

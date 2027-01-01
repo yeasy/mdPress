@@ -39,6 +39,8 @@ var (
 	serveDir  string
 	serveOpen bool
 	serveEdit bool
+	// openFolderAs is the --as flag of serve and build.
+	openFolderAs string
 	// serveAllowedHosts are extra Host header names the preview answers to,
 	// for a tunnel or reverse proxy in front of it.
 	serveAllowedHosts []string
@@ -52,6 +54,9 @@ type serveOptions struct {
 	AutoOpen    bool
 	Edit        bool
 	PortChanged bool
+	// As is how a folder is opened: as one book, as a library, or "auto" for
+	// what it is found to be. Empty is "auto".
+	As string
 	// AllowedHosts are extra Host header names (port optional) the server
 	// accepts on top of loopback names and the --host address.
 	AllowedHosts []string
@@ -67,8 +72,14 @@ var serveCmd = &cobra.Command{
 Supports both local directories and GitHub repository URLs as input.
 Also supports zero-config mode by auto-discovering .md files.
 
+A folder whose subfolders are books opens as a library: its shelf shows all of
+them, and each is built when you open it. --as says which it is when mdPress
+should not find out by itself.
+
 Examples:
   mdpress serve
+  mdpress serve ~/books
+  mdpress serve ~/projects --as library
   mdpress serve --port 9000
   mdpress serve --host 0.0.0.0
   mdpress serve --open
@@ -89,6 +100,7 @@ Examples:
 			AutoOpen:     serveOpen,
 			Edit:         serveEdit,
 			PortChanged:  cmd.Flags().Changed("port"),
+			As:           openFolderAs,
 			AllowedHosts: serveAllowedHosts,
 		}
 		return executeServe(cmd.Context(), inputSource, opts)
@@ -102,6 +114,7 @@ func init() {
 	serveCmd.Flags().BoolVar(&serveEdit, "edit", false, "Click text to edit local Markdown in the preview (loopback only)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", false, "Open the browser automatically (default false)")
 	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-host", nil, "Extra host name the preview answers to, e.g. a tunnel or reverse proxy (repeatable; localhost and the --host address are always allowed)")
+	registerAsFlag(serveCmd, "Open a folder as one book or as a library of books: auto, book or library")
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	serveCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	serveCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
@@ -126,7 +139,6 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		return fmt.Errorf("--edit requires a loopback listen address and cannot be combined with --allowed-host")
 	}
 
-	// ========== 1. Resolve the source and load its config ==========
 	// Exactly as `build` does: the preview used to resolve the source on its
 	// own, ignored --subdir for a local project (previewing the parent
 	// directory instead) and silently accepted --branch without a source.
@@ -136,72 +148,27 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		return err
 	}
 	defer proj.Close(logger)
-	workDir := proj.Dir
 
-	// The config is reloaded on every rebuild, so edits to book.yaml and
-	// SUMMARY.md show up in the preview.
-	// A post deleted or renamed while its SUMMARY.md entry remains leaves
-	// that entry out of the preview rather than stopping it.
-	loadConfig := func(ctx context.Context) (*config.BookConfig, error) {
-		return proj.LoadConfig(config.WithMissingChapters(ctx), req, logger)
-	}
-
-	cfg, err := loadConfig(ctx)
+	shelf, err := opensAsLibrary(proj, opts.As, req)
 	if err != nil {
 		return err
 	}
-
-	// Resolve the output directory.
-	outputDir := filepath.Clean(opts.OutputDir)
-	if opts.OutputDir == "" {
-		outputDir = filepath.Join(cfg.BaseDir(), "_book")
+	if shelf {
+		return serveShelf(ctx, proj.Dir, opts, logger)
 	}
 
-	// Every rebuild replaces what the site writes in outputDir, so a
-	// directory with no trace of an earlier mdPress site is refused up front,
-	// exactly like `mdpress build --format site` does.
-	//
-	// This runs before any cleanup: a refused run must leave the filesystem
-	// exactly as it found it. The sweep below used to run first, so `serve`
-	// deleted scratch next to the output and only then bailed out.
-	if _, err := build.PlanSiteOutput(outputDir, cfg); err != nil {
+	book, err := newBookPreview(ctx, proj, req, opts, logger)
+	if err != nil {
 		return err
 	}
-
 	// A serve process killed mid-rebuild (Ctrl-C at the wrong moment, or
 	// SIGKILL) leaves the staging directory behind. Only sweep empty directories.
-	cleanupServeLeftovers(outputDir, logger)
+	cleanupServeLeftovers(book.outputDir, logger)
 
-	// Warn when binding to a non-loopback address as this exposes the
-	// preview server (including WebSocket and all generated content) to
-	// other machines on the network.
-	if opts.Host != "" && opts.Host != "127.0.0.1" && opts.Host != "::1" && opts.Host != "localhost" {
-		logger.Warn("Server is exposed to the network; use only on trusted networks", slog.String("host", opts.Host))
-	}
-
-	srv := server.NewServer(opts.Host, opts.Port, workDir, outputDir, logger)
-	srv.AutoOpen = opts.AutoOpen
-	srv.AllowedHosts = opts.AllowedHosts
-	if !proj.Remote {
-		srv.ReaderAI = server.NewReaderAI(workDir)
-	} else {
-		srv.RemoteProject = source.GitHubProject(req.Source, source.Options{Branch: req.Branch, SubDir: req.SubDir})
-	}
-	if opts.Edit {
-		srv.Editor = &server.SourceEditor{}
-	}
-
-	var ln net.Listener
-	if opts.PortChanged {
-		ln, err = srv.Listen()
-		if err != nil {
-			return err
-		}
-	} else {
-		ln, err = srv.ListenFrom(defaultServePort)
-		if err != nil {
-			return fmt.Errorf("failed to listen on default port: %w", err)
-		}
+	warnExposed(opts.Host, logger)
+	ln, err := listenForPreview(book.srv, opts)
+	if err != nil {
+		return err
 	}
 	listenerOwned := true
 	defer func() {
@@ -209,12 +176,109 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			ln.Close() //nolint:errcheck
 		}
 	}()
+	defer book.Close()
+	if err := book.Build(ctx); err != nil {
+		return err
+	}
+	listenerOwned = false
+	return book.srv.StartWithListener(ctx, ln)
+}
+
+// warnExposed warns when binding to a non-loopback address, as this exposes
+// the preview server (including WebSocket and all generated content) to other
+// machines on the network.
+func warnExposed(host string, logger *slog.Logger) {
+	if host != "" && host != "127.0.0.1" && host != "::1" && host != "localhost" {
+		logger.Warn("Server is exposed to the network; use only on trusted networks", slog.String("host", host))
+	}
+}
+
+// listenForPreview binds the port asked for, or the first free one.
+func listenForPreview(srv *server.Server, opts serveOptions) (net.Listener, error) {
+	if opts.PortChanged {
+		return srv.Listen()
+	}
+	ln, err := srv.ListenFrom(defaultServePort)
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen on default port: %w", err)
+	}
+	return ln, nil
+}
+
+// bookPreview is the live preview of one book: its server and what builds its
+// pages.
+type bookPreview struct {
+	srv       *server.Server
+	proj      *build.Project
+	req       build.ProjectRequest
+	opts      serveOptions
+	logger    *slog.Logger
+	cfg       *config.BookConfig
+	outputDir string
 
 	// standalone.html is written in the background after each build; see
 	// standaloneWriter.
-	standalone := &standaloneWriter{logger: logger}
-	defer standalone.Cancel()
+	standalone *standaloneWriter
+	// The browser need not wait until the previous site is deleted.
+	discarding sync.WaitGroup
+	plugins    *plugin.Manager
+	hooked     bool
+}
 
+// loadConfig reads the book's settings. They are reloaded on every rebuild, so
+// edits to book.yaml and SUMMARY.md show up in the preview.
+// A post deleted or renamed while its SUMMARY.md entry remains leaves
+// that entry out of the preview rather than stopping it.
+func (b *bookPreview) loadConfig(ctx context.Context) (*config.BookConfig, error) {
+	return b.proj.LoadConfig(config.WithMissingChapters(ctx), b.req, b.logger)
+}
+
+// newBookPreview loads the book and checks where its site goes, without
+// building or changing anything a refused run must leave alone.
+func newBookPreview(ctx context.Context, proj *build.Project, req build.ProjectRequest, opts serveOptions, logger *slog.Logger) (*bookPreview, error) {
+	book := &bookPreview{proj: proj, req: req, opts: opts, logger: logger, standalone: &standaloneWriter{logger: logger}}
+	cfg, err := book.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	book.cfg = cfg
+
+	// Resolve the output directory.
+	outputDir := filepath.Clean(opts.OutputDir)
+	if opts.OutputDir == "" {
+		outputDir = filepath.Join(cfg.BaseDir(), "_book")
+	}
+	book.outputDir = outputDir
+
+	// Every rebuild replaces what the site writes in outputDir, so a
+	// directory with no trace of an earlier mdPress site is refused up front,
+	// exactly like `mdpress build --format site` does.
+	//
+	// This runs before any cleanup: a refused run must leave the filesystem
+	// exactly as it found it. The sweep used to run first, so `serve`
+	// deleted scratch next to the output and only then bailed out.
+	if _, err := build.PlanSiteOutput(outputDir, cfg); err != nil {
+		return nil, err
+	}
+
+	srv := server.NewServer(opts.Host, opts.Port, proj.Dir, outputDir, logger)
+	srv.AutoOpen = opts.AutoOpen
+	srv.AllowedHosts = opts.AllowedHosts
+	if !proj.Remote {
+		srv.ReaderAI = server.NewReaderAI(proj.Dir)
+	} else {
+		srv.RemoteProject = source.GitHubProject(req.Source, source.Options{Branch: req.Branch, SubDir: req.SubDir})
+	}
+	if opts.Edit {
+		srv.Editor = &server.SourceEditor{}
+	}
+	book.srv = srv
+	return book, nil
+}
+
+// Build builds the site and sets up its rebuilds and its author's tools.
+func (b *bookPreview) Build(ctx context.Context) error {
+	srv, proj, logger, outputDir, loadConfig := b.srv, b.proj, b.logger, b.outputDir, b.loadConfig
 	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings(), Memory: build.NewPreviewMemory(outputDir)}
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
 	var publishedConfig atomic.Pointer[config.BookConfig]
@@ -225,16 +289,12 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			srv.Editor.SetPages(cfg.BaseDir(), built.EditablePages)
 		}
 		publishedPages.Store(built.Pages)
-		standalone.Start(ctx, built.Standalone, filepath.Join(outputDir, built.Dir))
+		b.standalone.Start(ctx, built.Standalone, filepath.Join(outputDir, built.Dir))
 	}
-
-	// The browser need not wait until the previous site is deleted.
-	var discarding sync.WaitGroup
-	defer discarding.Wait()
 
 	srv.BuildFunc = func() error {
 		// Nothing may write into the output directory while it is swapped.
-		standalone.Cancel()
+		b.standalone.Cancel()
 		// Reload the config on every rebuild.
 		newCfg, err := loadConfig(ctx)
 		if err != nil {
@@ -245,7 +305,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
-		defer discarding.Go(func() { staging.Discard(logger) })
+		defer b.discarding.Go(func() { staging.Discard(logger) })
 		built, buildErr := build.BuildPreview(ctx, newCfg, previewResources, staging.Site, logger, srv.Editor != nil)
 		if buildErr != nil {
 			return buildErr
@@ -268,14 +328,15 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	}
 
 	// Initial build.
-	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	built, err := build.BuildPreview(ctx, cfg, previewResources, outputDir, logger, srv.Editor != nil)
+	logger.Info("Running initial site build", slog.String("title", b.cfg.Book.Title))
+	built, err := build.BuildPreview(ctx, b.cfg, previewResources, outputDir, logger, srv.Editor != nil)
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
-	publish(cfg, built)
+	publish(b.cfg, built)
+	localPreview := len(b.opts.AllowedHosts) == 0 && loopbackServeHost(b.opts.Host)
 	if localPreview && !proj.Remote && built.Pages != nil {
-		if opts.Edit {
+		if b.opts.Edit {
 			srv.ReadOutline = func(ctx context.Context) (*config.EditableOutline, error) {
 				current, err := loadConfig(ctx)
 				if err != nil {
@@ -312,8 +373,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			}
 			configPath, _ := proj.ConfigLocation()
 			var review server.PublishReview
-			if opts.Edit {
-				review, err = reviewHTMLDownload(ctx, current, configPath, req, logger)
+			if b.opts.Edit {
+				review, err = reviewHTMLDownload(ctx, current, configPath, b.req, logger)
 			} else {
 				review.Issues, err = collectPublishIssues(ctx, current, configPath)
 			}
@@ -339,28 +400,33 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// before_serve and after_serve bracket the server's life. Each rebuild
 	// loads and releases plugins of its own, so these two phases use a set
 	// loaded once, under the same trust rules as a build.
-	servePlugins, err := build.LoadBookPlugins(cfg, proj.Trust, logger)
+	b.plugins, err = build.LoadBookPlugins(b.cfg, proj.Trust, logger)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := servePlugins.CleanupAll(); err != nil {
-			logger.Warn("plugin cleanup failed", slog.Any("error", err))
-		}
-	}()
-	serveHook := func(ctx context.Context, phase plugin.Phase) {
-		build.RunPluginHook(servePlugins, &plugin.HookContext{Context: ctx, Config: cfg, Phase: phase, Metadata: map[string]any{}}, logger)
-	}
-	serveHook(ctx, plugin.PhaseBeforeServe)
+	b.hooked = true
+	b.hook(ctx, plugin.PhaseBeforeServe)
+	return nil
+}
 
-	listenerOwned = false
-	err = srv.StartWithListener(ctx, ln)
-	// The server usually stops because ctx was canceled (Ctrl-C), which
-	// would kill an after_serve plugin before it ran.
-	afterCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	serveHook(afterCtx, plugin.PhaseAfterServe)
-	return err
+func (b *bookPreview) hook(ctx context.Context, phase plugin.Phase) {
+	build.RunPluginHook(b.plugins, &plugin.HookContext{Context: ctx, Config: b.cfg, Phase: phase, Metadata: map[string]any{}}, b.logger)
+}
+
+// Close ends the preview after its server has stopped.
+func (b *bookPreview) Close() {
+	if b.hooked {
+		// The server usually stops because its context was canceled (Ctrl-C),
+		// which would kill an after_serve plugin before it ran.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		b.hook(ctx, plugin.PhaseAfterServe)
+		if err := b.plugins.CleanupAll(); err != nil {
+			b.logger.Warn("plugin cleanup failed", slog.Any("error", err))
+		}
+	}
+	b.discarding.Wait()
+	b.standalone.Cancel()
 }
 
 // Only remove empty staging directories. A non-empty one may belong to

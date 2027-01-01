@@ -29,6 +29,8 @@ var lookStylesheets = []string{
 	"../internal/server/assets/editor.css",
 	"../internal/server/assets/livereload.css",
 	"../internal/server/assets/publish_check.css",
+	"../internal/server/assets/shelf.css",
+	"../internal/server/assets/shelf_link.css",
 	"../desktop/macos/live-preview/editor.css",
 	"../desktop/macos/live-preview/passage.css",
 }
@@ -114,6 +116,18 @@ func TestLookIsReadable(t *testing.T) {
 	light, dark, warm := lookNames(t)
 	schemes := map[string]map[string]string{"light": light, "dark": dark, "warm": warm}
 	maps.Copy(schemes, contrastNames(t))
+	// The library stands on a warmer paper.
+	shelf := maps.Clone(light)
+	_, own, _ := strings.Cut(readText(t, "../internal/server/assets/shelf_cover.css"), "html:not([data-theme]) {")
+	own, _, _ = strings.Cut(own, "}")
+	found := regexp.MustCompile(`--(reader-[a-z]+): (#[0-9a-f]{6});`).FindAllStringSubmatch(own, -1)
+	if len(found) == 0 {
+		t.Fatal("the library has no paper of its own; remove it here")
+	}
+	for _, m := range found {
+		shelf[m[1]] = m[2]
+	}
+	schemes["library"] = shelf
 	for scheme, names := range schemes {
 		more := strings.HasSuffix(scheme, " with more contrast")
 		link := names["reader-link"]

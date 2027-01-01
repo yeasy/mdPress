@@ -15,6 +15,8 @@
     }
     return group;
   }
+  // Where the book is served: "/", or the folder of a book on a shelf.
+  const bookRoot = (own => own.slice(0, own.lastIndexOf('/') + 1))('/__mdpress_publish_check');
   const label = t('Publish check', '发布检查');
   const dialog = document.createElement('dialog');
   dialog.id = 'mdpress-publish-check-dialog';
@@ -122,7 +124,7 @@
         const name = decodeURIComponent(part);
         if (!name || name === '.' || name === '..' || /[\\/:?#\u0000-\u001f\u007f]/.test(name)) return '';
       }
-      const url = new URL('/' + page, location.origin);
+      const url = new URL(bookRoot + page, location.origin);
       return url.origin === location.origin ? url.href : '';
     } catch (_) {
       return '';

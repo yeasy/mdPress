@@ -113,7 +113,7 @@ func (s *Server) registerPublishCheck(mux *http.ServeMux) {
 				return
 			}
 			w.Header().Set("Content-Type", asset.kind)
-			_, _ = io.WriteString(w, asset.body)
+			_, _ = io.WriteString(w, underBase(asset.body, s.BasePath))
 		})))
 	}
 }

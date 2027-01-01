@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -112,4 +113,10 @@ func Dir(dir, id string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s: %w", id, os.ErrNotExist)
+}
+
+// Named is a book of which only the folder is known so far.
+func Named(book Entry) Volume {
+	title := path.Base(book.ID)
+	return Volume{Entry: book, Title: title, Cloth: clothOf(title)}
 }

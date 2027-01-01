@@ -35,9 +35,9 @@ func scriptJSON(v any) string {
 // __MDPRESS_*__ placeholders are filled with JSON literals.
 func (s *Server) liveReloadScript() string {
 	js := strings.NewReplacer(
-		"__MDPRESS_SERVE_INFO__", scriptJSON(map[string]string{"address": s.browserURL()}),
+		"__MDPRESS_SERVE_INFO__", scriptJSON(map[string]string{"address": s.browserURL() + s.BasePath}),
 		"__MDPRESS_CSS__", scriptJSON(liveReloadCSS),
 		"__MDPRESS_MSG_BUILD_START__", scriptJSON(msgTypeBuildStart),
-	).Replace(liveReloadJS)
+	).Replace(underBase(liveReloadJS, s.BasePath))
 	return "\n<!-- mdpress live reload (WebSocket) -->\n<script>\n" + webassets.BlockPatchJS() + js + "</script>\n"
 }

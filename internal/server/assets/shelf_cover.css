@@ -1,0 +1,51 @@
+/* The shelf's paper and its bound books. These are materials, not parts of the
+   interface, so they are the only values of their own; the rest of the shelf
+   takes its looks from look.css by way of shelf.css. */
+html:not([data-theme]) {
+  --reader-paper: #f6f3ec;
+  --reader-soft: #f0ece3;
+  --reader-hover: #e6e1d5;
+  --reader-line: #ddd7ca;
+  --reader-edge: #c2baa9;
+  --reader-ink: #2b2d30;
+  --reader-muted: #5f594f;
+  --reader-tool: #7a7368;
+}
+html { --lift: 0 1px 1px #3a2f1e2e, 0 3px 6px #3a2f1e1f, 0 12px 20px -8px #3a2f1e52; --lift-more: 0 1px 1px #3a2f1e2e, 0 6px 10px #3a2f1e1f, 0 22px 30px -12px #3a2f1e66; }
+html[data-theme="dark"] { --lift: 0 1px 1px #0006, 0 3px 7px #0005, 0 14px 22px -8px #000a; --lift-more: 0 1px 1px #0006, 0 7px 12px #0005, 0 24px 32px -12px #000c; }
+
+.cover {
+  position: relative; display: block; flex: none; overflow: hidden;
+  aspect-ratio: 3 / 4; container-type: inline-size;
+  border-radius: 2px 5px 5px 2px;
+  background: var(--reader-soft); box-shadow: var(--lift);
+}
+.cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The joint beside the spine, and the light on the edges of the board. */
+.cover::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(90deg, #ffffff4d 0, #ffffff14 1%, #0000001c 2.6%, #00000008 3.8%, #ffffff3b 4.6%, #ffffff00 7.5%);
+  box-shadow: inset 0 0 0 1px #0000000f, inset 0 1px 0 #ffffff33;
+}
+html[data-theme="dark"] .cover::after { box-shadow: inset 0 0 0 1px #ffffff12; }
+html[data-theme="dark"] .cover img { filter: brightness(.9); }
+
+/* A book without a cover of its own is bound in cloth. */
+.cloth { background: linear-gradient(90deg, var(--cloth-edge) 0 4%, var(--cloth) 4.6%); color: var(--cloth-ink); }
+.cloth::before {
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(0deg, #ffffff09 0 1px, #0000 1px 3px), repeating-linear-gradient(90deg, #0000000d 0 1px, #0000 1px 3px), linear-gradient(135deg, #ffffff1f, #0000 45%, #0000001f);
+}
+.cloth .frame {
+  position: absolute; inset: 6% 6% 6% 11%; overflow: hidden; text-align: left;
+  border: 1px solid color-mix(in srgb, var(--cloth-ink) 34%, transparent); border-radius: 1px;
+}
+.cloth .initial {
+  position: absolute; right: 1cqi; top: -5cqi;
+  font: 500 58cqi/1.2 var(--serif); color: color-mix(in srgb, var(--cloth-ink) 13%, transparent);
+}
+.cloth .name {
+  position: absolute; left: 8%; right: 8%; bottom: 9%;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+  font: 600 10.5cqi/1.38 var(--serif); letter-spacing: .04em; text-wrap: balance; overflow-wrap: anywhere;
+}

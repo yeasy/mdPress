@@ -113,6 +113,14 @@ type Server struct {
 	AutoOpen    bool   // Whether to open the browser automatically.
 	browserHost string
 
+	// BasePath is the escaped address a book on a shelf is served below, such
+	// as "/docker_practice". It is empty for a book that has the server for
+	// itself. Requests reach the book's handler without it.
+	BasePath string
+	// shelfName is the name of the shelf the book stands on, if any. shelfKey
+	// and shelfID are the names of the two in what a browser keeps.
+	shelfName, shelfKey, shelfID string
+
 	// AllowedHosts lists extra Host header names (port optional) the server
 	// answers to, for example a reverse-proxy or tunnel host name. Loopback
 	// names and the --host address are always allowed; see hostAllowed.
@@ -315,10 +323,41 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
 		s.Port = tcpAddr.Port
 	}
-	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); !ok || !tcpAddr.IP.IsLoopback() || len(s.AllowedHosts) != 0 {
+	if !s.localOnly(ln) {
 		s.ReaderAI = nil
 	}
+	handler := s.handler(ctx)
+	return s.run(ctx, ln, handler, func() {
+		fmt.Printf("\n📖 mdpress Live Preview Server\n\n")
+		s.printAddresses()
+		fmt.Printf("  Watching: %s\n", s.WatchDir)
+		fmt.Printf("  Output: %s\n", s.OutputDir)
+		fmt.Printf("\n  File changes automatically trigger browser reloads (fsnotify + WebSocket)\n")
+		fmt.Printf("  Press Ctrl+C to stop the server\n\n")
+	}, func() {
+		// Do not let a rebuild swap output after the caller begins cleanup.
+		s.buildMu.Lock()
+		defer s.buildMu.Unlock()
+	})
+}
 
+// localOnly reports whether only this computer can reach the listener.
+func (s *Server) localOnly(ln net.Listener) bool {
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	return ok && tcpAddr.IP.IsLoopback() && len(s.AllowedHosts) == 0
+}
+
+// underBase moves the preview's own addresses in a script or a page below
+// base. Every one of them begins with "/__mdpress".
+func underBase(text, base string) string {
+	if base == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, "/__mdpress", base+"/__mdpress")
+}
+
+// handler routes the requests of one book and starts watching its files.
+func (s *Server) handler(ctx context.Context) http.Handler {
 	// Create the router.
 	mux := http.NewServeMux()
 
@@ -335,9 +374,11 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 		// A successful editor PUT has already replaced the file atomically.
 		// Only external writers need the quiet period for partial writes.
 		s.Editor.onSave = func(path string) { s.scheduleRebuild(ctx, path, ".md", 0) }
+		s.Editor.base = s.BasePath
 		s.Editor.register(mux)
 	}
 	if s.ReaderAI != nil {
+		s.ReaderAI.base = s.BasePath
 		s.ReaderAI.register(ctx, mux)
 	}
 	if s.PublishCheck != nil {
@@ -347,10 +388,15 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	// Register every directory before the first page is served. Otherwise
 	// an immediate edit in a late-registered directory is missed.
 	s.startWatching(ctx)
+	return mux
+}
 
+// run serves handler until the context is canceled. settle waits for work that
+// must not go on after that.
+func (s *Server) run(ctx context.Context, ln net.Listener, handler http.Handler, banner, settle func()) error {
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           s.hostGuard(gzipResponses(mux)),
+		Handler:           s.hostGuard(gzipResponses(handler)),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
@@ -361,12 +407,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	go func() {
 		<-ctx.Done()
 		s.logger.Info("Shutting down server...")
-		// Close all WebSocket clients.
-		s.clientsMu.Lock()
-		for client := range s.clients {
-			client.Close()
-		}
-		s.clientsMu.Unlock()
+		s.closeClients()
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
@@ -375,18 +416,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 		}
 	}()
 
-	fmt.Printf("\n📖 mdpress Live Preview Server\n\n")
-	fmt.Printf("  Local:   %s\n", s.browserURL())
-	// When bound to a wildcard address the point is usually to preview from a
-	// phone or another machine, and "localhost" is useless there.
-	for _, u := range s.networkURLs() {
-		fmt.Printf("  Network: %s\n", u)
-	}
-	fmt.Printf("  Binding: %s\n", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)))
-	fmt.Printf("  Watching: %s\n", s.WatchDir)
-	fmt.Printf("  Output: %s\n", s.OutputDir)
-	fmt.Printf("\n  File changes automatically trigger browser reloads (fsnotify + WebSocket)\n")
-	fmt.Printf("  Press Ctrl+C to stop the server\n\n")
+	banner()
 
 	// Open the browser when requested, respecting context cancellation.
 	if s.AutoOpen {
@@ -401,9 +431,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	err := server.Serve(ln)
 	if err != nil && errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
-		// Do not let a rebuild swap output after the caller begins cleanup.
-		s.buildMu.Lock()
-		defer s.buildMu.Unlock()
+		settle()
 		// The reader pressed Ctrl+C; the banner promised that would stop the
 		// server, so say it happened rather than dying mid-sentence.
 		fmt.Printf("\n  ✓ Server stopped\n")
@@ -413,6 +441,17 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
+}
+
+// printAddresses lists the addresses the server answers at.
+func (s *Server) printAddresses() {
+	fmt.Printf("  Local:   %s\n", s.browserURL())
+	// When bound to a wildcard address the point is usually to preview from a
+	// phone or another machine, and "localhost" is useless there.
+	for _, u := range s.networkURLs() {
+		fmt.Printf("  Network: %s\n", u)
+	}
+	fmt.Printf("  Binding: %s\n", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)))
 }
 
 // firstLine trims an error to its opening line for the one-line terminal
@@ -705,7 +744,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			attrs := `data-reader-project="` + projectID + `" `
 			if s.ReaderAI != nil {
 				attrs += "data-mdpress-reader-cloud "
-				scripts += readerCloudAssets
+				scripts += underBase(readerCloudAssets, s.BasePath)
 			}
 			html = strings.Replace(html, "<html ", "<html "+attrs, 1)
 		}
@@ -713,11 +752,17 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)
 			if chapter {
-				scripts += editorAssets()
+				scripts += underBase(editorAssets(), s.BasePath)
 			}
 		}
 		if s.PublishCheck != nil && localChapter {
-			scripts += publishCheckAssets
+			scripts += underBase(publishCheckAssets, s.BasePath)
+		}
+		if s.shelfName != "" {
+			html = s.markShelf(html)
+			if editorChapterMarker.Match(content) {
+				scripts += s.shelfPlaceScript()
+			}
 		}
 		injected := setPagePolicy(w, strings.Replace(html, "</body>", scripts+"</body>", 1))
 		renewReadingChoices(w, r)
@@ -812,7 +857,11 @@ func (s *Server) serveNotFound(w http.ResponseWriter, r *http.Request, reloadScr
 	}
 	// Inject live reload so the tab recovers on its own once the missing page
 	// is created and the rebuild fires.
-	page := setPagePolicy(w, strings.Replace(string(body), "</body>", reloadScript+"</body>", 1))
+	html := strings.Replace(string(body), "</body>", reloadScript+"</body>", 1)
+	if s.BasePath != "" {
+		html = strings.Replace(html, `id="notfound-home" href="/`, `id="notfound-home" href="`+s.BasePath+`/`, 1)
+	}
+	page := setPagePolicy(w, html)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusNotFound)

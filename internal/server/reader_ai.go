@@ -33,6 +33,7 @@ const readerCloudAssets = `<script defer src="` + readerAIPath + `.js"></script>
 type ReaderAI struct {
 	bookDir   string
 	storage   string
+	base      string // see Server.BasePath
 	chatGPT   *readerai.ChatGPT
 	providers *readerai.Providers
 
@@ -145,7 +146,7 @@ func (a *ReaderAI) register(ctx context.Context, mux *http.ServeMux) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = io.WriteString(w, readerCloudScript)
+		_, _ = io.WriteString(w, underBase(readerCloudScript, a.base))
 	})))
 	for _, endpoint := range []string{"status", "login", "activate", "cancel", "disconnect", "key", "models", "ask"} {
 		method := http.MethodPost

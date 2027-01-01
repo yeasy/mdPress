@@ -1,0 +1,11 @@
+.mdpress-shelf-link {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 32px; margin: -8px 0 4px -3px; padding: 0 8px 0 2px;
+  border-radius: var(--corner-m);
+  color: var(--reader-muted); font-size: var(--size-13); text-decoration: none;
+  transition: color var(--quick);
+}
+.mdpress-shelf-link:hover { color: var(--reader-link); }
+.mdpress-shelf-link:focus-visible { outline: 2px solid var(--reader-link); outline-offset: 1px; }
+@media (pointer: coarse) { .mdpress-shelf-link { min-height: 44px; margin-top: -12px; } }
+@media print { .mdpress-shelf-link { display: none; } }

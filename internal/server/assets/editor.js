@@ -7,6 +7,8 @@
   if (!article) return;
   const leaves = document.querySelector('#mdpress-leaves');
   const sections = mdpress.sections;
+  // Where the book is served: "/", or the folder of a book on a shelf.
+  const bookRoot = (own => own.slice(0, own.lastIndexOf('/') + 1))('/__mdpress_edit');
   const chinese = /^zh\b/i.test(document.documentElement.lang);
   const t = (en, zh) => chinese ? zh : en;
   const chapterLabel = t('Markdown source', 'Markdown 源码');
@@ -826,7 +828,7 @@
   }
 
   function pageAddress(file) {
-    return file === page() ? location.pathname : '/' + file.split('/').map(encodeURIComponent).join('/');
+    return file === page() ? location.pathname : bookRoot + file.split('/').map(encodeURIComponent).join('/');
   }
 
   // The rebuilt page cannot replace this one while a passage is open, but it
@@ -2197,7 +2199,7 @@
   }
 
   async function linkDestination(href, sourcePage) {
-    const base = sourcePage && !/^[#?]/.test(href) ? new URL(sourcePage, location.origin + '/') : location.href;
+    const base = sourcePage && !/^[#?]/.test(href) ? new URL(sourcePage, location.origin + bookRoot) : location.href;
     let destination = new URL(href, base);
     if (!['http:', 'https:', 'mailto:', 'tel:'].includes(destination.protocol)) throw Error(t('This link cannot be opened.', '无法打开此链接。'));
     if (sourcePage && !/^(?:[#/?]|[a-z][a-z0-9+.-]*:)/i.test(href) &&

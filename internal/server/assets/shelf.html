@@ -1,0 +1,98 @@
+{{define "head"}}<!doctype html>
+<html lang="{{t "en" "zh-CN"}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{with .Book}}{{.Title}} · {{end}}{{.Name}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='6' width='7' height='21' rx='1.5' fill='%237a3038'/%3E%3Crect x='13' y='4' width='7' height='23' rx='1.5' fill='%2327435f'/%3E%3Crect x='21.5' y='8' width='6' height='19' rx='1.5' fill='%232f5148'/%3E%3C/svg%3E">
+<style>{{.Styles}}</style>
+<script>
+(function () {
+  var root = document.documentElement, theme, view;
+  root.classList.add('js');
+  try {
+    var own = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && document.cookie.match(/(?:^|; )mdpress-theme=([a-z]+)/);
+    theme = own ? own[1] : localStorage.getItem('mdpress-theme');
+    view = localStorage.getItem('mdpress-shelf-view');
+  } catch (e) {}
+  if (theme !== 'dark' && theme !== 'warm') theme = theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : '';
+  if (theme) root.setAttribute('data-theme', theme); else root.removeAttribute('data-theme');
+  if (view === 'list') root.setAttribute('data-view', 'list');
+})();
+</script>
+</head>{{end}}
+
+{{define "cover"}}<span class="cover{{if not .Picture}} cloth{{end}}"{{if not .Picture}} style="--cloth: {{.Cloth.Base}}; --cloth-edge: {{.Cloth.Edge}}; --cloth-ink: {{.Cloth.Ink}}"{{end}}>{{if .Picture}}<img src="{{.Picture}}" alt="" width="480" height="640"{{if not .Eager}} loading="lazy"{{end}} decoding="async">{{else}}<span class="frame" aria-hidden="true"><span class="initial">{{.Initial}}</span><span class="name">{{.Title}}</span></span>{{end}}</span>{{end}}
+
+{{define "books"}}{{range .Groups}}<section class="group">
+{{with .Name}}<h2>{{.}}</h2>{{end}}
+<ul class="books">{{range .Books}}
+<li><a class="book" href="{{.Href}}" data-id="{{.ID}}" data-words="{{.Words}}" title="{{.Title}}">{{template "cover" .}}<span class="about"><span class="title">{{.Title}}</span><span class="meta">{{if .Problem}}{{t "Cannot be read" "暂时无法阅读"}}{{else if .Chapters}}{{.Chapters}} {{if eq .Chapters 1}}{{t "section" "节"}}{{else}}{{t "sections" "节"}}{{end}}{{else}}&nbsp;{{end}}</span><span class="bar" hidden><span></span></span></span></a></li>{{end}}
+</ul>
+</section>{{end}}{{end}}
+
+{{define "shelf"}}{{template "head" .}}
+<body>
+<header class="top">
+  <div class="heading"><h1>{{.Name}}</h1><span class="count">{{.Count}} {{if eq .Count 1}}{{t "book" "本"}}{{else}}{{t "books" "本"}}{{end}}</span></div>
+  <label class="search" role="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="{{t "Find a book" "查找书名"}}" placeholder="{{t "Find a book" "查找书名"}}"><kbd aria-hidden="true">/</kbd></label>
+  <div class="tools">
+    <button id="sort" type="button" hidden data-name="{{t "By name" "按名称"}}" data-recent="{{t "Recently read" "最近阅读"}}" title="{{t "Change the order" "切换排序"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5v14M4 16l3 3 3-3M14 7h6M14 12h5M14 17h3"/></svg><span></span></button>
+    <button id="view" type="button" data-grid="{{t "Show as a list" "切换为列表"}}" data-list="{{t "Show covers" "切换为封面"}}"><svg class="to-list" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><svg class="to-grid" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="7" rx="1"/><rect x="13.5" y="4" width="6.5" height="7" rx="1"/><rect x="4" y="13.5" width="6.5" height="7" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="7" rx="1"/></svg></button>
+    <button id="theme" type="button" data-light="{{t "Dark appearance" "切换为深色"}}" data-dark="{{t "Light appearance" "切换为浅色"}}"><svg class="to-dark" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5z"/></svg><svg class="to-light" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"/></svg></button>
+  </div>
+</header>
+<section id="reading" aria-label="{{t "Continue reading" "继续阅读"}}" hidden data-button="{{t "Continue" "继续阅读"}}" data-at="{{t "%d%% read" "读到 %d%%"}}" data-done="{{t "Finished" "读完"}}"></section>
+<main id="books" data-revision="{{.Revision}}" data-key="{{.Key}}">{{.Books}}</main>
+<p id="nothing" role="status" hidden>{{t "No book matches." "没有找到相符的书。"}}</p>
+{{if not .Count}}<p class="empty">{{t "There are no books in this folder yet." "这个文件夹里还没有书。"}}</p>{{end}}
+<script>{{.Script}}</script>
+</body>
+</html>{{end}}
+
+{{define "book"}}{{template "head" .}}
+<body class="single" data-book="{{.Book.ID}}"{{if not .Problem}} data-waiting{{end}}>
+<main class="opening">
+  <div class="book">{{template "cover" .Book}}</div>
+  <h1>{{.Book.Title}}</h1>
+  <p class="state" role="status">{{if .Problem}}{{t "This book cannot be opened." "这本书暂时打不开。"}}{{else}}{{t "Opening…" "正在打开…"}}{{end}}</p>
+  <div class="progress"{{if .Problem}} hidden{{end}}><span></span></div>
+  <pre class="problem"{{if not .Problem}} hidden{{end}}>{{.Problem}}</pre>
+  <nav{{if not .Problem}} hidden{{end}}><a class="button" href="">{{t "Try again" "重试"}}</a> <a href="/">{{t "Back to the library" "返回书架"}}</a></nav>
+  {{if not .Problem}}<noscript><meta http-equiv="refresh" content="1"></noscript>{{end}}
+</main>
+<script>
+(function () {
+  var body = document.body;
+  if (!body.hasAttribute('data-waiting')) return;
+  function show(problem) {
+    body.querySelector('.state').textContent = {{t "This book cannot be opened." "这本书暂时打不开。"}};
+    body.querySelector('.progress').hidden = true;
+    body.querySelector('.problem').textContent = problem;
+    body.querySelector('.problem').hidden = !problem;
+    body.querySelector('nav').hidden = false;
+  }
+  function ask() {
+    fetch('/__mdpress_shelf/open?book=' + encodeURIComponent(body.dataset.book), { cache: 'no-store' })
+      .then(function (answer) { return answer.json(); })
+      .then(function (answer) {
+        if (answer.state === 'ready') location.reload();
+        else if (answer.state === 'building') ask();
+        else show(answer.error || '');
+      }, function () { setTimeout(ask, 1000); });
+  }
+  ask();
+})();
+</script>
+</body>
+</html>{{end}}
+
+{{define "missing"}}{{template "head" .}}
+<body class="single">
+<main class="opening">
+  <h1>{{t "This book is not here" "这里没有这本书"}}</h1>
+  <p class="state">{{t "It may have been renamed or moved." "它可能已改名或移走。"}}</p>
+  <nav><a class="button" href="/">{{t "Back to the library" "返回书架"}}</a></nav>
+</main>
+</body>
+</html>{{end}}
