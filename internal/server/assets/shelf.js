@@ -62,7 +62,8 @@
       var title = entry.book.querySelector('.title').textContent;
       var cover = entry.book.querySelector('.cover').cloneNode(true);
       var words = element('span', 'words');
-      var chapter = element('span', 'chapter', entry.place.title);
+      // The first page is often called like its book.
+      var chapter = element('span', 'chapter', entry.place.title === title ? '' : entry.place.title);
       cover.querySelectorAll('img').forEach(function (picture) { picture.loading = 'eager'; });
       if (at === 0) {
         var last = element('div', 'last'), name = element('h2', 'title', title), line = element('span', 'at');
