@@ -25,7 +25,18 @@ import (
 // entirely, auto-discovering the root as one book — 60 mixed-language sidebar
 // links, no sections, no switcher — while the identical directory built
 // correctly, so what the author previewed was not what they would ship.
-func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources, outputDir string, logger *slog.Logger, editable bool) (PreviewBuild, error) {
+func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources, outputDir string, logger *slog.Logger, editable bool) (built PreviewBuild, err error) {
+	if shared.Draft && canDraft(cfg) {
+		shared.draft = newPreviewDraft(ctx, outputDir)
+		defer func() {
+			if err == nil && shared.draft.needed() {
+				// The single file waits for the build that replaces the draft.
+				built.Draft, built.Standalone = shared.draft, nil
+			} else {
+				shared.draft.Close()
+			}
+		}()
+	}
 	if cfg.LangsFile != "" {
 		langs, langsErr, err := projectLanguages(cfg)
 		if err != nil {
@@ -112,6 +123,8 @@ type PreviewBuild struct {
 	Standalone    StandaloneRender
 	Pages         PreviewPages
 	EditablePages map[string]string
+	// Draft is set when the pages still have to be finished.
+	Draft *PreviewDraft
 	// Dir is the book's site below the preview root, "" when it is the root.
 	Dir string
 }
@@ -155,7 +168,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	// Ensure plugin cleanup runs when the build finishes, matching the build command.
 	defer orchestrator.cleanupPlugins()
 
-	book, err := assembleBookWith(ctx, orchestrator, Resources{ReaderEditRanges: editable})
+	book, err := assembleBookWith(ctx, orchestrator, Resources{ReaderEditRanges: editable, draft: shared.draft})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to process chapters: %w", err)
 	}
@@ -171,7 +184,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 	if err := book.selectAttachments(cfg, true); err != nil {
 		return PreviewBuild{}, err
 	}
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages, omitStatic: book.omitStatic})
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true, pages: shared.pages, omitStatic: book.omitStatic, draft: shared.draft})
 	if err != nil {
 		return PreviewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}
@@ -189,6 +202,9 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, shared Resou
 
 	render := func(ctx context.Context) ([]byte, error) {
 		return book.previewHTML(ctx, orchestrator, customCSS)
+	}
+	if shared.draft != nil {
+		shared.draft.take(cfg, book, outputDir, pageFilenames)
 	}
 	return PreviewBuild{Standalone: render, Pages: pages, EditablePages: editablePages}, nil
 }

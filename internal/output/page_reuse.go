@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -188,7 +189,7 @@ func (g *SiteGenerator) siteKey(engine string, pages []SiteChapter, shared ...an
 	hasMath := false
 	for i, page := range pages {
 		names[i] = page.Filename
-		hasMath = hasMath || strings.Contains(page.Content, mathSpanClass)
+		hasMath = hasMath || strings.Contains(page.Content, katex.SpanMarker)
 	}
 	data, err := json.Marshal([]any{g.Meta, contentsOf(g.Chapters), names, hasMath, g.LinkKey, g.BookRoot, g.ImageRoot,
 		g.SharedOutputDir, g.Provisional, g.FullSidebar, g.ReaderUILanguage, shared})

@@ -279,7 +279,11 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared 
 	for _, variant := range variants {
 		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
 		var err error
+		shared := shared
 		shared.pages = shared.Memory.pagesOf(variant.summary.Path)
+		if !canDraft(variant.config) {
+			shared.draft = nil
+		}
 		if variant.summary.Dir == i18n.RootDir && renderRoot != nil {
 			err = renderRoot(variant.config, variant.siteDir)
 		} else {

@@ -180,6 +180,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	if err := book.Build(ctx); err != nil {
 		return err
 	}
+	book.Finish(ctx)
 	listenerOwned = false
 	return book.srv.StartWithListener(ctx, ln)
 }
@@ -221,8 +222,12 @@ type bookPreview struct {
 	standalone *standaloneWriter
 	// The browser need not wait until the previous site is deleted.
 	discarding sync.WaitGroup
-	plugins    *plugin.Manager
-	hooked     bool
+	// draft is what was shown first, until a complete build replaces it.
+	draft     atomic.Pointer[build.PreviewDraft]
+	finishing sync.WaitGroup
+	hurry     context.CancelFunc // Ends the work on pages nobody asked for.
+	plugins   *plugin.Manager
+	hooked    bool
 }
 
 // loadConfig reads the book's settings. They are reloaded on every rebuild, so
@@ -293,6 +298,9 @@ func (b *bookPreview) Build(ctx context.Context) error {
 	}
 
 	srv.BuildFunc = func() error {
+		if b.hurry != nil {
+			b.hurry()
+		}
 		// Nothing may write into the output directory while it is swapped.
 		b.standalone.Cancel()
 		// Reload the config on every rebuild.
@@ -323,17 +331,28 @@ func (b *bookPreview) Build(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+		// Every page is complete now.
+		srv.SetFinisher(nil)
+		if draft := b.draft.Swap(nil); draft != nil {
+			draft.Close()
+		}
 		publish(newCfg, built)
 		return nil
 	}
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", b.cfg.Book.Title))
-	built, err := build.BuildPreview(ctx, b.cfg, previewResources, outputDir, logger, srv.Editor != nil)
+	first := previewResources
+	first.Draft = true
+	built, err := build.BuildPreview(ctx, b.cfg, first, outputDir, logger, srv.Editor != nil)
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
 	publish(b.cfg, built)
+	if built.Draft != nil {
+		b.draft.Store(built.Draft)
+		srv.SetFinisher(built.Draft.Finish)
+	}
 	localPreview := len(b.opts.AllowedHosts) == 0 && loopbackServeHost(b.opts.Host)
 	if localPreview && !proj.Remote && built.Pages != nil {
 		if b.opts.Edit {
@@ -409,12 +428,40 @@ func (b *bookPreview) Build(ctx context.Context) error {
 	return nil
 }
 
+// Finish completes a preview that was shown early, in the background.
+func (b *bookPreview) Finish(ctx context.Context) {
+	draft := b.draft.Load()
+	if draft == nil {
+		return
+	}
+	ctx, b.hurry = context.WithCancel(ctx)
+	b.finishing.Add(1)
+	go func() {
+		draft.FinishAll(ctx)
+		b.finishing.Done() // Close may keep the build below from starting.
+		if ctx.Err() != nil {
+			return // A change in the book has it built anyway.
+		}
+		if err := b.srv.Rebuild(ctx); err != nil && ctx.Err() == nil {
+			// The pages go on being finished when they are asked for.
+			b.logger.Warn("The preview could not be completed", slog.Any("error", err))
+		}
+	}()
+}
+
 func (b *bookPreview) hook(ctx context.Context, phase plugin.Phase) {
 	build.RunPluginHook(b.plugins, &plugin.HookContext{Context: ctx, Config: b.cfg, Phase: phase, Metadata: map[string]any{}}, b.logger)
 }
 
 // Close ends the preview after its server has stopped.
 func (b *bookPreview) Close() {
+	if b.hurry != nil {
+		b.hurry()
+	}
+	if draft := b.draft.Load(); draft != nil {
+		draft.Close()
+	}
+	b.finishing.Wait()
 	if b.hooked {
 		// The server usually stops because its context was canceled (Ctrl-C),
 		// which would kill an after_serve plugin before it ran.

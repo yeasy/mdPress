@@ -167,6 +167,20 @@ func familiesOf(present map[string]bool) (map[string]bool, error) {
 	return used, nil
 }
 
+// EveryClass stands for markup that is not there yet: with it, SubsetAssetsFor
+// returns the fonts of any formula.
+func EveryClass() ([]string, error) {
+	rules, err := loadFamilyRules()
+	if err != nil {
+		return nil, err
+	}
+	classes := []string{"katex"}
+	for _, rule := range rules {
+		classes = append(classes, rule.classes...)
+	}
+	return classes, nil
+}
+
 // SubsetAssets returns the presentation half of KaTeX — the stylesheet, the
 // WOFF2 faces of the families the markup uses, and the license — for a
 // document whose formulas are already rendered. The stylesheet keeps only the

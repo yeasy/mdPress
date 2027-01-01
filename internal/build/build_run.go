@@ -264,6 +264,9 @@ type Resources struct {
 	staged           bool               // Only announce multilingual outputs after the complete site is installed.
 	projectDir       string             // Selected folder, including books rooted in a nested docs_dir.
 	ReaderEditRanges bool
+	// Draft lets BuildPreview leave out what takes long; see PreviewDraft.
+	Draft bool
+	draft *PreviewDraft
 	// Trust is what the book may run or render; see TrustPolicy.
 	Trust TrustPolicy
 	// Run holds the command's reporting and preview switches.
@@ -419,6 +422,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		ChapterFiles:    book.ChapterFiles,
 		ChapterMarkdown: book.ChapterMarkdown,
 		omitStatic:      book.omitStatic,
+		draft:           shared.draft,
 		References:      book.References,
 		CustomCSS:       customCSS,
 		SiteDir:         siteDir,
@@ -523,6 +527,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 		ImageOptions:     &imageOptions,
 		Browser:          shared.PDFBrowser,
 		PrintDiagrams:    shared.printDiagrams,
+		Draft:            shared.draft,
 		ReaderEditRanges: shared.ReaderEditRanges || (shared.Run.ReadingPreview && shared.Run.ReadingFile == ""),
 	})
 	if err != nil {

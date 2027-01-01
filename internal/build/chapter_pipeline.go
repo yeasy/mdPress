@@ -39,6 +39,8 @@ type chapterPipelineOptions struct {
 	// diagrams are drawn in a tab of it instead of a Chrome of their own.
 	Browser       *pdf.Browser
 	PrintDiagrams *mermaid.PrintLayout
+	// Draft, when set, finishes the chapters whose diagrams are not drawn yet.
+	Draft *PreviewDraft
 }
 
 // parsedChapterData holds the parsed output of a single chapter.
@@ -77,6 +79,7 @@ type chapterPipeline struct {
 	plantUML plantUMLStage
 	// mermaid renders ```mermaid blocks; see chapter_mermaid.go.
 	mermaid          mermaidStage
+	draft            *PreviewDraft
 	mermaidBrowser   *pdf.Browser
 	readerEditRanges bool
 	// trust decides what the book may run, such as its plantuml.jar. A
@@ -293,6 +296,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	// that is not cached and stopped when the chapters are done.
 	p.mermaidBrowser = options.Browser
 	p.mermaid.print = options.PrintDiagrams
+	p.draft = options.Draft
 	defer p.mermaid.close()
 
 	resolver := crossref.NewResolverForLanguage(p.Config.Book.Language)

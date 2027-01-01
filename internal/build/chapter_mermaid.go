@@ -96,6 +96,10 @@ func (p *chapterPipeline) renderMermaid(ctx context.Context, job *parsedChapterD
 	}
 	s := &p.mermaid
 	r := s.rendererFor(p.mermaidBrowser)
+	if p.draft != nil && !r.Ready(job.htmlContent) {
+		p.draft.startDrawing()
+		return
+	}
 	res, err := r.RenderHTML(ctx, job.htmlContent, MermaidScope(job.index, job.chDef.File))
 	if err != nil {
 		job.err = err

@@ -156,6 +156,11 @@ type SiteGenerator struct {
 	// Memory does the same for the previews one running mdpress serve builds.
 	Memory    *PageMemory
 	MathCache katex.SpanCache
+	// Draft leaves the formulas that are not in MathCache as source. The pages
+	// that show them are finished when they are served; Generate lists them in
+	// Unfinished.
+	Draft      bool
+	Unfinished []string
 	// LinkContent, when set, points the links in a page's Content at the
 	// site's pages. It is called for the pages that are made, several at a
 	// time. LinkKey stands for everything it depends on besides the content.
@@ -391,11 +396,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// used to fetch KaTeX from a CDN in the reader's browser: offline and
 	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
 	// The stylesheet and the fonts the formulas use ship as site assets.
-	math, err := renderSiteMath(flatPages, reused, assets, g.readingShare, g.MathCache)
+	math, err := renderSiteMath(flatPages, reused, assets, g.readingShare, g.Draft, g.MathCache)
 	if err != nil {
 		return err
 	}
 	katexStylesheet := math.stylesheet
+	g.Unfinished = nil
+	for _, i := range math.left {
+		g.Unfinished = append(g.Unfinished, flatPages[i].Filename)
+	}
 
 	// Render every page. Each page's extracted content is kept so the search
 	// index below can reuse it instead of re-scanning the original: before

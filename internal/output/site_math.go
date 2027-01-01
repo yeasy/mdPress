@@ -25,25 +25,25 @@ type siteMath struct {
 	stylesheet string
 	// classes holds each page's katex.FontClasses.
 	classes [][]string
-	// failed marks the pages with a formula KaTeX rejected.
+	// failed marks the pages with a formula KaTeX rejected, and those that a
+	// draft leaves unfinished. They are always made again.
 	failed []bool
+	// left are the pages a draft leaves unfinished.
+	left []int
 }
-
-// mathSpanClass starts the class of every formula that is still to be typeset.
-const mathSpanClass = `class="math math-`
 
 // renderSiteMath typesets every formula of every page in place and, when the
 // book has any, writes the KaTeX stylesheet and the fonts the formulas use
 // into the site. It returns the stylesheet's site-root-relative path, or ""
 // for a book without math.
-func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtractor, readingShare bool, cache katex.SpanCache) (math siteMath, err error) {
-	mathDoc := katex.Document{Cache: cache}
+func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtractor, readingShare, draft bool, cache katex.SpanCache) (math siteMath, err error) {
+	mathDoc := &katex.Document{Cache: cache}
 	math.classes, math.failed = make([][]string, len(pages)), make([]bool, len(pages))
-	// A cached formula only needs to be read. The others are typeset one page
-	// after another, sharing one interpreter and what it has typeset.
+	// Formulas are most of the work of a book that has many. The cached ones
+	// are read first: an interpreter is not started for a book without others.
 	hasMath, cached := make([]bool, len(pages)), make([]bool, len(pages))
 	utils.ForEach(len(pages), func(i int) {
-		hasMath[i] = strings.Contains(pages[i].Content, mathSpanClass)
+		hasMath[i] = strings.Contains(pages[i].Content, katex.SpanMarker)
 		if hasMath[i] && reused[i] == nil {
 			var rendered string
 			if rendered, cached[i] = katex.CachedMathSpans(pages[i].Content, cache); cached[i] {
@@ -51,17 +51,28 @@ func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtr
 			}
 		}
 	})
+	var left []int // Pages to typeset.
 	for i := range pages {
-		if !hasMath[i] || cached[i] || reused[i] != nil {
-			continue
+		if hasMath[i] && !cached[i] && reused[i] == nil {
+			left = append(left, i)
 		}
-		rendered, errs := mathDoc.RenderMathSpans(pages[i].Content)
+	}
+	if draft {
+		math.left = left
+	}
+	problems := make([][]error, len(left))
+	utils.ForEach(len(left), func(at int) {
+		i := left[at]
+		if math.failed[i] = draft; !draft {
+			pages[i].Content, problems[at] = mathDoc.RenderMathSpans(pages[i].Content)
+			math.failed[i] = len(problems[at]) > 0
+		}
+	})
+	for at, errs := range problems {
 		for _, err := range errs {
 			slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
-				slog.String("page", pages[i].Filename), slog.String("error", err.Error()))
+				slog.String("page", pages[left[at]].Filename), slog.String("error", err.Error()))
 		}
-		math.failed[i] = len(errs) > 0
-		pages[i].Content = rendered
 	}
 	if !slices.Contains(hasMath, true) {
 		return math, nil
@@ -78,7 +89,13 @@ func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtr
 	if err := errors.Join(errs...); err != nil {
 		return math, fmt.Errorf("package KaTeX for the site: %w", err)
 	}
-	files, err := katex.SubsetAssetsFor(slices.Concat(math.classes...))
+	classes := slices.Concat(math.classes...)
+	if draft && len(left) > 0 {
+		if classes, err = katex.EveryClass(); err != nil {
+			return math, fmt.Errorf("package KaTeX for the site: %w", err)
+		}
+	}
+	files, err := katex.SubsetAssetsFor(classes)
 	if err != nil {
 		return math, fmt.Errorf("package KaTeX for the site: %w", err)
 	}
@@ -121,6 +138,7 @@ func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtr
 // as text it reads "E=mc2E = mc^2", which is noise in a search index or a
 // meta description.
 func stripKaTeX(html string) string {
+	html = katex.WithoutSpans(html) // A draft has some.
 	const open = `<span class="katex`
 	if !strings.Contains(html, open) {
 		return html

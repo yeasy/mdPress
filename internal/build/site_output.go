@@ -121,6 +121,7 @@ type siteOutputMode struct {
 	provisional     bool
 	readingFile     bool
 	pages           *output.PageMemory
+	draft           *PreviewDraft
 }
 
 // generateBookSite writes the multi-page site for a book's chapters into
@@ -195,6 +196,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		siteGen.Memory = mode.pages
 	}
 	siteGen.MathCache = newMathCache()
+	siteGen.Draft = mode.draft != nil
 	if mode.readingPreview {
 		siteGen.NativeSidebar = os.Getenv("MDPRESS_NATIVE_SIDEBAR") == "1"
 		if siteGen.NativeSidebar && !utils.CacheDisabled() {
@@ -231,6 +233,9 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	}
 
 	err := siteGen.Generate(outputDir)
+	if mode.draft != nil {
+		mode.draft.leave(siteGen.Unfinished)
+	}
 	slog.Debug("Site generated", slog.Int("reused_pages", siteGen.ReusedPages))
 	return err
 }

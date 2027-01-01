@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -131,6 +132,9 @@ type Server struct {
 
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
+	// finishPage completes the pages of a preview that is shown before all of
+	// it is done; see SetFinisher.
+	finishPage atomic.Pointer[PageFinisher]
 
 	// Editor adds authoring routes to an explicitly enabled local preview.
 	Editor *SourceEditor
@@ -636,6 +640,30 @@ func (s *Server) SwapOutput(swap func() error) error {
 	return swap()
 }
 
+// PageFinisher completes a page, given by its path in the site.
+type PageFinisher func(page, html string) string
+
+// SetFinisher has every page completed before it is served. nil ends that.
+// Call it together with SwapOutput for a site that needs none.
+func (s *Server) SetFinisher(finish PageFinisher) {
+	if finish == nil {
+		s.finishPage.Store(nil)
+		return
+	}
+	s.finishPage.Store(&finish)
+}
+
+// Rebuild builds the site again although nothing changed in the book. Open
+// pages are not told: they look the same.
+func (s *Server) Rebuild(ctx context.Context) error {
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
+	if s.BuildFunc == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return s.BuildFunc()
+}
+
 const maxHTMLSize = 20 * 1024 * 1024 // 20 MB
 
 type previewFiles struct{ *Server }
@@ -703,6 +731,9 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			path += "index.html"
 		}
 
+		// Taken before the page is: a build may replace both at any time, and
+		// a finished page does not mind.
+		finish := s.finishPage.Load()
 		f, openErr := (previewFiles{s}).Open(path)
 		if openErr != nil {
 			if !errors.Is(openErr, fs.ErrNotExist) {
@@ -735,8 +766,11 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			return
 		}
 
-		// Inject the reload script before </body>.
 		html := string(content)
+		if finish != nil {
+			html = (*finish)(strings.TrimPrefix(path, "/"), html)
+		}
+		// Inject the reload script before </body>.
 		scripts := reloadScript
 		local := editorLocalRequest(r)
 		localChapter := local && editorChapterMarker.Match(content)

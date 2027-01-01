@@ -286,6 +286,59 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 	return res, nil
 }
 
+// Ready reports whether RenderHTML would answer without drawing anything.
+func (r *Renderer) Ready(htmlContent string) bool {
+	for _, source := range Sources(htmlContent) {
+		key := cacheKey(source)
+		if _, drawn := memLoad(key); drawn || source == "" {
+			continue
+		}
+		if _, rejected := failedLoad(key); rejected {
+			continue
+		}
+		raw, kept := diskCache.Load(r.opts.CacheDir, key)
+		if !kept {
+			return false
+		}
+		svg, err := finishSVG(raw, canonicalID(key))
+		if err != nil {
+			return false
+		}
+		memStore(key, svg)
+	}
+	return true
+}
+
+// Start starts the engine ahead of the first diagram, unless there is one.
+func (r *Renderer) Start(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.start(ctx)
+}
+
+// start leaves the engine running, or returns why it cannot be.
+func (r *Renderer) start(ctx context.Context) error {
+	if r.startErr != nil {
+		return r.startErr
+	}
+	if r.closed {
+		return fmt.Errorf("%w: the renderer is closed", ErrUnavailable)
+	}
+	if r.engine != nil {
+		return nil
+	}
+	engine, err := r.opts.NewEngine(ctx)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		r.startErr = fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return r.startErr
+	}
+	r.engine = engine
+	return nil
+}
+
 // diagramKind returns " (<keyword>)" naming the diagram type from the first
 // statement of source ("flowchart", "sequenceDiagram"), skipping front matter,
 // %% comments and %%{init}%% directives, or "" when there is none.
@@ -372,22 +425,8 @@ func (r *Renderer) draw(ctx context.Context, canonical, source, key string) (str
 	if msg, ok := failedLoad(key); ok {
 		return "", &DiagramError{Message: msg}
 	}
-	if r.startErr != nil {
-		return "", r.startErr
-	}
-	if r.closed {
-		return "", fmt.Errorf("%w: the renderer is closed", ErrUnavailable)
-	}
-	if r.engine == nil {
-		engine, err := r.opts.NewEngine(ctx)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return "", ctxErr
-			}
-			r.startErr = fmt.Errorf("%w: %v", ErrUnavailable, err)
-			return "", r.startErr
-		}
-		r.engine = engine
+	if err := r.start(ctx); err != nil {
+		return "", err
 	}
 
 	drawCtx, cancel := context.WithTimeout(ctx, r.opts.DiagramTimeout)

@@ -135,13 +135,38 @@ var rendererPool = sync.Pool{
 	},
 }
 
-// Document shares successful typesetting within a single, sequential render.
-// Cap both large formulas and the number of distinct short expressions.
+// Document shares successful typesetting between the pages of one book, which
+// may be rendered at the same time. Cap both large formulas and the number of
+// distinct short expressions.
 type Document struct {
 	// Cache is optional. Only successful formula sequences are reusable.
-	Cache    SpanCache
+	Cache SpanCache
+
+	mu       sync.RWMutex
 	formulas map[formula]string
 	bytes    int
+}
+
+func (d *Document) typeset(key formula) (string, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	markup, found := d.formulas[key]
+	return markup, found
+}
+
+func (d *Document) remember(key formula, markup string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	size := len(key.tex) + len(markup)
+	if _, found := d.formulas[key]; found || len(d.formulas) >= 4096 || d.bytes+size > 4<<20 {
+		return
+	}
+	if d.formulas == nil {
+		d.formulas = make(map[formula]string)
+	}
+	key.tex = strings.Clone(key.tex) // Do not pin the entire input chapter.
+	d.formulas[key] = markup
+	d.bytes += size
 }
 
 // SpanCache stores ordered formulas, independent of the surrounding chapter.
@@ -155,6 +180,9 @@ type formula struct {
 	display bool
 }
 
+// SpanMarker is part of every formula that is still to be typeset.
+const SpanMarker = `class="math math-`
+
 // RenderMathSpans replaces every math span in an HTML fragment with finished
 // KaTeX markup, and reports the formulas KaTeX rejected.
 //
@@ -166,7 +194,7 @@ func RenderMathSpans(fragment string) (string, []error) {
 
 // RenderMathSpans renders a fragment using this document's formulas.
 func (d *Document) RenderMathSpans(fragment string) (string, []error) {
-	if !strings.Contains(fragment, `class="math math-`) {
+	if !strings.Contains(fragment, SpanMarker) {
 		return fragment, nil
 	}
 	matches := mathSpanPattern.FindAllStringSubmatchIndex(fragment, -1)
@@ -202,18 +230,12 @@ func (d *Document) RenderMathSpans(fragment string) (string, []error) {
 			tex = strings.TrimSuffix(strings.TrimPrefix(tex, "$"), "$")
 		}
 		key := formula{strings.TrimSpace(tex), display}
-		markup, found := d.formulas[key]
+		markup, found := d.typeset(key)
 		var latexErr error
 		if !found {
 			markup, latexErr = renderer.Render(key.tex, display)
-			size := len(key.tex) + len(markup)
-			if latexErr == nil && markup != "" && len(d.formulas) < 4096 && d.bytes+size <= 4<<20 {
-				if d.formulas == nil {
-					d.formulas = make(map[formula]string)
-				}
-				key.tex = strings.Clone(key.tex) // Do not pin the entire input chapter.
-				d.formulas[key] = markup
-				d.bytes += size
+			if latexErr == nil && markup != "" {
+				d.remember(key, markup)
 			}
 		}
 		if latexErr != nil {
@@ -227,6 +249,14 @@ func (d *Document) RenderMathSpans(fragment string) (string, []error) {
 	return replaceFormulas(fragment, matches, rendered), errs
 }
 
+// WithoutSpans removes the formulas that are still to be typeset.
+func WithoutSpans(fragment string) string {
+	if !strings.Contains(fragment, SpanMarker) {
+		return fragment
+	}
+	return mathSpanPattern.ReplaceAllLiteralString(fragment, "")
+}
+
 func mathMarkers(fragment string, matches [][]int) []string {
 	markers := make([]string, len(matches))
 	for i, m := range matches {
@@ -236,8 +266,7 @@ func mathMarkers(fragment string, matches [][]int) []string {
 }
 
 // CachedMathSpans is RenderMathSpans for a fragment whose formulas are all in
-// the cache. It reports false, having done nothing, when they are not. Unlike
-// a Document it can be used for several fragments at the same time.
+// the cache. It reports false, having done nothing, when they are not.
 func CachedMathSpans(fragment string, cache SpanCache) (string, bool) {
 	if cache == nil {
 		return "", false

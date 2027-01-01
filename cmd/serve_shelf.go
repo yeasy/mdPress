@@ -125,6 +125,7 @@ func openShelfBook(ctx context.Context, dir, outputDir string, opts serveOptions
 		book.Close()
 		return nil, err
 	}
+	book.Finish(ctx)
 	return &server.OpenedBook{Server: book.srv, Close: func() {
 		book.Close()
 		proj.Close(logger)
