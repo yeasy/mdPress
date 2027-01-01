@@ -21,6 +21,8 @@ type Delivery struct {
 	Prepare     func([]Edition) error
 	JSON        bool
 	Strict      bool
+	// Digest is the reviewed selection that Prepare expects, if any.
+	Digest string
 }
 
 type Edition struct {

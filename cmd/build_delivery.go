@@ -81,6 +81,7 @@ func deliveryFlags(cmd *cobra.Command) (build.Delivery, error) {
 	strict, _ := flags.GetBool("strict")
 	d.Strict = strict
 	expected, _ := flags.GetString("expect-digest")
+	d.Digest = expected
 	if flags.Changed("expect-digest") && expected == "" {
 		return d, fmt.Errorf("--expect-digest needs the digest from --plan --json")
 	}

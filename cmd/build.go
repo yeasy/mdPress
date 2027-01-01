@@ -103,8 +103,13 @@ Zero-config mode:
   Without book.yaml, mdpress reads GitBook metadata, SUMMARY.md or MkDocs nav
   before falling back to Markdown file discovery.
 
+Folders of books:
+  A folder whose subfolders are books is a library. Each book is built in its
+  own folder with its own settings. --as book merges them into one instead.
+
 Examples:
   mdpress build
+  mdpress build ~/books --format site
   mdpress build --format html
   mdpress build notes.md --format html
   mdpress build --format site --output ./dist
@@ -160,6 +165,7 @@ func init() {
 	buildCmd.Flags().Bool("strict", false, "Stop before writing on content errors, broken heading links or a nonempty site directory shared with other formats")
 	buildCmd.Flags().String("expect-digest", "", "Only build the selection reviewed with --plan --json")
 	registerFixedFlagCompletion(buildCmd, "attachments", []string{"references", "include"})
+	registerAsFlag(buildCmd, "Build a folder as one book or as a library of books: auto, book or library")
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	buildCmd.Flags().StringVar(&buildOverlay, "overlay", "", "YAML file of book and output settings that win over the book's own")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
@@ -196,7 +202,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 func executeBuildWithDelivery(ctx context.Context, inputSource string, delivery build.Delivery) error {
 	run := commandRunSettings()
 	run.Delivery = delivery
-	return build.Build(ctx, build.Options{
+	opts := build.Options{
 		Source:  inputSource,
 		Branch:  buildBranch,
 		SubDir:  buildSubDir,
@@ -208,5 +214,17 @@ func executeBuildWithDelivery(ctx context.Context, inputSource string, delivery 
 		Output:  buildOutput,
 		Overlay: buildOverlay,
 		File:    buildFile,
-	}, initLogger())
+	}
+	logger := initLogger()
+	dir, books, err := shelfToBuild(opts, openFolderAs, logger)
+	if err != nil {
+		return err
+	}
+	if len(books) > 0 {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return buildShelf(ctx, dir, books, opts, logger)
+	}
+	return build.Build(ctx, opts, logger)
 }
