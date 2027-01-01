@@ -5,7 +5,7 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 ## Open a manuscript
 
 - Choose **Try Writing a Book…** on the welcome screen or **File → Create from Sample…**. Choose a folder for the copy. Edit and save the preface. Choose **File → Export Sample Book as HTML**, check the four chapters, save and open the result. To read without making a copy, choose **File → Open Sample Book**.
-- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. The welcome screen also keeps your most recent books, folders, and knowledge bases ready for one-click reopening. You can also drag a folder or a file from Finder onto the app icon or into any window. A drop opens in a new tab, or in the empty tab. A file from a project that is already open opens in that project. Hold ⌥ while dropping to replace the current tab’s document. Untitled drafts stay open, and the dropped file opens in another tab. A book you opened before shows its pages at once, at the place you left. mdPress then checks the files behind them and updates the pages in place if something changed. The pages are kept in the [cache](../reference/cli-commands.md#cache-info--cache-clear) on this Mac. **Clear Reading History…** deletes them too.
+- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. The welcome screen shows the covers of your recent books, folders, and knowledge bases for one-click reopening. You can also drag a folder or a file from Finder onto the app icon or into any window. A drop opens in a new tab, or in the empty tab. A file from a project that is already open opens in that project. Hold ⌥ while dropping to replace the current tab’s document. Untitled drafts stay open, and the dropped file opens in another tab. A book you opened before shows its pages at once, at the place you left. mdPress then checks the files behind them and updates the pages in place if something changed. The pages are kept in the [cache](../reference/cli-commands.md#cache-info--cache-clear) on this Mac. **Clear Reading History…** deletes them too.
 - To start writing in a new project, choose **New Blank Manuscript…** (⇧⌘N).
 - To turn web pages, PDFs, or EPUBs into a manuscript, choose **File → Import as Markdown…**. Enter web addresses, one chapter per line, or choose files or a folder, or drop them on the sheet. If an EPUB, PDF, or HTML page is open, it is already chosen. Several documents become one book in the listed order, which you can change by dragging; a document with several chapters becomes a part. mdPress saves the chapters and images in a new folder and opens it, ready to edit and export. When importing local HTML, mdPress copies images only from the page’s folder and its subfolders. Remote images stay linked. A PDF is rebuilt from its layout, and pages without a text layer, such as scans, are read with text recognition on your Mac. Images, tables, and formulas in a PDF are not converted, so compare the result with the original. On Windows, macOS, and Linux, [`mdpress import`](../reference/cli-commands.md#import) imports PDFs by page and uses Tesseract for scans.
 
@@ -28,6 +28,19 @@ Choose **Duplicate Tab** from the book menu or the tab bar to open the same file
 On a wide window, choose **Open Side by Side on Right** from the book menu, or right-click a tab in the tab bar. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.
 
 In **Settings → General → Startup**, choose whether to reopen the last document, open a blank tab, or ask on startup. After mdPress installs an update and restarts, it reopens the document you were working on at its saved position. Opening a file from Finder still opens that file.
+
+### A folder of books
+
+Open a folder whose subfolders are books, and mdPress shows a shelf of their covers. A subfolder is a book when it has `book.yaml`, `SUMMARY.md`, `book.json`, `LANGS.md`, `mkdocs.yml` or `.gitbook.yaml`. Books can also sit one level deeper, such as `tech/go`; the folder between them, `tech`, becomes a heading. Folders that are not books stay off the shelf. A book without a cover gets a cloth binding with its title.
+
+- **Open a book.** Click its cover. To return, press ⇧⌘B, choose **Go → Back to Shelf**, or click the grid button in the toolbar or the shelf's name above the page. Books you have begun come first, with your progress and last chapter.
+- **Find a book.** Start typing, or press ⌘F. The search looks at titles, headings and folder names; several words can come in any order. Press Esc to clear it. The arrow keys move between books and Return opens one.
+- **Arrange the shelf.** The **…** button sorts by recent reading or by name. The button beside it switches between covers and a list.
+- **See everything in the folder.** Choose **View → Show as Folder** for the file tree, and **View → Show as Shelf** to go back. mdPress remembers your choice for each folder.
+
+When a folder holds more code projects than books, mdPress opens it as a folder and offers the shelf above the page. Close the offer and it does not come back for that folder; **View → Show as Shelf** still works. A book whose settings or outline can't be read stays on the shelf and tells you why when you open it.
+
+The shelf follows changes in the folder. It only reads: it never moves, renames or rewrites your folders. To publish the same folder as a website, see [`mdpress serve`](../reference/cli-commands.md#serve).
 
 ### Focus reading
 
