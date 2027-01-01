@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.48.0] - 2027-01-01
+
 ### Added
 
 - Every book in `mdpress serve` leads to the other ones. Beside **Library** above its title, a button, or the key `b`, lists them with your place in each: type a few letters and press Enter to go on to another book. This is also there when you serve a single book that stands among others, such as `mdpress serve ~/books/go`.
@@ -20,6 +24,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - A book that left the shelf while `mdpress serve` was running is no longer watched and built.
+- With two facing pages, the open pages stay where they are when the book is rebuilt while a table stands at their top, and closing the Markdown source leads back to them also on a slow computer.
 
 ---
 
@@ -2862,7 +2867,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.47.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/yeasy/mdpress/compare/v0.47.1...v0.48.0
 [0.47.1]: https://github.com/yeasy/mdpress/compare/v0.47.0...v0.47.1
 [0.47.0]: https://github.com/yeasy/mdpress/compare/v0.46.2...v0.47.0
 [0.46.2]: https://github.com/yeasy/mdpress/compare/v0.46.1...v0.46.2

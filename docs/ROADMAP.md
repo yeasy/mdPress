@@ -132,6 +132,7 @@ v0.46.1  ███████████████████████�
 v0.46.2  █████████████████████████████████████████ released (2027-01-01)
 v0.47.0  █████████████████████████████████████████ released (2027-01-01)
 v0.47.1  █████████████████████████████████████████ released (2027-01-01)
+v0.48.0  █████████████████████████████████████████ released (2027-01-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1689,6 +1690,10 @@ mdPress tells a folder of books from a single book and shows it as a shelf of co
 ## v0.47.1 — Facing pages without hitches
 
 Every section has its pages laid out by itself, so opening a section and turning back stay quick however long the chapter is. Reloading, Back and Forward show the same lines again.
+
+## v0.48.0 — From book to book
+
+A new book opens in `mdpress serve` before all of it is ready. Every book leads to its shelf and to the other books, and the shelf takes books from any folder, filters, sorts and pins them.
 
 ## v1.0.0 - Stable Release
 
