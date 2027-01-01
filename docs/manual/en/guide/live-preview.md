@@ -46,7 +46,7 @@ The first page is the shelf, with the cover and title of every book. A book with
 - The shelf remembers in your browser how far you have read and takes you back to that chapter. Use the same address and port, since browsers keep this for each of them.
 - Search looks at titles and folder names. All words have to match, in any order. Press `/` to search, the arrow keys to move between books and Enter to open one.
 - Nothing is written into the books. Their sites go to the cache and are removed when the server stops. With `--output`, each book gets a folder of its own there.
-- `--edit`, `--open`, `--host` and `--allowed-host` apply to all books. A multilingual book whose languages can only be edited one at a time opens for reading.
+- `--edit`, `--open`, `--host` and `--allowed-host` apply to all books. A multilingual book whose languages can only be edited one at a time opens for reading. All books share one address, so with `--edit` a script inside one book can change the others: leave out books you do not trust.
 - If one book cannot be built, its page says why and the others go on working.
 
 `--as library` opens a folder as a library when mdPress takes it for something else, such as a folder of code projects with a few manuals among them. `--as book` merges everything below the folder into one book, as `serve` did before. A folder named with `--config` or `--summary` is one book.

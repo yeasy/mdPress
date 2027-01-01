@@ -133,13 +133,23 @@ func subfolders(dir string) []string {
 	return names
 }
 
+// languageNames are common names of folders that are not codes of languages.
+var languageNames = map[string]string{
+	"english": "en", "chinese": "zh", "cn": "zh", "tw": "zh", "japanese": "ja", "jp": "ja", "korean": "ko", "kr": "ko",
+	"french": "fr", "german": "de", "spanish": "es", "russian": "ru", "portuguese": "pt",
+}
+
 // areLanguages reports whether the folders are the editions of one book, such
 // as en and zh. English or Chinese has to be among them, since a short name
 // like "ml" is also the code of a language.
 func areLanguages(books []Entry) bool {
 	known := false
 	for _, book := range books {
-		tag, err := language.Parse(path.Base(book.ID))
+		name := strings.ToLower(path.Base(book.ID))
+		if code, ok := languageNames[name]; ok {
+			name = code
+		}
+		tag, err := language.Parse(name)
 		if err != nil {
 			return false
 		}

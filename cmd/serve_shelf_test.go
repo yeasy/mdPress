@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,4 +107,53 @@ func TestShelfInBrowser(t *testing.T) {
 	if exists(root, "go", "_book") || exists(root, "rust", "_book") {
 		t.Error("looking at the shelf wrote into the books")
 	}
+}
+
+// Part of the site is written before the second language fails. It must not
+// keep the book closed once the chapter is there.
+func TestShelfBookOpensOnceItIsFixed(t *testing.T) {
+	root := shelfOf(t)
+	book, site := filepath.Join(root, "go"), filepath.Join(t.TempDir(), "sites", "go")
+	if err := os.RemoveAll(book); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string, mode os.FileMode) {
+		t.Helper()
+		file := filepath.Join(book, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(file, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("LANGS.md", "* [English](en/)\n* [中文](zh/)\n", 0o600)
+	for _, language := range []string{"en", "zh"} {
+		write(language+"/SUMMARY.md", "* [One](one.md)\n", 0o600)
+		write(language+"/one.md", "# One\n", 0o600)
+	}
+	if err := os.Chmod(filepath.Join(book, "zh", "one.md"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(book, "zh", "one.md")); err == nil {
+		t.Skip("this user can read every file")
+	}
+	logger := slog.New(slog.DiscardHandler)
+	if _, err := openShelfBook(t.Context(), book, site, serveOptions{Host: "127.0.0.1"}, logger); err == nil {
+		t.Fatal("a book with an unreadable chapter opens")
+	}
+	if exists(site) {
+		t.Error("part of a site is left")
+	}
+	if err := os.Chmod(filepath.Join(book, "zh", "one.md"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := openShelfBook(t.Context(), book, site, serveOptions{Host: "127.0.0.1"}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened.Close()
 }

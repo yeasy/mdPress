@@ -94,7 +94,7 @@ func serveShelf(ctx context.Context, dir string, opts serveOptions, logger *slog
 	return shelf.StartWithListener(ctx, ln)
 }
 
-func openShelfBook(ctx context.Context, dir, outputDir string, opts serveOptions, logger *slog.Logger) (*server.OpenedBook, error) {
+func openShelfBook(ctx context.Context, dir, outputDir string, opts serveOptions, logger *slog.Logger) (opened *server.OpenedBook, err error) {
 	req := build.ProjectRequest{Source: dir, LocalOnly: true, Trust: commandTrustFlags(), Config: commandConfigFile()}
 	proj, err := build.OpenProject(req, logger)
 	if err != nil {
@@ -102,6 +102,14 @@ func openShelfBook(ctx context.Context, dir, outputDir string, opts serveOptions
 	}
 	if err := os.MkdirAll(filepath.Dir(outputDir), 0o755); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
+	}
+	// Part of a site would be in the way of the next attempt.
+	if _, err := os.Lstat(outputDir); errors.Is(err, os.ErrNotExist) {
+		defer func() {
+			if opened == nil {
+				_ = os.RemoveAll(outputDir)
+			}
+		}()
 	}
 	opts.OutputDir = outputDir
 	book, err := newBookPreview(ctx, proj, req, opts, logger)

@@ -41,7 +41,7 @@ func shelfToBuild(opts build.Options, as string, logger *slog.Logger) (dir strin
 			return "", nil, err
 		}
 	}
-	req := build.ProjectRequest{Source: opts.Source, Branch: opts.Branch, SubDir: opts.SubDir, Config: opts.Config, Trust: opts.Trust}
+	req := build.ProjectRequest{Source: opts.Source, Branch: opts.Branch, SubDir: opts.SubDir, Config: opts.Config, Summary: opts.Summary, Trust: opts.Trust}
 	proj, err := build.OpenProject(req, logger)
 	if err != nil {
 		if as != asLibrary {
@@ -54,12 +54,14 @@ func shelfToBuild(opts build.Options, as string, logger *slog.Logger) (dir strin
 	if err != nil || !shelf {
 		return "", nil, err
 	}
-	for flag, value := range map[string]string{"--output": opts.Output, "--summary": opts.Summary} {
-		if value != "" {
-			return "", nil, fmt.Errorf("%s is a library: each of its books is built in its own folder, so %s cannot be used; name one book, or add --as book to merge them into one", proj.Dir, flag)
-		}
+	if opts.Output != "" {
+		return "", nil, fmt.Errorf("%s is a library: each of its books is built in its own folder, so --output cannot be used; name one book, or add --as book to merge them into one", proj.Dir)
 	}
-	return proj.Dir, library.Detect(proj.Dir).Books, nil
+	books = library.Detect(proj.Dir).Books
+	if as != asLibrary && !quiet {
+		fmt.Printf("  %d books found below this folder. Each is built in its own folder; add --as book to merge them into one.\n", len(books))
+	}
+	return proj.Dir, books, nil
 }
 
 // buildShelf builds every book in its own folder, as if each were named alone.

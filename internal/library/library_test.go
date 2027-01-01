@@ -59,6 +59,7 @@ func TestDetect(t *testing.T) {
 		"one book":                          {[]string{"a/book.yaml", "b/"}, Folder, "a"},
 		"a project with a manual":           {[]string{"docs/manual/book.yaml", "examples/book.yaml", "main.go"}, Folder, "examples docs/manual"},
 		"editions without LANGS.md":         {[]string{"en/SUMMARY.md", "zh-Hans/SUMMARY.md"}, Folder, "en zh-Hans"},
+		"editions by other names":           {[]string{"english/SUMMARY.md", "cn/SUMMARY.md"}, Folder, "cn english"},
 		"short names that are no languages": {[]string{"ml/book.yaml", "go/book.yaml"}, Shelf, "go ml"},
 		"built and hidden folders":          {[]string{"a/book.yaml", "_book/book.yaml", "node_modules/book.yaml", ".x/book.yaml", "__mdpress/book.yaml"}, Folder, "a"},
 		"bare Markdown":                     {[]string{"a/one.md", "b/two.md"}, Folder, ""},

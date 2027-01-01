@@ -33,6 +33,7 @@ func newTestShelf(t *testing.T, open func(ctx context.Context, id, dir string) (
 	writeShelfFile(t, filepath.Join(dir, "todo.md"), "secret")
 	shelf := NewShelf("127.0.0.1", 9000, dir, nil)
 	shelf.ctx, shelf.local = t.Context(), true
+	shelf.openPatience, shelf.namePatience = time.Minute, time.Minute // A busy computer takes its time.
 	shelf.Open = open
 	if open == nil {
 		shelf.Open = func(_ context.Context, id, dir string) (*OpenedBook, error) { return testBook(t, id, dir), nil }
@@ -182,6 +183,11 @@ func TestShelfServesOnlyBooks(t *testing.T) {
 			t.Errorf("%s: got %d", path, w.Code)
 		}
 	}
+	for path, dest := range map[string]string{"/go/": "iframe", shelfPath + "open?book=go": "document"} {
+		if got := askShelf(h, path, "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", dest); got.Code != http.StatusForbidden {
+			t.Errorf("%s as %s of another site gives %d", path, dest, got.Code)
+		}
+	}
 	if got := askShelf(h, "/go/", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors"); got.Code != http.StatusForbidden {
 		t.Errorf("another site can have a book built: %d", got.Code)
 	}
@@ -206,6 +212,7 @@ func TestShelfBuildsABookOnce(t *testing.T) {
 		<-release
 		return testBook(t, id, dir), nil
 	})
+	shelf.openPatience = 50 * time.Millisecond
 	h := shelf.handler()
 	var wg sync.WaitGroup
 	for range 8 {
@@ -333,5 +340,40 @@ func TestBasePathReachesTheAuthorsTools(t *testing.T) {
 	askShelf(h, "/tech/rust/")
 	if shelf.books["tech/rust"].opened.Server.ReaderAI != nil {
 		t.Error("a shelf open to the network offers the reader's AI")
+	}
+}
+
+func TestShelfFollowsAFolderPutBackAnew(t *testing.T) {
+	var opened, closed atomic.Int32
+	shelf, dir := newTestShelf(t, func(_ context.Context, id, dir string) (*OpenedBook, error) {
+		if opened.Add(1) != closed.Load()+1 {
+			t.Error("the preview of the old folder is still running")
+		}
+		book := testBook(t, id, dir)
+		book.Close = func() { closed.Add(1) }
+		return book, nil
+	})
+	h, book := shelf.handler(), filepath.Join(dir, "go")
+	ask := func(want int) {
+		t.Helper()
+		if got := askShelf(h, "/go/"); got.Code != want {
+			t.Fatalf("the book gives %d, want %d", got.Code, want)
+		}
+	}
+	ask(http.StatusOK)
+	// Hold the old folder, so that the new one cannot get its number.
+	if err := os.Rename(book, filepath.Join(t.TempDir(), "old")); err != nil {
+		t.Fatal(err)
+	}
+	ask(http.StatusNotFound)
+	writeShelfFile(t, filepath.Join(book, "SUMMARY.md"), "* [One](one.md)\n")
+	ask(http.StatusOK)
+	ask(http.StatusOK)
+	if opened.Load() != 2 {
+		t.Errorf("opened %d times, want 2", opened.Load())
+	}
+	shelf.close()
+	if closed.Load() != 2 {
+		t.Errorf("closed %d of 2", closed.Load())
 	}
 }

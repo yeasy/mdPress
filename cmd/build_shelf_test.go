@@ -63,6 +63,23 @@ func TestBuildShelfRefusesOneOutput(t *testing.T) {
 	}
 }
 
+func TestBuildWithSummaryIsOneBook(t *testing.T) {
+	root, out := shelfOf(t), filepath.Join(t.TempDir(), "out")
+	setBuildFlags(t, "site", out, "")
+	old := buildSummary
+	t.Cleanup(func() { buildSummary = old })
+	buildSummary = filepath.Join(root, "order.md")
+	if err := os.WriteFile(buildSummary, []byte("* [Types](go/types.md)\n* [One](rust/one.md)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeBuild(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(out, "index.html") || exists(root, "go", "_book") {
+		t.Error("--summary does not make one book of the folder")
+	}
+}
+
 func TestAsFlag(t *testing.T) {
 	root := shelfOf(t)
 	for _, test := range []struct{ dir, as, want string }{

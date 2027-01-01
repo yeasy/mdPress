@@ -33,11 +33,11 @@ var shelfFiles embed.FS
 
 const (
 	shelfPath = "/__mdpress_shelf/"
-	// openPatience is how long a reader waits for a book without being told.
-	openPatience = 250 * time.Millisecond
-	// namePatience is how long the very first visit waits for titles and
+	// defaultOpenPatience is how long a reader waits for a book without being told.
+	defaultOpenPatience = 250 * time.Millisecond
+	// defaultNamePatience is how long the very first visit waits for titles and
 	// covers before it shows the names of the folders.
-	namePatience = 600 * time.Millisecond
+	defaultNamePatience = 600 * time.Millisecond
 	// shelfPoll ends a request that waits for a book before proxies do.
 	shelfPoll = 25 * time.Second
 	// readAgain keeps several visits in a row from reading every book anew.
@@ -58,6 +58,10 @@ type Shelf struct {
 	// server afterwards, before it serves a page.
 	Open func(ctx context.Context, id, dir string) (*OpenedBook, error)
 
+	// How long to wait before showing a page without the book, or without the
+	// titles and covers of the books.
+	openPatience, namePatience time.Duration
+
 	front *Server
 	dir   string
 	name  string
@@ -68,6 +72,7 @@ type Shelf struct {
 
 	mu    sync.Mutex
 	books map[string]*shelfBook
+	left  map[string]*shelfBook // books whose folder has gone, until they are opened again
 
 	readMu  sync.Mutex
 	known   map[string]library.Volume
@@ -82,6 +87,9 @@ type shelfBook struct {
 	done    chan struct{} // closed when the book is open or has failed
 	opened  *OpenedBook
 	handler http.Handler
+	folder  os.FileInfo // what was there when the book was opened
+	closing sync.Once
+	gone    chan struct{} // closed when its preview has ended
 	err     error
 	failed  time.Time
 }
@@ -93,8 +101,9 @@ func NewShelf(host string, port int, dir string, logger *slog.Logger) *Shelf {
 		dir = real
 	}
 	return &Shelf{
+		openPatience: defaultOpenPatience, namePatience: defaultNamePatience,
 		front: front, dir: dir, name: filepath.Base(dir), logger: front.logger,
-		books: map[string]*shelfBook{}, scaling: make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/2)),
+		books: map[string]*shelfBook{}, left: map[string]*shelfBook{}, scaling: make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/2)),
 	}
 }
 
@@ -119,21 +128,30 @@ func (s *Shelf) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 func (s *Shelf) close() {
 	s.mu.Lock()
-	books := slices.Collect(maps.Values(s.books))
+	books := slices.Concat(slices.Collect(maps.Values(s.books)), slices.Collect(maps.Values(s.left)))
 	s.mu.Unlock()
 	for _, book := range books {
-		<-book.done
-		if book.opened == nil {
-			continue
-		}
-		// Do not let a rebuild swap pages that are being put away.
-		func() {
-			book.opened.Server.buildMu.Lock()
-			defer book.opened.Server.buildMu.Unlock()
-			if book.opened.Close != nil {
-				book.opened.Close()
-			}
-		}()
+		book.close()
+	}
+}
+
+// close ends the preview of a book, once.
+func (b *shelfBook) close() {
+	<-b.done
+	b.closing.Do(b.end)
+}
+
+func (b *shelfBook) end() {
+	defer close(b.gone)
+	if b.opened == nil {
+		return
+	}
+	b.opened.Server.closeClients()
+	// Do not let a rebuild swap pages that are being put away.
+	b.opened.Server.buildMu.Lock()
+	defer b.opened.Server.buildMu.Unlock()
+	if b.opened.Close != nil {
+		b.opened.Close()
 	}
 }
 
@@ -145,7 +163,8 @@ func (s *Shelf) handler() http.Handler {
 	mux.Handle("GET "+shelfPath+"cover/{id...}", securityHeaders(http.HandlerFunc(s.serveCover)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Another site may link to a book, but not have one built unseen.
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" &&
+			(r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" || strings.HasPrefix(r.URL.Path, shelfPath)) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -189,7 +208,7 @@ func (s *Shelf) serve(w http.ResponseWriter, r *http.Request) {
 	page := (r.Method == http.MethodGet || r.Method == http.MethodHead) && isPageRequest(rest) && !strings.HasPrefix(rest, "/__mdpress") && r.Header.Get("Sec-Fetch-Mode") != "cors"
 	patience := shelfPoll
 	if page {
-		patience = openPatience
+		patience = s.openPatience
 	}
 	book := s.openBook(id)
 	if !book.wait(r.Context(), patience) {
@@ -238,10 +257,30 @@ func (s *Shelf) find(path string) (id, rest string, ok bool) {
 	return "", "", false
 }
 
+// isOpen reports whether a book is open or being built. One whose folder was
+// removed or put back anew is closed: its preview watches the old folder.
 func (s *Shelf) isOpen(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.books[id] != nil
+	book := s.books[id]
+	if book == nil {
+		return false
+	}
+	select {
+	case <-book.done:
+	default:
+		return true
+	}
+	if book.err != nil {
+		return false
+	}
+	if now, err := os.Stat(filepath.Join(s.dir, filepath.FromSlash(id))); err == nil && os.SameFile(now, book.folder) {
+		return true
+	}
+	delete(s.books, id)
+	s.left[id] = book
+	go book.close()
+	return false
 }
 
 func (s *Shelf) has(id string) bool {
@@ -289,10 +328,15 @@ func (s *Shelf) openBook(id string) *shelfBook {
 			return book
 		}
 	}
-	book := &shelfBook{id: id, done: make(chan struct{})}
+	book := &shelfBook{id: id, done: make(chan struct{}), gone: make(chan struct{})}
+	before := s.left[id]
+	delete(s.left, id)
 	s.books[id] = book
 	go func() {
 		defer close(book.done)
+		if before != nil {
+			<-before.gone // Both use the same folder for the site.
+		}
 		book.err = s.build(book)
 		if book.err != nil {
 			book.failed = time.Now()
@@ -316,6 +360,9 @@ func (s *Shelf) build(book *shelfBook) (err error) {
 	}
 	if s.ctx.Err() != nil {
 		return s.ctx.Err()
+	}
+	if book.folder, err = os.Stat(dir); err != nil {
+		return err
 	}
 	start := time.Now()
 	opened, err := s.Open(s.ctx, book.id, dir)
@@ -388,7 +435,7 @@ func (s *Shelf) volumes() []library.Volume {
 	if first && reading != nil {
 		select {
 		case <-reading:
-		case <-time.After(namePatience):
+		case <-time.After(s.namePatience):
 		}
 	}
 	s.readMu.Lock()
@@ -410,11 +457,11 @@ func (s *Shelf) read(entries []library.Entry, done chan struct{}) {
 	for _, volume := range volumes {
 		known[volume.ID] = volume
 	}
+	s.saveVolumes(volumes)
 	s.readMu.Lock()
 	s.known, s.reading, s.readAt = known, nil, time.Now()
 	s.readMu.Unlock()
 	close(done)
-	s.saveVolumes(volumes)
 	// Scale the covers before they are asked for, a few at a time.
 	for _, volume := range volumes {
 		if s.ctx.Err() != nil {
