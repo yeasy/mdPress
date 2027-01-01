@@ -86,6 +86,26 @@ struct RecentBook: Codable, Equatable, Identifiable {
     let identity: FolderIdentity?
     fileprivate(set) var position: ReadingPosition?
     fileprivate(set) var folder: FolderResumeState?
+    /// The title of the book, which the name of its folder need not tell.
+    fileprivate(set) var title: String?
+    /// How much of the whole book lies before the reading position.
+    fileprivate(set) var progress: Double?
+    /// How many books the folder holds, when it was opened as a shelf.
+    fileprivate(set) var shelfCount: Int?
+
+    var isShelf: Bool { shelfCount != nil }
+    var isFinished: Bool { (progress ?? 0) >= 0.995 }
+    /// The cover of a book is the start of it, not a place in it.
+    var isStarted: Bool { position.map { $0.chapter != "index.html" } ?? (folder?.file != nil) }
+    var isBeingRead: Bool { isStarted && !isFinished }
+
+    /// "35% read", when it is known for the whole book.
+    var progressLabel: String? {
+        guard isStarted, let progress else { return nil }
+        if isFinished { return words("Finished", "读完") }
+        let percent = max(1, Int((progress * 100).rounded(.down)))
+        return words("\(percent)% read", "已读 \(percent)%")
+    }
 
     /// Where the book was when it was last opened.
     var lastLocation: URL { URL(fileURLWithPath: path) }
@@ -138,7 +158,11 @@ struct RecentBook: Codable, Equatable, Identifiable {
 @MainActor
 struct ReadingHistory {
     private static let preference = "recentBooks"
-    private static let limit = 10
+    /// Every book of a shelf keeps its place, so the store is far larger than
+    /// the menus that list the last few.
+    private static let limit = 500
+    static let menuLimit = 10
+    private static var decoded: (data: Data, books: [RecentBook])?
 
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) {
@@ -148,10 +172,19 @@ struct ReadingHistory {
     // Windows read the same store before each mutation so updating a position
     // preserves books and progress recorded by every other open tab.
     var books: [RecentBook] {
-        let stored = defaults.data(forKey: Self.preference).flatMap {
-            try? PropertyListDecoder().decode([RecentBook].self, from: $0)
-        } ?? []
+        guard let data = defaults.data(forKey: Self.preference) else { return [] }
+        if let decoded = Self.decoded, decoded.data == data { return decoded.books }
+        let stored = (try? PropertyListDecoder().decode([RecentBook].self, from: data)) ?? []
+        Self.decoded = (data, Array(stored.prefix(Self.limit)))
         return Array(stored.prefix(Self.limit))
+    }
+
+    /// The last few, for menus and the welcome page.
+    var recent: [RecentBook] { Array(books.prefix(Self.menuLimit)) }
+
+    /// The last shelf opened that lies above a folder.
+    func shelf(above folder: URL) -> URL? {
+        books.first { $0.isShelf && folder.path.hasPrefix($0.lastLocation.path + "/") }?.lastLocation
     }
 
     var latest: RecentBook? { books.first }
@@ -174,7 +207,7 @@ struct ReadingHistory {
     }
 
     @discardableResult
-    func recordOpening(_ url: URL, replacing id: UUID? = nil) -> RecentBook {
+    func recordOpening(_ url: URL, replacing id: UUID? = nil, shelfCount: Int? = nil) -> RecentBook {
         let directory = url.standardizedFileURL.resolvingSymlinksInPath()
         let identity = FolderIdentity(directory)
         var books = self.books
@@ -187,7 +220,10 @@ struct ReadingHistory {
             bookmark: try? directory.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil),
             identity: identity,
             position: existing?.position,
-            folder: existing?.folder
+            folder: existing?.folder,
+            title: existing?.title,
+            progress: existing?.progress,
+            shelfCount: shelfCount
         )
 
         let matchingIDs = Set(matching.map(\.id))
@@ -207,12 +243,18 @@ struct ReadingHistory {
             ?? books.first { matches($0, directory: directory, identity: identity) })?.position
     }
 
-    func savePosition(_ position: ReadingPosition, for id: UUID) {
+    /// `progress` is that in the whole book, if its contents are known.
+    func savePosition(_ position: ReadingPosition, for id: UUID, progress: Double? = nil, title: String? = nil) {
         guard !position.chapter.isEmpty, position.offset.isFinite,
               position.fraction.map({ (0...1).contains($0) }) ?? true else { return }
         var books = self.books
         guard let index = books.firstIndex(where: { $0.id == id }),
-              books[index].position != position else { return }
+              books[index].position != position || progress != nil && books[index].progress != progress ||
+                title != nil && books[index].title != title else { return }
+        // A place in another chapter makes an unknown progress out of a known one.
+        if let progress { books[index].progress = progress }
+        else if books[index].position?.chapter != position.chapter { books[index].progress = nil }
+        if let title, !title.isEmpty { books[index].title = title }
         books[index].position = position
         persist(books)
     }
@@ -250,11 +292,12 @@ struct ReadingHistory {
     private func persist(_ books: [RecentBook]) {
         if let data = try? PropertyListEncoder().encode(books) {
             defaults.set(data, forKey: Self.preference)
+            Self.decoded = (data, books)
         }
     }
 }
 
-struct FolderIdentity: Codable, Equatable {
+struct FolderIdentity: Codable, Equatable, Sendable {
     let inode: UInt64
     let device: UInt64
     let creationDate: Date?

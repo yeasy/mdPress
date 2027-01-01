@@ -195,11 +195,12 @@ private enum ReaderResumeDocument: Codable {
     case standalone(URL, StandaloneReadingHistory.Position?)
     case epub(URL, EPUBPosition?)
     case sample(ReadingPosition?)
+    case shelf(URL, FolderIdentity)
 
     var title: String {
         switch self {
         case .project(let tab, _, _): tab.file.map { ($0 as NSString).lastPathComponent } ?? tab.root.lastPathComponent
-        case .standalone(let url, _), .epub(let url, _): url.lastPathComponent
+        case .standalone(let url, _), .epub(let url, _), .shelf(let url, _): url.lastPathComponent
         case .sample: words("Sample Book", "示例书")
         }
     }
@@ -276,7 +277,7 @@ private final class Workspace: ObservableObject {
 
     var documentIdentity: URL? {
         if activity != nil, let openingIdentity { return openingIdentity }
-        return standalone?.url ?? epub?.source ?? manuscript
+        return shownShelf?.root ?? standalone?.url ?? epub?.source ?? manuscript
     }
 
     var isEmpty: Bool {
@@ -298,6 +299,7 @@ private final class Workspace: ObservableObject {
         case epub(URL, EPUBPosition?)
         case project(ProjectTab)
         case sample(ReaderSample, ReadingPosition?)
+        case shelf(URL)
 
         var source: URL? {
             switch self {
@@ -305,6 +307,7 @@ private final class Workspace: ObservableObject {
             case .standalone(let document, _): document.url
             case .epub(let source, _): source
             case .project(let project): project.root
+            case .shelf(let root): root
             }
         }
     }
@@ -314,6 +317,7 @@ private final class Workspace: ObservableObject {
     func duplicateContents() -> TabContents? {
         guard canDuplicate else { return nil }
         if let sample, isUsingSample { return .sample(sample, latestReadingPosition ?? readingPosition) }
+        if let shownShelf { return .shelf(shownShelf.root) }
         if let standalone { return .standalone(standalone, standaloneActions.position) }
         if let epub { return .epub(epub.source, epubActions.position) }
         if var project = currentProjectTab {
@@ -346,15 +350,17 @@ private final class Workspace: ObservableObject {
         case .project(let project):
             openManuscript(project.root, selecting: project.file, restoring: project, asDuplicate: true)
         case .sample(let sample, let position): openSampleHere(sample, position: position)
+        case .shelf(let root): openManuscript(root)
         }
     }
 
     var loadedDocumentSource: URL? {
         guard activity == nil else { return nil }
-        return standalone?.url ?? epub?.source ?? manuscript
+        return shownShelf?.root ?? standalone?.url ?? epub?.source ?? manuscript
     }
 
     func documentToResume() -> ReaderResumeDocument? {
+        if let shownShelf { return FolderIdentity(shownShelf.root).map { .shelf(shownShelf.root, $0) } }
         if let standalone { return .standalone(standalone.url, standaloneActions.position) }
         if let epub { return .epub(epub.source, epubActions.position) }
         if let project = currentProjectTab, let manuscriptIdentity {
@@ -389,13 +395,17 @@ private final class Workspace: ObservableObject {
             openStandalone(epubURL: url, epubPosition: position)
         case .sample(let position):
             openSampleHere(nil, position: position)
+        case .shelf(let root, let identity):
+            guard FolderIdentity(root)?.matches(identity) == true else { return false }
+            openingIdentity = root
+            openManuscript(root)
         }
         didCheckLaunch = true
         return true
     }
 
     var canSplitReader: Bool {
-        documentIdentity != nil && canChooseBook && !showsKnowledgeMap && !isChangingProjectView
+        documentIdentity != nil && !showsShelf && canChooseBook && !showsKnowledgeMap && !isChangingProjectView
             && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.isComposing
     }
 
@@ -403,12 +413,121 @@ private final class Workspace: ObservableObject {
         if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }
         if let epub { return epub.title }
+        if let shownShelf { return shownShelf.name }
         return manuscript == nil ? openingIdentity?.lastPathComponent : manuscriptName
     }
 
     func refreshRecentBooks() {
-        let books = history.books
+        let books = history.recent
         if recentBooks != books { recentBooks = books }
+        if let shownShelf {
+            shownShelf.follow(history.books)
+            shownShelf.refresh(force: false, then: followShelf)
+        }
+    }
+
+    // MARK: Shelf
+
+    /// The shelf the window shows, or the one its book was taken from.
+    private(set) var shelf: BookShelf?
+    @Published private(set) var showsShelf = false
+    /// How many books a folder opened for its files has, to offer the shelf.
+    @Published private(set) var shelfOffer: Int?
+    /// Shows a book that another tab has open already.
+    var revealOpenBook: ((URL) -> Bool)?
+
+    var shownShelf: BookShelf? { showsShelf ? shelf : nil }
+    /// The shelf the open book stands on, or whose folder is shown.
+    var shelfToReturnTo: BookShelf? {
+        guard !showsShelf, untitledMarkdown == nil, !isUsingSample, let manuscript, let shelf,
+              manuscript == shelf.root || shelf.book(at: manuscript) != nil else { return nil }
+        return shelf
+    }
+    /// A folder that is no book by itself can be shown as a shelf.
+    var canShowAsShelf: Bool {
+        canChooseBook && !showsShelf && !isUsingSample && !isDuplicatedProject && folder?.snapshot?.bookCandidate == FolderProjectSnapshot.BookCandidate.none
+    }
+
+    private func followShelf() { shelf?.follow(history.books) }
+
+    func openShelfBook(_ book: ShelfBook) {
+        guard let shelf = shownShelf, canChooseBook else { return }
+        let folder = shelf.folder(of: book)
+        if revealOpenBook?(folder.standardizedFileURL.resolvingSymlinksInPath()) == true { return }
+        openManuscript(folder)
+    }
+
+    func openShelfBookInTab(_ book: ShelfBook) {
+        guard let shelf = shownShelf, let selection = ReaderSelection(shelf.folder(of: book)) else { return }
+        routeOpen(selection)
+    }
+
+    /// Puts the book away and shows the shelf it came from.
+    func returnToShelf() {
+        guard let shelf = shelfToReturnTo else { return }
+        if manuscript == shelf.root { return showAsShelf() }
+        guard canChooseBook, confirmLeavingEditor() else { return }
+        let book = manuscript.flatMap(shelf.book(at:))
+        perform(words("Returning to the shelf…", "正在返回书架…"), reading: true) {
+            guard await self.saveCurrentPosition() else { return }
+            try Task.checkCancellation()
+            shelf.selection = book?.id
+            self.present(shelf)
+        }
+    }
+
+    func showAsShelf() {
+        guard canChooseBook, let root = manuscript, let identity = FolderIdentity(root), confirmLeavingEditor() else { return }
+        perform(words("Opening the shelf…", "正在打开书架…"), reading: true) {
+            let found = await ShelfListing.read(root, namesOnly: true, engine: Self.engineURL)
+            guard let found, !found.books.isEmpty else {
+                self.showBookmarkFeedback(words("There are no books in this folder.", "此文件夹中没有图书。"), isError: true)
+                return
+            }
+            guard await self.saveCurrentPosition() else { return }
+            try Task.checkCancellation()
+            FolderOpeningChoices().remember(.shelf, for: identity)
+            self.present(BookShelf(root: root, engine: Self.engineURL, books: found.books))
+        }
+    }
+
+    func showAsFolder() {
+        guard let root = shownShelf?.root, let identity = FolderIdentity(root) else { return }
+        FolderOpeningChoices().remember(.folder, for: identity)
+        openManuscript(root)
+    }
+
+    func dismissShelfOffer() {
+        shelfOffer = nil
+        if let manuscript, let identity = FolderIdentity(manuscript) { FolderOpeningChoices().remember(.folder, for: identity) }
+    }
+
+    private func present(_ shelf: BookShelf, replacing bookID: UUID? = nil) {
+        resetPublicationRoutes()
+        clearWorkspace()
+        manuscript = nil
+        readingPosition = nil
+        isDuplicatedProject = false
+        activeBookID = history.recordOpening(shelf.root, replacing: bookID, shelfCount: shelf.books.count).id
+        recentBooks = history.recent
+        self.shelf = shelf
+        shelf.follow(history.books)
+        showsShelf = true
+        shelf.refresh(then: followShelf)
+    }
+
+    /// What a folder opens as, and the books in it. A book is told by its own
+    /// files, so only other folders wait for the engine.
+    private func findShelf(in root: URL, _ identity: FolderIdentity) async -> (way: FolderOpeningChoices.Way, books: [ShelfBook]) {
+        let choice = FolderOpeningChoices().way(of: identity)
+        if choice == .folder || choice == nil && FolderProjectSnapshot.hasBookSource(in: root) { return (.folder, []) }
+        // Books lie in subfolders, so a folder of plain notes need not ask the engine.
+        let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+                                                                  options: .skipsHiddenFiles)) ?? []
+        guard items.contains(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) else { return (.folder, []) }
+        guard let found = await ShelfListing.read(root, namesOnly: true, engine: Self.engineURL, timeout: 2) else { return (.folder, []) }
+        let isShelf = found.kind == .library || choice == .shelf && !found.books.isEmpty
+        return (isShelf ? .shelf : .folder, found.books)
     }
     @Published private(set) var manuscript: URL?
     @Published private(set) var standalone: StandaloneDocument?
@@ -441,7 +560,10 @@ private final class Workspace: ObservableObject {
     private var sidebarReturns = false
     private var epubContentsReturn = false
     @Published private(set) var isLoadingBookContents = false
-    private(set) var bookContents: BookContents?
+    private(set) var bookContents: BookContents? {
+        didSet { chapterOrder = bookContents?.chapterOrder ?? [:] }
+    }
+    private var chapterOrder: [String: Int] = [:]
     /// Posts on disk that SUMMARY.md does not list yet, as a proposed edit.
     @Published private(set) var outlineSync: OutlineSyncPlan?
     private var outlineSyncTask: Task<Void, Never>?
@@ -626,7 +748,7 @@ private final class Workspace: ObservableObject {
 
     init(knowledgeBase: KnowledgeBaseController? = nil) {
         self.knowledgeBase = knowledgeBase ?? KnowledgeBaseController()
-        recentBooks = history.books
+        recentBooks = history.recent
         readerActions.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         readerChanges = readerActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         epubChanges = epubActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -830,6 +952,7 @@ private final class Workspace: ObservableObject {
     }
 
     func findInDocument() {
+        if let shownShelf { return shownShelf.findBooks() }
         if canFindInMarkdown { findInMarkdown(.showFindInterface) }
         else if canFindInPDF { pdfSearch?.open() }
         else if let standalone { standaloneActions.find(in: standalone) }
@@ -1321,6 +1444,10 @@ private final class Workspace: ObservableObject {
     }
 
     func reloadManuscript() {
+        if let shownShelf {
+            shownShelf.refresh(then: followShelf)
+            return
+        }
         if showsFileDocument, let folder, folder.hasDiskConflict {
             if folder.canReloadChangedSource { folder.reloadChangedSource() }
             else { folder.compareDiskChanges() }
@@ -1438,8 +1565,9 @@ private final class Workspace: ObservableObject {
     func removeRecent(_ book: RecentBook) {
         history.remove(book.id)
         SavedPreview.remove(book.lastLocation)
+        ShelfStore.remove(book.lastLocation)
         ReaderStartupHistory().forgetLastDocument(matching: book.id)
-        recentBooks = history.books
+        recentBooks = history.recent
         if activeBookID == book.id {
             activeBookID = nil
             forgetsCurrentDocument = true
@@ -1450,10 +1578,11 @@ private final class Workspace: ObservableObject {
     func clearRecent() {
         history.clear()
         SavedPreview.remove()
+        ShelfStore.remove()
         ReaderStartupHistory().forgetLastDocument()
         forgetsCurrentDocument = true
         activeBookID = nil
-        recentBooks = history.books
+        recentBooks = history.recent
         missingBook = nil
     }
 
@@ -1461,12 +1590,22 @@ private final class Workspace: ObservableObject {
         guard !showsFileDocument, directory == preview else { return }
         latestReadingPosition = position
         if showsSectionRelations { sectionRelations.follow(position, in: directory) }
-        if let activeBookID { history.savePosition(position, for: activeBookID) }
+        if let activeBookID {
+            history.savePosition(position, for: activeBookID, progress: bookProgress(at: position), title: bookContents?.title)
+        }
         if readingChapter != position.chapter { readingChapter = position.chapter }
         suggestUnderstandingCheck(at: position)
         let source = bookSources[position.chapter]
         if readingSource != source { readingSource = source }
         pageHistory.updateRenderedPosition(position, pageID: source ?? position.chapter, in: manuscript)
+    }
+
+    /// How much of the whole book lies before a position.
+    private func bookProgress(at position: ReadingPosition) -> Double? {
+        guard let index = chapterOrder[position.chapter] else { return nil }
+        let fraction = position.fraction ?? 0
+        if index == chapterOrder.count - 1, fraction > 0.95 { return 1 }
+        return (Double(index) + fraction) / Double(chapterOrder.count)
     }
 
     func setHTMLSource(_ source: URL, revision: Int) {
@@ -2909,7 +3048,11 @@ private final class Workspace: ObservableObject {
                                 saved: OpeningPages? = nil) async throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let folderIdentity = FolderIdentity(root) else { throw DesktopError.unreadableManuscript }
+        // A reload, a file and a tab brought back stay what they are.
+        let mayBeShelf = file == nil && tab == nil && !asDuplicate && manuscript != root
+        async let found = mayBeShelf ? findShelf(in: root, folderIdentity) : (.folder, [])
         await saved?.arrive()
+        let (way, books) = await found
         guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
         // A first save can yield to the editor before the folder opens.
@@ -2917,6 +3060,11 @@ private final class Workspace: ObservableObject {
             guard let window, await synchronizeUntitledMarkdown(draft, in: window),
                   !draft.isComposing, !draft.contents.isDirty else { return }
             try Task.checkCancellation()
+        }
+        if way == .shelf {
+            let isSame = shelf?.root == root
+            present(isSame ? shelf! : BookShelf(root: root, engine: Self.engineURL, books: books), replacing: bookID)
+            return
         }
         // An open draft may still be typed in, so nothing waits after its check.
         if let site = saved?.site, untitledMarkdown == nil {
@@ -2939,8 +3087,15 @@ private final class Workspace: ObservableObject {
             ? history.recordOpening(root, replacing: bookmarksRelinked && notesRelinked ? bookID : nil) : nil
         self.activeBookID = book?.id
         self.readingPosition = tab?.position ?? book?.position ?? recent?.position
-        self.recentBooks = self.history.books
+        self.recentBooks = self.history.recent
         self.manuscript = root
+        // A book of a shelf leads back to it, however it was opened.
+        if let shelf, shelf.root == root || shelf.book(at: root) != nil {
+            // It was taken from this shelf, or this is its folder.
+        } else {
+            shelf = history.shelf(above: root).map { BookShelf(root: $0, engine: Self.engineURL) }
+        }
+        shelfOffer = books.count > 1 ? books.count : nil
         isSampleBook = DesktopExport.isSampleBook(root)
         self.manuscriptIdentity = folderIdentity
         bookAssistant.keepConversations(for: root)
@@ -3827,6 +3982,8 @@ private final class Workspace: ObservableObject {
 
     private func clearWorkspace(keepLocalShare: Bool = false) {
         isSampleBook = false
+        showsShelf = false
+        shelfOffer = nil
         showsProjectHome = false
         if !keepLocalShare { localBookShare.clear() }
         untitledMarkdown = nil
@@ -4754,6 +4911,13 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             self.launchWindow?(request)
         }
         workspace.openSampleInTab = { [weak self, weak workspace] in self?.openSample(from: workspace) }
+        workspace.revealOpenBook = { [weak self, weak workspace] folder in
+            guard let self, let window = scenes.values.first(where: {
+                $0.workspace !== workspace && $0.workspace?.documentIdentity?.path == folder.path
+            })?.window else { return false }
+            activate(window)
+            return true
+        }
         workspace.bookAssistant.listOpenBooks = { [weak self, weak workspace] in
             guard let self, let workspace else { return [] }
             return openBooks(besides: workspace)
@@ -5121,14 +5285,17 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canSetUpPages: Bool
     let canOpenLocalBookShare: Bool
     let canOrganizeNotes: Bool
+    let showsShelf: Bool
+    let canReturnToShelf: Bool
+    let canShowAsShelf: Bool
     let recentBooks: [RecentBook]
 
     var canFind: Bool {
-        canUseReader || canUseEPUBReader || canFindInStandalone || canFindInMarkdown || canFindInPDF
+        canUseReader || canUseEPUBReader || canFindInStandalone || canFindInMarkdown || canFindInPDF || showsShelf
     }
 
-    /// Whatever can be searched is on screen and can be printed.
-    var canPrint: Bool { canFind || hasBookView }
+    /// Whatever can be searched is on screen and can be printed, but for the shelf.
+    var canPrint: Bool { !showsShelf && (canFind || hasBookView) }
 
     var shortcutHints: [ReaderShortcut] {
         [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
@@ -5306,7 +5473,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             canChooseBook: workspace.canChooseBook,
             canDuplicate: workspace.canDuplicate,
             canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
-                (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
+                (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil || workspace.showsShelf),
             canUseEPUBReader: workspace.epub != nil,
             canUseEPUBContents: workspace.epub?.hasNavigableContents == true,
             canFindInStandalone: workspace.standalone != nil,
@@ -5342,6 +5509,8 @@ private struct ReaderWindowLayout<Document: View>: View {
             canSetUpPages: workspace.canSetUpPages,
             canOpenLocalBookShare: workspace.canOpenLocalBookShare,
             canOrganizeNotes: workspace.canOrganizeNotes,
+            showsShelf: workspace.showsShelf, canReturnToShelf: workspace.canChooseBook && workspace.shelfToReturnTo != nil,
+            canShowAsShelf: workspace.canShowAsShelf,
             recentBooks: workspace.recentBooks
         )
     }
@@ -5351,6 +5520,10 @@ private struct ReaderWindowLayout<Document: View>: View {
         if workspace.showsKnowledgeMap {
             buttons.append(.init(id: .back, title: words("Back to Document", "返回正文"), symbol: "chevron.backward",
                                  action: workspace.showKnowledgeMap))
+        }
+        if let shelf = workspace.shelfToReturnTo, !workspace.showsKnowledgeMap {
+            buttons.append(.init(id: .shelf, title: words("Back to Shelf", "返回书架"), symbol: "square.grid.2x2",
+                                 help: words("Back to “\(shelf.name)” (⇧⌘B)", "返回书架“\(shelf.name)”（⇧⌘B）"), action: workspace.returnToShelf))
         }
         if workspace.canToggleSidebar {
             let label = workspace.sidebarVisible ? words("Hide Sidebar", "隐藏侧栏") : words("Show Sidebar", "显示侧栏")
@@ -5414,6 +5587,8 @@ private enum ManuscriptLabels {
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     let outline: FolderWorkspaceView.OutlinePreferences
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     /// Zero until the reader drags the edge: then the window decides.
     @AppStorage("projectKnowledgeWidth") private var knowledgeHomeWidth = 0.0
@@ -5428,6 +5603,9 @@ private struct WorkspaceView: View {
                 // An open Markdown file puts its editor controls on the path
                 // bar, so the path bar is drawn there instead.
                 if !embedsPathBar, let pathBar { pathBar }
+            }
+            if let count = workspace.shelfOffer, workspace.focusReading == .off, workspace.untitledMarkdown == nil {
+                ShelfOfferBanner(count: count, accept: workspace.showAsShelf, dismiss: workspace.dismissShelfOffer)
             }
             if let change = workspace.externalSourceChange {
                 sourceChangeBanner(change)
@@ -5466,6 +5644,10 @@ private struct WorkspaceView: View {
             }
             if workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil || workspace.untitledMarkdown != nil,
                workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
+                Divider()
+                notice.padding(.horizontal, 20).padding(.vertical, 13)
+            } else if workspace.showsShelf, workspace.activity == nil, workspace.problem != nil || workspace.missingBook != nil {
+                // Opening a book takes a moment, for which the shelf does not move.
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
             }
@@ -5761,7 +5943,10 @@ private struct WorkspaceView: View {
     private var pathBar: ReaderPathBar? {
         guard workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample,
               let page = workspace.currentPage else { return nil }
-        return ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
+        let shelf = workspace.shelfToReturnTo.map { shelf in
+            ReaderPathSegment(id: "shelf", title: shelf.name, open: { [workspace] in workspace.returnToShelf() })
+        }
+        return ReaderPathBar(history: workspace.pageHistory, segments: (shelf.map { [$0] } ?? []) + workspace.pagePath(for: page),
                              canReturn: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
                              back: workspace.goBack, forward: workspace.goForwardInPages)
     }
@@ -5797,6 +5982,10 @@ private struct WorkspaceView: View {
                                    onCompositionChange: { draft.isComposing = $0 },
                                    onLoadError: workspace.fallBackToUntitledSource)
             }
+        } else if let shelf = workspace.shownShelf {
+            BookShelfView(shelf: shelf, canOpen: workspace.canChooseBook, open: workspace.openShelfBook,
+                          openInTab: workspace.openShelfBookInTab, showAsFolder: workspace.showAsFolder)
+                .id(shelf.root)
         } else if let document = workspace.standalone {
             let revision = workspace.standaloneRevision
             StandaloneReaderView(document: document, actions: workspace.standaloneActions) {
@@ -5820,11 +6009,13 @@ private struct WorkspaceView: View {
                         else { welcomeView }
                     }
                     .padding(28)
-                    .frame(maxWidth: 510, alignment: .leading)
+                    .frame(maxWidth: workspace.recentBooks.isEmpty || workspace.activity != nil ? 510 : 700, alignment: .leading)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: viewport.size.height, alignment: .center)
                 }
             }
+            .background(ShelfPalette(colorScheme, appearance: appearance).ground)
+            .background(ShelfTitlebar(rgb: ShelfPalette.groundColor(colorScheme, appearance: appearance)))
         }
     }
 
@@ -6061,207 +6252,56 @@ private struct WorkspaceView: View {
 
     @State private var showsAllRecentOnWelcome = false
 
+    @ViewBuilder
     private var welcomeView: some View {
-        let books = workspace.recentBooks
-        let primary = books.first
-        let others = Array(books.dropFirst())
-        let kbRecords = (try? KnowledgeBaseStore().allRecords()) ?? []
-        let isKB: (RecentBook) -> Bool = { book in
-            guard let id = book.identity else { return false }
-            return kbRecords.contains { $0.identity.matches(id) }
+        if workspace.recentBooks.isEmpty {
+            firstWelcome
+        } else {
+            let records = (try? KnowledgeBaseStore().allRecords()) ?? []
+            WelcomeBooks(recent: workspace.recentBooks, engine: workspace.engineExecutable,
+                         isKnowledgeBase: { book in book.identity.map { id in records.contains { $0.identity.matches(id) } } == true },
+                         missing: workspace.missingBook?.id, canOpen: workspace.canChooseBook,
+                         showsAll: $showsAllRecentOnWelcome, open: workspace.openRecent, remove: workspace.removeRecent,
+                         actions: { welcomeActions(primary: $0) }, notice: { notice })
         }
-        let defaultRecentLimit = 5
-        let visibleOthers = showsAllRecentOnWelcome ? others : Array(others.prefix(defaultRecentLimit))
+    }
 
-        return VStack(alignment: .leading, spacing: 24) {
+    private var firstWelcome: some View {
+        VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 14) {
-                let heroSymbol = primary.map { book in
-                    isKB(book) ? "books.vertical" : (book.position != nil ? "book.closed" : "folder")
-                } ?? "book.closed"
-                Image(systemName: heroSymbol)
+                Image(systemName: "book.closed")
                     .font(.system(size: ReaderLook.size22, weight: .medium))
                     .foregroundStyle(Color(nsColor: .linkColor))
                     .frame(width: 44, height: 44)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: ReaderLook.cornerLarge))
                     .accessibilityHidden(true)
-
                 VStack(alignment: .leading, spacing: 6) {
-                    if let book = primary {
-                        heading(book.name)
-                            .lineLimit(2)
-                        if let location = book.distinguishingLocation(among: books) {
-                            Text(verbatim: location)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(location)
-                        }
-                        if let subtitle = book.lastLocationLabel {
-                            Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    } else {
-                        heading(words("Read and Write", "阅读与写作"))
-                        Text(words("Start a new draft or open a file or folder.", "写一篇新稿，或打开已有的文件和文件夹。"))
-                            .foregroundStyle(.primary.opacity(0.78))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    heading(words("Read and Write", "阅读与写作"))
+                    Text(words("Start a new draft or open a file or folder.", "写一篇新稿，或打开已有的文件和文件夹。"))
+                        .foregroundStyle(.primary.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             if workspace.missingBook != nil { notice }
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { welcomeActions(primary: primary) }
+                HStack(spacing: 12) { welcomeActions(primary: nil) }
                     .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 8) { welcomeActions(primary: primary) }
+                VStack(alignment: .leading, spacing: 8) { welcomeActions(primary: nil) }
             }
             .controlSize(.large)
             .disabled(!workspace.canChooseBook)
 
-            if !visibleOthers.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Divider()
-                        .padding(.bottom, 2)
-                    HStack {
-                        Text(words("Recent", "最近打开"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                        Spacer()
-                        if others.count > defaultRecentLimit {
-                            Button(showsAllRecentOnWelcome
-                                   ? words("Show Less", "收起")
-                                   : words("Show All (\(others.count))", "显示全部（\(others.count)）")) {
-                                withAnimation(ReaderLook.quick) {
-                                    showsAllRecentOnWelcome.toggle()
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
-                    VStack(spacing: 2) {
-                        ForEach(visibleOthers) { book in
-                            WelcomeRecentRow(
-                                book: book,
-                                location: book.distinguishingLocation(among: books),
-                                isKnowledgeBase: isKB(book),
-                                isMissing: workspace.missingBook?.id == book.id,
-                                open: { workspace.openRecent(book) },
-                                reveal: { NSWorkspace.shared.activateFileViewerSelecting([book.revealURL]) },
-                                remove: { workspace.removeRecent(book) }
-                            )
-                        }
-                    }
-                }
-                .disabled(!workspace.canChooseBook)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { firstUseActions }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 10) { firstUseActions }
             }
-
-            if workspace.recentBooks.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { firstUseActions }
-                        .fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 10) { firstUseActions }
-                }
-                .buttonStyle(.link)
-                .disabled(!workspace.canChooseBook)
-            }
+            .buttonStyle(.link)
+            .disabled(!workspace.canChooseBook)
 
             if workspace.missingBook == nil { notice }
-        }
-    }
-
-    private struct WelcomeRecentRow: View {
-        let book: RecentBook
-        let location: String?
-        let isKnowledgeBase: Bool
-        let isMissing: Bool
-        let open: () -> Void
-        let reveal: () -> Void
-        let remove: () -> Void
-
-        @State private var hovering = false
-
-        private var iconName: String {
-            if isKnowledgeBase { return "books.vertical" }
-            return book.position != nil ? "book.closed" : "folder"
-        }
-
-        var body: some View {
-            HStack(spacing: 10) {
-                Button(action: open) {
-                    HStack(spacing: 10) {
-                        Image(systemName: iconName)
-                            .font(.system(size: ReaderLook.size13, weight: .regular))
-                            .foregroundStyle(isMissing ? Color.orange : Color.secondary)
-                            .frame(width: 20, alignment: .center)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(book.name)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            if let location {
-                                Text(verbatim: location)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .help(location)
-                            }
-                            if let subtitle = book.lastLocationLabel {
-                                Text(subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-
-                        Spacer(minLength: 8)
-
-                        if location == nil, !hovering, !book.parentName.isEmpty {
-                            Text(book.parentName)
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if hovering {
-                    Button(action: remove) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: ReaderLook.size9, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(words("Remove from History", "从历史中移除"))
-                    .accessibilityLabel(words("Remove \(book.name) from History", "从历史中移除 \(book.name)"))
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(hovering ? Color.primary.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: ReaderLook.cornerMedium))
-            .onHover { hovering = $0 }
-            .contextMenu {
-                Button(words("Open", "打开"), action: open)
-                Button(words("Reveal in Finder", "在访达中显示"), action: reveal)
-                Divider()
-                Button(words("Remove from History", "从历史中移除"), role: .destructive, action: remove)
-            }
         }
     }
 
@@ -6269,7 +6309,8 @@ private struct WorkspaceView: View {
     private func welcomeActions(primary: RecentBook?) -> some View {
         let open = Button(words("Open File or Folder…", "打开文件或文件夹…"), action: workspace.chooseManuscript)
         if let primary, workspace.missingBook?.id != primary.id {
-            Button(words("Continue Reading", "继续阅读")) { workspace.openRecent(primary) }
+            Button(primary.isShelf ? words("Open Shelf", "打开书架") : primary.position == nil ? words("Open", "打开")
+                   : words("Continue Reading", "继续阅读")) { workspace.openRecent(primary) }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             open
@@ -6579,6 +6620,7 @@ private struct ReaderCommands: Commands {
         if menuState?.canFindInMarkdown == true || menuState?.canFindInStandalone == true || menuState?.canUseEPUBReader == true {
             return words("Find in Document…", "在文档中查找…")
         }
+        if menuState?.showsShelf == true { return words("Search the Shelf…", "搜索书架…") }
         return words("Find in Book…", "搜索全书…")
     }
 
@@ -6775,6 +6817,10 @@ private struct ReaderCommands: Commands {
             Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
                 .disabled(menuState?.canShowProjectBook != true)
 
+            Button(words("Back to Shelf", "返回书架"), action: workspace.returnToShelf)
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(menuState?.canReturnToShelf != true)
+
             Divider()
 
             Button(ReaderShortcut.previousChapter.title) { workspace.turnChapter(-1) }
@@ -6827,6 +6873,14 @@ private struct ReaderCommands: Commands {
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
                 .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
+
+            if menuState?.showsShelf == true {
+                Button(words("Show as Folder", "以文件夹显示"), action: workspace.showAsFolder)
+                    .disabled(menuState?.canChooseBook != true)
+            } else {
+                Button(words("Show as Shelf", "以书架显示"), action: workspace.showAsShelf)
+                    .disabled(menuState?.canShowAsShelf != true)
+            }
 
             Divider()
 
@@ -7721,6 +7775,75 @@ extension Workspace {
         workspace.projectSidebarVisible = true
         return workspace
     }
+}
+
+/// A whole window off the screen, for the shelf and the welcome page.
+@MainActor
+final class ShelfFixture {
+    private let workspace = Workspace()
+    let window: NSWindow
+
+    init(width: CGFloat = 1100, height: CGFloat = 760) {
+        window = NSWindow(contentRect: NSRect(x: -9000, y: -4000, width: width, height: height), styleMask: [.titled, .resizable],
+                          backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+            owner: workspace, split: workspace.split, updates: DesktopUpdates(bundle: .main), lifecycle: ApplicationDelegate(),
+            shortcutHints: ReaderShortcutHints(), windowIdentity: nil))
+        window.orderBack(nil)
+    }
+
+    var shelf: BookShelf? { workspace.shownShelf }
+    var manuscript: URL? { workspace.manuscript }
+    var offer: Int? { workspace.shelfOffer }
+    var canReturn: Bool { workspace.shelfToReturnTo != nil }
+    var identity: URL? { workspace.documentIdentity }
+    var readsBook: Bool { workspace.preview != nil && workspace.activity == nil }
+    var isIdle: Bool { workspace.activity == nil }
+
+    /// Opens a folder as the open panel, a drop, and Finder do. Returns the seconds until it shows.
+    @discardableResult
+    func open(_ folder: URL) async -> Double {
+        let start = ContinuousClock.now
+        guard let selection = ReaderSelection(folder) else { preconditionFailure("\(folder.path) cannot be opened") }
+        await act({ workspace.openInCurrentTab(selection) }, until: { workspace.documentIdentity?.path == selection.identityURL.path })
+        let time = ContinuousClock.now - start
+        return Double(time.components.seconds) + Double(time.components.attoseconds) / 1e18
+    }
+
+    /// An editor that is still loading refuses to be left, so try as a reader would.
+    private func act(_ action: () -> Void, until done: () -> Bool) async {
+        for _ in 0..<100 {
+            action()
+            for _ in 0..<4000 where workspace.activity != nil { try? await Task.sleep(for: .milliseconds(5)) }
+            if workspace.activity == nil, done() { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        preconditionFailure("The window did not change")
+    }
+
+    func openFromShelf(_ id: String) async {
+        guard let book = shelf?.books.first(where: { $0.id == id }) else { preconditionFailure("No \(id) on the shelf") }
+        await act({ workspace.openShelfBook(book) }, until: { workspace.manuscript != nil })
+    }
+
+    func remember(_ position: ReadingPosition) { workspace.preview.map { workspace.rememberPosition(position, in: $0) } }
+    func returnToShelf() async { await act(workspace.returnToShelf) { workspace.showsShelf } }
+    func showAsFolder() async { await act(workspace.showAsFolder) { !workspace.showsShelf } }
+    func showAsShelf() async { await act(workspace.showAsShelf) { workspace.showsShelf } }
+    func dismissOffer() { workspace.dismissShelfOffer() }
+    func refreshRecent() { workspace.refreshRecentBooks() }
+
+    func close() async {
+        _ = await workspace.prepareWindowClose()
+        workspace.clearWorkspaceForChecks()
+        window.close()
+    }
+}
+
+extension Workspace {
+    fileprivate func clearWorkspaceForChecks() { clearWorkspace() }
 }
 
 @MainActor

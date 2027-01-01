@@ -22,6 +22,19 @@ struct BookContents: Sendable {
         return find(chapters)
     }
 
+    /// The place of each chapter's page in the book.
+    var chapterOrder: [String: Int] {
+        var order: [String: Int] = [:]
+        func add(_ chapters: [SidebarChapter]) {
+            for item in chapters {
+                if let chapter = item.position?.chapter, order[chapter] == nil { order[chapter] = order.count }
+                add(item.children)
+            }
+        }
+        add(chapters)
+        return order
+    }
+
     static func load(from directory: URL) -> Self? {
         let limit = 32 * 1024 * 1024
         let url = directory.appendingPathComponent("reader-contents.json")

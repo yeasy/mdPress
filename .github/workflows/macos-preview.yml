@@ -270,7 +270,7 @@ jobs:
             "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
           # One look at the log is to show everything that fails, so go on after a failure.
           failed=""
-          for check in Author ReaderNavigation KnowledgeReview KnowledgeHome PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink ReaderTurn ReaderTwoPages ReaderFocusReading ReaderInlinePlace ReaderParagraphJoin ReaderTableEdit SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview ReaderTranslation Reading StandaloneReader ReaderInlineEdit ReaderSplit BookIndex KnowledgeIngest KnowledgeCompiler KnowledgeM3; do
+          for check in Author ReaderNavigation KnowledgeReview KnowledgeHome PagesPublishing NotesOrganizer EPUBReader ReaderReveal ReaderLink ReaderTurn ReaderTwoPages ReaderFocusReading ReaderInlinePlace ReaderParagraphJoin ReaderTableEdit SectionRelations BookWiki BookQuiz BookAssistant ConceptMatrix LinkSuggestions BookCheck SavedPreview ReaderTranslation Reading Shelf StandaloneReader ReaderInlineEdit ReaderSplit BookIndex KnowledgeIngest KnowledgeCompiler KnowledgeM3; do
             echo "::group::$check workflows"
             swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
               -Xfrontend -testable-import-module -Xfrontend MDPressCore \

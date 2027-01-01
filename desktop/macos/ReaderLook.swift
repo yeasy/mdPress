@@ -31,6 +31,46 @@ enum ReaderLook {
 
     static let link: (light: UInt32, dark: UInt32) = (0x2B5388, 0x9DC4F7)
 
+    // The shelf: warm paper by day, the color of a dark page by night.
+    static let shelfGround: (light: UInt32, dark: UInt32) = (0xF7F4ED, 0x17202B)
+    static let shelfBand: (light: UInt32, dark: UInt32) = (0xEFEAE0, 0x1E2936)
+    static let shelfField: (light: UInt32, dark: UInt32) = (0xEBE5D9, 0x223040)
+    static let shelfInk: (light: UInt32, dark: UInt32) = (0x2E2A26, 0xD9E1EA)
+    static let shelfMuted: (light: UInt32, dark: UInt32) = (0x6B6358, 0x9FADBC)
+    static let shelfLine: (light: UInt32, dark: UInt32) = (0xE2DBCD, 0x2C3947)
+    static let shelfTrack: (light: UInt32, dark: UInt32) = (0xDCD4C4, 0x35445A)
+    /// The binding of a book whose colors are not known.
+    static let shelfCloth = (base: UInt32(0x3D4654), edge: UInt32(0x2E3541), ink: UInt32(0xEFF1F4))
+    /// The same ground where the reader chose the soft green page.
+    static let shelfGreen = (ground: UInt32(0xEAF0DF), band: UInt32(0xE0E8D2), field: UInt32(0xD9E2CA),
+                             line: UInt32(0xD3DCC3), track: UInt32(0xC9D4B8))
+
+    /// The title of a book as in print: New York, with Songti for Chinese. Each
+    /// is set by itself, since a font that stands in for another spaces
+    /// Chinese punctuation wrongly.
+    static func serif(_ title: String, _ size: CGFloat) -> Text {
+        var text = AttributedString()
+        var start = title.startIndex
+        func isChinese(_ character: Character) -> Bool {
+            character.unicodeScalars.first.map { (0x2E80...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value)
+                || (0xFF00...0xFFEF).contains($0.value) || $0.value >= 0x20000 } == true
+        }
+        // An invisible Chinese character gives every title lines of one height.
+        if !title.contains(where: isChinese) {
+            text = AttributedString("\u{200B}")
+            text.font = .custom("STSongti-SC-Bold", fixedSize: size)
+        }
+        while start < title.endIndex {
+            let chinese = isChinese(title[start])
+            let end = title[start...].firstIndex { isChinese($0) != chinese } ?? title.endIndex
+            var run = AttributedString(title[start..<end])
+            run.font = chinese ? .custom("STSongti-SC-Bold", fixedSize: size) : .system(size: size, weight: .semibold, design: .serif)
+            text += run
+            start = end
+        }
+        return Text(text)
+    }
+
     // For styles put into pages that may not be mdPress's own, which lack the
     // names. The page's color comes first.
     static let markCSS = "color: var(--reader-mark-ink, #493b12); background-color: var(--reader-mark, #ffedac);"
