@@ -609,28 +609,36 @@
     found.slice(0, firstScreens(found)).forEach(function(block) { if (!block.closest('table')) wrapBlock(block); });
   }
 
+  // prepareAll does the same for all of a page, a little at a time. Each call
+  // of what it returns works for a few milliseconds and tells whether more is left.
+  function prepareAll(root, language) {
+    if (!segmenter || /^ja\b/i.test(language || '')) return function() { return false; };
+    var found = Array.from(root.querySelectorAll(blocks)), at = 0;
+    return function() {
+      for (var until = performance.now() + 8; at < found.length && performance.now() < until; at++) {
+        if (!found[at].closest('table')) wrapOnce(found[at]);
+      }
+      return at < found.length;
+    };
+  }
+
   // wrapPhrases prepares the Chinese blocks in root, root itself included, or
   // in each of several roots.
   // Blocks done before are done again, so it can follow any change. A page
   // about to be shown fromStart needs only its first screens at once: the rest
-  // follows a few blocks at a time, before the reader can get there.
-  function wrapPhrases(root, fromStart) {
+  // follows a few blocks at a time, before the reader can get there. What was
+  // prepared for this page before it was shown is not done again.
+  function wrapPhrases(root, fromStart, prepared) {
     if (!segmenter || !root) return;
     var roots = [].concat(root), found = roots.flatMap(function(root) {
       return (root.nodeType === 1 && root.matches(blocks) ? [root] : []).concat(Array.from(root.querySelectorAll(blocks)));
     });
     if (!fromStart) {
-      if (roots.some(function(root) { return root.querySelector('.phrase-break'); })) found.forEach(unwrapBlock);
+      if (!prepared && roots.some(function(root) { return root.querySelector('.phrase-break'); })) found.forEach(unwrapBlock);
       wrapBlocks(found);
       return;
     }
-    // The page before is gone, with its blocks.
-    layouts.forEach(function(layout, block) {
-      if (block.isConnected) return;
-      layouts.delete(block);
-      if (resized) resized.unobserve(block);
-      if (approached) approached.unobserve(block);
-    });
+    forgetPhrases();
     var waits = found.length > many, at = firstScreens(found), page = ++wrapping, resting = false;
     wrapBlocks(found.slice(0, at), waits);
     // Not before the page is on screen. One that is hidden draws no frames.
@@ -654,6 +662,16 @@
     }
   }
   var wrapping = 0;
+
+  // The page before is gone, with its blocks.
+  function forgetPhrases() {
+    layouts.forEach(function(layout, block) {
+      if (block.isConnected) return;
+      layouts.delete(block);
+      if (resized) resized.unobserve(block);
+      if (approached) approached.unobserve(block);
+    });
+  }
 
   function wrapOnce(block) { if (!block.classList.contains('phrase-wrapped')) wrapBlock(block); }
 
@@ -733,7 +751,9 @@
   mdpress.phraseBreaks = phraseBreaks;
   mdpress.wrapPhrases = wrapPhrases;
   mdpress.preparePhrases = preparePhrases;
+  mdpress.prepareAllPhrases = prepareAll;
   mdpress.unwrapPhrases = unwrapPhrases;
+  mdpress.forgetPhrases = forgetPhrases;
   mdpress.phraseLines = phraseLines;
   // For a caller that has changed the width, or what a line holds.
   mdpress.setPhraseLines = function() { layoutBlocks(Array.from(layouts.keys())); };

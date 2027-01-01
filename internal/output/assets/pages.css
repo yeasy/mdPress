@@ -62,6 +62,7 @@
   html.two-pages #mdpress-leaves > .content > p.caption.page-near.page-above { top: calc(var(--page-line) * .35); }
   html.two-pages #mdpress-leaves > .content + .content > :is(h1, .reader-bookmark-slot) { margin-top: calc(2 * var(--page-line)); }
   html.two-pages #mdpress-leaves > .content + .content.page-start > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
+  html.two-pages #mdpress-leaves.page-within > .content:first-child > :is(h1, .reader-bookmark-slot) { margin-top: 0; }
   /* The bookmark floats beside the title, and must not reach the first line. */
   html.two-pages #mdpress-leaves > .content > .reader-bookmark-slot { margin-bottom: 0; }
   html.two-pages #mdpress-leaves :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }

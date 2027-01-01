@@ -25,6 +25,8 @@
   var opened = null;                        // the passage being edited that is kept whole, and its page
   var beside = null;                        // the diagram being edited, once its code has its place
   var pin = null, kept = null;              // where the open pages begin in a rebuilt book, and that before it was
+  var opener = null, ahead = null;          // the section opened by itself, and how far into it the open pages are
+  var lastBefore = null;                    // the last section before others came in
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
   var source = '.mdpress-chapter-source';   // the whole chapter as Markdown
@@ -542,7 +544,16 @@
       if (it.group.length && pageAt(firstBox(it.room)) >= from) at = Math.min(at, blocks.indexOf(it.group[0]));
     });
     var box = blocks[at] && startBox(blocks, at);
-    return box && { blocks: blocks, at: at, page: pageAt(box) % 2, top: box.top - origin, back: from - pageAt(box), first: spread === 0 };
+    return box && { blocks: blocks, at: at, page: pageAt(box) % 2, top: box.top - origin, back: from - pageAt(box), first: spread === 0 && !(hooks.lacksStart && hooks.lacksStart()) };
+  }
+  // A section chosen in the menu starts the pages it is read on. It is shown
+  // before the rest of its chapter is laid out, and stays there when that comes
+  // in around it. Turning back from it divides the chapter as the site has it.
+  function pinOpener() {
+    if (opener && !opener.isConnected) opener = null;
+    content.classList.toggle('page-within', !!opener && !opener.previousElementSibling);
+    var block = opener && opener.previousElementSibling && blocksOf(opener)[0];
+    return block ? { block: block, section: opener, page: 0, top: 0, spread: 0, spot: { block: block, index: 0, offset: 0 } } : null;
   }
   function everyBlock() {
     return Array.from(content.querySelectorAll(':scope > .content > *')).filter(function(el) {
@@ -583,7 +594,7 @@
   }
   // Has the pinned block start a page, or stand as far down it as it did.
   function setPin(blocks) {
-    var at = blocks.indexOf(pin.block), starter = pageStarter(pin.block);
+    var at = blocks.indexOf(pin.block), starter = pin.section || pageStarter(pin.block);
     if (at < 1) { pin = null; return; }
     pin.empty = null;
     pin.starter = pin.block;
@@ -591,7 +602,7 @@
     var room = pin.starter = emptyRoom(pin.block, pin.block.previousElementSibling);
     room.style.height = pin.top.toFixed(2) + 'px';
     var off = firstBox(pin.block).top - lastBox(room).bottom;
-    if (off > 0 && off < pin.top) room.style.height = (pin.top - off).toFixed(2) + 'px';
+    if (off > 0 && off <= pin.top) room.style.height = Math.max(.05, pin.top - off).toFixed(2) + 'px';
     blocks.splice(at, 0, room);
   }
   // A left page stays a left page: where needed one before it is empty.
@@ -599,7 +610,7 @@
     var needs = (pageAt(before) + 1) % 2 !== pin.page;
     if (needs === !!pin.empty) return;
     if (needs) {
-      pin.empty = emptyRoom(pageStarter(pin.starter));
+      pin.empty = emptyRoom(pin.section || pageStarter(pin.starter));
       // Safari gives a page to what has a height only.
       pin.empty.style.height = line + 'px';
       return;
@@ -613,7 +624,7 @@
   // open ones were kept apart from.
   function unpin() {
     var top = pin.spot && find(pin.spot);
-    pin = null;
+    pin = opener = null;
     layout(true);
     return top;
   }
@@ -662,7 +673,7 @@
     var entering = !active, resized = space.column !== column || space.tall !== tall || space.line !== line;
     var anew = afresh, from = kept;
     kept = null;
-    if (from) pin = from;
+    if (from) { pin = from; opener = null; }
     if (entering || resized || anew) pin = from = null;
     afresh = false;
     if (entering) {
@@ -682,23 +693,26 @@
       .forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = place;
     opened = null;
-    var again = pin;
-    pin = null;
+    var again = pin, into = anew ? null : ahead;
+    ahead = null;
+    pin = pinOpener();
     divide();
     if (from) from.block = sameBlock(from, everyBlock());
     // The pages of the site, if they leave the open ones where they are.
     // The first ones stay the first anyway.
-    if (again && !again.first && again.block && again.block.isConnected && !inPlace(again)) {
+    if (!opener && again && !again.first && again.block && again.block.isConnected && !inPlace(again)) {
       pin = again;
       divide();
     }
-    var held = from || pin, target = null, jump = currentDestination();
+    if (pin && pin.section) pin.spread = startOf(pin.section);
+    var held = from || (pin && !pin.section ? pin : null), target = null, jump = currentDestination();
     if (held) {
       var blocks = everyBlock(), at = blocks.indexOf(held.block), start = at < 0 ? null : startOfText(blocks, at);
       // One that became shorter may no longer reach the open pages.
       if (start) held.spread = Math.floor(Math.min(pageAt(firstBox(start)) + held.back, pageAt(lastBox(start))) / 2);
       if (from && (start || from.first)) target = from.first ? 0 : from.spread;
     }
+    if (opener && into !== null) target = startOf(opener) + into;
     var stays = target !== null;
     if (!stays) {
       if (jump) mdpress.revealInline(jump);
@@ -736,7 +750,7 @@
     count = Math.ceil(columns / 2);
     // A chapter of one page stands in the middle. The last spread of a longer
     // one has two pages, though the second may be empty.
-    root.classList.toggle('one-page', columns === 1);
+    root.classList.toggle('one-page', columns === 1 && !content.classList.contains('page-within'));
     content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
     watch(all);
   }
@@ -1072,8 +1086,10 @@
       body.appendChild(frame);
     }
     var folios = frame.querySelectorAll('.page-folio'), left = spread * 2 + 1;
-    folios[0].textContent = columns === 1 ? '' : left < columns ? left : left + ' / ' + columns;
-    folios[1].textContent = left < columns ? left + 1 + ' / ' + columns : '';
+    // A page has no number until all of its chapter is there.
+    var unnumbered = !!hooks.partial && hooks.partial();
+    folios[0].textContent = unnumbered || columns === 1 ? '' : left < columns ? left : left + ' / ' + columns;
+    folios[1].textContent = !unnumbered && left < columns ? left + 1 + ' / ' + columns : '';
     var turns = frame.querySelectorAll('.page-turn');
     turns[0].hidden = spread === 0 && !link(-1);
     turns[1].hidden = spread === count - 1 && !link(1);
@@ -1110,13 +1126,21 @@
       go(spread + way);
       return true;
     }
-    // The rest of the chapter may have arrived since the page was shown.
-    if (hooks.join && hooks.join()) return turn(way);
+    // The rest of the chapter may have arrived since the page was shown. While
+    // it is on its way the turn waits for it.
+    if (hooks.join && hooks.join()) return turnJoined(way);
+    if (hooks.awaits && hooks.awaits(way)) return true;
     var chapter = link(way);
     if (!chapter || content.querySelector('.is-navigating')) return false;
     enterAtEnd = way < 0 ? Date.now() : 0;
     chapter.click();
     return true;
+  }
+  // What came in can begin in the free space of the open pages: that is then
+  // what the reader turned to.
+  function turnJoined(way) {
+    var next = way > 0 && lastBefore && lastBefore.isConnected && lastBefore.nextElementSibling;
+    return !!next && startOf(next) === spread || turn(way);
   }
   function go(to, target) {
     if (pin && to < pin.spread) {
@@ -1426,17 +1450,29 @@
     keep: function() {
       if (active) kept = whereOpen();
     },
-    // The chapter has other text now.
-    changed: function(fresh) {
+    // The section that starts its own pages, if any.
+    get opener() { return active && opener && opener.isConnected ? opener : null; },
+    // Other sections are about to come in around it.
+    joining: function() {
+      ahead = this.opener ? spread - startOf(opener) : null;
+      lastBefore = content.querySelector(':scope > .content:last-child');
+    },
+    turnJoined: turnJoined,
+    // Writes the page numbers again.
+    number: function() { if (active) number(); },
+    // The chapter has other text now. from is the section to start the pages.
+    changed: function(fresh, from) {
       if (!kept) pin = null;
-      if (fresh) { afresh = true; place = null; destination = null; }
+      if (fresh) { afresh = true; place = null; destination = null; opener = null; }
+      if (from) opener = from;
       resting = !!content.querySelector(source);
       layout(true);
     },
+    get turningBack() { return Date.now() - enterAtEnd < 10000; },
     // Coming back over the first page of a chapter leads to the last page of
     // the one before.
     arrived: function() {
-      if (active && Date.now() - enterAtEnd < 10000) go(count - 1);
+      if (active && Date.now() - enterAtEnd < 10000) go(section().nextElementSibling ? endOf(section()) : count - 1);
       enterAtEnd = 0;
     }
   };

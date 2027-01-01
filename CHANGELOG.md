@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - A folder whose subfolders are books is no longer merged into one book by `serve` and `build`. Add `--as book` for that.
+- With two facing pages, a section chosen in the contents opens several times faster, on a site, in `mdpress serve` and in the Mac app. In a long chapter it could take most of a second, because all of the chapter was laid out before any of it showed. Now the section appears at once with its title at the top of the left page, and the rest of the chapter comes in around it without moving the pages you are reading.
 
 ### Fixed
 
