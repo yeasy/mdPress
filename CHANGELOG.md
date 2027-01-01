@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.46.1] - 2027-01-01
+
 ### Changed
 
 - Two facing pages turn with a swipe sideways, and no longer when you scroll up or down. A hand that brushed the trackpad or the mouse could turn the page you were reading. The arrow keys, Space, Page Up / Page Down and the outer margins turn the pages as before.
@@ -2798,7 +2802,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.1...HEAD
+[0.46.1]: https://github.com/yeasy/mdpress/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/yeasy/mdpress/compare/v0.45.2...v0.46.0
 [0.45.2]: https://github.com/yeasy/mdpress/compare/v0.45.1...v0.45.2
 [0.45.1]: https://github.com/yeasy/mdpress/compare/v0.45.0...v0.45.1

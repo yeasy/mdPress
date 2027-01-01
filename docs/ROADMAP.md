@@ -128,6 +128,7 @@ v0.45.0  ███████████████████████�
 v0.45.1  █████████████████████████████████████████ released (2026-12-29)
 v0.45.2  █████████████████████████████████████████ released (2026-12-29)
 v0.46.0  █████████████████████████████████████████ released (2026-12-31)
+v0.46.1  █████████████████████████████████████████ released (2027-01-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1669,6 +1670,10 @@ On Windows, a site build that fails while its files are being published puts the
 ## v0.46.0 — Focus reading
 
 Sites, the local preview and the Mac app can put everything but the text away and fill the screen. The words you are reading stay in place. Backspace at the start of a paragraph joins it to the one before in the Mac app too.
+
+## v0.46.1 — Steady facing pages
+
+Two facing pages stay where they are while the book changes, and turn with a swipe sideways only. A Mermaid diagram keeps its place while its code is open over the facing page.
 
 ## v1.0.0 - Stable Release
 
