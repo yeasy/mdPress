@@ -130,6 +130,7 @@ v0.45.2  ███████████████████████�
 v0.46.0  █████████████████████████████████████████ released (2026-12-31)
 v0.46.1  █████████████████████████████████████████ released (2027-01-01)
 v0.46.2  █████████████████████████████████████████ released (2027-01-01)
+v0.47.0  █████████████████████████████████████████ released (2027-01-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1679,6 +1680,10 @@ Two facing pages stay where they are while the book changes, and turn with a swi
 ## v0.46.2 — Back to the same pages
 
 Closing the Markdown source of a section leads back to the two pages it was opened from.
+
+## v0.47.0 — A shelf for a folder of books
+
+mdPress tells a folder of books from a single book and shows it as a shelf of covers, in `mdpress serve` and the Mac app, with your place in every book.
 
 ## v1.0.0 - Stable Release
 

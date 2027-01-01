@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.47.0] - 2027-01-01
+
 ### Added
 
 - `mdpress serve` opens a folder of books as a library. Its shelf shows the cover, title and your progress in every book, finds one as you type, and takes you back to the chapter you were reading. A book is built when you open it and then follows your edits; nothing is written into its folder. mdPress tells a library from a book by itself, and `--as book` or `--as library` decides when it should not.
@@ -2828,7 +2832,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.46.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/yeasy/mdpress/compare/v0.46.2...v0.47.0
 [0.46.2]: https://github.com/yeasy/mdpress/compare/v0.46.1...v0.46.2
 [0.46.1]: https://github.com/yeasy/mdpress/compare/v0.46.0...v0.46.1
 [0.46.0]: https://github.com/yeasy/mdpress/compare/v0.45.2...v0.46.0
