@@ -512,19 +512,23 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 		return "```mermaid\n" + kind + "\n" + code.String() + "```\n\n"
 	}
 	// A small one low on a right page, a tall one, one that the text after it
-	// went past, and one with more lines of code than a page has. Which of the
-	// captioned ones the text goes past depends on the fonts.
-	captioned := ""
+	// went past, a tall one of short code, and one with more lines of code than
+	// a page has. Which of the captioned ones the text goes past depends on the
+	// fonts.
+	captioned, chain := "", ""
+	for i := range 16 {
+		chain += fmt.Sprintf(" --> S%d", i+1)
+	}
 	for i := range 6 {
 		captioned += strings.Repeat(paragraph, 2+i%3) + fence("graph TD", "  S%d --> S%d", 14) + fmt.Sprintf("Figure 1-%d The steps\n\n", i+1) + strings.Repeat(paragraph, 5)
 	}
 	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagrams\n\n"+
 		strings.Repeat(paragraph, 3)+fence("graph TD", "  S%d --> S%d", 3)+
 		strings.Repeat(paragraph, 5)+fence("graph TD", "  S%d --> S%d", 16)+
-		captioned+fence("sequenceDiagram", "  Alice->>Bob: Message %d of %d", 35)+strings.Repeat(paragraph, 6))
+		captioned+"```mermaid\ngraph TD\n  S0"+chain+"\n```\n\n"+strings.Repeat(paragraph, 3)+fence("sequenceDiagram", "  Alice->>Bob: Message %d of %d", 35)+strings.Repeat(paragraph, 6))
 	url := startBrowserPreview(t, root, true)
 	if err := chromedp.Do(ctx, openTwoPages(t, url),
-		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg').length === 9`, chromedp.WithPollingTimeout(30*time.Second)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#mdpress-leaves .mermaid-diagram svg').length === 10`, chromedp.WithPollingTimeout(30*time.Second)),
 		chromedp.Sleep(500*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +542,7 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 	}
 	rooms := 0
 	for _, diagram := range []struct{ name, svg string }{
-		{"small", "all[0]"}, {"tall", "all[1]"}, {"captioned", "all.find(svg => svg.closest('.page-afloat'))"}, {"long", "all.at(-1)"},
+		{"small", "all[0]"}, {"tall", "all[1]"}, {"captioned", "all.find(svg => svg.closest('.page-afloat'))"}, {"chained", "all.at(-2)"}, {"long", "all.at(-1)"},
 		// The text that went past it filled the page before. That takes a
 		// drawing that grew after the pages were divided, in the right place.
 		{"overleaf", "await overleaf(all)"},
@@ -571,6 +575,7 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 			mdpress.pages.show(svg);
 			window.turned = document.querySelector('#mdpress-leaves').scrollLeft;
 			const box = svg.getBoundingClientRect();
+			window.drawn = box.height;
 			return {x: box.left + box.width / 2, y: box.top + 12};
 		})()`, diagram.svg), chromedp.EvalAwaitPromise))
 		if err != nil {
@@ -598,7 +603,7 @@ func TestServeEditDiagramStaysInTwoPages(t *testing.T) {
 				// there must be room to read it, which depends on the fonts.
 				const code = [...document.querySelectorAll('.mdpress-inline-edit .cm-line')].at(-1).getBoundingClientRect();
 				const left = code.right < page.left + page.width / 2, right = !left && code.right <= page.right + 1;
-				const room = left || right && page.top + leaves.clientHeight - code.bottom > Math.max(200, svg.viewBox.baseVal.height * 10 / 16 + 60);
+				const room = left || right && page.top + leaves.clientHeight - code.bottom > Math.max(200, Math.min(svg.viewBox.baseVal.height * 10 / 16, drawn * .6) + 60);
 				return {two: document.documentElement.classList.contains('two-pages'), turned: leaves.scrollLeft - turned, room,
 					seen: box.left >= page.left && box.right <= page.right + 1, fits: box.top >= page.top - 1 && box.bottom <= page.top + leaves.clientHeight + 1};
 			})()`))

@@ -16,7 +16,12 @@ struct ReaderTwoPagesWorkflows {
             do {
                 try await verify()
                 try await verifySections()
-                try await verifyDiagram()
+                // Short code low on a right page, more of it from a left page, and
+                // more than the right page has room for with a drawing below it.
+                try await verifyDiagram(after: 4, inOneLine: true, seen: true)
+                try await verifyDiagram(after: 7, inOneLine: false, seen: true)
+                try await verifyDiagram(after: 4, inOneLine: false, seen: false)
+                print("Reader two pages diagram passed")
                 exit(EXIT_SUCCESS)
             } catch {
                 print(error)
@@ -536,16 +541,18 @@ struct ReaderTwoPagesWorkflows {
         """
 
     /// The code of a diagram opens above its drawing in the two pages, and closing it leads back to them as they were.
+    /// The drawing stays in view where there is room for it, drawn smaller if need be.
     @MainActor
-    private static func verifyDiagram() async throws {
+    private static func verifyDiagram(after paragraphs: Int, inOneLine: Bool, seen: Bool) async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("mdpress-diagram-\(UUID())", isDirectory: true)
         let book = root.appendingPathComponent("Book", isDirectory: true)
         try files.createDirectory(at: book, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         let text = { (count: Int) in String(repeating: String(repeating: "图前后的文字把这一页填满，读者停在原来的位置。", count: 8) + "\n\n", count: count) }
-        let steps = (0..<16).map { "  S\($0) --> S\($0 + 1)" }.joined(separator: "\n")
-        try "# 图\n\n\(text(4))```mermaid\ngraph TD\n\(steps)\n```\n\n\(text(10))"
+        let steps = inOneLine ? "  " + (0...16).map { "S\($0)" }.joined(separator: " --> ")
+            : (0..<16).map { "  S\($0) --> S\($0 + 1)" }.joined(separator: "\n")
+        try "# 图\n\n\(text(paragraphs))```mermaid\ngraph TD\n\(steps)\n```\n\n\(text(10))"
             .write(to: book.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
         let site = try await engine.makePreview(book: book)
@@ -593,12 +600,12 @@ struct ReaderTwoPagesWorkflows {
         try await Task.sleep(for: .milliseconds(500))
         try require(await paged(view), "Two pages to edit a diagram in")
         let opened = try await javascript(view, shown + "return JSON.stringify([seen, leaves.scrollLeft, box.left, box.top, box.width, box.height]);") as? String
-        try require(opened?.hasPrefix("[true,\(Int(turned ?? -1)),") == true, "The drawing is on the pages that were open, \(turned ?? -1): \(opened ?? "?")")
+        let sample = "after \(paragraphs) paragraphs, \(inOneLine ? "one line" : "many lines") of code"
+        try require(opened?.hasPrefix("[\(seen),\(Int(turned ?? -1)),") == true, "The drawing \(sample), in view \(seen), pages \(turned ?? -1): \(opened ?? "?")")
         try require(await actions.finishInlineEditing(), "Close the unchanged diagram")
         try await Task.sleep(for: .milliseconds(1200))
         let closed = try await javascript(view, place) as? String
-        try require(closed == read, "The diagram as it was read: \(read ?? "?") became \(closed ?? "?")")
-        print("Reader two pages diagram passed")
+        try require(closed == read, "The diagram \(sample) as it was read: \(read ?? "?") became \(closed ?? "?")")
     }
 
     /// The down arrow key goes through the lines of the open passage in order, over the page.

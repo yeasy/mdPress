@@ -894,14 +894,15 @@
       }
     }
     // The facing page is in view. From there the drawing would go to one that
-    // is not, so it is drawn smaller while its words can still be read.
+    // is not, so it is drawn smaller while its words can still be read, or are
+    // not much smaller than they were on the page.
     drawing.style.removeProperty('--page-shrink');
     var art = drawing.querySelector(':scope > svg'), code = drawing.previousElementSibling;
     if (!art || !code || pageAt(lastBox(code)) % 2 === 0) return;
     var height = art.getBoundingClientRect().height;
     var around = parseFloat(getComputedStyle(drawing).marginTop) + sum(drawing) - height + lastBox(block).bottom - lastBox(drawing).bottom;
     var free = content.getBoundingClientRect().top + tall - lastBox(code).bottom - around - 1;
-    if (height > free && free >= line * 5 && legible(drawing, free)) drawing.style.setProperty('--page-shrink', Math.floor(free) + 'px');
+    if (height > free && free >= line * 5 && (free >= height * .6 || legible(drawing, free))) drawing.style.setProperty('--page-shrink', Math.floor(free) + 'px');
   }
   // Where the text cursor of the open passage is. Without the focus there is
   // none to follow: the reader pressed elsewhere, such as to turn the page.
