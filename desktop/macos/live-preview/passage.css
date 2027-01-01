@@ -53,6 +53,17 @@ html[data-theme="warm"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-edito
   position: absolute; top: 9px; left: 19px; pointer-events: none;
   font-size: var(--size-12); line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--code-quiet, var(--reader-muted));
 }
+/* The code of a diagram opens above its drawing, which the page keeps. */
+.mdpress-diagram-edit { --code-head: 42px; --code-foot: 42px; }
+.mdpress-diagram-edit > .mdpress-drawing.mdpress-drawing { cursor: default; }
+.mdpress-diagram-edit > .mdpress-drawing > pre { display: inline-block; text-align: left; }
+.mdpress-drawing.md-mermaid-pending > svg { opacity: .55; }
+.mdpress-diagram-edit > .cm-editor > .md-mermaid-error {
+  flex: none; padding: 8px 20px 10px; border-top: 1px solid var(--reader-line);
+  color: var(--reader-bad); font: var(--size-13)/1.45 ui-monospace, monospace; white-space: pre-wrap; text-align: left;
+}
+.mdpress-diagram-edit.is-drawn { margin: 0; }
+.mdpress-diagram-edit.is-drawn > .cm-editor { display: none !important; }
 /* A table is edited where it stands, one cell at a time. */
 .mdpress-cell-edit { display: block; min-width: 0; }
 :is(td, th):not(.phrase-wrapped) > .mdpress-cell-edit .cm-content { word-break: inherit; overflow-wrap: inherit; }

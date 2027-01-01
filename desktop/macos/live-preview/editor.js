@@ -6,7 +6,7 @@ import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQu
 import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
-import { blocksOf, interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, openedByClick, passagePresentation } from "./presentation.js";
+import { blocksOf, interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, drawPassage, openedByClick, passageDiagram, passagePresentation } from "./presentation.js";
 import { alertMarks, alertMarksBelow } from "./alerts.js";
 import { markFences, readPage } from "./page.js";
 import passageStyle from "./passage.css";
@@ -1100,8 +1100,9 @@ const paragraphKeys = [
 
 // kind is "cell" for the text of one table cell, and "source" for Markdown to
 // show as it is written. Their table keeps the history of both. resume is the
-// snapshot of an editor of this Markdown that this one goes on from.
-function createPassageEditor(parent, markdownSource, { resume, caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, onChange, onKeyDown }) {
+// snapshot of an editor of this Markdown that this one goes on from. redraw is
+// whether the page shows a diagram drawn from other code than this.
+function createPassageEditor(parent, markdownSource, { resume, caret, hit, select, label, page, pageLines, pageBreaks, compactSoftBreaks, paragraphBreaks, kind, redraw, onChange, onKeyDown }) {
   const inList = !kind && listItemSource.test(markdownSource);
   const inQuote = !kind && compactSoftBreaks && quotePrefix.test(markdownSource) &&
     !listItemSource.test(markdownSource.replace(quotePrefix, ""));
@@ -1114,6 +1115,7 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
   }
   if (!kind) markFences(parent, markdownSource);
   const editable = new Compartment();
+  const drawing = page?.drawing;
   let openingHit;
   let marksOpen = false;
   let asOpened = false;
@@ -1176,6 +1178,7 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
           if (update.docChanged) {
             openingHit = null;
             if (!kind) markFences(parent, update.state.doc.toString());
+            if (drawing) drawPassage(drawing, update.view);
             onChange(update);
           }
         }),
@@ -1186,6 +1189,10 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
     }),
     parent,
   });
+  if (drawing) {
+    parent.append(drawing);
+    if (redraw || !drawing.firstChild) drawPassage(drawing, view);
+  }
   let matched = false;
   if (select || hit) {
     // The first parse stops after a few milliseconds. Cut short on a slow
@@ -1271,6 +1278,12 @@ function createPassageEditor(parent, markdownSource, { resume, caret, hit, selec
     settle: () => {
       pointer.abort();
       view.contentDOM.blur();
+      // The page shows a diagram by its drawing alone.
+      if (drawing && passageDiagram(view.state)) parent.classList.add("is-drawn");
+      else if (drawing) {
+        parent.classList.remove("mdpress-diagram-edit");
+        drawing.remove();
+      }
       view.dispatch({
         selection: { anchor: view.state.selection.main.head },
         effects: [editable.reconfigure(EditorView.editable.of(false)),

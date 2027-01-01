@@ -186,11 +186,32 @@ export function markFences(host, text) {
 
 export const fenceLanguage = line => /^[ \t]*(?:`{3,}|~{3,})[ \t]*([^\s{,:]*)/.exec(line)?.[1].toLowerCase() ?? "";
 
+// The drawing of a diagram stays on the page while its code is open, as it was
+// until the code changes. In two facing pages it keeps its place and its size,
+// and the code opens beside it (pages.js).
+function keepDrawing(host, diagram) {
+  const drawing = diagram.cloneNode(false), svg = diagram.querySelector("svg");
+  drawing.classList.remove("mdpress-folded", "mdpress-drawing");
+  drawing.classList.add("mdpress-drawing");
+  if (svg) drawing.append(svg.cloneNode(true));
+  host.classList.add("mdpress-diagram-edit");
+  host.style.setProperty("--drawing-tall", diagram.getBoundingClientRect().height.toFixed(2) + "px");
+  // A press on it leaves the caret in the code.
+  drawing.addEventListener("mousedown", event => event.preventDefault());
+  drawing.addEventListener("click", event => { if (event.target.closest("a")) event.preventDefault(); });
+  return drawing;
+}
+
 // readPage finds in the Markdown what the page shows of its own in block:
 // links, elements drawn in place of their source, and a code block's colors.
 // host takes the block's place, so it also gets the measures of its box.
 export function readPage(block, markdown, host) {
   const page = { links: [], drawn: [], buttons: [], tags: new Set() };
+  const diagram = fenceLanguage(markdown) === "mermaid" && block.querySelector(".mermaid-diagram, .mermaid");
+  if (diagram) {
+    page.drawing = keepDrawing(host, diagram);
+    return page;
+  }
   const code = block.querySelector("pre > code");
   const font = block.querySelector("code");
   if (font) host.style.setProperty("--mdpress-code-font", getComputedStyle(font).fontFamily);

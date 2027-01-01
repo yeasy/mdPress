@@ -341,10 +341,11 @@ enum ReaderPositionBridge {
             // A Mermaid diagram has no text to aim at: a click anywhere on it
             // edits its whole fence, which the block's range covers.
             function editDiagram(diagram) {
-                const block = diagram.parentElement;
+                // Saved a moment ago, its drawing still stands beside its editor.
+                const block = diagram.closest(".mdpress-diagram-edit.is-drawn, [data-mdpress-inline], .mdpress-inline-edit")?.closest("[data-mdpress-inline]");
                 const article = block?.closest("#main-content");
                 const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
-                if (!source || !block.matches("[data-mdpress-inline]")) return null;
+                if (!source || diagram.closest(".mdpress-inline-edit:not(.is-drawn)") || !block.matches("[data-mdpress-inline]")) return null;
                 const position = capture();
                 if (!position) return null;
                 return { edit: { source, heading: headingBefore(article, block), text: "mermaid", before: "", after: "", offset: 0 }, position };

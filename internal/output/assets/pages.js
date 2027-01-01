@@ -23,7 +23,7 @@
   var afresh = false;                       // whether the section is to be shown from its start
   var held = false;                         // whether the first page waits for the rest of its chapter
   var opened = null;                        // the passage being edited that is kept whole, and its page
-  var diagram = null, stood = new Map();    // the block whose diagram is being edited, and the pages of all drawings
+  var beside = null;                        // the diagram being edited, once its code has its place
   var pin = null, kept = null;              // where the open pages begin in a rebuilt book, and that before it was
 
   var editing = '.mdpress-inline-edit, .mdpress-title-field, [contenteditable="true"]';
@@ -128,7 +128,7 @@
   function isFigure(el) { return !!el && !el.matches(running + ', h1, hr'); }
   // While editing, a box stands around a drawing.
   var drawings = '.mermaid, .mermaid-diagram, .plantuml-diagram';
-  drawings += ', figure, div[data-mdpress-inline]:has(> :is(' + drawings + '))';
+  drawings += ', figure, div[data-mdpress-inline]:has(> :is(' + drawings + ', .mdpress-diagram-edit))';
   function isDrawing(el) {
     return el.matches(drawings) || el.matches('p') && !!el.querySelector('img, svg');
   }
@@ -678,7 +678,7 @@
     [['--page-column', column], ['--page-gap', 2 * space.margin], ['--page-tall', tall], ['--page-line', line]]
       .forEach(function(name) { root.style.setProperty(name[0], name[1] + 'px'); });
     var spot = place;
-    opened = diagram = null;
+    opened = null;
     var again = pin;
     pin = null;
     divide();
@@ -704,6 +704,7 @@
     show(target);
     if (jump || stays) remember();
     if (pin && from) pin.spot = place;
+    placeCode(true);
     if (entering) document.dispatchEvent(new Event('mdpress-pages'));
   }
 
@@ -733,8 +734,6 @@
     // one has two pages, though the second may be empty.
     root.classList.toggle('one-page', columns === 1);
     content.classList.toggle('page-odd', columns > 1 && columns % 2 === 1);
-    stood.clear();
-    all.forEach(function(el) { if (el.querySelector('svg')) stood.set(el, pageAt(firstBox(el))); });
     watch(all);
   }
 
@@ -841,8 +840,7 @@
   // and nothing else moves: the pages are divided anew once it is closed.
   function keepWriting() {
     written = true;
-    var drawing = content.querySelector('.mdpress-inline-edit .md-block-mermaid');
-    if (drawing) openDiagram(drawing);
+    placeCode();
     // A short passage is kept whole. Once it is too long for the rest of its
     // page it goes on over the page, and does not leave for the next one.
     var whole = content.querySelector(editing);
@@ -865,44 +863,29 @@
     var to = Math.floor(pageAt(caret) / 2);
     if (to !== spread && to >= 0 && to < count) go(to);
   }
-  // The code of a diagram opens above its drawing, and the two are often taller
-  // than a page. They are then divided between pages, from the page the diagram
-  // stood on: it could not begin on the one before, but its code can.
-  function openDiagram(drawing) {
-    var block = drawing.closest('#mdpress-leaves > .content > *');
-    if (diagram !== block) {
-      diagram = block;
-      measured = '';   // the pages are divided anew afterwards
-      block.classList.remove('page-whole');
-      var first = block;
-      afloat = afloat.filter(function(it) {
-        if (it.group.indexOf(block) < 0) return true;
-        first = it.group[0];
-        land(it);
-        return false;
-      });
-      var page = stood.get(first), starter = pageStarter(first);
-      if (pageAt(firstBox(first)) < page) starter.classList.add('page-start');
-      // The text that went past the diagram can have filled the page before.
-      // That one stays empty then, as the diagram would leave the open pages.
-      if (Math.floor(pageAt(firstBox(first)) / 2) < Math.floor(page / 2)) {
-        var empty = document.createElement('div');
-        empty.className = 'page-room page-start';
-        empty.setAttribute('aria-hidden', 'true');
-        starter.before(empty);
-        afloat.push({ room: empty, group: [] });
-      }
-    }
-    // The facing page is in view. From there the drawing would go to one that
-    // is not, so it is drawn smaller while its words can still be read, or are
-    // not much smaller than they were on the page.
-    drawing.style.removeProperty('--page-shrink');
-    var art = drawing.querySelector(':scope > svg'), code = drawing.previousElementSibling;
-    if (!art || !code || pageAt(lastBox(code)) % 2 === 0) return;
-    var height = art.getBoundingClientRect().height;
-    var around = parseFloat(getComputedStyle(drawing).marginTop) + sum(drawing) - height + lastBox(block).bottom - lastBox(drawing).bottom;
-    var free = content.getBoundingClientRect().top + tall - lastBox(code).bottom - around - 1;
-    if (height > free && free >= line * 5 && (free >= height * .6 || legible(drawing, free))) drawing.style.setProperty('--page-shrink', Math.floor(free) + 'px');
+  // A diagram that is edited stays where it is. Its code is laid over the
+  // facing page, level with the drawing or as much higher as it needs to be
+  // seen whole, and scrolls when it is longer than the page. That is settled
+  // once: no line moves as the code grows. Beside a chapter of one page there
+  // is only the margin.
+  function placeCode(anew) {
+    var host = content.querySelector('.mdpress-diagram-edit:not(.is-drawn)'), code = host && host.querySelector(':scope > .cm-editor');
+    if (!code) { beside = null; return; }
+    if (beside === host && !anew) return;
+    beside = host;
+    var drawing = host.lastElementChild.getBoundingClientRect(), origin = content.getBoundingClientRect();
+    var alone = root.classList.contains('one-page'), page = pageAt(drawing), pitch = step / 2, free = 24;
+    var wide = alone ? Math.min(column, (main.clientWidth - column) / 2 - 2 * free) : column;
+    host.style.setProperty('--page-beside', Math.floor(wide) + 'px');
+    host.style.setProperty('--page-rest', tall + 'px');
+    var high = Math.min(tall, Math.max(code.getBoundingClientRect().height + 4 * line, 12 * line));
+    var top = Math.max(0, Math.min(drawing.top - origin.top, tall - high));
+    var left = alone ? column + free : (page + (page % 2 === 0 ? 1 : -1)) * pitch - content.scrollLeft;
+    // A figure the text went past is itself what its code is placed in.
+    var within = code.offsetParent, from = within.getBoundingClientRect();
+    host.style.setProperty('--page-x', (origin.left + left - from.left + within.scrollLeft).toFixed(2) + 'px');
+    host.style.setProperty('--page-y', (origin.top + top - from.top + within.scrollTop).toFixed(2) + 'px');
+    host.style.setProperty('--page-rest', tall - top + 'px');
   }
   // Where the text cursor of the open passage is. Without the focus there is
   // none to follow: the reader pressed elsewhere, such as to turn the page.
@@ -918,10 +901,10 @@
     return box || firstBox(node.nodeType === 1 && node.childNodes[selection.focusOffset]?.nodeType === 1 ? node.childNodes[selection.focusOffset] : el);
   }
   // The editor draws the lines of a passage near the screen only, and counts
-  // a passage divided between pages as no taller than one of them. The drawing
-  // below the code of a diagram is not text, and fits on a page by itself.
+  // a passage divided between pages as no taller than one of them. The code of
+  // a diagram stands beside the text and takes no room in it.
   function tooLong(el) {
-    if (el.querySelectorAll('.cm-line').length < 2) return false;
+    if (el.matches('.mdpress-diagram-edit') || el.querySelectorAll('.cm-line').length < 2) return false;
     var height = Array.from(el.querySelector('.cm-content').children).reduce(function(all, part) {
       return part.matches('.md-block-mermaid') ? all : all + sum(part);
     }, 0);
@@ -1328,6 +1311,7 @@
     // passage much longer than a page, takes one column.
     new MutationObserver(function() {
       var edited = content.querySelector(editing), whole = content.querySelector(source);
+      if (active) placeCode();
       if (edited || whole) destination = null;
       clearTimeout(resumes);
       if (resting) {

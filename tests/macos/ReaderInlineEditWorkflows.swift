@@ -667,11 +667,11 @@ struct ReaderInlineEditWorkflows {
         require(emptied as? String == "OK", "a passage saved empty: \(String(describing: emptied))")
 
         // A click anywhere on a Mermaid diagram edits its fence in place, and
-        // the diagram is drawn again below the code as it changes.
+        // the diagram is drawn again beside the code as it changes.
         let diagramPoint = try await view.callAsyncJavaScript(#"""
             const page = document.getElementById("main-content");
             page.insertAdjacentHTML("beforeend", '<div data-mdpress-inline="diagram"><div class="mermaid-diagram">' +
-                '<svg width="240" height="120"><style>.n { fill: #eef; }</style><rect class="n" width="240" height="120"/></svg></div></div>');
+                '<svg width="240" height="120"><style>.n { fill: #eef; }</style><rect class="n" width="240" height="120"/><text>开始</text></svg></div></div>');
             const svg = page.querySelector(".mermaid-diagram svg");
             svg.scrollIntoView({ block: "center" });
             const bounds = svg.getBoundingClientRect();
@@ -698,13 +698,13 @@ struct ReaderInlineEditWorkflows {
             if (document.querySelectorAll(".md-code-line").length !== 4) return "fence is not shown as code";
             const drawnText = async text => {
                 for (let i = 0; i < 200; i++) {
-                    const svg = document.querySelector(".md-mermaid-live svg");
+                    const svg = document.querySelector(".mdpress-drawing svg");
                     if (svg?.textContent.includes(text)) return true;
                     await new Promise(resolve => setTimeout(resolve, 25));
                 }
                 return false;
             };
-            if (!await drawnText("开始")) return "diagram not drawn below its code";
+            if (!await drawnText("开始")) return "diagram not kept with its code";
             if (document.activeElement !== field) return "drawing took the focus";
             // The caret starts in the code, so typing changes the diagram.
             document.execCommand("insertText", false, "flowchart LR\n  N[新节点]\n%% ");
@@ -712,10 +712,33 @@ struct ReaderInlineEditWorkflows {
             if (window.__mdpressInlineSnapshot().value !== fence.replace("flowchart TD", "flowchart LR\n  N[新节点]\n%% flowchart TD"))
                 return "caret not in the code: " + window.__mdpressInlineSnapshot().value;
             if (!await drawnText("新节点")) return "diagram not redrawn as the code changed";
-            window.__mdpressInlineUpdate(token, "", false, true);
-            return document.querySelector(".mermaid-diagram rect") ? "OK" : "diagram not restored";
+            // Broken, it keeps the last drawing, and what is wrong shows with the code.
+            document.execCommand("insertText", false, "\n]]--\n");
+            const note = () => document.querySelector(".mdpress-diagram-edit > .cm-editor > .md-mermaid-error");
+            for (let i = 0; i < 200 && !note(); i++) await new Promise(resolve => setTimeout(resolve, 25));
+            if (!note() || !await drawnText("新节点")) return "no reason beside the last drawing";
+            window.__mdpressInlineUpdate(token, "", false, true, false, false, false, true);
+            const svg = document.querySelector(".mdpress-drawing svg");
+            if (document.querySelector(".mdpress-diagram-edit > .cm-editor").offsetHeight || !svg) return "code still shown once saved";
+            svg.scrollIntoView({ block: "center" });
+            const bounds = svg.getBoundingClientRect();
+            window.savedDiagram = [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+            return "OK";
             """#, arguments: ["token": diagramToken, "fence": fence], in: nil, contentWorld: ReaderPositionBridge.world)
         require(drawn as? String == "OK", "Mermaid inline editing: \(String(describing: drawn))")
+        // Until the page is rendered again, a click edits it once more.
+        let saved = try await view.callAsyncJavaScript("return window.savedDiagram;", arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+        guard let saved = saved as? [Double] else { fatalError("Missing saved diagram") }
+        click(x: saved[0], y: saved[1])
+        for _ in 0..<40 where inlineMessages.requests.count == diagramRequests + 1 { try await Task.sleep(for: .milliseconds(25)) }
+        require(inlineMessages.requests.count == diagramRequests + 2, "a diagram saved a moment ago opens again")
+        let again = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, fence)) return "not opened";
+            if (!document.querySelector(".mdpress-drawing svg")?.textContent.includes("新节点")) return "drawing lost";
+            window.__mdpressInlineUpdate(token, "", false, true);
+            return document.activeElement.closest(".cm-content") ? "still open" : "OK";
+            """#, arguments: ["token": inlineMessages.requests.last!, "fence": fence], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(again as? String == "OK", "editing a saved diagram again: \(String(describing: again))")
     }
 
     @MainActor

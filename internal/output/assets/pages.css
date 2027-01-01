@@ -143,7 +143,24 @@
      stands for. Flex and scrolling boxes would keep it whole. */
   html.two-pages #mdpress-leaves .mdpress-inline-edit { display: block; }
   html.two-pages #mdpress-leaves .mdpress-inline-edit :is(.cm-editor, .cm-scroller) { display: block !important; height: auto; overflow: visible; }
-  /* The drawing below the open code of a diagram fits on a page as well. */
+  /* A diagram that is edited keeps its place and the room it had. Its code is
+     laid over the facing page, and scrolls there (placeCode in pages.js). */
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit { margin: 0; }
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit > .mdpress-drawing {
+    height: min(var(--drawing-tall), var(--page-tall)); margin-block: 0; overflow: hidden;
+  }
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit > .mdpress-drawing > svg { max-height: 100%; }
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit > .cm-editor {
+    position: absolute !important; z-index: 2; top: var(--page-y); left: var(--page-x);
+    display: flex !important; flex-direction: column; box-sizing: border-box;
+    width: var(--page-beside); max-height: var(--page-rest); overflow: hidden; box-shadow: 0 8px 24px var(--reader-shade);
+  }
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit > .cm-editor > .cm-scroller {
+    display: flex !important; flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain;
+  }
+  html.two-pages #mdpress-leaves .mdpress-diagram-edit.is-drawn > .cm-editor { display: none !important; }
+  html.one-page #mdpress-leaves#mdpress-leaves:has(.mdpress-diagram-edit) { z-index: 1; overflow: visible; }
+  /* A drawing in an open passage fits on a page as well. */
   html.two-pages #mdpress-leaves .md-block-mermaid { break-inside: avoid; }
   html.two-pages #mdpress-leaves .md-block-mermaid > svg { max-height: var(--page-shrink, calc(var(--page-tall) * .8)); }
   /* The editor's empty images beside a hidden mark make no line taller. */

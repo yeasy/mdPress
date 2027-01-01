@@ -238,7 +238,7 @@ enum ReaderInlineEditBridge {
 
             function positionControls() {
                 if (editor && !editor.tools.hidden) {
-                    positionPanel(editor.tools, editor.text.getBoundingClientRect());
+                    positionPanel(editor.tools, (editor.text.closest(".mdpress-diagram-edit > .cm-editor") ?? editor.text).getBoundingClientRect());
                 }
             }
 
@@ -482,9 +482,9 @@ enum ReaderInlineEditBridge {
                 field.reload = control(settings.reload, () => send("reload", field));
                 field.overwrite = control(settings.overwrite, () => send("overwrite", field));
                 tools.append(field.done, field.cancel, field.reload, field.overwrite, field.fallback, status);
-                // A diagram opens as its fence, the caret in its code, with the
-                // drawing below it redrawn as the code changes.
-                const diagram = !!block.querySelector(":scope > :is(.mermaid-diagram, .mermaid)") &&
+                // A diagram opens as its fence, the caret in its code. Its
+                // drawing stays, and is drawn again as the code changes.
+                const diagram = !!block.querySelector(".mermaid-diagram, .mermaid") &&
                     /^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b/i.test(value);
                 const nodeStart = value.indexOf(node.data);
                 const caret = diagram ? Math.max(0, value.indexOf("\n") + 1)

@@ -9,12 +9,12 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - Two facing pages turn with a swipe sideways, and no longer when you scroll up or down. A hand that brushed the trackpad or the mouse could turn the page you were reading. The arrow keys, Space, Page Up / Page Down and the outer margins turn the pages as before.
+- With two facing pages, a Mermaid diagram stays where it is while you edit it, in `mdpress serve --edit` and the Mac app. Its code opens over the facing page and the drawing follows your changes. The code used to open above the drawing, which often sent the drawing to the next page, out of view. What is wrong with code that cannot be drawn now shows below the code, beside the last drawing that worked.
 
 ### Fixed
 
 - Two facing pages stay where they are when the book changes while you read it in `mdpress serve` or the Mac app. Text added or removed further up used to divide the chapter anew under your eyes, and could take you to the pages before. The new text still appears at once; the pages before yours are divided anew when you turn back to them.
 - In `mdpress serve --edit`, two facing pages no longer leave most of a page empty before the next section after a diagram that the text went past. The pages are now divided as on the built site.
-- With two facing pages, a tall Mermaid diagram opened for editing stays in view more often. It went to the next page, out of view, when there was room below its code to draw it a little smaller.
 
 ---
 

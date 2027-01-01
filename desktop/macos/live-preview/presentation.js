@@ -1,5 +1,5 @@
 import { Annotation, EditorSelection, Facet, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
 import { alertIcon, alertLabel, alertMarks, alertMarksBelow, alertOf, textLanguage } from "./alerts.js";
@@ -17,6 +17,8 @@ export const interactionState = StateField.define({
 });
 
 const passage = Facet.define({ combine: values => values[0] ?? false });
+// Whether the page keeps the drawing of the passage's diagram, apart from its code.
+const drawingKept = Facet.define({ combine: values => values[0] ?? false });
 
 // The kinds of blocks the page shows a passage as.
 const allBlocks = { quote: true, alert: true, list: true, heading: true };
@@ -533,22 +535,28 @@ function diagramTheme(view) {
 }
 
 function showDiagram(root, result, live) {
-  const error = root.querySelector(":scope > .md-mermaid-error");
+  // Apart from its code, a drawing stays clear: what is wrong shows with the code.
+  const notes = root.matches(".mdpress-drawing") ? root.parentNode.querySelector(":scope > .cm-editor") ?? root : root;
+  notes.querySelector(":scope > .md-mermaid-error")?.remove();
   if (result.svg) {
     root.innerHTML = result.svg;
+    if (root.matches(".mdpress-drawing")) {
+      // As in the built page, it states its size, and is as wide as that.
+      const svg = root.firstElementChild;
+      svg.setAttribute("width", svg.viewBox.baseVal.width);
+      svg.style.maxWidth = "";
+    }
   } else if (!live || !root.querySelector(":scope > svg")) {
     // A diagram that cannot be drawn shows its source, as the book does.
     const pre = document.createElement("pre");
     pre.textContent = root.dataset.code;
     root.replaceChildren(pre);
-  } else {
-    error?.remove();
   }
   if (result.error) {
     const note = document.createElement("div");
     note.className = "md-mermaid-error";
     note.textContent = result.error;
-    root.append(note);
+    notes.append(note);
   }
 }
 
@@ -563,6 +571,10 @@ function drawDiagram(root, code, view, live) {
     showDiagram(root, result, live);
     root.classList.remove("md-mermaid-pending");
     view.requestMeasure();
+    // The note can take the room of the line being typed.
+    if (result.error && view.hasFocus && !view.dom.contains(root)) {
+      setTimeout(() => view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) }));
+    }
   };
   const known = drawnDiagrams.get(key);
   if (known) return finish(known);
@@ -638,6 +650,20 @@ function mermaidCode(doc, node) {
   const info = node.getChild("CodeInfo");
   if (!info || source(doc, info).trim().toLowerCase() !== "mermaid") return null;
   return node.getChildren("CodeText").map(child => source(doc, child)).join("\n").trim();
+}
+
+// Draws the diagram of a passage in an element outside it. Code that Mermaid
+// cannot read, or a fence broken for a moment, leaves the last drawing there.
+export function drawPassage(root, view) {
+  const code = passageDiagram(view.state);
+  if (code) drawDiagram(root, code, view, true);
+}
+export function passageDiagram(state) {
+  let code = null;
+  ensureSyntaxTree(state, state.doc.length, 200)?.iterate({
+    enter({ node }) { if (code === null && node.name === "FencedCode") code = mermaidCode(state.doc, node); },
+  });
+  return code;
 }
 
 // The page's own label, until the language changes.
@@ -757,7 +783,7 @@ function caretMarks(state) {
 function presentation(state, patch) {
   const { doc } = state;
   const lines = selectionLines(state);
-  const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
+  const isActive = (from, to) => state.facet(drawingKept) || lines.some(line => from <= line.to && to > line.from);
   const inPassage = state.facet(passage);
   // A passage opened on a list item, as opposed to a selection that happens
   // to run across a list, whose text must keep matching the page's.
@@ -867,7 +893,7 @@ function presentation(state, patch) {
             decorations.push(Decoration.line({ class: "md-code-line" }).range(doc.line(number).from));
           }
           if (alerts.length) node.cursor().iterate(child => { if (child.name === "QuoteMark") alertMark(child.from, child.to); });
-          if (diagram && endsLine) {
+          if (diagram && endsLine && !state.facet(drawingKept)) {
             decorations.push(Decoration.widget({ widget: new MermaidWidget(diagram, true), block: true, side: 1 }).range(to));
           }
         }
@@ -1197,6 +1223,6 @@ const passageMarkers = EditorView.baseTheme({
 // page has what the page shows beside the Markdown, from readPage, and blocks
 // what it shows the Markdown as.
 export const passagePresentation = (compactSoftBreaks, lines, breaks, page, kind, blocks) =>
-  [blocks ? pageBlocks.of(blocks) : [], pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(kind ?? true), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
+  [blocks ? pageBlocks.of(blocks) : [], pageShows.init(() => page ?? null), pageColors, livePresentation, passage.of(kind ?? true), drawingKept.of(!!page?.drawing), clicked, pageWords.init(state => wordsOf(state, lines, breaks)),
     // Before the marks, so that a line that ends inside code does not cut its box.
     Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines, compactSoftBreaks))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];

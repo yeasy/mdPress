@@ -16,11 +16,9 @@ struct ReaderTwoPagesWorkflows {
             do {
                 try await verify()
                 try await verifySections()
-                // Short code low on a right page, more of it from a left page, and
-                // more than the right page has room for with a drawing below it.
-                try await verifyDiagram(after: 4, inOneLine: true, seen: true)
-                try await verifyDiagram(after: 7, inOneLine: false, seen: true)
-                try await verifyDiagram(after: 4, inOneLine: false, seen: false)
+                // On a right page, and on a left one.
+                try await verifyDiagram(after: 4)
+                try await verifyDiagram(after: 7)
                 print("Reader two pages diagram passed")
                 exit(EXIT_SUCCESS)
             } catch {
@@ -540,18 +538,16 @@ struct ReaderTwoPagesWorkflows {
 
         """
 
-    /// The code of a diagram opens above its drawing in the two pages, and closing it leads back to them as they were.
-    /// The drawing stays in view where there is room for it, drawn smaller if need be.
+    /// A diagram being edited stays where it is in the two pages, and its code opens on the facing one.
     @MainActor
-    private static func verifyDiagram(after paragraphs: Int, inOneLine: Bool, seen: Bool) async throws {
+    private static func verifyDiagram(after paragraphs: Int) async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("mdpress-diagram-\(UUID())", isDirectory: true)
         let book = root.appendingPathComponent("Book", isDirectory: true)
         try files.createDirectory(at: book, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         let text = { (count: Int) in String(repeating: String(repeating: "图前后的文字把这一页填满，读者停在原来的位置。", count: 8) + "\n\n", count: count) }
-        let steps = inOneLine ? "  " + (0...16).map { "S\($0)" }.joined(separator: " --> ")
-            : (0..<16).map { "  S\($0) --> S\($0 + 1)" }.joined(separator: "\n")
+        let steps = (0..<16).map { "  S\($0) --> S\($0 + 1)" }.joined(separator: "\n")
         try "# 图\n\n\(text(paragraphs))```mermaid\ngraph TD\n\(steps)\n```\n\n\(text(10))"
             .write(to: book.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
@@ -580,7 +576,7 @@ struct ReaderTwoPagesWorkflows {
         }
         let shown = """
             const leaves = document.querySelector("#mdpress-leaves"), page = leaves.getBoundingClientRect();
-            const svg = document.querySelector(".md-mermaid-live > svg, .mermaid-diagram svg"), box = svg.getBoundingClientRect();
+            const svg = document.querySelector(".mermaid-diagram svg"), box = svg.getBoundingClientRect();
             const seen = box.left >= page.left && box.right <= page.right + 1 && box.top >= page.top - 1 && box.bottom <= page.top + leaves.clientHeight + 1;
             """
         for _ in 0..<6 {
@@ -589,19 +585,25 @@ struct ReaderTwoPagesWorkflows {
         }
         let place = shown + "return [leaves.scrollLeft, box.left, box.top, box.height].map(Math.round).join();"
         let read = try await javascript(view, place) as? String
-        let turned = try await javascript(view, shown + "return leaves.scrollLeft;") as? Double
         guard let point = try await javascript(view, shown + "return [box.left + box.width / 2, box.top + 12];") as? [Double] else {
             throw Failure("Missing diagram")
         }
         click(view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil), in: window)
-        try await wait("the drawing below its code") {
-            (try? await javascript(view, "return !!document.querySelector('.md-mermaid-live > svg');")) as? Bool == true
+        try await wait("the code of the drawing") {
+            (try? await javascript(view, "return !!document.querySelector('.mdpress-diagram-edit .cm-line');")) as? Bool == true
         }
         try await Task.sleep(for: .milliseconds(500))
         try require(await paged(view), "Two pages to edit a diagram in")
-        let opened = try await javascript(view, shown + "return JSON.stringify([seen, leaves.scrollLeft, box.left, box.top, box.width, box.height]);") as? String
-        let sample = "after \(paragraphs) paragraphs, \(inOneLine ? "one line" : "many lines") of code"
-        try require(opened?.hasPrefix("[\(seen),\(Int(turned ?? -1)),") == true, "The drawing \(sample), in view \(seen), pages \(turned ?? -1): \(opened ?? "?")")
+        let sample = "after \(paragraphs) paragraphs"
+        let opened = try await javascript(view, place) as? String
+        try require(opened == read, "The drawing \(sample) stays: \(read ?? "?") became \(opened ?? "?")")
+        let beside = try await javascript(view, shown + """
+            const code = document.querySelector(".mdpress-diagram-edit > .cm-editor").getBoundingClientRect(), middle = page.left + page.width / 2;
+            const facing = box.left > middle ? code.right < middle : code.left > middle;
+            return facing && code.left >= page.left - 1 && code.right <= page.right + 1 && code.top >= page.top - 1 && code.bottom <= page.top + leaves.clientHeight + 1
+                ? "" : JSON.stringify([page, box, code]);
+            """) as? String
+        try require(beside == "", "The code \(sample) is on the facing page: \(beside ?? "?")")
         try require(await actions.finishInlineEditing(), "Close the unchanged diagram")
         try await Task.sleep(for: .milliseconds(1200))
         let closed = try await javascript(view, place) as? String

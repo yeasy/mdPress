@@ -1918,7 +1918,9 @@
 
   function positionInlineTools(s) {
     if (s.form.hidden) return;
-    const bounds = (s.host || s.block).getBoundingClientRect();
+    // The code of a diagram can stand apart from its drawing.
+    const beside = mdpress.pages?.active && s.host?.matches('.mdpress-diagram-edit');
+    const bounds = (beside ? s.passage.view.dom : s.host || s.block).getBoundingClientRect();
     const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
     const viewport = window.visualViewport;
     const top = Math.max(8, headerBottom + 4, (viewport?.offsetTop ?? 0) + 8);
@@ -2025,7 +2027,7 @@
         resume:s.resume,
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : fence ? fence[0].length : 0,
         page: shown, pageLines: s.span ? null : pageLines,
-        hit, select: draft && s.span ? null : select, label:passageLabel,
+        hit, select: draft && s.span ? null : select, label:passageLabel, redraw:!!(draft || s.stale || s.resume),
         compactSoftBreaks:s.block.matches('p, span') || !!s.span,
         paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
