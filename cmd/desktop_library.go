@@ -25,6 +25,9 @@ var desktopLibraryCmd = &cobra.Command{
 			for _, book := range found.Books {
 				answer.Books = append(answer.Books, library.Volume{Entry: book})
 			}
+		} else if found.Kind == library.Book {
+			// The welcome page shows the cover of a book opened by itself.
+			answer.Books = library.Read(cmd.Context(), args[0], []library.Entry{{ID: "."}})
 		} else {
 			answer.Books = library.Read(cmd.Context(), args[0], found.Books)
 		}

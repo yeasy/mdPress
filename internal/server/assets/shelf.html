@@ -42,7 +42,7 @@
     <button id="theme" type="button" data-light="{{t "Dark appearance" "切换为深色"}}" data-dark="{{t "Light appearance" "切换为浅色"}}"><svg class="to-dark" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5z"/></svg><svg class="to-light" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"/></svg></button>
   </div>
 </header>
-<section id="reading" aria-label="{{t "Continue reading" "继续阅读"}}" hidden data-button="{{t "Continue" "继续阅读"}}" data-at="{{t "%d%% read" "读到 %d%%"}}" data-done="{{t "Finished" "读完"}}"></section>
+<section id="reading" aria-label="{{t "Continue reading" "继续阅读"}}" hidden data-button="{{t "Continue" "继续阅读"}}" data-at="{{t "%d%% read" "已读 %d%%"}}" data-done="{{t "Finished" "读完"}}"></section>
 <main id="books" data-revision="{{.Revision}}" data-key="{{.Key}}">{{.Books}}</main>
 <p id="nothing" role="status" hidden>{{t "No book matches." "没有找到相符的书。"}}</p>
 {{if not .Count}}<p class="empty">{{t "There are no books in this folder yet." "这个文件夹里还没有书。"}}</p>{{end}}

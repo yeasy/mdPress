@@ -366,10 +366,10 @@ struct BookShelfView: View {
     private func title(of book: ShelfBook) -> String { book.isRead ? book.title : book.folderName }
 
     private func detail(of book: ShelfBook) -> String {
-        if book.problem != nil { return words("Can’t be read", "暂时无法读取") }
+        if book.problem != nil { return words("Can’t be read", "暂时无法阅读") }
         if let progress = shelf.reading[book.id]?.progressLabel { return progress }
         guard let chapters = book.chapters, chapters > 0 else { return " " }
-        return words(chapters == 1 ? "1 chapter" : "\(chapters) chapters", "\(chapters) 章")
+        return words(chapters == 1 ? "1 section" : "\(chapters) sections", "\(chapters) 节")
     }
 
     private func label(for book: ShelfBook) -> String {
