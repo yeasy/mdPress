@@ -6,6 +6,22 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- `mdpress serve` opens a folder of books as a library. Its shelf shows the cover, title and your progress in every book, finds one as you type, and takes you back to the chapter you were reading. A book is built when you open it and then follows your edits; nothing is written into its folder. mdPress tells a library from a book by itself, and `--as book` or `--as library` decides when it should not.
+- `mdpress build` builds every book of such a folder in its own folder, and lists the ones that failed at the end.
+- In the Mac app, a folder of books opens as a shelf of covers with your place in each book, search and a list view. **⇧⌘B** returns to the shelf. **View → Show as Folder** and **Show as Shelf** switch, and the app remembers the choice. A folder with a few books among other projects offers to open as a shelf.
+- The welcome screen of the Mac app shows recent books as covers.
+
+### Changed
+
+- A folder whose subfolders are books is no longer merged into one book by `serve` and `build`. Add `--as book` for that.
+
+### Fixed
+
+- The Mac app keeps your place in the last 500 books. It used to forget a book once you had opened ten others.
+- The fold between two facing pages, the page numbers and the line numbers move together with the pages when the sidebar opens or closes. They used to follow a moment later.
+
 ---
 
 ## [0.46.2] - 2027-01-01

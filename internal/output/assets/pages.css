@@ -20,10 +20,14 @@
   html.two-pages #mdpress-leaves > .content:not(:last-child) > :is(.page-nav, .page-foot),
   html.two-pages:not(.page-next) #mdpress-leaves > .content > .page-nav, html.page-full #mdpress-leaves > .content > .page-foot { display: none; }
 
+  /* Where the pages begin. Everything that stands on them follows from it at
+     once when the sidebar opens or closes, before pages.js divides them anew. */
+  html.two-pages { --page-left: calc(50% - var(--page-column) - var(--page-gap) / 2); }
+  html.one-page { --page-left: calc(50% - var(--page-column) / 2); }
   html.two-pages #mdpress-leaves#mdpress-leaves {
     display: block; position: relative; box-sizing: content-box;
     width: calc(2 * var(--page-column) + var(--page-gap)); max-width: none; height: var(--page-tall);
-    margin: var(--page-top) auto 0; padding: 0 0 40px;
+    margin: var(--page-top) 0 0 var(--page-left); padding: 0 0 40px;
     columns: var(--page-column) 2; column-gap: var(--page-gap); column-fill: auto;
     overflow: hidden; touch-action: pan-y pinch-zoom;
   }
@@ -186,7 +190,7 @@
 
   /* The fold between the pages, their numbers, and the margins that turn them. */
   .page-frame { display: none; }
-  html.two-pages .page-frame { display: block; position: absolute; inset: 0 auto 0 0; width: var(--page-width); pointer-events: none; }
+  html.two-pages .page-frame { display: block; position: absolute; inset: 0; grid-column: 1 / 2; pointer-events: none; }
   .page-gutter {
     position: absolute; inset-block: 0; left: calc(50% - 22px); width: 44px; opacity: .5;
     --half: color-mix(in srgb, var(--reader-shade) 45%, transparent);
@@ -267,7 +271,7 @@
   html[data-line-numbers] .main-body { position: relative; }
   html[data-line-numbers] .line-numbers { display: block; position: absolute; inset: 0 auto auto 0; pointer-events: none; -webkit-user-select: none; user-select: none; }
   /* As wide as the pages and the margin before them. */
-  .line-numbers.is-paged { clip-path: inset(0 0 0 -44px); }
+  html[data-line-numbers] .line-numbers.is-paged { left: var(--page-left); grid-column: 1 / 2; clip-path: inset(0 0 0 -44px); }
   .line-numbers span {
     position: absolute; translate: calc(-100% - 14px) -50%;
     color: var(--reader-muted); font-size: var(--size-12); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;

@@ -650,7 +650,6 @@
   function sizeFrame(space) {
     root.style.setProperty('--page-top', space.top + 'px');
     root.style.setProperty('--page-room', space.height + 'px');
-    root.style.setProperty('--page-width', space.width + 'px');
   }
 
   function layout(replaced) {

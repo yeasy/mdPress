@@ -69,7 +69,6 @@
     var paged = root.classList.contains('two-pages');
     layer.classList.toggle('is-paged', paged);
     if (paged) {
-      layer.style.left = leaves.offsetLeft + 'px';
       layer.style.top = leaves.offsetTop + 'px';
       layer.style.width = leaves.offsetWidth + 'px';
       layer.style.height = leaves.offsetHeight + 'px';
