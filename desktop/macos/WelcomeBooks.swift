@@ -19,14 +19,14 @@ final class RecentCovers: ObservableObject {
     }
 
     func update(_ recent: [RecentBook], engine: URL) async {
-        let known = Self.known(recent)
+        let known = Self.known(recent), moment = ShelfStore.moment
         if books != known { books = known }
         for entry in recent where known[entry.id]?.isEmpty != false && (entry.isShelf || entry.position != nil) {
             guard !Task.isCancelled else { return }
             let folder = entry.lastLocation
             guard FileManager.default.fileExists(atPath: folder.path),
                   let listing = await ShelfListing.read(folder, engine: engine, timeout: 10), !listing.books.isEmpty else { continue }
-            ShelfStore.save(listing, of: folder)
+            ShelfStore.save(listing, of: folder, since: moment)
             let now = Self.known(recent)
             if books != now { books = now }
         }

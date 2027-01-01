@@ -513,21 +513,12 @@ private final class Workspace: ObservableObject {
         self.shelf = shelf
         shelf.follow(history.books)
         showsShelf = true
-        shelf.refresh(then: followShelf)
+        shelf.open(then: followShelf)
     }
 
-    /// What a folder opens as, and the books in it. A book is told by its own
-    /// files, so only other folders wait for the engine.
     private func findShelf(in root: URL, _ identity: FolderIdentity) async -> (way: FolderOpeningChoices.Way, books: [ShelfBook]) {
-        let choice = FolderOpeningChoices().way(of: identity)
-        if choice == .folder || choice == nil && FolderProjectSnapshot.hasBookSource(in: root) { return (.folder, []) }
-        // Books lie in subfolders, so a folder of plain notes need not ask the engine.
-        let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey],
-                                                                  options: .skipsHiddenFiles)) ?? []
-        guard items.contains(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) else { return (.folder, []) }
-        guard let found = await ShelfListing.read(root, namesOnly: true, engine: Self.engineURL, timeout: 2) else { return (.folder, []) }
-        let isShelf = found.kind == .library || choice == .shelf && !found.books.isEmpty
-        return (isShelf ? .shelf : .folder, found.books)
+        await ShelfListing.find(in: root, choice: FolderOpeningChoices().way(of: identity), wasShelf: history.isShelf(identity),
+                                engine: Self.engineURL)
     }
     @Published private(set) var manuscript: URL?
     @Published private(set) var standalone: StandaloneDocument?
@@ -1579,6 +1570,7 @@ private final class Workspace: ObservableObject {
         history.clear()
         SavedPreview.remove()
         ShelfStore.remove()
+        FolderOpeningChoices().clear()
         ReaderStartupHistory().forgetLastDocument()
         forgetsCurrentDocument = true
         activeBookID = nil
@@ -3981,6 +3973,7 @@ private final class Workspace: ObservableObject {
     }
 
     private func clearWorkspace(keepLocalShare: Bool = false) {
+        ReadingHistory.write()
         isSampleBook = false
         showsShelf = false
         shelfOffer = nil
@@ -4463,6 +4456,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         if let workspace = currentWorkspace, id == lastActiveScene || scenes.count == 1 { rememberActiveDocument(workspace) }
         if let owner = splitOwner(containing: id) { detachSplit(from: owner) }
         let scene = scenes.removeValue(forKey: id)
+        ReadingHistory.write()
         scene?.workspace?.removeTemporaryBooks()
         if lastActiveScene == id { lastActiveScene = nil }
         Task { @MainActor [weak self] in
@@ -5151,6 +5145,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ReadingHistory.flush()
         for scene in scenes.values { scene.workspace?.removeTemporaryBooks() }
     }
 }
@@ -7832,6 +7827,7 @@ final class ShelfFixture {
     func returnToShelf() async { await act(workspace.returnToShelf) { workspace.showsShelf } }
     func showAsFolder() async { await act(workspace.showAsFolder) { !workspace.showsShelf } }
     func showAsShelf() async { await act(workspace.showAsShelf) { workspace.showsShelf } }
+    func clearRecent() { workspace.clearRecent() }
     func dismissOffer() { workspace.dismissShelfOffer() }
     func refreshRecent() { workspace.refreshRecentBooks() }
 
@@ -7850,7 +7846,10 @@ extension Workspace {
 func verifyWelcomeHistoryScroll(in scratch: URL) async throws {
     let suite = "io.github.yeasy.mdpress.welcome.tests.\(UUID())"
     let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer {
+        ReadingHistory.flush()
+        defaults.removePersistentDomain(forName: suite)
+    }
     let history = ReadingHistory(defaults: defaults)
     for index in 1...10 {
         let folder = scratch.appendingPathComponent("Book \(index)", isDirectory: true)

@@ -23,7 +23,10 @@ struct ShelfWorkflows {
         unsetenv("MDPRESS_DISABLE_CACHE")
         let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         UserDefaults.standard.removePersistentDomain(forName: domain)
-        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        defer {
+            ReadingHistory.flush()
+            UserDefaults.standard.removePersistentDomain(forName: domain)
+        }
 
         if let pictures = environment["MDPRESS_SNAPSHOT_DIR"], let library = environment["MDPRESS_SNAPSHOT_SHELF"] {
             try await takePictures(of: URL(fileURLWithPath: library), to: URL(fileURLWithPath: pictures))
@@ -32,6 +35,9 @@ struct ShelfWorkflows {
         verifyArrangement()
         try verifyHistory(in: root)
         try verifyOldHistory()
+        try await verifyHistoryWrites(in: root)
+        try verifyOlderVersion(in: root)
+        try await verifyLateEngine(in: root)
         try await verifyCovers(in: root)
         try await verifyOpening(in: root)
         print("Shelf checks passed")
@@ -92,7 +98,10 @@ struct ShelfWorkflows {
     private static func verifyHistory(in root: URL) throws {
         let suite = "io.github.yeasy.mdpress.shelf.tests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer {
+            ReadingHistory.flush()
+            defaults.removePersistentDomain(forName: suite)
+        }
         let history = ReadingHistory(defaults: defaults)
         var first: RecentBook?
         for index in 1...24 {
@@ -121,6 +130,8 @@ struct ShelfWorkflows {
         precondition(FolderOpeningChoices(defaults: defaults).way(of: FolderIdentity(renamed)!) == .folder, "The choice follows the folder")
         choices.remember(.shelf, for: identity)
         precondition(choices.way(of: identity) == .shelf)
+        choices.clear()
+        precondition(choices.way(of: identity) == nil)
     }
 
     /// The history as version 0.46 wrote it, without the fields a shelf added.
@@ -128,13 +139,162 @@ struct ShelfWorkflows {
     private static func verifyOldHistory() throws {
         let suite = "io.github.yeasy.mdpress.shelf.tests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer {
+            ReadingHistory.flush()
+            defaults.removePersistentDomain(forName: suite)
+        }
         let old: [[String: Any]] = [["id": "6F0C8B7E-54C4-4C53-9E0B-0D6E5A3C1F11", "name": "guide", "path": "/Books/guide",
                                     "position": ["chapter": "3.html", "offset": 12.0, "chapterTitle": "Third"]]]
         defaults.set(try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0), forKey: "recentBooks")
         let books = ReadingHistory(defaults: defaults).books
         precondition(books.count == 1 && books[0].position?.chapterTitle == "Third" && books[0].progress == nil && !books[0].isShelf)
         precondition(books[0].isBeingRead && books[0].progressLabel == nil)
+    }
+
+    /// The place moves many times a second while a page scrolls.
+    @MainActor
+    private static func verifyHistoryWrites(in root: URL) async throws {
+        let suite = "io.github.yeasy.mdpress.shelf.tests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            ReadingHistory.flush()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let window = ReadingHistory(defaults: defaults), other = ReadingHistory(defaults: UserDefaults(suiteName: suite)!)
+        func written() -> [Data?] { ["recentBooks", "readingHistory"].map { defaults.data(forKey: $0) } }
+        func place(_ offset: Double) -> ReadingPosition { ReadingPosition(chapter: "a.html", offset: offset) }
+        let folders = ["A", "B"].map { root.appendingPathComponent("writes/\($0)", isDirectory: true) }
+        for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let book = window.recordOpening(folders[0])
+        let before = written()
+        for offset in 1...50 { window.savePosition(place(Double(offset)), for: book.id, progress: 0.5) }
+        precondition(written() == before, "Scrolling writes nothing by itself")
+        precondition(other.books.first?.position == place(50) && other.books.first?.progress == 0.5, "Other windows see the place at once")
+        // It is written while the reader goes on, and the last place follows.
+        try await until("the place to be written") { written() != before }
+        window.savePosition(place(60), for: book.id)
+        let once = written()
+        try await until("the last place to be written") { written() != once }
+        // Leaving a book writes at once, without holding up what opens next.
+        window.savePosition(place(70), for: book.id)
+        ReadingHistory.write()
+        window.savePosition(place(80), for: book.id)
+        other.recordOpening(folders[1])
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(window.books.map(\.name) == ["B", "A"] && window.books.last?.position == place(80), "A late write undid a newer one")
+        // Quitting keeps the last place.
+        window.savePosition(place(90), for: book.id)
+        ReadingHistory.flush()
+        for data in written() {
+            let stored = try PropertyListDecoder().decode([RecentBook].self, from: data!)
+            precondition(stored.map(\.name) == ["B", "A"] && stored.last?.position == place(90))
+        }
+        window.savePosition(place(100), for: book.id)
+        window.clear()
+        ReadingHistory.flush()
+        precondition(written() == [nil, nil], "A cleared history stays so")
+    }
+
+    /// Version 0.46 reads ten books and writes ten back, without the fields it
+    /// does not know.
+    @MainActor
+    private static func verifyOlderVersion(in root: URL) throws {
+        let suite = "io.github.yeasy.mdpress.shelf.tests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            ReadingHistory.flush()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let history = ReadingHistory(defaults: defaults)
+        func folder(_ name: String) throws -> URL {
+            let folder = root.appendingPathComponent("older/\(name)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        }
+        for index in 1...15 {
+            let book = history.recordOpening(try folder("\(index)"), shelfCount: index == 15 ? 3 : nil)
+            history.savePosition(ReadingPosition(chapter: "\(index).html"), for: book.id, progress: 0.5, title: "Title \(index)")
+        }
+        ReadingHistory.flush()
+        func older(_ change: (inout [[String: Any]]) -> Void) throws {
+            let data = defaults.data(forKey: "recentBooks")!
+            var books = try PropertyListSerialization.propertyList(from: data, format: nil) as! [[String: Any]]
+            precondition(books.count <= 10, "The older version finds what it can keep")
+            for index in books.indices { for key in ["title", "progress", "shelfCount"] { books[index][key] = nil } }
+            change(&books)
+            defaults.set(try PropertyListSerialization.data(fromPropertyList: Array(books.prefix(10)), format: .binary, options: 0), forKey: "recentBooks")
+        }
+        func names() -> [String] { history.books.map(\.name) }
+        let all = history.books
+        try older { _ in }
+        precondition(history.books == all, "Only starting the older version changes nothing")
+        // It reads on in one book, and opens a new one and one beyond its ten.
+        let scratch = UserDefaults(suiteName: suite + ".scratch")!
+        defer { scratch.removePersistentDomain(forName: suite + ".scratch") }
+        let opened = ReadingHistory(defaults: scratch)
+        opened.recordOpening(try folder("new"))
+        opened.savePosition(ReadingPosition(chapter: "later.html"), for: opened.recordOpening(try folder("2")).id)
+        ReadingHistory.flush()
+        let added = try PropertyListSerialization.propertyList(from: scratch.data(forKey: "recentBooks")!, format: nil) as! [[String: Any]]
+        try older { books in
+            books[3]["position"] = ["chapter": "12.html", "offset": 40.0]
+            books[4]["position"] = ["chapter": "other.html", "offset": 0.0]
+            books = added + books
+        }
+        precondition(names() == ["2", "new", "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "1"], "\(names())")
+        let merged = Dictionary(uniqueKeysWithValues: history.books.map { ($0.name, $0) })
+        precondition(merged["2"]?.position?.chapter == "later.html" && merged["2"]?.title == "Title 2" && merged["2"]?.progress == nil)
+        precondition(merged["12"]?.position?.offset == 40 && merged["12"]?.progress == 0.5)
+        precondition(merged["11"]?.position?.chapter == "other.html" && merged["11"]?.progress == nil)
+        precondition(merged["15"]?.shelfCount == 3 && merged["1"] == all.last && merged["6"]?.position?.chapter == "6.html")
+        // The next write makes both lists one again.
+        history.recordOpening(try folder("1"))
+        try older { $0.remove(at: 2) }
+        precondition(names().count == 15 && !names().contains("new"), "A book removed there is gone: \(names())")
+        defaults.removeObject(forKey: "recentBooks")
+        precondition(history.books.isEmpty, "A history cleared there is cleared")
+    }
+
+    /// An engine that is slow to start does not turn a shelf into a folder.
+    @MainActor
+    private static func verifyLateEngine(in root: URL) async throws {
+        let library = root.appendingPathComponent("late", isDirectory: true)
+        try makeBook("go", title: "Learn Go", in: library)
+        try makeBook("rust", title: "Learn Rust", in: library)
+        func script(_ name: String, _ text: String) throws -> URL {
+            try write("#!/bin/sh\n" + text, name, in: root)
+            let file = root.appendingPathComponent(name)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            return file
+        }
+        let stuck = try script("stuck", "exec sleep 60\n")
+        let slow = try script("slow", "sleep 1\nexec '\(engine.path)' \"$@\"\n")
+        func find(_ engine: URL, choice: FolderOpeningChoices.Way? = nil, wasShelf: Bool = false) async -> (FolderOpeningChoices.Way, Int) {
+            let found = await ShelfListing.find(in: library, choice: choice, wasShelf: wasShelf, engine: engine, timeout: 0.3)
+            return (found.way, found.books.count)
+        }
+        let unknown = await find(stuck)
+        precondition(unknown == (.folder, 0), "A new folder does not wait")
+        for (choice, wasShelf) in [(FolderOpeningChoices.Way.shelf, false), (nil, true)] {
+            let waited = await find(slow, choice: choice, wasShelf: wasShelf)
+            precondition(waited == (.shelf, 2), "A known shelf waits for its books")
+        }
+        let listing = await ShelfListing.read(library, engine: engine)!
+        ShelfStore.save(listing, of: library)
+        let kept = await find(stuck)
+        precondition(kept == (.shelf, 2), "A kept listing stands in for the engine")
+        let asFolder = await find(stuck, choice: .folder)
+        precondition(asFolder == (.folder, 0))
+
+        // A shelf that is open when the history is cleared leaves nothing behind.
+        let shelf = BookShelf(root: library, engine: engine)
+        ShelfStore.remove()
+        shelf.refresh()
+        await shelf.finishRefresh()
+        precondition(shelf.books.count == 2 && ShelfStore.listing(of: library) == nil)
+        shelf.open {}
+        await shelf.finishRefresh()
+        precondition(ShelfStore.listing(of: library) != nil, "Opened again, it is kept again")
     }
 
     private static func verifyCovers(in root: URL) async throws {
@@ -227,6 +387,13 @@ struct ShelfWorkflows {
         // A single book never asks.
         await second.open(library.appendingPathComponent("go"))
         precondition(second.offer == nil && second.shelf == nil)
+        // Clearing the history forgets how folders were opened, too.
+        await second.open(library)
+        await second.shelf?.finishRefresh()
+        second.clearRecent()
+        second.shelf?.refresh()
+        await second.shelf?.finishRefresh()
+        precondition(FolderOpeningChoices().way(of: FolderIdentity(library)!) == nil && ShelfStore.listing(of: library) == nil)
         await second.close()
 
         // A book added to the folder comes to the shelf by itself.

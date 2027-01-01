@@ -58,7 +58,10 @@ struct ReadingWorkflows {
     static func verifySharedHistory(in root: URL) throws {
         let suite = "mdpress-reading-workflows-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer {
+            ReadingHistory.flush()
+            defaults.removePersistentDomain(forName: suite)
+        }
         let firstWindow = ReadingHistory(defaults: defaults)
         let secondWindow = ReadingHistory(defaults: UserDefaults(suiteName: suite)!)
         let firstFolder = root.appendingPathComponent("history-first", isDirectory: true)
@@ -80,6 +83,8 @@ struct ReadingWorkflows {
         precondition(saved.map(\.id) == [second.id, first.id], "Saving progress must preserve the recent order")
         precondition(saved.map(\.position) == [secondPosition, firstPosition])
         precondition(saved.last?.folder == firstState)
+        ReadingHistory.flush()
+        precondition(firstWindow.books == saved, "Writing the places changes none of them")
         let reopened = secondWindow.recordOpening(firstFolder)
         precondition(reopened.id == first.id && reopened.position == firstPosition && reopened.folder == firstState)
         precondition(firstWindow.latest?.id == first.id)

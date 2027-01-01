@@ -87,6 +87,27 @@ struct ShelfListing: Codable, Equatable, Sendable {
         }
     }
 
+    /// What a folder opens as, and the books in it. A book is told by its own
+    /// files, so only other folders wait for the engine. One that was a shelf
+    /// before stays one when the engine is late: with the books it had, or
+    /// after a longer wait.
+    static func find(in root: URL, choice: FolderOpeningChoices.Way?, wasShelf: Bool, engine: URL,
+                     timeout: TimeInterval = 2) async -> (way: FolderOpeningChoices.Way, books: [ShelfBook]) {
+        if choice == .folder || choice == nil && FolderProjectSnapshot.hasBookSource(in: root) { return (.folder, []) }
+        // Books lie in subfolders, so a folder of plain notes need not ask the engine.
+        let items = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey],
+                                                                  options: .skipsHiddenFiles)) ?? []
+        guard items.contains(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) else { return (.folder, []) }
+        let kept = ShelfStore.listing(of: root)
+        let isKnown = choice == .shelf || wasShelf || kept?.kind == .library
+        let books = isKnown ? kept?.books ?? [] : []
+        guard let found = await read(root, namesOnly: true, engine: engine, timeout: isKnown && books.isEmpty ? max(timeout, 30) : timeout) else {
+            return (books.isEmpty ? .folder : .shelf, books)
+        }
+        let isShelf = found.kind == .library || choice == .shelf && !found.books.isEmpty
+        return (isShelf ? .shelf : .folder, found.books)
+    }
+
     /// A process that may be told to stop before it has started.
     private final class Run: @unchecked Sendable {
         private let process: Process
@@ -111,21 +132,42 @@ struct ShelfListing: Codable, Equatable, Sendable {
 /// The last listing of every shelf, so that one shows at once and is read
 /// again behind it.
 enum ShelfStore {
+    /// What the reader had forgotten, so that a shelf opened before does not
+    /// bring it back.
+    private final class Forgotten: @unchecked Sendable {
+        let lock = NSLock()
+        var count = 0
+        var all = 0
+        var folders: [String: Int] = [:]
+    }
+    private static let forgotten = Forgotten()
+
+    /// Goes with what is read from now on. See `save`.
+    static var moment: Int { forgotten.lock.withLock { forgotten.count } }
+
     static func listing(of folder: URL, in store: URL? = folder()) -> ShelfListing? {
         guard let store, let data = try? Data(contentsOf: file(for: folder, in: store)) else { return nil }
         return try? JSONDecoder().decode(ShelfListing.self, from: data)
     }
 
-    static func save(_ listing: ShelfListing, of folder: URL, in store: URL? = folder()) {
+    /// Keeps a listing, unless the folder was forgotten after `moment`.
+    static func save(_ listing: ShelfListing, of folder: URL, since moment: Int = .max, in store: URL? = folder()) {
         guard let store, let data = try? JSONEncoder().encode(listing) else { return }
-        try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? data.write(to: file(for: folder, in: store), options: .atomic)
+        forgotten.lock.withLock {
+            guard moment >= max(forgotten.all, forgotten.folders[folder.path] ?? 0) else { return }
+            try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? data.write(to: file(for: folder, in: store), options: .atomic)
+        }
     }
 
     /// Forgets one shelf, or every one.
     static func remove(_ folder: URL? = nil, in store: URL? = folder()) {
-        guard let store else { return }
-        try? FileManager.default.removeItem(at: folder.map { file(for: $0, in: store) } ?? store)
+        forgotten.lock.withLock {
+            forgotten.count += 1
+            if let folder { forgotten.folders[folder.path] = forgotten.count } else { forgotten.all = forgotten.count }
+            guard let store else { return }
+            try? FileManager.default.removeItem(at: folder.map { file(for: $0, in: store) } ?? store)
+        }
     }
 
     /// What is known about a book: from its own listing, or that of the shelf
@@ -189,6 +231,8 @@ struct FolderOpeningChoices {
             defaults.set(data, forKey: Self.preference)
         }
     }
+
+    func clear() { defaults.removeObject(forKey: Self.preference) }
 }
 
 enum ShelfSort: String, CaseIterable {
@@ -294,6 +338,7 @@ final class BookShelf: ObservableObject {
     /// Counts the readings, after which a cover may be another picture.
     @Published private(set) var revision = 0
     private let engine: URL
+    private var opened = ShelfStore.moment
     private var refreshing: Task<Void, Never>?
     private var changedMeanwhile = false
     private var change: Task<Void, Never>?
@@ -316,6 +361,12 @@ final class BookShelf: ObservableObject {
     }
 
     deinit { watch?.cancel() }
+
+    /// The reader opens the shelf, which may be one put away before.
+    func open(then: @escaping () -> Void) {
+        opened = ShelfStore.moment
+        refresh(then: then)
+    }
 
     func folder(of book: ShelfBook) -> URL {
         root.appendingPathComponent(book.id, isDirectory: true)
@@ -361,10 +412,10 @@ final class BookShelf: ObservableObject {
             return
         }
         startWatching()
-        let root = root, engine = engine
+        let root = root, engine = engine, opened = opened
         refreshing = Task { [weak self] in
             let listing = await ShelfListing.read(root, engine: engine)
-            if let listing { await Task.detached { ShelfStore.save(listing, of: root) }.value }
+            if let listing { await Task.detached { ShelfStore.save(listing, of: root, since: opened) }.value }
             guard let self else { return }
             refreshing = nil
             refreshed = .now

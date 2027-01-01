@@ -157,12 +157,22 @@ struct RecentBook: Codable, Equatable, Identifiable {
 
 @MainActor
 struct ReadingHistory {
-    private static let preference = "recentBooks"
+    /// The last ten books, where version 0.46 and older look for them. Those
+    /// write back no more than ten, so the whole list has a key of its own.
+    private static let recentPreference = "recentBooks"
+    private static let preference = "readingHistory"
     /// Every book of a shelf keeps its place, so the store is far larger than
     /// the menus that list the last few.
     private static let limit = 500
-    static let menuLimit = 10
-    private static var decoded: (data: Data, books: [RecentBook])?
+    nonisolated static let menuLimit = 10
+    private static var decoded: (recent: Data, all: Data?, books: [RecentBook])?
+
+    /// Books whose place changed since the last write. The place moves many
+    /// times a second while a page scrolls, and the whole list is written with it.
+    private static var unsaved: [UUID: (book: RecentBook, history: ReadingHistory)] = [:]
+    private static var writing: Task<Void, Never>?
+    /// Counts the changes to the list, which outdate one that is being encoded.
+    private static var revision = 0
 
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) {
@@ -172,11 +182,50 @@ struct ReadingHistory {
     // Windows read the same store before each mutation so updating a position
     // preserves books and progress recorded by every other open tab.
     var books: [RecentBook] {
-        guard let data = defaults.data(forKey: Self.preference) else { return [] }
-        if let decoded = Self.decoded, decoded.data == data { return decoded.books }
-        let stored = (try? PropertyListDecoder().decode([RecentBook].self, from: data)) ?? []
-        Self.decoded = (data, Array(stored.prefix(Self.limit)))
-        return Array(stored.prefix(Self.limit))
+        let stored = stored
+        return Self.unsaved.isEmpty ? stored : stored.map { Self.unsaved[$0.id]?.book ?? $0 }
+    }
+
+    private var stored: [RecentBook] {
+        // An older version that cleared the history took only its own key away.
+        guard let recentData = defaults.data(forKey: Self.recentPreference) else { return [] }
+        let allData = defaults.data(forKey: Self.preference)
+        if let decoded = Self.decoded, decoded.recent == recentData, decoded.all == allData { return decoded.books }
+        func decode(_ data: Data) -> [RecentBook]? { try? PropertyListDecoder().decode([RecentBook].self, from: data) }
+        let recent = decode(recentData) ?? []
+        let books = Array((allData.flatMap(decode).map { merge(recent, into: $0) } ?? recent).prefix(Self.limit))
+        Self.decoded = (recentData, allData, books)
+        return books
+    }
+
+    /// Both lists are written together, so an older version has changed the
+    /// last ten since if they differ from the start of the whole list.
+    private func merge(_ recent: [RecentBook], into all: [RecentBook]) -> [RecentBook] {
+        let written = all.prefix(Self.menuLimit)
+        guard recent != Array(written) else { return all }
+        var rest = all
+        var opensNew = false
+        let merged = recent.map { entry in
+            guard let index = rest.firstIndex(where: { $0.id == entry.id })
+                    ?? rest.firstIndex(where: { book in entry.identity.map { book.identity?.matches($0) == true } ?? false }) else {
+                opensNew = true
+                return entry
+            }
+            let known = rest.remove(at: index)
+            if !written.contains(where: { $0.id == known.id }) { opensNew = true }
+            // What the older version does not know is kept.
+            var book = entry
+            book.title = entry.title ?? known.title
+            book.shelfCount = entry.shelfCount ?? known.shelfCount
+            book.folder = entry.folder ?? known.folder
+            book.position = entry.position ?? known.position
+            book.progress = entry.progress ?? (book.position?.chapter == known.position?.chapter ? known.progress : nil)
+            return book
+        }
+        // One of the ten is gone because another took its place, or else
+        // because the reader removed it.
+        if !opensNew { rest.removeAll { book in written.contains { $0.id == book.id } } }
+        return merged + rest
     }
 
     /// The last few, for menus and the welcome page.
@@ -185,6 +234,11 @@ struct ReadingHistory {
     /// The last shelf opened that lies above a folder.
     func shelf(above folder: URL) -> URL? {
         books.first { $0.isShelf && folder.path.hasPrefix($0.lastLocation.path + "/") }?.lastLocation
+    }
+
+    /// Whether a folder was a shelf when it was last opened.
+    func isShelf(_ folder: FolderIdentity) -> Bool {
+        books.first { $0.identity?.matches(folder) == true }?.isShelf == true
     }
 
     var latest: RecentBook? { books.first }
@@ -256,25 +310,62 @@ struct ReadingHistory {
         else if books[index].position?.chapter != position.chapter { books[index].progress = nil }
         if let title, !title.isEmpty { books[index].title = title }
         books[index].position = position
-        persist(books)
+        keep(books[index])
     }
 
     func saveFolder(_ state: FolderResumeState, for id: UUID) {
         var books = self.books
         guard let index = books.firstIndex(where: { $0.id == id }), books[index].folder != state else { return }
         books[index].folder = state
-        persist(books)
+        keep(books[index])
     }
 
     func remove(_ id: UUID) {
         var books = self.books
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
         books.remove(at: index)
+        Self.unsaved[id] = nil
         persist(books)
     }
 
     func clear() {
+        for book in books { Self.unsaved[book.id] = nil }
+        Self.revision += 1
+        defaults.removeObject(forKey: Self.recentPreference)
         defaults.removeObject(forKey: Self.preference)
+    }
+
+    /// Shows a change to every reader of the history at once, and writes it a
+    /// little later.
+    private func keep(_ book: RecentBook) {
+        Self.unsaved[book.id] = (book, self)
+        Self.write(after: .seconds(2))
+    }
+
+    /// Writes the places in the background: now when a book or a window is
+    /// left, and every other second while the reader goes on.
+    static func write(after delay: Duration = .zero) {
+        guard !unsaved.isEmpty else { return }
+        if delay == .zero { writing?.cancel() } else if writing != nil { return }
+        writing = Task {
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            // Whoever cancels this write has taken its place.
+            guard !Task.isCancelled else { return }
+            guard let history = unsaved.values.first?.history else { return writing = nil }
+            let books = history.books, encoded = revision
+            let data = await Task.detached(priority: .utility) { encode(books) }.value
+            guard !Task.isCancelled else { return }
+            writing = nil
+            if revision == encoded, let data { history.store(data, books) }
+            write(after: .seconds(2))
+        }
+    }
+
+    /// Writes the places before the app quits.
+    static func flush() {
+        writing?.cancel()
+        writing = nil
+        while let history = unsaved.values.first?.history { history.persist(history.books) }
     }
 
     private func matches(_ book: RecentBook, directory: URL, identity: FolderIdentity?) -> Bool {
@@ -290,10 +381,29 @@ struct ReadingHistory {
     }
 
     private func persist(_ books: [RecentBook]) {
-        if let data = try? PropertyListEncoder().encode(books) {
-            defaults.set(data, forKey: Self.preference)
-            Self.decoded = (data, books)
+        if let data = Self.encode(books) { store(data, books) }
+        // Nothing waits for a list that could not be written.
+        Self.unsaved = Self.unsaved.filter { $0.value.history.defaults !== defaults }
+    }
+
+    private nonisolated static func encode(_ books: [RecentBook]) -> (recent: Data, all: Data)? {
+        let encoder = PropertyListEncoder()
+        guard let recent = try? encoder.encode(Array(books.prefix(menuLimit))), let all = try? encoder.encode(books) else { return nil }
+        return (recent, all)
+    }
+
+    private func store(_ data: (recent: Data, all: Data), _ books: [RecentBook]) {
+        Self.revision += 1
+        let written = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // A place reached while the list was encoded waits for the next time.
+        Self.unsaved = Self.unsaved.filter { id, change in
+            written[id].map { $0 != change.book } ?? (change.history.defaults !== defaults)
         }
+        // A history cleared by another app has nothing to add to.
+        guard !books.isEmpty || defaults.object(forKey: Self.recentPreference) != nil else { return }
+        defaults.set(data.recent, forKey: Self.recentPreference)
+        defaults.set(data.all, forKey: Self.preference)
+        Self.decoded = (data.recent, data.all, books)
     }
 }
 
