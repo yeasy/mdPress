@@ -81,7 +81,9 @@ func Detect(dir string) Folders {
 		}
 	}
 	found := Folders{Kind: Folder, Books: append(direct, grouped...)}
-	if (len(direct) > 1 && !areLanguages(direct) || groups > 0) && len(found.Books) >= projects {
+	// Compare folders side by side: one full shelf among twenty projects does
+	// not turn the whole directory of code into a shelf.
+	if (len(direct) > 1 && !areLanguages(direct) || groups > 0) && len(direct)+groups >= projects {
 		found.Kind = Shelf
 	}
 	return found

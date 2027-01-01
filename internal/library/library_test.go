@@ -53,6 +53,7 @@ func TestDetect(t *testing.T) {
 		"loose notes beside books":          {[]string{"todo.md", "AGENTS.md", "a/book.yaml", "b/book.json"}, Shelf, "a b"},
 		"other folders beside books":        {[]string{"a/book.yaml", "b/book.yaml", "tests/x.py", "drafts/one.md", "pictures/", "scripts/", "old/", "data/"}, Shelf, "a b"},
 		"more projects than books":          {[]string{"a/book.yaml", "b/book.yaml", "p/.git/", "q/.git/", "r/.git/"}, Folder, "a b"},
+		"a shelf among projects":            {[]string{"s/a/book.yaml", "s/b/book.yaml", "s/c/book.yaml", "p/.git/", "q/.git/"}, Folder, "s/a s/b s/c"},
 		"books that are repositories":       {[]string{"a/book.yaml", "a/.git/", "b/book.yaml", "b/.git/", "site/.git/"}, Shelf, "a b"},
 		"books by subject":                  {[]string{"tech/go/book.yaml", "tech/rust/book.yaml", "life/tea/book.yaml", "one/book.yaml"}, Shelf, "one life/tea tech/go tech/rust"},
 		"one book":                          {[]string{"a/book.yaml", "b/"}, Folder, "a"},
