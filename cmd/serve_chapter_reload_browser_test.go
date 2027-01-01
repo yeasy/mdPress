@@ -145,3 +145,96 @@ func TestServeRebuildKeepsOpenPages(t *testing.T) {
 		t.Errorf("turning back shows the same pages: %s", got)
 	}
 }
+
+// So they stay where a table opens them that the text before it goes past.
+func TestServeRebuildKeepsPagesWithTable(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) { writeTestFile(t, filepath.Join(root, name), text) }
+	var text strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&text, "第 %d 段。%s\n\n", i, strings.Repeat("翻到这一页的读者，不该被前面的改动带走。", i%5+1))
+		if i%9 == 4 {
+			fmt.Fprintf(&text, "| 项目 | 说明 |\n| --- | --- |\n%s\n表 %d 各项说明\n\n", strings.Repeat("| 一项 | 它的说明 |\n", 7), i)
+		}
+	}
+	intro := "# 甲\n\n" + strings.Repeat("开头的一段话。\n\n", 4)
+	section := "# 甲一\n\n" + text.String()
+	write("SUMMARY.md", "# Summary\n\n- [序](README.md)\n- [甲](one/README.md)\n  - [甲一](one/a.md)\n")
+	write("README.md", "# 序\n\n正文。\n")
+	write("one/README.md", intro)
+	write("one/a.md", section)
+	url := startBrowserPreview(t, root, true)
+	const setup = `(() => {
+		const leaves = document.getElementById('mdpress-leaves');
+		window.onPages = () => {
+			const box = leaves.getBoundingClientRect(), out = [];
+			for (const el of leaves.querySelectorAll('h1, p, td')) for (const at of el.getClientRects()) {
+				if (at.width && at.left > box.left - 2 && at.left < box.right - 2 && !el.closest('.page-room, .page-nav, .page-foot')) {
+					out.push([el.textContent.slice(0, 9), ...[at.left - box.left, at.top, at.height].map(Math.round)].join());
+				}
+			}
+			return out.join('\n');
+		};
+		window.allPages = () => [...leaves.querySelectorAll('h1, p, td')].filter(el => !el.closest('.page-room, .page-nav, .page-foot'))
+			.map(el => [...el.getClientRects()].map(at => [at.left + leaves.scrollLeft, at.top].map(Math.round)).join(' ')).join('\n');
+	})()`
+	if err := chromedp.Do(ctx, openTwoPages(t, url+"/one/a.html"), browsertest.ReloadUntil(twoPagesReady+` && mdpress.sections.all.length === 2`),
+		chromedp.Evaluate[chromedp.Void](setup)); err != nil {
+		t.Fatal(err)
+	}
+	run := func(expression string) string {
+		t.Helper()
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](expression))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	const opensWithTable = `(async () => {
+		const leaves = document.getElementById('mdpress-leaves'), at = leaves.getBoundingClientRect().left;
+		mdpress.pages.top = 0;
+		for (let i = 0; i < 20; i++) {
+			let next = [...leaves.querySelectorAll('.page-afloat')].find(el => Math.abs(el.getBoundingClientRect().left - at) < 60);
+			while (next && (next.matches('.page-afloat, .page-room') || !next.getClientRects().length)) next = next.nextElementSibling;
+			if (next && next.getClientRects()[0].left < at) return true;
+			mdpress.pages.turn(1);
+			await new Promise(done => setTimeout(done, 30));
+		}
+		return false;
+	})()`
+	for height, found := int64(760), 0; height < 1000 && found < 3; height += 20 {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, height), chromedp.Sleep(300*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		opens, err := chromedp.Run(ctx, chromedp.Evaluate[bool](opensWithTable, chromedp.EvalAwaitPromise))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !opens {
+			continue
+		}
+		found++
+		before, added := run(`onPages()`), fmt.Sprintf("窗口高 %d。", height)
+		write("one/a.md", "# 甲一\n\n"+added+"\n\n"+text.String())
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.getElementById('mdpress-leaves').textContent.includes('`+added+`')`, chromedp.WithPollingTimeout(8*time.Second)),
+			chromedp.Sleep(150*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		if after := run(`onPages()`); after != before {
+			t.Errorf("at %d a change moved the open pages from\n%s\nto\n%s", height, before, after)
+		}
+		// Turning back leads to the text before them.
+		if back := run(`(() => { const table = [...document.querySelectorAll('.page-afloat')].find(el => mdpress.pages.active && Math.abs(el.getBoundingClientRect().left - document.getElementById('mdpress-leaves').getBoundingClientRect().left) < 60);
+			mdpress.pages.turn(-1);
+			const left = document.getElementById('mdpress-leaves').getBoundingClientRect().left;
+			return String(Math.round(table.getBoundingClientRect().left - left)); })()`); back == "0" {
+			t.Errorf("at %d turning back stays on the same pages", height)
+		}
+	}
+}

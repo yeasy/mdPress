@@ -855,8 +855,9 @@
     var held = from || pin, target = null;
     if (held) {
       var blocks = everyBlock(), at = blocks.indexOf(held.block), start = at < 0 ? null : startOfText(blocks, at);
-      // One that became shorter may no longer reach the open pages.
-      if (start) held.spread = Math.floor(Math.min(pageAt(firstBox(start)) + held.back, pageAt(lastBox(start))) / 2);
+      // One that became shorter may no longer reach the open pages. Text that
+      // goes past a figure need not reach them: the figure does.
+      if (start) held.spread = Math.floor(Math.min(pageAt(firstBox(start)) + held.back, start === held.block ? pageAt(lastBox(start)) : Infinity) / 2);
       if (from && (start || from.first)) target = from.first ? 0 : from.spread;
     }
     var stays = target !== null;
@@ -1554,10 +1555,11 @@
   }
 
   // While one column is shown in place of two pages, the place changes only
-  // when the reader scrolls: not when the text flows into another width.
+  // when the reader scrolls: not when the text flows into another width, nor
+  // while the source is open, which is left for the pages it was opened from.
   function followScroll() {
     checkLanding();
-    if (!wanted || active || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
+    if (!wanted || active || resting || Date.now() - moved < 150 || Math.abs(window.scrollY - put) < 2) return;
     clearTimeout(following);
     following = setTimeout(function() { if (wanted && !active) remember(); }, 120);
   }

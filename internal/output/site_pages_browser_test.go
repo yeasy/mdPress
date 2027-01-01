@@ -171,6 +171,8 @@ func TestTwoFacingPages(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#s45 + p').removeAttribute('contenteditable');
 			document.getElementById('main-content').insertAdjacentHTML('beforeend', '<section class="mdpress-chapter-source"><textarea></textarea></section>')`),
 		poll(`!`+paged), evalInto(`String(!document.querySelector('.page-whole, .page-start, [style*="--page-"]:not(html)'))`, &editing),
+		// The source changes its height, or is scrolled. That is no reading.
+		chromedp.Sleep(200*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.scrollBy({ top: -400, behavior: 'instant' })`), chromedp.Sleep(250*time.Millisecond),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.mdpress-chapter-source').remove()`),
 		poll(paged), evalInto(`(() => { const box = document.getElementById('s45').getBoundingClientRect(), page = document.getElementById('mdpress-leaves').getBoundingClientRect(); return String(box.left >= page.left - 1 && box.right <= page.right + 1); })()`, &resumed),
 		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
