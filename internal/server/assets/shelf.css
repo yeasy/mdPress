@@ -1,5 +1,7 @@
 /* The shelf of `mdpress serve` for a folder of books. */
 @view-transition { navigation: auto; }
+::view-transition-old(root) { animation-duration: var(--quick); }
+::view-transition-new(root) { animation-duration: var(--slow); }
 :root {
   color-scheme: light;
   --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Iowan Old Style", Georgia, serif;
@@ -39,12 +41,12 @@ html:not(.js) .search, html:not(.js) .tools { visibility: hidden; }
 .search kbd { min-width: 20px; padding: 0 6px; border-radius: var(--corner-s); background: var(--reader-hover); font: var(--size-12)/20px var(--sans); text-align: center; }
 .search:focus-within kbd { visibility: hidden; }
 .tools { justify-self: end; display: flex; gap: 2px; margin-right: -12px; }
-.tools button {
+.tools :is(button, a) {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 44px; height: 44px; padding: 0 12px;
   border: 0; border-radius: var(--corner-m); background: none; color: var(--reader-muted); font: var(--size-14)/1 var(--sans); cursor: pointer;
   transition: background var(--quick), color var(--quick);
 }
-.tools button:hover { background: var(--reader-hover); color: var(--reader-ink); }
+.tools :is(button, a):hover { background: var(--reader-hover); color: var(--reader-ink); }
 .tools svg { width: 20px; height: 20px; }
 html:not([data-view]) .to-grid, [data-view="list"] .to-list, html:not([data-theme="dark"]) .to-light, [data-theme="dark"] .to-dark { display: none; }
 
@@ -89,14 +91,95 @@ html:not([data-view]) .to-grid, [data-view="list"] .to-list, html:not([data-them
   .books a:active .cover { transform: translateY(-1px) scale(.992); box-shadow: var(--lift); transition-duration: var(--quick); }
 }
 @media (hover: none) { .books a:active .cover { transform: scale(.98); } }
+.books li { position: relative; align-self: start; }
+.more {
+  position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: var(--corner-m); background: none; color: var(--reader-muted); cursor: pointer;
+  transition: opacity var(--quick), background var(--quick), color var(--quick);
+}
+.books li:has(.bar:not([hidden])) .more { bottom: 6px; }
+.more svg { width: 20px; height: 20px; stroke-width: 2.6; }
+.more:hover, .more[aria-expanded="true"] { background: var(--reader-hover); color: var(--reader-ink); }
+html:not(.js) .more { display: none; }
+@media (hover: hover) { .books li:not(:hover, :focus-within) .more:not([aria-expanded="true"]) { opacity: 0; } }
+@media (pointer: coarse) {
+  .more { width: 44px; height: 44px; right: -12px; bottom: -12px; }
+  .more:hover, .more[aria-expanded="true"] { background: none; }
+  .books li:has(.bar:not([hidden])) .more { bottom: 0; }
+}
+
+/* Which books are shown. */
+#states { display: flex; gap: 4px; margin: 28px -12px -16px; overflow-x: auto; scrollbar-width: none; }
+#states button {
+  flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px;
+  border: 0; border-radius: var(--corner-m); background: none; color: var(--reader-muted); font: var(--size-14)/1 var(--sans); cursor: pointer;
+  transition: background var(--quick), color var(--quick);
+}
+#states button:hover { color: var(--reader-ink); }
+#states button[aria-pressed="true"] { background: var(--reader-hover); color: var(--reader-ink); }
+#states button:focus-visible { outline-offset: -2px; }
+#states span { color: var(--reader-muted); font-size: var(--size-12); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { #states button { min-height: 44px; } }
+
+#menu, #folders { border: 1px solid var(--reader-line); background: var(--reader-paper); color: var(--reader-ink); box-shadow: 0 16px 48px var(--reader-shade); }
+#menu { position: fixed; inset: auto; margin: 0; min-width: 176px; padding: 6px; border-radius: var(--corner-l); animation: appear var(--quick) ease-out; }
+#menu button {
+  display: flex; align-items: center; width: 100%; min-height: 38px; padding: 0 12px;
+  border: 0; border-radius: var(--corner-m); outline: 0; background: none; color: inherit; font: var(--size-14)/1.4 var(--sans); text-align: left; cursor: pointer;
+}
+#menu button:hover, #menu button:focus { background: var(--reader-hover); }
+#menu [role="menuitemradio"]::before { content: ""; flex: none; width: 5px; height: 9px; margin: -3px 13px 0 4px; }
+#menu [aria-checked="true"]::before { border: solid var(--reader-link); border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); }
+@media (pointer: coarse) { #menu button { min-height: 44px; } }
+@keyframes appear { from { opacity: 0; transform: scale(.97); } }
+
+#notice {
+  position: fixed; z-index: 2; left: 50%; bottom: max(24px, env(safe-area-inset-bottom, 0px)); translate: -50% 0;
+  display: flex; align-items: center; gap: 8px; min-height: 44px; max-width: calc(100vw - 32px); padding: 0 16px;
+  border-radius: var(--corner-l); background: var(--reader-ink); color: var(--reader-paper); font-size: var(--size-14); animation: appear var(--slow) ease-out;
+}
+#notice button { min-height: 44px; margin-right: -12px; padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#notice button:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+
+/* Opening a folder from elsewhere. */
+#folders { display: flex; flex-direction: column; width: 100%; max-width: 560px; height: min(600px, calc(100dvh - 96px)); border-radius: var(--corner-l); overflow: hidden; }
+#folders header { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 8px 24px; }
+#folders h1 { font: 600 var(--size-19)/1.4 var(--serif); }
+#folders .close, #folders .up {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: var(--corner-m); background: none; color: var(--reader-muted); cursor: pointer;
+}
+#folders .close:hover, #folders .up:hover:enabled { background: var(--reader-hover); color: var(--reader-ink); }
+#folders .up:disabled { opacity: .4; cursor: default; }
+#folders svg { width: 20px; height: 20px; }
+#folders .where { display: flex; gap: 4px; padding: 0 24px 12px 14px; }
+#folders input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--corner-m); outline: 0; background: var(--reader-soft); color: inherit; font: inherit; font-size: var(--size-16); }
+#folders input:focus { border-color: var(--reader-edge); background: var(--reader-paper); }
+#folders ul { flex: 1; min-height: 0; padding: 8px 14px; overflow: auto; overscroll-behavior: contain; border-block: 1px solid var(--reader-line); }
+#folders li button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px;
+  border: 0; border-radius: var(--corner-m); background: none; color: inherit; font: var(--size-14)/1.4 var(--sans); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+}
+#folders li button:hover { background: var(--reader-hover); }
+#folders li button:focus-visible { outline-offset: -2px; }
+#folders .kind { flex: none; color: var(--reader-link); font-size: var(--size-12); }
+#folders .none { padding: 48px 0; color: var(--reader-muted); font-size: var(--size-14); text-align: center; }
+#folders footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 24px; }
+#folders footer p { color: var(--reader-muted); font-size: var(--size-12); }
+#folders footer .button { flex: none; border: 0; font: 600 var(--size-14)/1.2 var(--sans); cursor: pointer; }
+#folders footer .button:disabled { background: var(--reader-soft); color: var(--reader-muted); filter: none; cursor: default; }
 #nothing, .empty { padding: 88px 0; color: var(--reader-muted); text-align: center; }
 
 [data-view="list"] .books { display: block; border-top: 1px solid var(--reader-line); }
-[data-view="list"] #reading:not([hidden]) + #books .group:first-child:not(:has(h2)) { padding-top: 0; }
-[data-view="list"] #reading:not([hidden]) + #books .group:first-child:not(:has(h2)) .books { border-top: 0; }
+[data-view="list"] #reading:not([hidden]) + #states[hidden] + #books .group:first-child:not(:has(h2)) { padding-top: 0; }
+[data-view="list"] #reading:not([hidden]) + #states[hidden] + #books .group:first-child:not(:has(h2)) .books { border-top: 0; }
+[data-view="list"] #states { margin-bottom: 12px; }
+[data-view="list"] #states:not([hidden]) + #books .group:first-child:not(:has(h2)) { padding-top: 0; }
 [data-view="list"] .books li { border-bottom: 1px solid var(--reader-line); }
 [data-view="list"] .book { display: flex; align-items: center; gap: 20px; padding: 12px 8px; transition: background var(--quick); }
-[data-view="list"] .book:hover { background: var(--reader-soft); }
+[data-view="list"] .books li:hover .book { background: var(--reader-soft); }
+[data-view="list"] .book { padding-right: 56px; }
+[data-view="list"] .books .more { inset: 50% 8px auto auto; translate: 0 -50%; }
 [data-view="list"] .books .cover { width: 42px; transform: none; box-shadow: none; }
 [data-view="list"] .about { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 140px 84px; align-items: center; gap: 20px; padding: 0; }
 [data-view="list"] .about .title { -webkit-line-clamp: 1; }
@@ -139,7 +222,8 @@ html:not([data-view]) .to-grid, [data-view="list"] .to-list, html:not([data-them
   .group { padding-top: 30px; }
   .books { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; }
   .about { padding-top: 12px; }
-  [data-view="list"] .book { gap: 16px; padding-inline: 0; }
+  [data-view="list"] .book { gap: 16px; padding-inline: 0 36px; }
+  [data-view="list"] .books .more { right: -12px; }
   [data-view="list"] .about { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
   [data-view="list"] .about .title { -webkit-line-clamp: 2; }
   [data-view="list"] .about .meta { grid-column: 2; }
@@ -148,7 +232,8 @@ html:not([data-view]) .to-grid, [data-view="list"] .to-list, html:not([data-them
 @media (prefers-reduced-motion: reduce) {
   @view-transition { navigation: none; }
   *, *::before, *::after { transition: none !important; }
+  #menu, #notice { animation: none; }
   .progress span { width: 100%; animation: none; }
   .books a:hover .cover, .books a:active .cover { transform: none; }
 }
-@media print { .top .search, .tools { display: none; } }
+@media print { .top .search, .tools, .more, #states { display: none; } }

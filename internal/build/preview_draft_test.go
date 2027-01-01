@@ -17,7 +17,10 @@ import (
 	"github.com/yeasy/mdpress/internal/mermaid"
 )
 
-var diagramID = regexp.MustCompile(`mermaid-[0-9a-f]{12}`)
+var (
+	diagramID   = regexp.MustCompile(`mermaid-[0-9a-f]{12}`)
+	description = regexp.MustCompile(`<meta (?:name|property)="(?:og:|twitter:)?description" content="[^"]*">`)
+)
 
 // draftMermaid is the fake engine with the cache that a draft needs.
 func draftMermaid(t *testing.T) *atomic.Int64 {
@@ -107,6 +110,9 @@ func TestDraftServesTheFinishedPages(t *testing.T) {
 			if drawn.Load() != 0 {
 				t.Errorf("the draft waited for %d diagrams", drawn.Load())
 			}
+			if index, err := os.ReadFile(filepath.Join(out, "search-index.json")); err != nil || strings.Contains(string(index), "flowchart") {
+				t.Errorf("the draft's search finds the source of diagrams (%v)", err)
+			}
 			left, shown := sitePages(t, out), map[string]string{}
 			for page, html := range left {
 				shown[page] = built.Draft.Finish(page, html)
@@ -135,6 +141,9 @@ func TestDraftServesTheFinishedPages(t *testing.T) {
 					// The ids of diagrams in the other languages are their own.
 					want, shown[page] = diagramID.ReplaceAllString(want, ""), diagramID.ReplaceAllString(shown[page], "")
 				}
+				// The words in a drawing are part of a page's description, which
+				// no reader sees. A draft has no drawings yet.
+				want, shown[page] = description.ReplaceAllString(want, ""), description.ReplaceAllString(shown[page], "")
 				if shown[page] != want {
 					at := 0
 					for at < min(len(want), len(shown[page])) && want[at] == shown[page][at] {

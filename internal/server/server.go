@@ -120,7 +120,9 @@ type Server struct {
 	BasePath string
 	// shelfName is the name of the shelf the book stands on, if any. shelfKey
 	// and shelfID are the names of the two in what a browser keeps.
-	shelfName, shelfKey, shelfID string
+	shelfName, shelfKey, shelfID, shelfHome string
+	// beside is the shelf that is served together with the book; see StandOn.
+	beside *Shelf
 
 	// AllowedHosts lists extra Host header names (port optional) the server
 	// answers to, for example a reverse-proxy or tunnel host name. Loopback
@@ -329,6 +331,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	}
 	if !s.localOnly(ln) {
 		s.ReaderAI = nil
+		s.leaveShelf()
 	}
 	handler := s.handler(ctx)
 	return s.run(ctx, ln, handler, func() {
@@ -342,6 +345,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 		// Do not let a rebuild swap output after the caller begins cleanup.
 		s.buildMu.Lock()
 		defer s.buildMu.Unlock()
+		if s.beside != nil {
+			s.beside.close()
+		}
 	})
 }
 
@@ -387,6 +393,21 @@ func (s *Server) handler(ctx context.Context) http.Handler {
 	}
 	if s.PublishCheck != nil {
 		s.registerPublishCheck(mux)
+	}
+
+	if s.beside != nil {
+		s.beside.ctx, s.beside.local = ctx, true
+		others := s.beside.handler()
+		// A tunnel to the book does not lead to the other ones.
+		shelf := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !editorLocalRequest(r) {
+				http.NotFound(w, r)
+				return
+			}
+			others.ServeHTTP(w, r)
+		})
+		mux.Handle(besidePath, shelf)
+		mux.Handle(shelfPath, shelf)
 	}
 
 	// Register every directory before the first page is served. Otherwise
@@ -792,7 +813,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		if s.PublishCheck != nil && localChapter {
 			scripts += underBase(publishCheckAssets, s.BasePath)
 		}
-		if s.shelfName != "" {
+		if s.shelfName != "" && (s.beside == nil || editorLocalRequest(r)) {
 			html = s.markShelf(html)
 			if editorChapterMarker.Match(content) {
 				scripts += s.shelfPlaceScript()
@@ -821,7 +842,7 @@ var readingChoiceValue = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 // is fetched ahead of its reading is left alone: its answer could arrive after
 // a new choice and undo it.
 func renewReadingChoices(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Sec-Fetch-Mode") != "navigate" || !isLoopbackName(splitRequestHost(r.Host)) {
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" || strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") || !isLoopbackName(splitRequestHost(r.Host)) {
 		return
 	}
 	for _, name := range readingChoices {

@@ -161,6 +161,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	if err != nil {
 		return err
 	}
+	around := book.shelfAround()
 	// A serve process killed mid-rebuild (Ctrl-C at the wrong moment, or
 	// SIGKILL) leaves the staging directory behind. Only sweep empty directories.
 	cleanupServeLeftovers(book.outputDir, logger)
@@ -181,6 +182,17 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		return err
 	}
 	book.Finish(ctx)
+	select {
+	case found := <-around:
+		if found.dir != "" {
+			others := opts
+			others.OutputDir = "" // That is this book's own.
+			shelf, discard := newShelf(ctx, found.dir, others, logger)
+			defer discard()
+			book.srv.StandOn(shelf, found.id)
+		}
+	case <-time.After(shelfPatience):
+	}
 	listenerOwned = false
 	return book.srv.StartWithListener(ctx, ln)
 }
@@ -434,15 +446,16 @@ func (b *bookPreview) Finish(ctx context.Context) {
 	if draft == nil {
 		return
 	}
-	ctx, b.hurry = context.WithCancel(ctx)
+	hurried, hurry := context.WithCancel(ctx)
+	b.hurry = hurry
 	b.finishing.Add(1)
 	go func() {
-		draft.FinishAll(ctx)
+		draft.FinishAll(hurried)
 		b.finishing.Done() // Close may keep the build below from starting.
-		if ctx.Err() != nil {
+		if hurried.Err() != nil {
 			return // A change in the book has it built anyway.
 		}
-		if err := b.srv.Rebuild(ctx); err != nil && ctx.Err() == nil {
+		if err := b.srv.Rebuild(hurried); err != nil && ctx.Err() == nil {
 			// The pages go on being finished when they are asked for.
 			b.logger.Warn("The preview could not be completed", slog.Any("error", err))
 		}

@@ -85,7 +85,7 @@ func TestShelfInBrowser(t *testing.T) {
 	})()`))
 	until("search", `[...document.querySelectorAll('.book')].filter(book => book.offsetParent).map(book => book.dataset.id).join() === 'go'`)
 	do("open the book", chromedp.Click(chromedp.CSS(`.book[data-id="go"]`)))
-	until("open the book", `location.pathname === '/go/' && document.querySelector('.mdpress-shelf-link')`)
+	until("open the book", `location.pathname === '/go/' && document.querySelector('.mdpress-shelf-link') && !document.documentElement.matches(':active-view-transition')`)
 	do("turn to a chapter", chromedp.Click(chromedp.CSS(`.sidebar-nav a[data-file="types.html"]`)))
 	until("turn to a chapter", `location.pathname === '/go/types.html' && document.querySelector('#main-content').textContent.includes('All about types')`)
 	until("connect", `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`)
@@ -101,6 +101,7 @@ func TestShelfInBrowser(t *testing.T) {
 	until("go back", `location.pathname === '/' && document.querySelector('#reading .last .title')?.textContent === 'Learning Go'`)
 	until("see the chapter", `document.querySelector('#reading .chapter').textContent === 'Types'`)
 	until("see the progress", `document.querySelector('.book[data-id="go"] .meta').textContent === '50% read' && document.querySelector('.book[data-id="rust"] .bar').hidden`)
+	until("arrive", `!document.documentElement.matches(':active-view-transition')`)
 	do("read on", chromedp.Click(chromedp.CSS(`#reading .button`)))
 	until("read on", `location.pathname === '/go/types.html'`)
 

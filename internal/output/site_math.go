@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -132,6 +133,10 @@ func renderSiteMath(pages []SiteChapter, reused []*pageRecord, assets *assetExtr
 	}
 	return math, nil
 }
+
+// undrawnDiagram is a diagram that a draft leaves for later. Its source is no
+// more part of the text than the drawing is.
+var undrawnDiagram = regexp.MustCompile(`<div class="mermaid">[^<]*</div>`)
 
 // stripKaTeX removes rendered formulas from page HTML. KaTeX markup is the
 // laid-out glyphs, a MathML twin and an annotation carrying the LaTeX source;

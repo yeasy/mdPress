@@ -39,15 +39,19 @@ Point `serve` at a folder whose subfolders are books, and it opens as a library:
 mdpress serve ~/books
 ```
 
-The first page is the shelf, with the cover and title of every book. A book without a cover gets a cloth-bound one with its title. Books in a subfolder, such as `~/books/languages/go`, stand under that folder's name. Click a book to read it; the link above its title in the sidebar leads back.
+The first page is the shelf, with the cover and title of every book. A book without a cover gets a cloth-bound one with its title. Books in a subfolder, such as `~/books/languages/go`, stand under that folder's name. Click a book to read it; **Library** above its title in the sidebar leads back. The button beside it, or `b`, opens a list of the other books: type a few letters and press Enter to go to one without visiting the shelf.
 
 - mdPress recognizes a library when a folder is not a book itself and at least two of its subfolders are. A book has a `book.yaml`, a `SUMMARY.md` or another project file that mdPress reads. Other folders and loose files are left out.
-- A book is built when you first open it, which takes from under a second to a few seconds. From then on it follows its files like any preview. New books appear when you return to the shelf.
+- A book is built when you first open it. The page you open is completed first; formulas and diagrams on the other pages follow in the background, so a book with many of them opens in about a second too. From then on it follows its files like any preview. New books appear when you return to the shelf.
 - The shelf remembers in your browser how far you have read and takes you back to that chapter. Use the same address and port, since browsers keep this for each of them.
+- Once you have read something, you can show only the books you are reading, have not started or have finished, and sort by name, by what you read last or by progress. **⋯** below a cover, or a right-click, pins a book to the front, marks it as finished or starts it over.
+- **+** opens a book from any other folder, or adds all the books in one. They stay where they are, and mdPress keeps the list in its settings folder. **Take off the shelf** in a book's menu removes it from the list and leaves its files alone. Only a browser on this computer can add books. All books on a shelf share one address, so a script in one can read the others: add only books you trust.
 - Search looks at titles and folder names. All words have to match, in any order. Press `/` to search, the arrow keys to move between books and Enter to open one.
 - Nothing is written into the books. Their sites go to the cache and are removed when the server stops. With `--output`, each book gets a folder of its own there.
 - `--edit`, `--open`, `--host` and `--allowed-host` apply to all books. A multilingual book whose languages can only be edited one at a time opens for reading. All books share one address, so with `--edit` a script inside one book can change the others: leave out books you do not trust.
 - If one book cannot be built, its page says why and the others go on working.
+
+When you serve a single book that stands among others, as in `mdpress serve ~/books/go`, its sidebar has the same link and button. The book keeps its address at `/`. They are left out with `--as book`, and when `--host` or `--allowed-host` lets others read the book. Add `--as book` if you give others access through a tunnel, so that they cannot reach the other books.
 
 `--as library` opens a folder as a library when mdPress takes it for something else, such as a folder of code projects with a few manuals among them. `--as book` merges everything below the folder into one book, as `serve` did before. A folder named with `--config` or `--summary` is one book.
 

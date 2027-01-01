@@ -6,6 +6,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Every book in `mdpress serve` leads to the other ones. Beside **Library** above its title, a button, or the key `b`, lists them with your place in each: type a few letters and press Enter to go on to another book. This is also there when you serve a single book that stands among others, such as `mdpress serve ~/books/go`.
+- **+** on the shelf opens a book from any other folder, or adds all the books in one. They stay where they are, and the shelf remembers them. Only a browser on the same computer can add books.
+- The shelf shows all books or only those you are reading, have not started or have finished, and sorts them by name, by what you read last or by progress. The menu below each cover, or a right-click, pins a book to the front, marks it as finished or starts it over.
+
+### Changed
+
+- A book with many formulas or diagrams opens several times faster the first time in `mdpress serve`. The page you open is completed first and the rest follows in the background, where the whole book used to be finished before anything showed. Formulas are typeset on all processor cores, which also speeds up `mdpress build`.
+- Going from the shelf to a book and back fades from one page into the next. In Chrome and Edge, the page behind a cover is made ready while the pointer rests on it, if the book is open already.
+
+### Fixed
+
+- A book that left the shelf while `mdpress serve` was running is no longer watched and built.
+
 ---
 
 ## [0.47.1] - 2027-01-01

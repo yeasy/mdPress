@@ -449,6 +449,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// Formulas are left out of the search index: KaTeX markup is the
 		// glyphs, a MathML twin and the LaTeX source, none of it words.
 		extracted[i] = stripKaTeX(pageContent)
+		if g.Draft {
+			extracted[i] = undrawnDiagram.ReplaceAllString(extracted[i], "")
+		}
 		// The home page below always supplies the final index.html.
 		if page.Filename == "index.html" {
 			return nil

@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -70,28 +73,87 @@ func opensAsLibrary(proj *build.Project, as string, req build.ProjectRequest) (b
 // first opened. Its site goes to a folder of the cache, not into the book, so
 // that looking through a library changes nothing in it.
 func serveShelf(ctx context.Context, dir string, opts serveOptions, logger *slog.Logger) error {
-	sites := opts.OutputDir
-	if sites == "" {
-		made, err := newShelfSites(ctx, logger)
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(made) //nolint:errcheck // Swept by a later run.
-		sites = made
-	}
-
-	shelf := server.NewShelf(opts.Host, opts.Port, dir, logger)
+	shelf, discard := newShelf(ctx, dir, opts, logger)
+	defer discard()
 	front := shelf.Front()
 	front.AutoOpen, front.AllowedHosts = opts.AutoOpen, opts.AllowedHosts
-	shelf.Open = func(ctx context.Context, id, dir string) (*server.OpenedBook, error) {
-		return openShelfBook(ctx, dir, filepath.Join(sites, filepath.FromSlash(id)), opts, logger)
-	}
 	warnExposed(opts.Host, logger)
 	ln, err := listenForPreview(front, opts)
 	if err != nil {
 		return err
 	}
 	return shelf.StartWithListener(ctx, ln)
+}
+
+// newShelf returns the shelf of the books in dir, each opened as opts say. Call
+// discard once the server has stopped.
+func newShelf(ctx context.Context, dir string, opts serveOptions, logger *slog.Logger) (shelf *server.Shelf, discard func()) {
+	made := ""
+	sites := sync.OnceValues(func() (_ string, err error) {
+		if opts.OutputDir != "" {
+			return opts.OutputDir, nil
+		}
+		made, err = newShelfSites(ctx, logger)
+		return made, err
+	})
+	discard = func() {
+		_, _ = sites() // No book begins to use it from now on.
+		if made != "" {
+			_ = os.RemoveAll(made) // Or swept by a later run.
+		}
+	}
+	shelf = server.NewShelf(opts.Host, opts.Port, dir, logger)
+	shelf.Open = func(ctx context.Context, id, dir string) (*server.OpenedBook, error) {
+		out, err := sites()
+		if err != nil {
+			return nil, err
+		}
+		return openShelfBook(ctx, dir, filepath.Join(out, filepath.FromSlash(id)), opts, logger)
+	}
+	if settings, err := os.UserConfigDir(); err == nil {
+		shelf.KeepNotesIn(filepath.Join(settings, "mdpress", "shelves"))
+	}
+	return shelf, discard
+}
+
+// What a book that is served alone waits for the folders around it after its
+// own build, and how many names a folder above it may have to be looked at.
+const (
+	shelfPatience = time.Second
+	shelfMostDirs = 400
+)
+
+// standing is the place of a book on a shelf.
+type standing struct{ dir, id string }
+
+// shelfAround looks, beside the build of a single book, for the shelf that it
+// stands on, so that its reader can go on to the other books. The folder above
+// the book has to be one that opens as a shelf by itself.
+func (b *bookPreview) shelfAround() <-chan standing {
+	found := make(chan standing, 1)
+	if b.opts.As == asBook || b.proj.Remote || b.req.Config.Explicit || b.req.Summary != "" || b.req.SubDir != "" ||
+		len(b.opts.AllowedHosts) > 0 || !loopbackServeHost(b.opts.Host) {
+		found <- standing{}
+		return found
+	}
+	start := b.proj.Dir
+	go func() {
+		home, _ := os.UserHomeDir()
+		id := filepath.Base(start)
+		for dir := filepath.Dir(start); dir != filepath.Dir(dir) && dir != home && strings.Count(id, "/") < 2; dir = filepath.Dir(dir) {
+			if names, err := os.ReadDir(dir); err != nil || len(names) > shelfMostDirs {
+				break
+			}
+			books := library.Detect(dir)
+			if books.Kind == library.Shelf && slices.ContainsFunc(books.Books, func(book library.Entry) bool { return book.ID == id }) {
+				found <- standing{dir, id}
+				return
+			}
+			id = filepath.Base(dir) + "/" + id
+		}
+		found <- standing{}
+	}()
+	return found
 }
 
 func openShelfBook(ctx context.Context, dir, outputDir string, opts serveOptions, logger *slog.Logger) (opened *server.OpenedBook, err error) {

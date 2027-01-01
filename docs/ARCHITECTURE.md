@@ -448,6 +448,16 @@ call `internal/config`, and `PublishCheck`, `ApplyPublishFix` and
 `Editor.Retitle` call code in `cmd` shared with `validate` and the desktop
 subcommands.
 
+The first build of a preview is a draft (`build.PreviewDraft`): formulas and
+diagrams that are not in the cache stay as source. The server completes a page
+before it serves it (`SetFinisher`), the rest is completed in the background,
+and an ordinary build, which then finds everything in the cache, replaces the
+draft (`Rebuild`). Books with plugins, and builds without the cache, have no draft.
+
+`Shelf` serves a folder of books at `/`. With `StandOn` it is served beside a
+single book instead, below `/__mdpress_library/`. Books added from other folders
+have IDs that begin with `~` and are listed in `shelves/` in the settings folder.
+
 ### 3.19 `desktop/` - Desktop Apps
 
 Both desktop apps run the Go executable as their engine and do not reimplement

@@ -11,6 +11,7 @@
     var heading = document.querySelector('#main-content h1');
     try {
       var places = JSON.parse(localStorage.getItem(key)) || {};
+      var before = places[book];
       places[book] = {
         page: location.pathname.slice(base.length),
         title: chapter.dataset.readerTitle || (heading ? heading.textContent.trim() : ''),
@@ -18,9 +19,12 @@
         of: of ? Number(of[1]) : 1,
         at: Date.now()
       };
+      if (before && before.done) places[book].done = true; // Looking something up does not undo it.
       localStorage.setItem(key, JSON.stringify(places));
     } catch (e) { /* Without storage the shelf shows no progress. */ }
   }
-  note();
+  // A page that the browser prepares ahead has not been read yet.
+  if (document.prerendering) document.addEventListener('prerenderingchange', note, { once: true });
+  else note();
   document.addEventListener('reader-page-change', note);
 })();

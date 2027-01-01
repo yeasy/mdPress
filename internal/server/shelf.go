@@ -28,11 +28,14 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-//go:embed assets/shelf.html assets/shelf.css assets/shelf_cover.css assets/shelf.js assets/shelf_place.js assets/shelf_link.css
+//go:embed assets/shelf.html assets/shelf.css assets/shelf_cover.css assets/shelf.js assets/shelf_place.js assets/shelf_link.css assets/shelf_switch.js assets/shelf_folders.js
 var shelfFiles embed.FS
 
 const (
 	shelfPath = "/__mdpress_shelf/"
+	// besidePath is where the shelf is when one of its books has the root of
+	// the server; see StandOn.
+	besidePath = "/__mdpress_library/"
 	// defaultOpenPatience is how long a reader waits for a book without being told.
 	defaultOpenPatience = 250 * time.Millisecond
 	// defaultNamePatience is how long the very first visit waits for titles and
@@ -54,6 +57,10 @@ type OpenedBook struct {
 // preview below its folder's name. A book is built when it is first opened.
 // The shelf only reads the folder; it never moves, renames or changes a file.
 type Shelf struct {
+	// notes is the file that lists the books added from other folders. They
+	// are forgotten when the server stops if it is "".
+	notes string
+
 	// Open builds the preview of the book in dir. BasePath is set on its
 	// server afterwards, before it serves a page.
 	Open func(ctx context.Context, id, dir string) (*OpenedBook, error)
@@ -63,8 +70,11 @@ type Shelf struct {
 	openPatience, namePatience time.Duration
 
 	front *Server
-	dir   string
-	name  string
+	// home is the address of the shelf. start is the book that is served at
+	// the root instead of below home, if any.
+	home, start string
+	dir         string
+	name        string
 	// ctx ends with the server. Books outlive the request that opens them.
 	ctx    context.Context
 	local  bool
@@ -73,6 +83,12 @@ type Shelf struct {
 	mu    sync.Mutex
 	books map[string]*shelfBook
 	left  map[string]*shelfBook // books whose folder has gone, until they are opened again
+	added []addedBook
+	// haveAdded is set once added was read.
+	haveAdded bool
+	// chooser is the page for choosing a folder; see chooserFor.
+	chooser     string
+	chooserOnce sync.Once
 
 	readMu  sync.Mutex
 	known   map[string]library.Volume
@@ -87,7 +103,8 @@ type shelfBook struct {
 	done    chan struct{} // closed when the book is open or has failed
 	opened  *OpenedBook
 	handler http.Handler
-	folder  os.FileInfo // what was there when the book was opened
+	folder  os.FileInfo        // what was there when the book was opened
+	stop    context.CancelFunc // Ends the watching of its files and the work on them.
 	closing sync.Once
 	gone    chan struct{} // closed when its preview has ended
 	err     error
@@ -102,7 +119,7 @@ func NewShelf(host string, port int, dir string, logger *slog.Logger) *Shelf {
 	}
 	return &Shelf{
 		openPatience: defaultOpenPatience, namePatience: defaultNamePatience,
-		front: front, dir: dir, name: filepath.Base(dir), logger: front.logger,
+		front: front, home: "/", dir: dir, name: filepath.Base(dir), logger: front.logger,
 		books: map[string]*shelfBook{}, left: map[string]*shelfBook{}, scaling: make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/2)),
 	}
 }
@@ -146,6 +163,7 @@ func (b *shelfBook) end() {
 	if b.opened == nil {
 		return
 	}
+	b.stop()
 	b.opened.Server.closeClients()
 	// Do not let a rebuild swap pages that are being put away.
 	b.opened.Server.buildMu.Lock()
@@ -161,6 +179,8 @@ func (s *Shelf) handler() http.Handler {
 	mux.Handle("GET "+shelfPath+"books", securityHeaders(http.HandlerFunc(s.serveBooks)))
 	mux.Handle("GET "+shelfPath+"open", securityHeaders(http.HandlerFunc(s.serveOpen)))
 	mux.Handle("GET "+shelfPath+"cover/{id...}", securityHeaders(http.HandlerFunc(s.serveCover)))
+	mux.Handle("GET "+shelfPath+"list", securityHeaders(http.HandlerFunc(s.serveList)))
+	mux.Handle("POST "+shelfPath+"remove", securityHeaders(http.HandlerFunc(s.serveRemove)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Another site may link to a book, but not have one built unseen.
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" &&
@@ -174,7 +194,7 @@ func (s *Shelf) handler() http.Handler {
 
 // serve answers with the shelf or hands the request to one of its books.
 func (s *Shelf) serve(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" {
+	if r.URL.Path == s.home {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "Use GET.", http.StatusMethodNotAllowed)
@@ -185,10 +205,14 @@ func (s *Shelf) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, rest, ok := s.find(r.URL.Path)
+	if ok && id == s.start {
+		http.Redirect(w, r, (&url.URL{Path: "/" + strings.TrimPrefix(rest, "/"), RawQuery: r.URL.RawQuery}).String(), http.StatusFound)
+		return
+	}
 	if !ok {
 		// A chapter may name a file from the root of its book's site.
 		if base := s.bookOfReferer(r); base != "" {
-			http.Redirect(w, r, base+r.URL.EscapedPath(), http.StatusTemporaryRedirect) //nolint:gosec // base begins with the address of a book here.
+			http.Redirect(w, r, base+"/"+strings.TrimPrefix(r.URL.EscapedPath(), s.home), http.StatusTemporaryRedirect) //nolint:gosec // base begins with the address of a book here.
 			return
 		}
 		if isPageRequest(r.URL.Path) {
@@ -199,7 +223,7 @@ func (s *Shelf) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rest == "" {
-		target := url.URL{Path: "/" + id + "/", RawQuery: r.URL.RawQuery}
+		target := url.URL{Path: s.home + id + "/", RawQuery: r.URL.RawQuery}
 		http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
 		return
 	}
@@ -235,7 +259,10 @@ func (s *Shelf) serve(w http.ResponseWriter, r *http.Request) {
 // find splits the path of a request into a book and the address in it, which
 // is "" when the slash after the book is missing.
 func (s *Shelf) find(path string) (id, rest string, ok bool) {
-	path = strings.TrimPrefix(path, "/")
+	path, ok = strings.CutPrefix(path, s.home)
+	if !ok {
+		return "", "", false
+	}
 	// A page asks for many files. Look among the open books first, which needs
 	// no look at the disk.
 	for _, known := range []func(string) bool{s.isOpen, s.has} {
@@ -274,7 +301,13 @@ func (s *Shelf) isOpen(id string) bool {
 	if book.err != nil {
 		return false
 	}
-	if now, err := os.Stat(filepath.Join(s.dir, filepath.FromSlash(id))); err == nil && os.SameFile(now, book.folder) {
+	folder := filepath.Join(s.dir, filepath.FromSlash(id))
+	for _, book := range s.added {
+		if book.ID == id {
+			folder = book.Dir
+		}
+	}
+	if now, err := os.Stat(folder); err == nil && os.SameFile(now, book.folder) {
 		return true
 	}
 	delete(s.books, id)
@@ -287,21 +320,32 @@ func (s *Shelf) has(id string) bool {
 	if s.isOpen(id) {
 		return true
 	}
-	_, err := library.Dir(s.dir, id)
+	_, err := s.dirOf(id)
 	return err == nil
 }
 
 func (s *Shelf) bookOfReferer(r *http.Request) string {
 	from, err := url.Parse(r.Header.Get("Referer"))
-	if err != nil || from.Host != r.Host || from.Path == "/" {
+	if err != nil || from.Host != r.Host || from.Path == s.home {
 		return ""
 	}
 	id, _, ok := s.find(from.Path)
 	if !ok {
 		return ""
 	}
-	return bookBase(id)
+	return s.base(id)
 }
+
+// href is the address of a book.
+func (s *Shelf) href(id string) string {
+	if id == s.start {
+		return "/"
+	}
+	return s.base(id) + "/"
+}
+
+// base is the address of a book without the slash at its end.
+func (s *Shelf) base(id string) string { return strings.TrimSuffix(s.home, "/") + bookBase(id) }
 
 // bookBase is the escaped address of a book, without the slash at its end.
 func bookBase(id string) string {
@@ -311,6 +355,22 @@ func bookBase(id string) string {
 		parts[i] = strings.ReplaceAll(url.PathEscape(part), "&", "%26")
 	}
 	return "/" + strings.Join(parts, "/")
+}
+
+// isReady reports whether a book's pages can be had at once.
+func (s *Shelf) isReady(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	book := s.books[id]
+	if book == nil {
+		return false
+	}
+	select {
+	case <-book.done:
+		return book.err == nil
+	default:
+		return false
+	}
 }
 
 // openBook starts a book that is not open. One that failed is tried again,
@@ -354,7 +414,7 @@ func (s *Shelf) build(book *shelfBook) (err error) {
 			err = errors.New("internal error while building the book")
 		}
 	}()
-	dir, err := library.Dir(s.dir, book.id)
+	dir, err := s.dirOf(book.id)
 	if err != nil {
 		return err
 	}
@@ -365,19 +425,22 @@ func (s *Shelf) build(book *shelfBook) (err error) {
 		return err
 	}
 	start := time.Now()
-	opened, err := s.Open(s.ctx, book.id, dir)
+	ctx, stop := context.WithCancel(s.ctx)
+	opened, err := s.Open(ctx, book.id, dir)
 	if err != nil {
+		stop()
 		return err
 	}
+	book.stop = stop
 	srv := opened.Server
 	srv.Host, srv.Port, srv.browserHost, srv.AllowedHosts = s.front.Host, s.front.Port, s.front.browserHost, s.front.AllowedHosts
-	srv.BasePath, srv.shelfName, srv.shelfKey = bookBase(book.id), s.name, s.key()
-	srv.shelfID = book.id
+	srv.BasePath = s.base(book.id)
+	srv.stands(s, book.id)
 	if !s.local {
 		srv.ReaderAI = nil
 	}
-	book.handler, book.opened = srv.handler(s.ctx), opened
-	context.AfterFunc(s.ctx, srv.closeClients)
+	book.handler, book.opened = srv.handler(ctx), opened
+	context.AfterFunc(ctx, srv.closeClients)
 	fmt.Printf("  ✓ %s opened in %s\n", book.id, time.Since(start).Round(time.Millisecond))
 	return nil
 }
@@ -407,6 +470,10 @@ func (s *Shelf) serveOpen(w http.ResponseWriter, r *http.Request) {
 	if !s.has(id) {
 		w.WriteHeader(http.StatusNotFound)
 		answer.State = "missing"
+	} else if id == s.start {
+		answer.State = "ready"
+	} else if r.URL.Query().Has("look") && !s.isReady(id) {
+		answer.State = "closed" // Resting on a cover does not build a book.
 	} else if book := s.openBook(id); book.wait(r.Context(), shelfPoll) {
 		answer.State = "ready"
 		if book.err != nil {
@@ -420,6 +487,9 @@ func (s *Shelf) serveOpen(w http.ResponseWriter, r *http.Request) {
 // has them read again in the background.
 func (s *Shelf) volumes() []library.Volume {
 	entries := library.Detect(s.dir).Books
+	for _, book := range s.addedBooks() {
+		entries = append(entries, book.Entry)
+	}
 	s.readMu.Lock()
 	if s.known == nil {
 		s.known = s.loadVolumes()
@@ -452,7 +522,7 @@ func (s *Shelf) volumes() []library.Volume {
 }
 
 func (s *Shelf) read(entries []library.Entry, done chan struct{}) {
-	volumes := library.Read(s.ctx, s.dir, entries)
+	volumes := s.readBooks(s.ctx, entries)
 	known := make(map[string]library.Volume, len(volumes))
 	for _, volume := range volumes {
 		known[volume.ID] = volume
@@ -519,7 +589,13 @@ func (s *Shelf) coverVersion(volume library.Volume) string {
 		return ""
 	}
 	// What is read from the cache may not lead out of the folder either.
-	if rel, err := filepath.Rel(s.dir, volume.Cover); err != nil || !filepath.IsLocal(rel) {
+	root := s.dir
+	if strings.HasPrefix(volume.ID, addedMark) {
+		if dir, err := s.dirOf(volume.ID); err == nil {
+			root = dir
+		}
+	}
+	if rel, err := filepath.Rel(root, volume.Cover); err != nil || !filepath.IsLocal(rel) {
 		return ""
 	}
 	info, err := os.Stat(volume.Cover)
@@ -549,11 +625,11 @@ func (s *Shelf) serveCover(w http.ResponseWriter, r *http.Request) {
 	s.readMu.Unlock()
 	if !ok {
 		id := r.PathValue("id")
-		if _, err := library.Dir(s.dir, id); err != nil {
+		if _, err := s.dirOf(id); err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		volume = library.Read(r.Context(), s.dir, []library.Entry{{ID: id}})[0]
+		volume = s.readBooks(r.Context(), []library.Entry{{ID: id}})[0]
 	}
 	file, version, err := s.thumbnail(volume)
 	if err != nil {
@@ -589,10 +665,12 @@ func (s *Shelf) serveCover(w http.ResponseWriter, r *http.Request) {
 
 // shelfView is what the templates show.
 type shelfView struct {
-	Name, Key, Theme string
-	Zh               bool
-	Count            int
-	Groups           []shelfGroup
+	Name, Key, Theme, Home string
+	Zh                     bool
+	// Add is where a visitor at this computer can add books, or "".
+	Add    string
+	Count  int
+	Groups []shelfGroup
 	// Books is the rendered list of books and Revision names its state.
 	Books    template.HTML
 	Revision string
@@ -614,10 +692,12 @@ type shelfItem struct {
 	Href, Picture, Initial, Words string
 	// Eager pictures are in view when the shelf opens.
 	Eager bool
+	// Added books lie in other folders and can be taken off the shelf.
+	Added bool
 }
 
 func (s *Shelf) item(volume library.Volume) shelfItem {
-	item := shelfItem{Volume: volume, Href: bookBase(volume.ID) + "/", Words: strings.ToLower(volume.Title + " " + volume.ID)}
+	item := shelfItem{Volume: volume, Href: s.href(volume.ID), Added: strings.HasPrefix(volume.ID, addedMark), Words: strings.ToLower(volume.Title + " " + volume.ID)}
 	if version := s.coverVersion(volume); version != "" {
 		item.Picture = shelfPath + "cover" + bookBase(volume.ID) + "?v=" + version
 	}
@@ -632,19 +712,24 @@ func (s *Shelf) item(volume library.Volume) shelfItem {
 
 func (s *Shelf) view(r *http.Request, volumes []library.Volume) *shelfView {
 	view := &shelfView{
-		Name: s.name, Key: s.key(), Count: len(volumes),
+		Name: s.name, Key: s.key(), Home: s.home, Count: len(volumes), Add: s.chooserFor(r),
 		Zh: strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "zh"),
 	}
 	if cookie, err := r.Cookie("mdpress-theme"); err == nil && (cookie.Value == "dark" || cookie.Value == "warm") && isLoopbackName(splitRequestHost(r.Host)) {
 		view.Theme = cookie.Value
 	}
 	for i, volume := range volumes {
-		if at := len(view.Groups) - 1; at < 0 || view.Groups[at].Name != volume.Group {
-			view.Groups = append(view.Groups, shelfGroup{Name: volume.Group})
+		at := slices.IndexFunc(view.Groups, func(group shelfGroup) bool { return group.Name == volume.Group })
+		if at < 0 {
+			at = len(view.Groups)
+			if volume.Group == "" {
+				at = 0 // Books without a heading cannot follow one.
+			}
+			view.Groups = slices.Insert(view.Groups, at, shelfGroup{Name: volume.Group})
 		}
 		item := s.item(volume)
 		item.Eager = i < 12
-		group := &view.Groups[len(view.Groups)-1]
+		group := &view.Groups[at]
 		group.Books = append(group.Books, item)
 	}
 	return view
@@ -688,8 +773,12 @@ func (s *Shelf) renderBooks(view *shelfView) error {
 }
 
 func (s *Shelf) writePage(w http.ResponseWriter, r *http.Request, status int, name string, view *shelfView) {
-	view.Styles = template.CSS(shelfStyles())        //nolint:gosec // Embedded.
-	view.Script = template.JS(shelfFile("shelf.js")) //nolint:gosec // Embedded.
+	script := "shelf.js"
+	if name == "folders" {
+		script = "shelf_folders.js"
+	}
+	view.Styles = template.CSS(shelfStyles())    //nolint:gosec // Embedded.
+	view.Script = template.JS(shelfFile(script)) //nolint:gosec // Embedded.
 	var page strings.Builder
 	err := s.renderBooks(view)
 	if err == nil {
@@ -720,7 +809,11 @@ func (s *Shelf) writeBookPage(w http.ResponseWriter, r *http.Request, status int
 	s.readMu.Unlock()
 	if !ok {
 		// A bookmark leads past the shelf.
-		volume = library.Read(s.ctx, s.dir, []library.Entry{{ID: id}})[0]
+		if read := s.readBooks(s.ctx, []library.Entry{{ID: id}}); len(read) > 0 {
+			volume = read[0]
+		} else {
+			volume = library.Named(library.Entry{ID: id})
+		}
 	}
 	view := s.view(r, nil)
 	item := s.item(volume)
@@ -758,16 +851,52 @@ func (s *Shelf) serveBooks(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, string(view.Books))
 }
 
+// serveList answers with what a page of a book shows of the other ones.
+func (s *Shelf) serveList(w http.ResponseWriter, r *http.Request) {
+	type row struct {
+		ID      string        `json:"id"`
+		Title   string        `json:"title"`
+		Href    string        `json:"href"`
+		Words   string        `json:"words"`
+		Picture string        `json:"picture,omitempty"`
+		Initial string        `json:"initial,omitempty"`
+		Cloth   library.Cloth `json:"cloth"`
+	}
+	rows := []row{}
+	for _, volume := range s.volumes() {
+		item := s.item(volume)
+		rows = append(rows, row{item.ID, item.Title, item.Href, item.Words, item.Picture, item.Initial, item.Cloth})
+	}
+	writeShelfJSON(w, http.StatusOK, rows)
+}
+
+// StandOn puts a book that is served at the root of its server on the shelf it
+// came from. The shelf and its other books are then below besidePath. Visitors
+// from elsewhere were given one book, so they do not see the others.
+func (s *Server) StandOn(shelf *Shelf, id string) {
+	shelf.front, shelf.home, shelf.start = s, besidePath, id
+	s.stands(shelf, id)
+	s.beside = shelf
+}
+
+func (s *Server) stands(shelf *Shelf, id string) {
+	s.shelfName, s.shelfKey, s.shelfID, s.shelfHome = shelf.name, shelf.key(), id, shelf.home
+}
+
+func (s *Server) leaveShelf() { s.shelfName, s.beside = "", nil }
+
 // markShelf puts the way back to the shelf above the title in the sidebar. It
 // is part of the page as it arrives, so nothing moves.
 func (s *Server) markShelf(page string) string {
 	const header = `<div class="sidebar-header">`
-	word := "Library"
+	word, other := "Library", "Another book (B)"
 	if zh := chineseBook(page); zh {
-		word = "书架"
+		word, other = "书架", "换一本书（B）"
 	}
-	link := `<style>` + shelfFile("shelf_link.css") + `</style><a class="mdpress-shelf-link" href="/" title="` + template.HTMLEscapeString(s.shelfName) + `">` +
-		`<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>` + word + `</a>`
+	link := `<style>` + shelfFile("shelf_link.css") + `</style><div class="mdpress-shelf-row"><a class="mdpress-shelf-link" href="` + s.shelfHome + `" title="` + template.HTMLEscapeString(s.shelfName) + `">` +
+		`<svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>` + word + `</a>` +
+		`<button type="button" class="mdpress-shelf-other" aria-haspopup="dialog" aria-expanded="false" aria-label="` + other + `" title="` + other + `">` +
+		`<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h3.5v15H5zM8.5 4.5H12v15H8.5zM13.2 5.4l3.3-.9 3.6 14.1-3.3.9z"/></svg></button></div>`
 	return strings.Replace(page, header, header+link, 1)
 }
 
@@ -783,7 +912,7 @@ func (s *Server) shelfPlaceScript() string {
 		"__MDPRESS_SHELF__", scriptJSON("mdpress-shelf:"+s.shelfKey),
 		"__MDPRESS_BOOK__", scriptJSON(s.shelfID),
 		"__MDPRESS_BASE__", scriptJSON(s.BasePath+"/"),
-	).Replace(shelfFile("shelf_place.js")) + "</script>\n"
+	).Replace(shelfFile("shelf_place.js")+shelfFile("shelf_switch.js")) + "</script>\n"
 }
 
 // closeClients ends the connections of open pages, which a shutdown waits for.

@@ -424,6 +424,10 @@ type wsClient struct {
 
 服务器本身不构建图书，回调由 `cmd/serve.go` 设置：`BuildFunc` 运行 `build.BuildPreview`，`ReadOutline` 与 `AddOutlineChapter` 调用 `internal/config`，`PublishCheck`、`ApplyPublishFix` 与 `Editor.Retitle` 调用 `cmd` 中与 `validate` 和桌面子命令共用的代码。
 
+预览的首次构建是草稿（`build.PreviewDraft`）：缓存中没有的公式和图表先保留源码。服务器在返回某一页之前先把它补全（`SetFinisher`），其余页面在后台补全；随后做一次普通构建（`Rebuild`），此时内容都已在缓存中，结果取代草稿。使用插件的书和关闭缓存的构建没有草稿。
+
+`Shelf` 在 `/` 提供一个文件夹里的多本书。用 `StandOn` 时，它与单独的一本书一起提供，地址在 `/__mdpress_library/` 之下。从其他文件夹添加的书，其 ID 以 `~` 开头，清单保存在设置目录的 `shelves/` 中。
+
 ### 3.19 desktop/ — 桌面应用
 
 两个桌面应用都把 Go 可执行文件当作引擎运行，不重复实现构建和检索。

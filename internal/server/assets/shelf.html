@@ -15,6 +15,9 @@
     theme = own ? own[1] : localStorage.getItem('mdpress-theme');
     view = localStorage.getItem('mdpress-shelf-view');
   } catch (e) {}
+  // The page for choosing a folder is told how the shelf looks.
+  var told = /[?&]theme=([a-z]+)/.exec(location.search);
+  if (told) theme = told[1];
   if (theme !== 'dark' && theme !== 'warm') theme = theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : '';
   if (theme) root.setAttribute('data-theme', theme); else root.removeAttribute('data-theme');
   if (view === 'list') root.setAttribute('data-view', 'list');
@@ -27,7 +30,7 @@
 {{define "books"}}{{range .Groups}}<section class="group">
 {{with .Name}}<h2>{{.}}</h2>{{end}}
 <ul class="books">{{range .Books}}
-<li><a class="book" href="{{.Href}}" data-id="{{.ID}}" data-words="{{.Words}}" title="{{.Title}}">{{template "cover" .}}<span class="about"><span class="title">{{.Title}}</span><span class="meta">{{if .Problem}}{{t "Cannot be read" "暂时无法阅读"}}{{else if .Chapters}}{{.Chapters}} {{if eq .Chapters 1}}{{t "section" "节"}}{{else}}{{t "sections" "节"}}{{end}}{{else}}&nbsp;{{end}}</span><span class="bar" hidden><span></span></span></span></a></li>{{end}}
+<li><a class="book" href="{{.Href}}" data-id="{{.ID}}" data-words="{{.Words}}"{{if .Added}} data-added{{end}} title="{{.Title}}">{{template "cover" .}}<span class="about"><span class="title">{{.Title}}</span><span class="meta">{{if .Problem}}{{t "Cannot be read" "暂时无法阅读"}}{{else if .Chapters}}{{.Chapters}} {{if eq .Chapters 1}}{{t "section" "节"}}{{else}}{{t "sections" "节"}}{{end}}{{else}}&nbsp;{{end}}</span><span class="bar" hidden><span></span></span></span></a><button class="more" type="button" aria-haspopup="menu" aria-label="{{t "More about" "更多操作："}} {{.Title}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg></button></li>{{end}}
 </ul>
 </section>{{end}}{{end}}
 
@@ -37,15 +40,24 @@
   <div class="heading"><h1>{{.Name}}</h1><span class="count">{{.Count}} {{if eq .Count 1}}{{t "book" "本"}}{{else}}{{t "books" "本"}}{{end}}</span></div>
   <label class="search" role="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="{{t "Find a book" "查找书名"}}" placeholder="{{t "Find a book" "查找书名"}}"><kbd aria-hidden="true">/</kbd></label>
   <div class="tools">
-    <button id="sort" type="button" hidden data-name="{{t "By name" "按名称"}}" data-recent="{{t "Recently read" "最近阅读"}}" title="{{t "Change the order" "切换排序"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5v14M4 16l3 3 3-3M14 7h6M14 12h5M14 17h3"/></svg><span></span></button>
+    {{with .Add}}<a id="add" href="{{.}}" title="{{t "Open another folder" "打开其他文件夹"}}" aria-label="{{t "Open another folder" "打开其他文件夹"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>{{end}}
+    <button id="sort" type="button" hidden aria-haspopup="menu" data-name="{{t "By name" "按名称"}}" data-recent="{{t "Recently read" "最近阅读"}}" data-progress="{{t "By progress" "按进度"}}" title="{{t "Change the order" "切换排序"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5v14M4 16l3 3 3-3M14 7h6M14 12h5M14 17h3"/></svg><span></span></button>
     <button id="view" type="button" data-grid="{{t "Show as a list" "切换为列表"}}" data-list="{{t "Show covers" "切换为封面"}}"><svg class="to-list" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><svg class="to-grid" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="7" rx="1"/><rect x="13.5" y="4" width="6.5" height="7" rx="1"/><rect x="4" y="13.5" width="6.5" height="7" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="7" rx="1"/></svg></button>
     <button id="theme" type="button" data-light="{{t "Dark appearance" "切换为深色"}}" data-dark="{{t "Light appearance" "切换为浅色"}}"><svg class="to-dark" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.2 8.2 0 1 0 20 14.5z"/></svg><svg class="to-light" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"/></svg></button>
   </div>
 </header>
 <section id="reading" aria-label="{{t "Continue reading" "继续阅读"}}" hidden data-button="{{t "Continue" "继续阅读"}}" data-at="{{t "%d%% read" "已读 %d%%"}}" data-done="{{t "Finished" "读完"}}"></section>
+<nav id="states" hidden aria-label="{{t "Show" "筛选"}}">
+  <button type="button" data-state="" aria-pressed="true">{{t "All" "全部"}}<span></span></button>
+  <button type="button" data-state="reading" aria-pressed="false">{{t "Reading" "在读"}}<span></span></button>
+  <button type="button" data-state="new" aria-pressed="false">{{t "Not started" "未读"}}<span></span></button>
+  <button type="button" data-state="done" aria-pressed="false">{{t "Finished" "读完"}}<span></span></button>
+</nav>
 <main id="books" data-revision="{{.Revision}}" data-key="{{.Key}}">{{.Books}}</main>
 <p id="nothing" role="status" hidden>{{t "No book matches." "没有找到相符的书。"}}</p>
 {{if not .Count}}<p class="empty">{{t "There are no books in this folder yet." "这个文件夹里还没有书。"}}</p>{{end}}
+<div id="menu" role="menu" popover="auto" data-tab="{{t "Open in a new tab" "在新标签页打开"}}" data-pin="{{t "Pin to the front" "置顶"}}" data-unpin="{{t "Unpin" "取消置顶"}}" data-done="{{t "Mark as finished" "标为读完"}}" data-again="{{t "Start over" "从头开始"}}" data-remove="{{t "Take off the shelf" "从书架移除"}}" data-failed="{{t "The book could not be taken off." "没能移除这本书。"}}" data-pinned="{{t "Pinned" "置顶"}}" data-cleared="{{t "The reading place was cleared." "已清除阅读进度。"}}" data-undo="{{t "Undo" "撤销"}}"></div>
+<div id="notice" role="status" hidden></div>
 <script>{{.Script}}</script>
 </body>
 </html>{{end}}
@@ -58,7 +70,7 @@
   <p class="state" role="status">{{if .Problem}}{{t "This book cannot be opened." "这本书暂时打不开。"}}{{else}}{{t "Opening…" "正在打开…"}}{{end}}</p>
   <div class="progress"{{if .Problem}} hidden{{end}}><span></span></div>
   <pre class="problem"{{if not .Problem}} hidden{{end}}>{{.Problem}}</pre>
-  <nav{{if not .Problem}} hidden{{end}}><a class="button" href="">{{t "Try again" "重试"}}</a> <a href="/">{{t "Back to the library" "返回书架"}}</a></nav>
+  <nav{{if not .Problem}} hidden{{end}}><a class="button" href="">{{t "Try again" "重试"}}</a> <a href="{{.Home}}">{{t "Back to the library" "返回书架"}}</a></nav>
   {{if not .Problem}}<noscript><meta http-equiv="refresh" content="1"></noscript>{{end}}
 </main>
 <script>
@@ -87,12 +99,24 @@
 </body>
 </html>{{end}}
 
+{{define "folders"}}{{template "head" .}}
+<body class="single">
+<main id="folders" aria-labelledby="folders-title" data-none="{{t "No folders here." "这里没有子文件夹。"}}" data-missing="{{t "There is no such folder, or it may not be read." "没有这个文件夹，或无权读取。"}}" data-failed="{{t "This folder could not be added." "没能添加这个文件夹。"}}" data-open="{{t "Open this book" "打开这本书"}}" data-all="{{t "Add %d books" "添加 %d 本书"}}" data-book="{{t "Book" "书"}}" data-here="{{t "There is no book in this folder" "这个文件夹里没有书"}}">
+    <header><h1 id="folders-title">{{t "Open a folder" "打开文件夹"}}</h1><a class="close" href="{{.Home}}" aria-label="{{t "Back to the library" "返回书架"}}" title="{{t "Back to the library" "返回书架"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></a></header>
+    <div class="where"><button class="up" type="button" aria-label="{{t "Folder above" "上一级文件夹"}}" title="{{t "Folder above" "上一级文件夹"}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><input type="text" autocomplete="off" spellcheck="false" aria-label="{{t "Folder" "文件夹"}}"></div>
+    <ul></ul>
+    <footer><p>{{t "Books stay where they are. Nothing is copied or changed." "书仍在原处，不会复制或改动。"}}</p><button class="button" type="button" disabled></button></footer>
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>{{end}}
+
 {{define "missing"}}{{template "head" .}}
 <body class="single">
 <main class="opening">
   <h1>{{t "This book is not here" "这里没有这本书"}}</h1>
   <p class="state">{{t "It may have been renamed or moved." "它可能已改名或移走。"}}</p>
-  <nav><a class="button" href="/">{{t "Back to the library" "返回书架"}}</a></nav>
+  <nav><a class="button" href="{{.Home}}">{{t "Back to the library" "返回书架"}}</a></nav>
 </main>
 </body>
 </html>{{end}}

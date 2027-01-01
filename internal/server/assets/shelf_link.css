@@ -1,11 +1,64 @@
+/* The way from a book back to its shelf, and on to another book. */
+@view-transition { navigation: auto; }
+::view-transition-old(root) { animation-duration: var(--quick); }
+::view-transition-new(root) { animation-duration: var(--slow); }
+.mdpress-shelf-row { display: flex; align-items: center; justify-content: space-between; margin: -8px -6px 4px -3px; }
 .mdpress-shelf-link {
   display: inline-flex; align-items: center; gap: 4px;
-  min-height: 32px; margin: -8px 0 4px -3px; padding: 0 8px 0 2px;
+  min-height: 32px; padding: 0 8px 0 2px;
   border-radius: var(--corner-m);
   color: var(--reader-muted); font-size: var(--size-13); text-decoration: none;
   transition: color var(--quick);
 }
 .mdpress-shelf-link:hover { color: var(--reader-link); }
-.mdpress-shelf-link:focus-visible { outline: 2px solid var(--reader-link); outline-offset: 1px; }
-@media (pointer: coarse) { .mdpress-shelf-link { min-height: 44px; margin-top: -12px; } }
-@media print { .mdpress-shelf-link { display: none; } }
+.mdpress-shelf-other {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: var(--corner-m); background: none; color: var(--reader-tool); cursor: pointer;
+  transition: background var(--quick), color var(--quick);
+}
+.mdpress-shelf-other:hover, .mdpress-shelf-other[aria-expanded="true"] { background: var(--reader-hover); color: var(--reader-ink); }
+.mdpress-shelf-link:focus-visible, .mdpress-shelf-other:focus-visible { outline: 2px solid var(--reader-link); outline-offset: 1px; }
+
+.mdpress-books {
+  position: fixed; z-index: 1300; inset: auto; margin: 0; box-sizing: border-box;
+  width: min(340px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 24px)); padding: 0;
+  overflow: hidden; border: 1px solid var(--reader-line); border-radius: var(--corner-l);
+  background: var(--reader-paper); color: var(--reader-ink); box-shadow: 0 16px 48px var(--reader-shade);
+  transform-origin: top left; animation: mdpress-books var(--slow) cubic-bezier(.22, 1, .36, 1);
+}
+.mdpress-books:popover-open { display: flex; flex-direction: column; }
+@keyframes mdpress-books { from { opacity: 0; transform: scale(.97); } }
+.mdpress-books input {
+  flex: none; height: 46px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--reader-line); outline: 0;
+  background: none; color: inherit; font: inherit; font-size: var(--size-16); appearance: none;
+}
+.mdpress-books input::placeholder { color: var(--reader-muted); opacity: 1; }
+.mdpress-books input::-webkit-search-cancel-button { display: none; }
+.mdpress-books ul { flex: 1; margin: 0; padding: 6px; overflow: auto; overscroll-behavior: contain; list-style: none; }
+.mdpress-books li { margin: 0; }
+.mdpress-books a {
+  display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 10px; box-sizing: border-box;
+  border-radius: var(--corner-m); color: inherit; text-decoration: none;
+}
+.mdpress-books a[aria-selected="true"] { background: var(--reader-hover); }
+.mdpress-books .cover {
+  display: grid; flex: none; place-items: center; width: 33px; height: 44px; overflow: hidden;
+  border-radius: var(--corner-s); box-shadow: 0 1px 3px var(--reader-shade); font-size: var(--size-14);
+}
+.mdpress-books .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+html[data-theme="dark"] .mdpress-books .cover img { filter: brightness(.9); }
+.mdpress-books .words { flex: 1; min-width: 0; }
+.mdpress-books .title, .mdpress-books .meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdpress-books .title { font-size: var(--size-14); font-weight: 600; line-height: 1.5; }
+.mdpress-books .meta { color: var(--reader-muted); font-size: var(--size-12); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.mdpress-books .none { padding: 28px 16px; color: var(--reader-muted); font-size: var(--size-14); text-align: center; }
+@media (pointer: coarse) {
+  .mdpress-shelf-row { margin-top: -12px; }
+  .mdpress-shelf-link { min-height: 44px; }
+  .mdpress-shelf-other { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+  .mdpress-books { animation: none; }
+}
+@media print { .mdpress-shelf-row { display: none; } }
